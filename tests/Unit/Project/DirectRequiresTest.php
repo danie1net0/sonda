@@ -67,3 +67,13 @@ it('resolves dirname() only with a literal number of levels', function (): void 
 
     expect(DirectRequires::in([(string) realpath($root . '/app/Support/Deep.php')], new Scope([$root . '/app'])))->toBe([]);
 });
+
+it('skips a file of the scope that does not parse, and finds the requires of the others', function (): void {
+    ['root' => $root, 'files' => $files] = requiringProject();
+    file_put_contents($root . '/app/Broken.php', "<?php\n\nrequire __DIR__ . '/helpers.php';\nfunction (\n");
+
+    $found = DirectRequires::in([$root . '/app/Broken.php', ...$files], new Scope([$root . '/app']));
+
+    expect(array_map(static fn (DirectRequire $require): string => $require->file, $found))->not->toContain($root . '/app/Broken.php')
+        ->and($found)->toEqual(DirectRequires::in($files, new Scope([$root . '/app'])));
+});

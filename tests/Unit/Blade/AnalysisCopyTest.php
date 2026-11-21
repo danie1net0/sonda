@@ -109,3 +109,7 @@ it('pads the copy to the lines of the template, so the function spans them all',
         ->and(analysed($copy)['functions'])->toBe(['view' => [1, 4]])
         ->and(AnalysisCopy::of("<p>x</p>\n", "<p>x</p>\n{{-- c --}}\n"))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php } ?>\n");
 });
+
+it('gives an empty view an empty copy, with no line to cover', function (): void {
+    expect(AnalysisCopy::of('', ''))->toBe('');
+});

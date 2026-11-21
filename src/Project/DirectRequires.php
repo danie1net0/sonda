@@ -9,6 +9,7 @@ use PhpParser\Node\Scalar\{Int_, String_};
 use PhpParser\Node\Expr\{BinaryOp\Concat, FuncCall, Include_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 use PhpParser\{NodeFinder, ParserFactory};
+use PhpParser\ErrorHandler\Collecting;
 use Sonda\{Filesystem, Scope};
 
 use function dirname, str_contains, str_starts_with;
@@ -37,7 +38,8 @@ final class DirectRequires
                 continue;
             }
 
-            foreach ($finder->findInstanceOf($parser->parse($code) ?? [], Include_::class) as $include) {
+            // A file that does not parse requires nothing here: the run reports it when a test loads it.
+            foreach ($finder->findInstanceOf($parser->parse($code, new Collecting()) ?? [], Include_::class) as $include) {
                 $target = self::target($include->expr, $file);
 
                 if ($target !== null && $target !== $file && $scope->includes($target)) {

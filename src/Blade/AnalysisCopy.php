@@ -19,6 +19,7 @@ use function max, preg_replace, str_starts_with, substr;
  * - Inline HTML ending in a newline gets `<?php ?>` before it, so the next line is not taken as
  *   part of the HTML statement: an `@endif` line stays non-executable instead of never covered.
  * - The copy has at least as many lines as the template, so the function spans every template line.
+ * - An empty view gets an empty copy.
  */
 final class AnalysisCopy
 {
@@ -26,6 +27,11 @@ final class AnalysisCopy
 
     public static function of(string $compiled, string $template): string
     {
+        // An empty view runs nothing: with no function in its copy, it has no line to cover.
+        if ($compiled === '') {
+            return '';
+        }
+
         $tokens = PhpToken::tokenize($compiled);
         $edits = [];
         $depth = 0;

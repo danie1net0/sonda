@@ -48,6 +48,14 @@ it('rejects a map holding something other than probes', function (): void {
         ->toThrow(RuntimeException::class, "The probe map key is corrupt in the cache {$directory}.");
 });
 
+it('rejects a map whose probes are not under their ids', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/key.map', serialize(['first' => new Probe(3, false, 'f', 0, 0)]));
+
+    expect(fn (): array => new InstrumentationCache($directory)->probes('key'))
+        ->toThrow(RuntimeException::class, "The probe map key is corrupt in the cache {$directory}.");
+});
+
 it('rejects a map that is not a list of probes', function (): void {
     $directory = TemporaryDirectory::create();
     file_put_contents($directory . '/key.map', serialize('probes'));

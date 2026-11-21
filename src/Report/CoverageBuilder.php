@@ -47,7 +47,9 @@ final class CoverageBuilder
         }
 
         foreach ($views as $viewPath => [$analysisPath, $lineMap]) {
-            $lines[$viewPath] = self::mapped($lines[$analysisPath] ?? [], $lineMap, $api);
+            // php-code-coverage has the lines of every file it analysed, an empty one included; the
+            // functions only of a copy that declares one, which an empty view does not.
+            $lines[$viewPath] = self::mapped($lines[$analysisPath], $lineMap, $api);
             $functions[$viewPath] = self::mappedFunctions($functions[$analysisPath] ?? [], $lineMap, $api);
             unset($lines[$analysisPath], $functions[$analysisPath]);
         }
@@ -206,8 +208,10 @@ final class CoverageBuilder
         $lines = [];
 
         foreach ($compiledLines as $compiledLine => $tests) {
-            $templateLine = $lineMap[$compiledLine] ?? $compiledLine;
-            $lines[$templateLine] = $api->mergedHits($lines[$templateLine] ?? [], $tests ?? []);
+            // The line map has every line of the compiled code, which the analysis copy keeps.
+            $templateLine = $lineMap[$compiledLine];
+            /** @var array<mixed> $tests none comes as null, as said above */
+            $lines[$templateLine] = $api->mergedHits($lines[$templateLine] ?? [], $tests);
         }
 
         ksort($lines);

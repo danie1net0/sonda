@@ -93,6 +93,24 @@ it('reports the branches of a view on the lines of its template, as the function
         ->and(Uncovered::of($coverage))->toBe([$view => ['lines' => [3], 'branches' => [[3, 3]]]]);
 });
 
+it('reports an empty view as nothing to cover', function (): void {
+    $root = TemporaryDirectory::create();
+    mkdir($root . '/resources/views', 0777, true);
+    $view = $root . '/resources/views/empty.blade.php';
+    file_put_contents($view, '');
+    $compiler = new BladeCompiler(new Filesystem(), $root . '/compiled');
+    $result = new ViewInstrumenter(new Instrumenter(strict: true))->instrument($view, $root . '/compiled/empty.php', 'v', static fn (string $template): string => $compiler->compileString($template));
+    new InstrumentationCache($root . '/cache')->store('view', $result);
+
+    $coverage = CoverageBuilder::build(new Run($root . '/cache', ['v' => [$view, 'view']], []), [$view]);
+
+    expect($result->probes)->toBe([])
+        ->and($result->analysisCode)->toBe('')
+        ->and(lineTestsOf($coverage->getData()))->toBe([])
+        ->and($coverage->getReport()->numberOfExecutableLines())->toBe(0)
+        ->and(Uncovered::of($coverage))->toBe([]);
+});
+
 it('keeps a view without run data out of the report, which cannot tell its executable lines', function (): void {
     $root = TemporaryDirectory::create();
     $view = $root . '/home.blade.php';

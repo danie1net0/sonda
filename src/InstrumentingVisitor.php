@@ -313,9 +313,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $names = [];
 
         foreach ($parameters as $parameter) {
-            if ($parameter->var instanceof Variable && is_string($parameter->var->name)) {
-                $names[] = $parameter->var->name;
-            }
+            // The parser throws on code that does not parse: a parameter is always a named variable.
+            /** @var Variable $variable */
+            $variable = $parameter->var;
+            /** @var string $name */
+            $name = $variable->name;
+
+            $names[] = $name;
         }
 
         return $names;
