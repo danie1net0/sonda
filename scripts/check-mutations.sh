@@ -79,7 +79,7 @@ changed=$(changed_files)
 
 if [ "$changed" = "$EVERYTHING" ]; then
     echo "No base, or MUTATION_SCOPE=all: mutating the whole of src/."
-    mutate
+    mutate --everything
 
     exit
 fi
