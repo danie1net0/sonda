@@ -103,3 +103,38 @@ jobs:
             base=HEAD^
           fi
           php tools/self-coverage.php --changed="$base" --affected -- --ci
+
+  # No mutant may survive in what the change touched (scripts/check-mutations.sh, the same that composer check
+  # runs): the mutants of the covered lines of each changed file of src/, and of the class each changed test
+  # mirrors. PCOV maps tests to lines; the opcache stays off in the CLI, where it hides lines from that map.
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: Mutation testing of changed code
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: pcov
+          ini-values: opcache.enable_cli=0
+
+      - name: Install dependencies
+        run: composer update --prefer-stable --prefer-dist --no-interaction --with-all-dependencies
+
+      - name: Configure source for the installed coverage API
+        run: php tools/phpunit-for-installed-coverage.php
+
+      - name: Require no surviving mutant in changed code
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          MUTATION_BASE="$BASE_SHA"
+          if ! git rev-parse --verify "$MUTATION_BASE^{commit}" >/dev/null 2>&1; then
+            MUTATION_BASE=HEAD^
+          fi
+          export MUTATION_BASE
+          scripts/check-mutations.sh

@@ -21,6 +21,34 @@ require_once __DIR__ . '/../Fixtures/RevivalWitness.php';
 require_once __DIR__ . '/compat.php';
 
 /**
+ * Starts a test with PHP's own `file://` wrapper.
+ *
+ * Under `pest --mutate`, the plugin hands the mutated code of one file through a wrapper of its own,
+ * which puts itself back after each file it opens. Sonda gives way to any other wrapper
+ * (IncludeWrapper::includeWithCodeOf()): with the plugin's in place, the tests would see that
+ * fallback and fail for every mutant. The mutated file is loaded first, through the plugin's
+ * wrapper, which then gives way to PHP's, as in a run without mutants.
+ */
+function useNativeFileWrapper(): void
+{
+    $handle = fopen(__FILE__, 'r');
+    $native = stream_get_meta_data($handle)['wrapper_type'] === 'plainfile';
+    fclose($handle);
+
+    if ($native) {
+        return;
+    }
+
+    $mutated = getenv('PEST_MUTATION_TESTING');
+
+    if ($mutated !== false) {
+        require_once $mutated;
+    }
+
+    stream_wrapper_restore('file');
+}
+
+/**
  * A `file://` stream wrapper of somebody else (dg/bypass-finals registers one): it opens files with
  * PHP's own wrapper, or refuses to open any.
  */

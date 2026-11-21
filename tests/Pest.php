@@ -8,6 +8,7 @@ require __DIR__ . '/Support/helpers.php';
 
 pest()
     ->beforeEach(function (): void {
+        useNativeFileWrapper();
         Hits::$current = [];
         Hits::$accumulated = [];
         Hits::$perTest = false;

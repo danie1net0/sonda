@@ -7,7 +7,7 @@ composer install
 vendor/bin/pest                      # the suite
 vendor/bin/pint --test               # code style
 vendor/bin/phpstan analyse           # static analysis
-composer check                       # pint, phpstan, rector (dry-run) and the suite, as CI runs them
+composer check                       # pint, phpstan, rector (dry-run), the suite and the mutation gate, as CI runs them
 ```
 
 Measure changed code with Sonda in strict mode. The helper creates a temporary copy of the
@@ -20,7 +20,11 @@ composer test:coverage
 php tools/self-coverage.php --changed=origin/master --affected --html=build/coverage
 ```
 
-Mutation testing on the class you touched uses Pest's mutation plugin with PCOV enabled:
+Mutation testing uses Pest's mutation plugin, with PCOV (or Xdebug) and `opcache.enable_cli=0`.
+`composer test:mutation` runs `scripts/check-mutations.sh`, the gate of `composer check` and of the
+CI: it mutates the covered lines of the files of `src/` changed since `origin/master` (and the class
+each changed test mirrors) and fails when a mutant survives. `MUTATION_BASE` picks another base;
+`MUTATION_SCOPE=all` mutates the whole of `src/`. For one class while you work on it:
 
 ```bash
 XDEBUG_MODE=off vendor/bin/pest tests/Unit/ProbeTest.php --mutate --parallel --class='Sonda\Probe'
@@ -31,7 +35,8 @@ XDEBUG_MODE=off vendor/bin/pest tests/Unit/ProbeTest.php --mutate --parallel --c
 - Tests for the change, in the test file of the class (one test file per class, mirroring `src/`).
 - 100% of lines and 100% of branches on the code you added or changed, measured with the command
   above. Code that looks unreachable is removed, not excluded from coverage.
-- Mutation testing on the touched classes with no survivors beyond equivalent mutants.
+- No surviving mutant in what you changed (`composer test:mutation`). An equivalent mutant is
+  removed by rewriting the code, not excluded.
 - Pint and PHPStan clean.
 - Braces on every control body; no `else`, `elseif` or nested `if`. Use guard clauses and
   separate logical steps with blank lines. Compose returned arrays by assignment. The

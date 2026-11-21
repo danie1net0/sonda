@@ -49,6 +49,10 @@
     "prepare-husky": "npx husky install",
     "test": "pest",
     "test:coverage": "@php tools/self-coverage.php --changed=origin/master --affected",
+    "test:mutation": [
+      "Composer\\Config::disableProcessTimeout",
+      "scripts/check-mutations.sh"
+    ],
     "lint": "pint --test",
     "lint:fix": "pint",
     "analyse": "phpstan analyse --memory-limit=-1",
@@ -58,7 +62,8 @@
       "@lint",
       "@analyse",
       "@refactor:dry",
-      "@test"
+      "@test",
+      "@test:mutation"
     ],
     "format": [
       "@refactor",
