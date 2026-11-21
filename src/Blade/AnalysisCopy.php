@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Sonda\Blade;
 
 use PhpToken;
-use Sonda\{Edit, SourceEditor};
+use Sonda\{Edit, Pattern, SourceEditor};
 
-use function max, preg_replace, str_starts_with, substr;
+use function max, str_starts_with, substr;
 
 /**
  * The copy of a compiled view that php-code-coverage analyses in place of the template: the same
@@ -76,11 +76,10 @@ final class AnalysisCopy
      */
     private static function closesOver(array $tokens, int $index): bool
     {
-        do {
-            $index--;
-        } while ($index > 0 && $tokens[$index]->isIgnorable());
+        $before = array_filter(array_slice($tokens, 0, $index), static fn (PhpToken $token): bool => ! $token->isIgnorable());
 
-        return $tokens[$index]->is(')');
+        // The opening tag always comes before a `use`: what precedes it is never nothing.
+        return (string) end($before) === ')';
     }
 
     /**
@@ -94,15 +93,14 @@ final class AnalysisCopy
     private static function blank(string $code, array $tokens, int $index, array &$edits): int
     {
         $start = $tokens[$index]->pos;
-        $depth = 0;
 
-        while (($depth !== 0 || ! $tokens[$index]->is(';')) && ! $tokens[$index]->is(T_CLOSE_TAG)) {
-            $depth += $tokens[$index]->is('{') ? 1 : ($tokens[$index]->is('}') ? -1 : 0);
+        // A `use` at the top of the file holds no `;` before its own: its braces group names.
+        while (! $tokens[$index]->is([';', T_CLOSE_TAG])) {
             $index++;
         }
 
         $end = $tokens[$index]->is(';') ? $tokens[$index]->pos + 1 : $tokens[$index]->pos;
-        $edits[] = Edit::opening($start, (string) preg_replace('/[^\r\n]/', ' ', substr($code, $start, $end - $start)), $end - $start);
+        $edits[] = Edit::opening($start, Pattern::replace('/[^\r\n]/', ' ', substr($code, $start, $end - $start)), $end - $start);
 
         return $index;
     }

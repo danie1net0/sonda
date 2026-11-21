@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Sonda\Blade;
 
+use Sonda\Pattern;
 use Throwable;
 
-use function preg_match, preg_replace, substr, trim;
+use function preg_match, substr, trim;
 
 /**
  * Which line of a Blade template each line of its compiled PHP comes from.
@@ -128,7 +129,7 @@ final class LineMap
      */
     private static function markers(array $compiledLines, array $markedLines): array
     {
-        $unmarkedLines = array_map(static fn (string $line): string => (string) preg_replace(self::MARKER_PATTERN, '', $line), $markedLines);
+        $unmarkedLines = array_map(static fn (string $line): string => Pattern::replace(self::MARKER_PATTERN, '', $line), $markedLines);
         $markers = [];
 
         foreach (self::lineUp($compiledLines, $unmarkedLines) as $compiledIndex => $markedIndex) {
