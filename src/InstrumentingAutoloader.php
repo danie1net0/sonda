@@ -128,7 +128,8 @@ final class InstrumentingAutoloader
      */
     public function uninstrumented(array $includedFiles): array
     {
-        $instrumented = array_column($this->loadedFiles, 0, 0);
+        // The paths as keys, for isset().
+        $instrumented = array_flip(array_column($this->loadedFiles, 0));
         $uninstrumented = [];
 
         foreach ($includedFiles as $file) {

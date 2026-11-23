@@ -67,10 +67,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Compiled Blade view: the code Blade writes around the template is not probed as decisions. */
     private readonly bool $view;
 
-    /** @var SplObjectStorage<Node, true> conditions Blade wrote around the template, left alone */
+    /** @var SplObjectStorage<Node, Node> conditions Blade wrote around the template, left alone; each holds itself */
     private SplObjectStorage $bookkeeping;
 
-    /** @var SplObjectStorage<Node, true> bodies Blade wrote around the template: lines, not outcomes */
+    /** @var SplObjectStorage<Node, Node> bodies Blade wrote around the template: lines, not outcomes; each holds itself */
     private SplObjectStorage $plainBodies;
 
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
@@ -343,28 +343,30 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->enterScope($node, '{hook}', false);
 
+        // A braced hook holds statements, a short one an expression, and an abstract one nothing.
         if (is_array($node->body)) {
             $this->statementList($node->body, true);
-
-            return;
         }
 
-        if (! $node->body instanceof Expr) {
-            return;
+        if ($node->body instanceof Expr) {
+            $this->enterShortHook($node, $node->body);
         }
+    }
 
+    private function enterShortHook(PropertyHook $node, Expr $body): void
+    {
         if ($node->byRef) {
             // `&get => expr;` must return a reference: it becomes `&get { probe; return expr; }`.
             $arrow = $this->nextTokenOfKind($node->getStartTokenPos(), T_DOUBLE_ARROW);
-            $line = $node->body->getStartLine();
-            $id = $this->probe(new Probe($line, true, $this->currentFunction(), $line, $node->body->getEndLine(), $this->ownLines($node->body)));
+            $line = $body->getStartLine();
+            $id = $this->probe(new Probe($line, true, $this->currentFunction(), $line, $body->getEndLine(), $this->ownLines($body)));
             $this->edits[] = Edit::opening($arrow->pos, '{ ' . $this->probeCode($id) . '; return', 2);
             $this->close($node->getEndFilePos() + 1, ' }');
 
             return;
         }
 
-        $this->wrapExpression($node->body, true, $this->ownLines($node->body));
+        $this->wrapExpression($body, true, $this->ownLines($body));
     }
 
     private function enterScope(Node $function, string $name, bool $local): void
@@ -378,11 +380,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $isBladeCondition = ($node->elseifs === [] && $this->isBladeCondition($node->cond)) || $this->isLivewireSlotCleanup($node);
 
         if ($isBladeCondition && $node->else instanceof Else_) {
-            $this->plainBodies[$node->else] = true;
+            $this->plainBodies[$node->else] = $node->else;
         }
 
         if ($isBladeCondition) {
-            $this->bookkeeping[$node->cond] = true;
+            $this->bookkeeping[$node->cond] = $node->cond;
             $this->body($node, $node->stmts, false);
 
             return;
@@ -571,7 +573,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterTernary(Ternary $node): void
     {
         if ($this->isBladeCondition($node->cond)) {
-            $this->bookkeeping[$node->cond] = true;
+            $this->bookkeeping[$node->cond] = $node->cond;
 
             return;
         }
@@ -916,7 +918,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             }
 
             // A shebang is dropped by PHP only as the very first bytes: a probe before it would print it.
-            if ($statement instanceof InlineHTML && $statement->getStartFilePos() === 0 && str_starts_with($statement->value, '#!')) {
+            // In a file that starts with `#!`, the statement at offset 0 is that shebang, as inline HTML.
+            if ($statement->getStartFilePos() === 0 && str_starts_with($this->code, '#!')) {
                 continue;
             }
 

@@ -24,6 +24,7 @@ function requiringProject(): array
     require $dynamic . '/helpers.php';
     require __DIR__ . '/Boot.php';
     require 'helpers.php';
+    require $paths['helpers'];
     PHP);
     file_put_contents($root . '/app/Support/Deep.php', "<?php\n\nrequire_once dirname(__DIR__, 2) . '/app/helpers.php';\nrequire dirname(__DIR__) . '/Support/strings.php';\nrequire dirname(__DIR__, 1) . '/helpers.php';\nrequire \$prefix . __DIR__ . '/strings.php';\nrequire \$resolver(__DIR__) . '/strings.php';\n");
     file_put_contents($root . '/app/Inc.php', "<?php\n\ninclude __DIR__ . '/helpers.php';\n");

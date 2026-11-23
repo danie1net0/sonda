@@ -1900,20 +1900,35 @@ it('keeps as decisions the view conditions that only resemble what Blade writes'
         . "if (\$order && isset(\$attributes)) { a(); }\n"
         . "if (\$this->attributes instanceof Bag) { a(); }\n"
         . "if (\$this->component->shouldRender()) { a(); }\n"
-        . "if (\$component->{\$method}->shouldRender()) { a(); }\n";
+        . "if (\$component->{\$method}->shouldRender()) { a(); }\n"
+        // Expressions with no name of their own where Blade writes a variable.
+        . "if (\$items['attributes'] instanceof Bag) { a(); }\n"
+        . "if (\$items['component']->shouldRender()) { a(); }\n"
+        . "\$items['attributes'] ??= new Order();\n"
+        . "foreach (\$items as \$__key => [\$first, \$second]) { a(); }\n";
 
     [, $probes] = instrumentCode($source, strict: true, mainScope: 'view');
 
     $branchLines = array_values(array_unique(array_map(static fn (Probe $probe): int => $probe->lineStart, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))));
     sort($branchLines);
 
-    expect($branchLines)->toBe([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+    expect($branchLines)->toBe([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
+});
+
+it('probes as decisions outside a view the defaults Blade fills in', function (): void {
+    [, $probes] = instrumentCode("<?php\n\$x = \$__data ?? 'default';\n\$__key ??= 1;\n\$attributes ??= new Bag();\n", strict: true);
+
+    $branchLines = array_values(array_unique(array_map(static fn (Probe $probe): int => $probe->lineStart, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))));
+
+    expect($branchLines)->toBe([2, 3, 4]);
 });
 
 it('closes an if left without an else before the synthetic else: of the alternative-syntax if around it', function (): void {
     $source = "<?php\nif (\$a) :\nif (isset(\$__messageOriginal)) { \$message = \$__messageOriginal; }\nendif;\n"
         . "if (\$b) :\nx();\nelseif (\$c) :\nif (isset(\$message)) y();\nendif;\n"
-        . "if (\$d) :\nif (\$e) { z(); } else { w(); }\nendif;\n";
+        . "if (\$d) :\nif (\$e) { z(); } else { w(); }\nendif;\n"
+        // The if that takes the else: is the last statement of the last elseif, after others.
+        . "if (\$f) :\nx();\nelseif (\$g) :\ny();\nelseif (\$h) :\nz();\nif (isset(\$message)) w();\nendif;\n";
 
     [$code] = instrumentCode($source, strict: true, mainScope: 'view');
     $path = TemporaryDirectory::create() . '/view.php';
@@ -1921,8 +1936,8 @@ it('closes an if left without an else before the synthetic else: of the alternat
     exec(sprintf('%s -l %s 2>&1', escapeshellarg(PHP_BINARY), escapeshellarg($path)), $lint, $status);
 
     expect($status)->toBe(0, implode("\n", $lint))
-        ->and(substr_count($code, '; else: '))->toBe(2)
-        ->and(substr_count($code, 'else: '))->toBe(3);
+        ->and(substr_count($code, '; else: '))->toBe(3)
+        ->and(substr_count($code, 'else: '))->toBe(4);
 });
 
 it('does not count generated Livewire slot cleanup as a template decision', function (): void {
