@@ -6,7 +6,7 @@ namespace Sonda\Cli;
 
 use InvalidArgumentException;
 use RuntimeException;
-use Sonda\{ComposerFiles, Filesystem, RealPath, Run, Scope};
+use Sonda\{ComposerFiles, Filesystem, Run, Scope};
 use Sonda\Git\{ChangedLines, ChangedPaths, Git};
 use Sonda\Project\{AffectedTests, DirectRequires, IncludedFiles, Runner, SuiteConfiguration, TestConfiguration, TestMap, TestSelection, ViewFolders};
 use Sonda\Report\Compat\CoverageApis;
@@ -79,7 +79,7 @@ final readonly class TestCommand
         Filesystem::privateDirectory($this->temporaryRoot);
         Filesystem::privateDirectory($workDirectory);
         // php-code-coverage keeps real paths: a symlinked temporary directory would lose the views' data.
-        $workDirectory = RealPath::of($workDirectory);
+        $workDirectory = Filesystem::realPath($workDirectory);
         $runsDirectory = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
         $mapPath = $options->map !== null ? $this->reportPath($options->map, $projectRoot) : $workDirectory . '/tests.map';
         $wholeProject = new Scope($sourceDirectories, $configuration->excludedDirectories);

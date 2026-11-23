@@ -27,6 +27,10 @@ phpstan.neon
 /*.map
 /.php
 /key.*
+/gl.json
+/.cache/
+/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/
+/[0-9]*/
 
 # Site da documentação (Docusaurus)
 /website/node_modules
