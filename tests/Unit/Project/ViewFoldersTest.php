@@ -22,6 +22,14 @@ it('finds resources/views of the project and of the packages and modules kept in
     ]);
 });
 
+it('gives the real paths of the folders when the project is reached through a link', function (): void {
+    $root = TemporaryDirectory::create();
+    mkdir($root . '/project/resources/views', 0777, true);
+    symlink($root . '/project', $root . '/link');
+
+    expect(ViewFolders::in($root . '/link'))->toBe([$root . '/project/resources/views']);
+});
+
 it('finds nothing in a project without views', function (): void {
     $root = TemporaryDirectory::create();
     mkdir($root . '/app');

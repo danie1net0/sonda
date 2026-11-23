@@ -28,14 +28,29 @@ it('removes a directory with everything in it', function (): void {
     expect(is_dir($directory))->toBeFalse();
 });
 
-it('creates a private directory, parents included, and accepts it again', function (): void {
+it('creates a private directory, parents included, and accepts it again, leaving nothing in it', function (): void {
     $directory = TemporaryDirectory::create() . '/nested/private';
 
     Filesystem::privateDirectory($directory);
     Filesystem::privateDirectory($directory);
 
     expect(is_dir($directory))->toBeTrue()
-        ->and(fileperms($directory) & 0o777)->toBe(0o700);
+        ->and(fileperms($directory) & 0o777)->toBe(0o700)
+        ->and(scandir($directory))->toBe(['.', '..']);
+});
+
+it('gives the real path of what exists', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/real');
+    symlink($directory . '/real', $directory . '/link');
+
+    expect(Filesystem::realPath($directory . '/link/../real/.'))->toBe($directory . '/real')
+        ->and(Filesystem::realPath($directory . '/link'))->toBe($directory . '/real');
+});
+
+it('fails to give the real path of what does not exist', function (): void {
+    expect(fn (): string => Filesystem::realPath('/missing/path'))
+        ->toThrow(RuntimeException::class, 'The path /missing/path does not exist.');
 });
 
 it('refuses a directory open to other users', function (): void {

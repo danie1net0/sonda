@@ -9,6 +9,7 @@ use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
+use Sonda\Filesystem;
 
 use function in_array;
 
@@ -33,7 +34,7 @@ final class ViewFolders
         /** @var SplFileInfo $entry */
         foreach ($iterator as $entry) {
             if ($entry->getFilename() === 'views' && basename($entry->getPath()) === 'resources') {
-                $folders[] = (string) $entry->getRealPath();
+                $folders[] = Filesystem::realPath($entry->getPathname());
             }
         }
 

@@ -75,6 +75,18 @@ final class Filesystem
         rmdir($directory);
     }
 
+    /** The real path of something that exists: realpath() gives false for what is gone, which stops here. */
+    public static function realPath(string $path): string
+    {
+        $realPath = realpath($path);
+
+        if ($realPath === false) {
+            throw new RuntimeException("The path {$path} does not exist.");
+        }
+
+        return $realPath;
+    }
+
     /**
      * The user the process runs as, read from a file it creates in the directory: getmyuid() gives
      * the owner of the script instead, which differs when root runs a sonda mounted from the host
@@ -82,19 +94,13 @@ final class Filesystem
      */
     private static function processOwner(string $directory): ?int
     {
-        $probe = $directory . '/.owner-' . bin2hex(random_bytes(4));
-        set_error_handler(static fn (): bool => true);
-
-        try {
-            $written = file_put_contents($probe, '');
-        } finally {
-            restore_error_handler();
-        }
-
-        if ($written === false) {
+        // Where it cannot write, tempnam() puts the probe in the system's temporary directory instead: another
+        // filesystem, which may give its files another owner (a directory mounted into Docker).
+        if (! is_writable($directory)) {
             return null;
         }
 
+        $probe = tempnam($directory, __FUNCTION__);
         $owner = new SplFileInfo($probe)->getOwner();
         unlink($probe);
 
