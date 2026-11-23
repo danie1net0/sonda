@@ -52,7 +52,7 @@ final readonly class TestMap
     public function save(string $path, string $projectRoot): void
     {
         Filesystem::ensureDirectory(dirname($path));
-        $temporary = $path . '.' . bin2hex(random_bytes(4));
+        $temporary = tempnam(dirname($path), basename($path));
         $root = rtrim($projectRoot, '/') . '/';
         file_put_contents($temporary, serialize($this->mapped(static fn (string $path): string => str_starts_with($path, $root) ? substr($path, strlen($root)) : $path)));
         rename($temporary, $path);
