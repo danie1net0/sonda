@@ -34,14 +34,19 @@ final class LineMap
 
     private const string MARKER_PATTERN = '/\|---SONDA:(\d+)---\|/';
 
-    /** The start of an echo, a directive or a tag with a prefix (a Blade component or a Livewire tag). */
-    private const string CONSTRUCT_PATTERN = '/@?\{\{|@?\{!!|\B@\w|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/';
+    /**
+     * An opening component tag (`<x-`, `<x:` or a prefix such as `livewire:`) up to its `>`, which a
+     * quoted value, an echo or parentheses may hold. A custom HTML element is no component tag: Blade
+     * compiles it as text, so the constructs inside it get their own markers.
+     */
+    private const string COMPONENT_TAG = '<\s*(?=x[-:]|\w+:)[a-zA-Z]\w*[-:][\w\-:.]*+'
+        . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:[^()]++|(?&parentheses))*\))|[^>"\'{(]++|[{(])*+>?';
 
-    /** The start of an opening component tag. */
-    private const string COMPONENT_TAG_PATTERN = '/^<\s*(?:x[-:]|\w+:)/';
-
-    /** The rest of a tag up to its `>`: quoted values, echos and parentheses may hold a `>`. */
-    private const string TAG_REST_PATTERN = '/\G(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(\((?:[^()]++|(?1))*\))|[^>"\'{(]++|[{(])*+>?/s';
+    /**
+     * An echo, a directive, a whole component tag or the start of another tag with a prefix: matching
+     * the component tag whole leaves its attributes without a construct of their own.
+     */
+    private const string CONSTRUCT_PATTERN = '/@?\{\{|@?\{!!|\B@\w|' . self::COMPONENT_TAG . '|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/s';
 
     /** How many lines the markers may add or change before the compilations are no longer lined up by text. */
     private const int MAX_EDITS = 500;
@@ -234,8 +239,7 @@ final class LineMap
             $trace[] = $furthest;
 
             for ($diagonal = -$edits; $diagonal <= $edits; $diagonal += 2) {
-                $previousDiagonal = self::previousDiagonal($furthest, $diagonal, $edits);
-                $fromIndex = $furthest[$previousDiagonal] + (int) ($previousDiagonal < $diagonal);
+                $fromIndex = self::pathStart($furthest, $diagonal, $edits);
                 $toIndex = $fromIndex - $diagonal;
 
                 while ($fromIndex < $fromCount && $toIndex < $toCount && $from[$fromIndex] === $to[$toIndex]) {
@@ -262,7 +266,7 @@ final class LineMap
      */
     private static function previousDiagonal(array $furthest, int $diagonal, int $edits): int
     {
-        if ($diagonal === -$edits || ($diagonal !== $edits && $furthest[$diagonal - 1] < $furthest[$diagonal + 1])) {
+        if (self::comesFromAbove($furthest, $diagonal, $edits)) {
             return $diagonal + 1;
         }
 
@@ -270,48 +274,42 @@ final class LineMap
     }
 
     /**
-     * The template with a marker naming the line before each construct outside a component tag, from the
-     * end so offsets hold.
+     * How far along the first list the path on the diagonal gets with this edit, before the lines
+     * both lists share: as far as the diagonal above, or one line past the diagonal on the left.
+     *
+     * @param array<int, int> $furthest
      */
+    private static function pathStart(array $furthest, int $diagonal, int $edits): int
+    {
+        if (self::comesFromAbove($furthest, $diagonal, $edits)) {
+            return $furthest[$diagonal + 1];
+        }
+
+        return $furthest[$diagonal - 1] + 1;
+    }
+
+    /**
+     * Whether the shortest path to the diagonal comes from the diagonal above: always on the lowest
+     * diagonal, never on the highest, and otherwise when the path above got further along the first
+     * list than the one on the left (on a tie the left one, one line further, wins).
+     *
+     * @param array<int, int> $furthest
+     */
+    private static function comesFromAbove(array $furthest, int $diagonal, int $edits): bool
+    {
+        return $diagonal === -$edits || ($diagonal !== $edits && $furthest[$diagonal - 1] < $furthest[$diagonal + 1]);
+    }
+
+    /** The template with a marker naming the line before each construct, from the end so offsets hold. */
     private static function mark(string $template): string
     {
         preg_match_all(self::CONSTRUCT_PATTERN, $template, $matches, PREG_OFFSET_CAPTURE);
-        $offsets = [];
-        $tagEnd = 0;
 
-        foreach ($matches[0] as [$construct, $offset]) {
-            if ($offset < $tagEnd) {
-                continue;
-            }
-
-            $offsets[$offset] = $offset;
-            $tagEnd = self::tagEnd($template, $construct, $offset);
-        }
-
-        krsort($offsets);
-
-        foreach ($offsets as $offset) {
+        foreach (array_reverse($matches[0]) as [, $offset]) {
             $line = substr_count($template, "\n", 0, $offset) + 1;
             $template = substr($template, 0, $offset) . sprintf(self::MARKER, $line) . substr($template, $offset);
         }
 
         return $template;
-    }
-
-    /**
-     * Where the component tag that starts the construct ends, just after its `>`; the start of the
-     * construct when it is no opening component tag (`<x-`, `<x:` or a prefix such as `livewire:`).
-     * A custom HTML element keeps the markers inside it: Blade compiles it as text.
-     */
-    private static function tagEnd(string $template, string $construct, int $offset): int
-    {
-        if (preg_match(self::COMPONENT_TAG_PATTERN, $construct) !== 1) {
-            return $offset;
-        }
-
-        $restStart = $offset + strlen($construct);
-        preg_match(self::TAG_REST_PATTERN, $template, $rest, 0, $restStart);
-
-        return $restStart + strlen($rest[0]);
     }
 }
