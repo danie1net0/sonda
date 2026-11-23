@@ -326,19 +326,87 @@ it('opens a file through the include path when asked to', function (): void {
     expect($contents)->toBe('found');
 });
 
+it('opens a relative path from the working directory, not through the include path, unless asked to', function (): void {
+    $directory = TemporaryDirectory::create();
+    $name = 'only-in-the-include-path-' . bin2hex(random_bytes(6)) . '.txt';
+    file_put_contents($directory . '/' . $name, 'found');
+    $includePath = (string) get_include_path();
+    set_include_path($directory);
+    wrapping(static fn (): ?string => null);
+    $warnings = [];
+    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+        $warnings[] = $message;
+
+        return true;
+    });
+
+    try {
+        $handle = fopen($name, 'r');
+    } finally {
+        restore_error_handler();
+        set_include_path($includePath);
+    }
+
+    expect($handle)->toBeFalse()
+        ->and(implode("\n", $warnings))->toContain("fopen({$name}): Failed to open stream: No such file or directory");
+});
+
 it('closes the file it opened, releasing its lock', function (): void {
     $path = TemporaryDirectory::create() . '/file.txt';
     file_put_contents($path, 'x');
     wrapping(static fn (): ?string => null);
 
     $first = fopen($path, 'r');
+    // Kept past the close: the file must close with the stream, not when the wrapper is freed.
+    $wrapper = stream_get_meta_data($first)['wrapper_data'];
     flock($first, LOCK_EX);
     fclose($first);
     $second = fopen($path, 'r');
     $locked = flock($second, LOCK_EX | LOCK_NB);
     fclose($second);
 
-    expect($locked)->toBeTrue();
+    expect($locked)->toBeTrue()
+        ->and($wrapper)->toBeInstanceOf(IncludeWrapper::class);
+});
+
+it('closes the directory it opened', function (): void {
+    $directory = TemporaryDirectory::create();
+    wrapping(static fn (): ?string => null);
+    $before = count(get_resources('stream'));
+
+    $handle = opendir($directory);
+    // Kept past the close: the directory must close with the stream, not when the wrapper is freed.
+    $wrapper = stream_get_meta_data($handle)['wrapper_data'];
+    $open = count(get_resources('stream'));
+    closedir($handle);
+
+    expect($open)->toBe($before + 2)
+        ->and(count(get_resources('stream')))->toBe($before)
+        ->and($wrapper)->toBeInstanceOf(IncludeWrapper::class);
+});
+
+it('tells a missing owner from a missing group by the name each one is given', function (): void {
+    $path = TemporaryDirectory::create() . '/file.txt';
+    file_put_contents($path, 'x');
+    wrapping(static fn (): ?string => null);
+    $warnings = [];
+    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+        $warnings[] = $message;
+
+        return true;
+    });
+
+    try {
+        $owned = chown($path, 'sonda-missing-user');
+        $grouped = chgrp($path, 'sonda-missing-group');
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($owned)->toBeFalse()
+        ->and($grouped)->toBeFalse()
+        ->and(implode("\n", $warnings))->toContain('chown(): Unable to find uid for sonda-missing-user')
+        ->toContain('chgrp(): Unable to find gid for sonda-missing-group');
 });
 
 it("opens files with its own stream while registered and with PHP's after it is unregistered", function (): void {

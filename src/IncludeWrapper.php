@@ -254,18 +254,15 @@ final class IncludeWrapper
         return readdir($this->directory);
     }
 
-    public function dir_rewinddir(): bool
+    /** PHP ignores what dir_rewinddir() and dir_closedir() return: rewinddir() and closedir() give nothing back. */
+    public function dir_rewinddir(): void
     {
         rewinddir($this->directory);
-
-        return true;
     }
 
-    public function dir_closedir(): bool
+    public function dir_closedir(): void
     {
         closedir($this->directory);
-
-        return true;
     }
 
     /** The file whose code an included path gets: the one given for that include, or the copy the closure maps. */
@@ -291,10 +288,8 @@ final class IncludeWrapper
             return false;
         }
 
-        $native = stream_get_meta_data($handle)['wrapper_type'] === 'plainfile';
-        fclose($handle);
-
-        return $native;
+        // The file closes as the function returns, with the last reference to the handle.
+        return stream_get_meta_data($handle)['wrapper_type'] === 'plainfile';
     }
 
     /** After an include with the code of another file: the wrapper stays only where it already was. */
