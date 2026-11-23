@@ -86,13 +86,26 @@ it('keeps a test that hit nothing, with no probes', function (): void {
 it('marks a test that failed, and forgets the failure once it finishes', function (): void {
     Hits::startTest();
     Hits::failTest('Tests\\OrderTest::test_total');
+    $failed = Hits::$failed;
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
     Hits::startTest();
     Hits::finishTest('Tests\\OrderTest::test_other', '/tests/OrderTest.php', 'unknown');
 
     expect(Hits::tests()->records['Tests\\OrderTest::test_total'][2])->toBeFalse()
         ->and(Hits::tests()->records['Tests\\OrderTest::test_other'][2])->toBeTrue()
+        ->and($failed)->toBe(['Tests\\OrderTest::test_total' => true])
         ->and(Hits::$failed)->toBe([]);
+});
+
+it('measures the duration of a test in seconds', function (): void {
+    Hits::startTest();
+    // A start a billion seconds back: a divisor off by one nanosecond moves the duration by a whole second.
+    $startedAt = new ReflectionProperty(Hits::class, 'startedAt');
+    $startedAt->setValue(null, $startedAt->getValue() - 1_000_000_000_000_000_000);
+
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_total'][3])->toBeGreaterThanOrEqual(1e9)->toBeLessThan(1e9 + 0.5);
 });
 
 it('keeps once the probes of a file that several tests hit', function (): void {
