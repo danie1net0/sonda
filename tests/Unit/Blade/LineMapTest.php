@@ -200,3 +200,56 @@ it('ends an unclosed component tag at the end of the template', function (): voi
 
     expect($markers[1])->toBe(['1']);
 });
+
+it('maps a first compiled line without a construct or a text of the template to the first line', function (): void {
+    $compile = static fn (string $template): string => $template;
+
+    expect(LineMap::of("\n<p>\n", "\n<p>\n", $compile))->toBe([1 => 1, 2 => 2, 3 => 2]);
+});
+
+it('looks for the text of a line after a construct past the line of the construct, each line once', function (): void {
+    // Each `@a` compiles to its PHP and then its own text again: the second copy of line 1 is line 2.
+    $compile = static fn (string $template): string => str_replace('@a', "<?php a(); ?>\n@a", $template);
+    $template = "@a\n@a";
+
+    expect(LineMap::of($template, $compile($template), $compile))->toBe([1 => 1, 2 => 2, 3 => 2, 4 => 2]);
+});
+
+it('counts the lines of the marker from the first character of the template', function (): void {
+    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "\n{{ \$a }}");
+
+    expect($marked)->toBe("\n|---SONDA:2---|{{ \$a }}");
+});
+
+it('lines up only the runs of other lines that have as many lines on both sides', function (): void {
+    $lined = new ReflectionMethod(LineMap::class, 'lineUp')->invoke(null, ['p', 'a', 'b', 's', 'q'], ['p', 'c', 's', 'd', 'q']);
+
+    expect($lined)->toBe([0 => 0, 3 => 2, 4 => 4]);
+});
+
+/** @return array{list<string>, list<string>} two lists that share one line, past as many other lines as given, on each side */
+function editsApart(int $before, int $after): array
+{
+    $from = array_map(static fn (int $line): string => "from {$line}", range(1, $before));
+    $from[] = 'shared';
+    $to = ['shared', ...array_map(static fn (int $line): string => "to {$line}", range(1, $after))];
+    $lists = [];
+    $lists[] = $from;
+    $lists[] = $to;
+
+    return $lists;
+}
+
+it('compares the lists up to the edits it allows and no further', function (): void {
+    $sharedLines = new ReflectionMethod(LineMap::class, 'sharedLines');
+
+    expect($sharedLines->invoke(null, ...editsApart(250, 250)))->toBe([250 => 0])
+        ->and($sharedLines->invoke(null, ...editsApart(250, 251)))->toBe([]);
+});
+
+it('finds the line both lists share past a line only in each of them', function (): void {
+    // The shortest edit inserts "c", keeps "a" and deletes "b": three edits, against four that keep nothing.
+    $shared = new ReflectionMethod(LineMap::class, 'sharedLines')->invoke(null, ['a', 'b'], ['c', 'a']);
+
+    expect($shared)->toBe([0 => 1]);
+});
