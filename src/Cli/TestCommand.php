@@ -6,7 +6,7 @@ namespace Sonda\Cli;
 
 use InvalidArgumentException;
 use RuntimeException;
-use Sonda\{ComposerFiles, Filesystem, Run, Scope};
+use Sonda\{ComposerFiles, Filesystem, RealPath, Run, Scope};
 use Sonda\Git\{ChangedLines, ChangedPaths, Git};
 use Sonda\Project\{AffectedTests, DirectRequires, IncludedFiles, Runner, SuiteConfiguration, TestConfiguration, TestMap, TestSelection, ViewFolders};
 use Sonda\Report\Compat\CoverageApis;
@@ -79,7 +79,7 @@ final readonly class TestCommand
         Filesystem::privateDirectory($this->temporaryRoot);
         Filesystem::privateDirectory($workDirectory);
         // php-code-coverage keeps real paths: a symlinked temporary directory would lose the views' data.
-        $workDirectory = (string) realpath($workDirectory);
+        $workDirectory = RealPath::of($workDirectory);
         $runsDirectory = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
         $mapPath = $options->map !== null ? $this->reportPath($options->map, $projectRoot) : $workDirectory . '/tests.map';
         $wholeProject = new Scope($sourceDirectories, $configuration->excludedDirectories);
@@ -219,10 +219,11 @@ final readonly class TestCommand
                 throw new InvalidArgumentException("The views directory {$directory} does not exist.");
             }
 
-            $directories[$realDirectory] = $realDirectory;
+            $directories[] = $realDirectory;
         }
 
-        return array_values($directories);
+        // A directory given twice, by two paths, is measured once, where it first came.
+        return array_keys(array_flip($directories));
     }
 
     /** @param list<string> $directories */
@@ -386,7 +387,7 @@ final readonly class TestCommand
 
         $composerFiles = ComposerFiles::listed($projectRoot . '/vendor/autoload.php');
 
-        return IncludedFiles::in(array_values(array_diff($sourceFiles, $composerFiles))) !== [];
+        return array_diff(IncludedFiles::in($sourceFiles), $composerFiles) !== [];
     }
 
     /**
@@ -416,9 +417,16 @@ final readonly class TestCommand
         $changed = $options->changed !== null ? ChangedPaths::since($projectRoot, $options->changed) : $explicitFiles;
         // The map itself, kept in the project for CI to cache, is no change of the project.
         $map = realpath($mapPath) ?: $mapPath;
-        $changed = array_values(array_filter($changed, static fn (string $path): bool => $path !== $map));
+        $changes = [];
+
+        foreach ($changed as $path) {
+            if ($path !== $map) {
+                $changes[] = $path;
+            }
+        }
+
         $testMap = TestMap::load($mapPath, $projectRoot);
-        $affected = AffectedTests::of($changed, $testMap, $allSources, $configuration->testPaths);
+        $affected = AffectedTests::of($changes, $testMap, $allSources, $configuration->testPaths);
 
         if ($affected->tests === null) {
             fwrite($output, "Running the whole suite and measuring the whole project: {$affected->reason}.\n");

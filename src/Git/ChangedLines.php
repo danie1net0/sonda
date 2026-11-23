@@ -80,12 +80,22 @@ final class ChangedLines
                 continue;
             }
 
-            $start = (int) $hunk[1];
-            $count = ($hunk[2] ?? '') === '' ? 1 : (int) $hunk[2];
-
-            for ($line = $start; $line < $start + $count; $line++) {
+            // A hunk without its count is one line: that group comes last, so the match leaves it out.
+            foreach (self::hunkLines((int) $hunk[1], (int) ($hunk[2] ?? 1)) as $line) {
                 $lines[$file][] = $line;
             }
+        }
+
+        return $lines;
+    }
+
+    /** @return list<int> the lines of a hunk, from its first one */
+    private static function hunkLines(int $start, int $count): array
+    {
+        $lines = [];
+
+        for ($line = $start; $line < $start + $count; $line++) {
+            $lines[] = $line;
         }
 
         return $lines;

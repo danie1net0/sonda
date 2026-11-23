@@ -41,6 +41,13 @@ it('describes a checkout by its tag, without the v, and by the commit before any
         ->and(Version::of($untagged))->toMatch('/^[0-9a-f]{7,}$/');
 });
 
+it('is unknown below the top level of a checkout, which is then another project', function (): void {
+    $project = checkout('v3.1.0');
+    mkdir($project . '/tools/sonda', 0o755, true);
+
+    expect(Version::of($project . '/tools/sonda'))->toBe('unknown');
+});
+
 it('is unknown outside a checkout', function (): void {
     expect(Version::of(TemporaryDirectory::create()))->toBe('unknown');
 });

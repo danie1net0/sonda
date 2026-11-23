@@ -23,8 +23,9 @@ final class ReportCommand
             throw new InvalidArgumentException(self::USAGE);
         }
 
-        [$runDirectory, $sourceDirectory, $outputFile] = $arguments;
-        $excluded = array_slice($arguments, 3);
+        // The three required arguments come off the front: whatever follows the output file is excluded.
+        $excluded = $arguments;
+        [$runDirectory, $sourceDirectory, $outputFile] = array_splice($excluded, 0, 3);
 
         $startedAt = microtime(true);
         ReportWriter::write(Run::loadDirectory($runDirectory), [$sourceDirectory], $excluded, $outputFile);

@@ -45,9 +45,10 @@ it('keeps the configuration file for itself and for the runner', function (): vo
         ->and(TestOptions::parse(['--configuration', 'a.xml']))
         ->configuration->toBe('a.xml')
         ->runnerArguments->toBe(['--configuration', 'a.xml'])
-        ->and(TestOptions::parse(['--configuration=b.xml']))
+        ->and(TestOptions::parse(['--configuration=b.xml', '--text', '--filter=y']))
         ->configuration->toBe('b.xml')
-        ->runnerArguments->toBe(['--configuration=b.xml']);
+        ->text->toBeTrue()
+        ->runnerArguments->toBe(['--configuration=b.xml', '--filter=y']);
 });
 
 it('passes everything after -- to the runner untouched', function (): void {

@@ -33,15 +33,25 @@ function repositoryWithBranch(bool $orphan): string
 
 it('takes the merge base of a reference and HEAD as the base', function (): void {
     $repository = repositoryWithBranch(orphan: false);
+    $forkPoint = trim(Git::run($repository, ['rev-parse', 'master']));
+    // master moves on after the branch left it: the base stays where the branch began.
+    Git::run($repository, ['checkout', '-q', 'master']);
+    file_put_contents($repository . '/b.txt', 'later');
+    Git::run($repository, ['add', '-A']);
+    Git::run($repository, ['commit', '-q', '-m', 'later']);
+    Git::run($repository, ['checkout', '-q', 'feature']);
 
-    expect(Git::base($repository, 'master'))->toBe(trim(Git::run($repository, ['rev-parse', 'master'])));
+    expect(Git::base($repository, 'master'))->toBe($forkPoint)
+        ->and(trim(Git::run($repository, ['rev-parse', 'master'])))->not->toBe($forkPoint);
 });
 
 it('takes the reference itself as the base when there is no merge base, as in a shallow clone', function (): void {
     $repository = repositoryWithBranch(orphan: true);
 
     expect(Git::base($repository, 'master'))->toBe(trim(Git::run($repository, ['rev-parse', 'master'])))
-        ->and(fn (): string => Git::base($repository, 'nowhere'))->toThrow(RuntimeException::class);
+        ->and(fn (): string => Git::base($repository, 'nowhere'))->toThrow(RuntimeException::class)
+        // A file of the work tree is no revision, though git rev-parse alone would print its name back.
+        ->and(fn (): string => Git::base($repository, 'a.txt'))->toThrow(RuntimeException::class);
 });
 
 it('fails with what git said when the command fails', function (): void {
@@ -57,4 +67,12 @@ it('fails with what git said when the command fails', function (): void {
     }
 
     throw new LogicException('O git deveria ter falhado.');
+});
+
+it('fails with an empty reason when git fails without a word', function (): void {
+    // git config exits with 1 and prints nothing for a key it does not have.
+    expect(fn (): string => Git::run(TemporaryDirectory::create(), ['config', '--get', 'sonda.missing']))
+        ->toThrow(function (RuntimeException $runtimeException): void {
+            expect($runtimeException->getMessage())->toBe('git config --get sonda.missing failed: ');
+        });
 });

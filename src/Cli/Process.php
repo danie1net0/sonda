@@ -23,21 +23,15 @@ final class Process
      */
     public static function open(array $command, array $descriptors, array &$pipes, ?string $directory = null, ?array $environment = null)
     {
-        $reason = '';
-        set_error_handler(static function (int $number, string $message) use (&$reason): bool {
-            $reason = $message;
-
-            return true;
+        set_error_handler(static function (int $number, string $message) use ($command): never {
+            throw new RuntimeException('Could not start ' . implode(' ', $command) . ': ' . $message);
         });
 
         try {
+            /** @var resource $process proc_open() fails only with a warning, which the handler throws */
             $process = proc_open($command, $descriptors, $pipes, $directory, $environment);
         } finally {
             restore_error_handler();
-        }
-
-        if (! is_resource($process)) {
-            throw new RuntimeException('Could not start ' . implode(' ', $command) . ': ' . $reason);
         }
 
         return $process;

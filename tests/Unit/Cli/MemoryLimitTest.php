@@ -27,6 +27,8 @@ it('raises the limit to the one the project gives its tests', function (): void 
 it('never lowers the limit', function (): void {
     expect(memoryLimitAfter('3G', '2G'))->toBe('3G')
         ->and(memoryLimitAfter('3G', '3G'))->toBe('3G')
+        // The same limit in another unit is no raise either: the setting keeps how it was written.
+        ->and(memoryLimitAfter('3G', '3072M'))->toBe('3G')
         ->and(memoryLimitAfter('-1', '3G'))->toBe('-1');
 });
 

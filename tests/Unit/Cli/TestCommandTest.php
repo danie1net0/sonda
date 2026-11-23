@@ -744,6 +744,22 @@ it('counts the affected test files instead of naming them when they are more tha
     expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
 });
 
+it('names the affected test files when they are ten', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $sources = [];
+
+    foreach (range(1, 10) as $number) {
+        $sources[$root . "/tests/Order{$number}Test.php"] = [$root . '/app/Order.php'];
+    }
+
+    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root);
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
+
+    expect($output)->toStartWith('Running only the affected tests: tests/Order10Test.php, ' . implode(', ', array_map(static fn (int $number): string => "tests/Order{$number}Test.php", range(1, 9))) . "\n");
+});
+
 it('reports the gaps of the whole project for GitLab Code Quality when nothing narrows the check', function (): void {
     $root = fakeProject();
 
@@ -783,6 +799,16 @@ it('keeps the test map where --map says, relative to the project', function (): 
 
     expect(TestMap::load($root . '/.cache/sonda/tests.map', $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])
         ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
+});
+
+it('leaves the map out of what changed even when --map reaches it through another path', function (): void {
+    $root = affectedFakeProject();
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    runTestCommand($runner, $root, TestOptions::parse(['--map=.cache/sonda/tests.map']), TemporaryDirectory::create());
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--map=tests/../.cache/sonda/tests.map', '--no-parallel']), TemporaryDirectory::create());
+
+    expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
 });
 
 it('warns when the details of some test could not be read, keeping the coverage', function (): void {

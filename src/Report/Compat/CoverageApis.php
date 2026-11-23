@@ -20,7 +20,8 @@ final class CoverageApis
     public static function current(): CoverageApi
     {
         // A lookup, not a condition: each test run sees one version, and a branch would show one side untested.
-        $api = self::APIS[(int) interface_exists(SourceAnalyser::class) + (int) class_exists(Registry::class)];
+        // Each class found counts one: the sum of the two answers is the index.
+        $api = self::APIS[interface_exists(SourceAnalyser::class) + class_exists(Registry::class)];
 
         return new $api();
     }

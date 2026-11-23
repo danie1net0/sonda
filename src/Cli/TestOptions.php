@@ -227,12 +227,14 @@ final readonly class TestOptions
     private static function percentage(string $value, string $option): float
     {
         $number = str_replace(',', '.', $value);
+        // One cast for the check and the result: a value that is not numeric fails the check before its cast counts.
+        $percentage = (float) $number;
 
-        if (! is_numeric($number) || (float) $number < 0 || (float) $number > 100) {
+        if (! is_numeric($number) || $percentage < 0 || $percentage > 100) {
             throw new InvalidArgumentException("The option {$option} needs a number from 0 to 100.");
         }
 
-        return (float) $number;
+        return $percentage;
     }
 
     /**

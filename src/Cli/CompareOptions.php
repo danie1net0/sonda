@@ -68,11 +68,13 @@ final readonly class CompareOptions
     private static function count(string $argument, string $option): int
     {
         $value = substr($argument, strlen($option) + 1);
+        // One cast for the check and the result: a value that is not all digits fails the check before its cast counts.
+        $count = (int) $value;
 
-        if (! ctype_digit($value) || (int) $value < 1) {
+        if (! ctype_digit($value) || $count < 1) {
             throw new InvalidArgumentException("The option {$option} needs an integer of 1 or more.");
         }
 
-        return (int) $value;
+        return $count;
     }
 }

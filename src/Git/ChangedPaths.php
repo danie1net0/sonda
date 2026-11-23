@@ -18,11 +18,11 @@ final class ChangedPaths
     {
         // Both listings name paths from the top level, which a project in a subdirectory of the repository is not.
         $root = trim(Git::run($repository, ['rev-parse', '--show-toplevel']));
-        $listing = Git::run($repository, ['diff', '--name-only', '--no-renames', Git::base($repository, $reference)])
-            . Git::run($repository, ['ls-files', '--others', '--exclude-standard', '--full-name']);
+        $changed = Git::run($repository, ['diff', '--name-only', '--no-renames', Git::base($repository, $reference)]);
+        $untracked = Git::run($repository, ['ls-files', '--others', '--exclude-standard', '--full-name']);
         $paths = [];
 
-        foreach (explode("\n", $listing) as $relative) {
+        foreach ([...explode("\n", $changed), ...explode("\n", $untracked)] as $relative) {
             if ($relative !== '') {
                 $paths[$relative] = $root . '/' . $relative;
             }

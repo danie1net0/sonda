@@ -224,6 +224,24 @@ it('prepares from the container class when it is loaded, and skips an unknown on
         ->and($views->files())->toHaveCount(2);
 });
 
+it('never autoloads the container class: a process without Laravel loaded stays without it', function (): void {
+    ['settings' => $settings] = viewsProject();
+    $views = Views::configure($settings, new Instrumenter());
+    $asked = [];
+    $autoloader = static function (string $class) use (&$asked): void {
+        $asked[] = $class;
+    };
+    spl_autoload_register($autoloader);
+
+    try {
+        $views->prepareFromApplication('Sonda\\Unloaded\\Container');
+    } finally {
+        spl_autoload_unregister($autoloader);
+    }
+
+    expect($asked)->toBe([]);
+});
+
 it('ignores a binding that is not a Blade compiler', function (): void {
     ['settings' => $settings] = viewsProject();
     $views = Views::configure($settings, new Instrumenter());

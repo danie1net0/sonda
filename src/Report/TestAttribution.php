@@ -31,8 +31,7 @@ final readonly class TestAttribution
     public static function of(Run $run, array $sourceFiles): self
     {
         $keys = RawCoverageBuilder::keysOf($run, $sourceFiles);
-        $expanded = [];
-        $probes = [];
+        $expanded = self::expandPairs($run, $keys);
         $lines = [];
         $branches = [];
         $tests = [];
@@ -44,14 +43,14 @@ final readonly class TestAttribution
             $test['time'] = $time;
             $tests[$testId] = $test;
 
-            foreach ($run->tests->pairsOf($packedPairIds) as $pairId => [$fileId, $packed]) {
-                if (! isset($keys[$fileId])) {
+            foreach ($run->tests->pairsOf($packedPairIds) as $pairId => [$fileId]) {
+                // A pair of a file outside the report was never expanded.
+                if (! isset($expanded[$pairId])) {
                     continue;
                 }
 
                 $key = $keys[$fileId];
-                $probes[$fileId] ??= $run->probesOf($run->files[$fileId][1]);
-                [$hitLines, $hitBranches] = $expanded[$pairId] ??= self::expand($probes[$fileId], $packed);
+                [$hitLines, $hitBranches] = $expanded[$pairId];
 
                 foreach ($hitLines as $line) {
                     $lines[$key][$line][] = $testId;
@@ -64,6 +63,37 @@ final readonly class TestAttribution
         }
 
         return new self($lines, $branches, $tests);
+    }
+
+    /**
+     * Every distinct pair of the run that falls in the report, expanded once, file by file: the
+     * probes of a file are read once for all of its pairs.
+     *
+     * @param array<string, string> $keys file id => key, for the files of the report
+     *
+     * @return array<int, array{0: array<int, int>, 1: list<int>}> pair id => its lines and branch probes
+     */
+    private static function expandPairs(Run $run, array $keys): array
+    {
+        $packedByFile = [];
+
+        foreach ($run->tests->pairs as $pairId => [$fileId, $packed]) {
+            if (isset($keys[$fileId])) {
+                $packedByFile[$fileId][$pairId] = $packed;
+            }
+        }
+
+        $expanded = [];
+
+        foreach ($packedByFile as $fileId => $packedByPair) {
+            $probes = $run->probesOf($run->files[$fileId][1]);
+
+            foreach ($packedByPair as $pairId => $packed) {
+                $expanded[$pairId] = self::expand($probes, $packed);
+            }
+        }
+
+        return $expanded;
     }
 
     /**

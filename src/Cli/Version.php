@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Sonda\Cli;
 
-use function dirname;
+use RuntimeException;
+use Sonda\Git\Git;
+
+use function dirname, trim;
 
 /** The version of the sonda that is running: the one Composer installed, or the tag of a checkout. */
 final readonly class Version
@@ -36,10 +39,17 @@ final readonly class Version
     /** The nearest tag of a checkout, with the commits past it; the commit alone before any tag. */
     private static function describe(string $sondaRoot): ?string
     {
-        // Outside a repository git says nothing here: its complaint goes to the discarded stderr.
-        $described = (string) exec('git -C ' . escapeshellarg($sondaRoot) . ' describe --tags --always 2>/dev/null');
+        try {
+            $topLevel = trim(Git::run($sondaRoot, ['rev-parse', '--show-toplevel']));
+            $described = trim(Git::run($sondaRoot, ['describe', '--tags', '--always']));
+        } catch (RuntimeException) {
+            // Outside a repository, or in one without a commit yet.
+            return null;
+        }
 
-        if ($described === '') {
+        // Below the top level, the repository is another one (a project that keeps the sonda in a
+        // directory of its own): its tag would be the project's version.
+        if ($topLevel !== realpath($sondaRoot)) {
             return null;
         }
 
