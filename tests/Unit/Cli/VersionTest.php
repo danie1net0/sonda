@@ -33,6 +33,19 @@ it('falls back to the checkout when Composer does not list it', function (): voi
     $vendor = TemporaryDirectory::create() . '/vendor';
     mkdir($vendor . '/ddr/sonda', 0o755, true);
     mkdir($vendor . '/composer');
+    file_put_contents($vendor . '/composer/installed.php', "<?php return ['versions' => ['other/package' => ['pretty_version' => '9.9.9']]];");
+    file_put_contents($vendor . '/ddr/sonda/README.md', 'sonda');
+    gitRepository($vendor . '/ddr/sonda');
+    commitAll($vendor . '/ddr/sonda', 'initial');
+    Git::run($vendor . '/ddr/sonda', ['tag', 'v4.2.0']);
+
+    expect(Version::of($vendor . '/ddr/sonda'))->toBe('4.2.0');
+});
+
+it('is unknown when Composer does not list it and it is no checkout', function (): void {
+    $vendor = TemporaryDirectory::create() . '/vendor';
+    mkdir($vendor . '/ddr/sonda', 0o755, true);
+    mkdir($vendor . '/composer');
     file_put_contents($vendor . '/composer/installed.php', "<?php return ['versions' => []];");
 
     expect(Version::of($vendor . '/ddr/sonda'))->toBe('unknown');
