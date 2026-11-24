@@ -8,7 +8,7 @@ use RuntimeException;
 
 /**
  * Instrumented copies of the source files and their probe maps, keyed by a hash of the
- * source path, its modification time and the instrumenter fingerprint.
+ * source path, its contents and the instrumenter fingerprint.
  */
 final readonly class InstrumentationCache
 {

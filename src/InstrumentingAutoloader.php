@@ -157,11 +157,16 @@ final class InstrumentingAutoloader
         return new Run($this->cacheDirectory, $this->loadedFiles, Hits::collected(), Hits::tests(), array_keys(Hits::$problems));
     }
 
-    /** The path of the instrumented copy of a file of the scope, which the run then counts as loaded. */
+    /**
+     * The path of the instrumented copy of a file of the scope, which the run then counts as loaded.
+     * The copy is the one of the code the file has now: its modification time would let an edit in
+     * the same second, or a copy that keeps the time (cp -p, rsync -a), find the copy of the code
+     * before it. xxh128 is the fastest of PHP's hashes: tens of microseconds a file, mostly the read.
+     */
     private function instrumented(string $path): string
     {
         $fileId = substr(sha1($path), 0, 12);
-        $key = sha1($path . filemtime($path) . $this->instrumenter->fingerprint());
+        $key = sha1($path . hash_file('xxh128', $path) . $this->instrumenter->fingerprint());
 
         if (! $this->cache->has($key)) {
             $this->cache->store($key, $this->instrumenter->instrument($path, $fileId));
