@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Mutation gate: no mutant may survive in the covered lines of the files of src/ that changed since the base.
-# MUTATION_BASE picks the base (default: origin/master). Without the base, or with MUTATION_SCOPE=all, the whole of
-# src/ is mutated. A changed test brings in the class it mirrors: tests/Unit/Report/UncoveredTest.php brings in
-# src/Report/Uncovered.php. composer check and the mutation job of the CI run it.
+# Mutation gate: no mutant may survive in the covered lines of the files of src/ that changed since the merge base
+# with the base. MUTATION_BASE picks the base (default: origin/master). Without the base, or with
+# MUTATION_SCOPE=all, the whole of src/ is mutated. A changed test brings in every file of src/ that it covers, run
+# alone with the coverage driver. A deleted test, or a change to the rest of tests/ (the helpers, tests/Pest.php, the
+# fixtures), may weaken any test, and mutates the whole of src/. composer check and the mutation job of the CI run it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-EVERYTHING="everything"
+clover=$(mktemp)
+trap 'rm -f "$clover"' EXIT
 
 require_coverage_driver() {
     if php -r 'exit((extension_loaded("pcov") && ini_get("pcov.enabled")) || extension_loaded("xdebug") ? 0 : 1);'; then
@@ -29,40 +31,87 @@ refuse_cached_compilation() {
     exit 1
 }
 
-changed_files() {
+# The commit where the branch left the base, as Sonda\Git\Git::base takes it: the base itself where the two share no
+# history (a shallow clone). Nothing when there is no base to compare with.
+since_commit() {
     local base="${MUTATION_BASE:-origin/master}"
 
     if [ "${MUTATION_SCOPE:-}" = "all" ] || ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
-        echo "$EVERYTHING"
-
         return
     fi
 
-    git diff --name-only --diff-filter=d "$base"
-    git ls-files --others --exclude-standard
+    git merge-base "$base" HEAD 2>/dev/null || git rev-parse --verify "$base^{commit}"
 }
 
-class_of_test() {
-    local test="$1"
-    local relative
+# Every path changed since the commit (committed, modified or new), after the letter of its change: D for deleted.
+changed_paths() {
+    git diff --name-status --no-renames "$1" | tr '\t' ' '
+    git ls-files --others --exclude-standard | sed 's/^/A /'
+}
 
-    relative="${test#tests/Unit/}"
-    relative="${relative%Test.php}"
+is_test() {
+    [[ "$1" =~ ^tests/(Unit|Feature)/.*Test\.php$ ]]
+}
 
-    if [ -f "src/$relative.php" ]; then
-        echo "src/$relative.php"
+# Why the whole of src/ is mutated, when a change below tests/ may weaken any test: a deleted test, whose mutants
+# nothing may kill now, or a file of tests/ that is not a test. Nothing otherwise.
+reason_for_everything() {
+    local status
+    local path
+
+    while read -r status path; do
+        if is_test "$path" && [ "$status" != "D" ]; then
+            continue
+        fi
+
+        if is_test "$path"; then
+            echo "$path was deleted, and the mutants it killed may survive now"
+
+            return
+        fi
+
+        echo "$path changed, and any test may depend on it"
+
+        return
+    done < <(grep -E '^[A-Z] tests/' <<<"$1" || true)
+}
+
+# The files of src/ that the tests cover, run on their own with the coverage driver. A command substitution does not
+# inherit set -e: a failing test returns here, by hand.
+covered_by() {
+    if ! php vendor/bin/pest --no-progress --colors=never --coverage-clover="$clover" "$@" >&2; then
+        echo "The changed tests fail: fix them before mutating the code they cover." >&2
+
+        return 1
     fi
+
+    # shellcheck disable=SC2016 # The variables are PHP's own.
+    php -r '
+        $root = realpath(getcwd()) . "/src/";
+
+        foreach (simplexml_load_file($argv[1])->xpath("//file[line[@count > 0]]") as $file) {
+            $path = (string) $file["name"];
+
+            if (str_starts_with($path, $root)) {
+                echo "src/", substr($path, strlen($root)), "\n";
+            }
+        }
+    ' "$clover"
 }
 
 files_to_mutate() {
-    local changed="$1"
+    local tests=()
     local test
 
-    grep -E '^src/.*\.php$' <<<"$changed" || true
+    grep -E '^[^D] src/.*\.php$' <<<"$1" | cut -c3- || true
 
     while read -r test; do
-        class_of_test "$test"
-    done < <(grep -E '^tests/Unit/.*Test\.php$' <<<"$changed" || true)
+        tests+=("$test")
+    done < <(grep -E '^[^D] tests/' <<<"$1" | cut -c3- || true)
+
+    if [ "${#tests[@]}" -gt 0 ]; then
+        covered_by "${tests[@]}"
+    fi
 }
 
 mutate() {
@@ -75,10 +124,20 @@ mutate() {
 require_coverage_driver
 refuse_cached_compilation
 
-changed=$(changed_files)
+since=$(since_commit)
 
-if [ "$changed" = "$EVERYTHING" ]; then
+if [ -z "$since" ]; then
     echo "No base, or MUTATION_SCOPE=all: mutating the whole of src/."
+    mutate --everything
+
+    exit
+fi
+
+changed=$(changed_paths "$since")
+reason=$(reason_for_everything "$changed")
+
+if [ -n "$reason" ]; then
+    echo "Mutating the whole of src/: $reason."
     mutate --everything
 
     exit
@@ -87,7 +146,7 @@ fi
 files=$(files_to_mutate "$changed" | sort -u | sed '/^$/d')
 
 if [ -z "$files" ]; then
-    echo "Nothing to mutate: no file of src/ and no test that mirrors a class changed."
+    echo "Nothing to mutate: no file of src/ changed, and no changed test covers one."
 
     exit 0
 fi

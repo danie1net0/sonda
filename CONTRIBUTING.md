@@ -22,9 +22,12 @@ php tools/self-coverage.php --changed=origin/master --affected --html=build/cove
 
 Mutation testing uses Pest's mutation plugin, with PCOV (or Xdebug) and `opcache.enable_cli=0`.
 `composer test:mutation` runs `scripts/check-mutations.sh`, the gate of `composer check` and of the
-CI: it mutates the covered lines of the files of `src/` changed since `origin/master` (and the class
-each changed test mirrors) and fails when a mutant survives. `MUTATION_BASE` picks another base;
-`MUTATION_SCOPE=all` mutates the whole of `src/`. For one class while you work on it:
+CI: it mutates the covered lines of the files of `src/` changed since the merge base with
+`origin/master`, and of every file of `src/` that a changed test covers (the changed tests run once
+with PCOV to find them), and fails when a mutant survives. A deleted test, or a change to the rest
+of `tests/` (`tests/Support`, `tests/Pest.php`, `tests/Fixtures`), may weaken any test, and mutates
+the whole of `src/`. `MUTATION_BASE` picks another base; `MUTATION_SCOPE=all` mutates the whole of
+`src/`. For one class while you work on it:
 
 ```bash
 XDEBUG_MODE=off vendor/bin/pest tests/Unit/ProbeTest.php --mutate --parallel --class='Sonda\Probe'
