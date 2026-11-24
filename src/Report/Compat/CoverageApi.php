@@ -97,5 +97,5 @@ interface CoverageApi
     public function reportInput(CodeCoverage $coverage): object;
 
     /** Writes a report as a `.cov` file, which every report format of php-code-coverage can read. */
-    public function writeCov(CodeCoverage $coverage, string $file): void;
+    public function writeCoverageFile(CodeCoverage $coverage, string $file): void;
 }

@@ -72,7 +72,7 @@ it('hands the tree of the report to the report writers', function (): void {
 it('writes a .cov file with the serializer of php-code-coverage 14', function (): void {
     $file = TemporaryDirectory::create() . '/coverage.cov';
 
-    new V14CoverageApi()->writeCov(new CodeCoverage(new CoverageDriver(), new Filter()), $file);
+    new V14CoverageApi()->writeCoverageFile(new CodeCoverage(new CoverageDriver(), new Filter()), $file);
 
     expect(new Unserializer()->unserialize($file)['codeCoverage'])->toBeInstanceOf(ProcessedCodeCoverageData::class);
 });

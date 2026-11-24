@@ -262,7 +262,7 @@ it('uses the runner configuration after the separator for bootstrap, source and 
     file_put_contents($root . '/tests/custom-bootstrap.php', '<?php require __DIR__ . "/../vendor/autoload.php"; echo "custom bootstrap ran\\n";');
 
     [$status, $output] = sonda($root, 'test', '--cov=report.cov', '--', ...$configuration, ...$paths);
-    [$data] = covFile($root . '/report.cov');
+    [$data] = coverageFile($root . '/report.cov');
 
     expect($status)->toBe(0, $output)
         ->and($output)->toContain('custom bootstrap ran')
@@ -309,7 +309,7 @@ it('keeps explicitly excluded source files out of instrumentation and reports', 
     file_put_contents($configuration, str_replace('</exclude>', '<file>src/Discount.php</file></exclude>', $xml));
 
     [$status, $output] = sonda($root, 'test', '--no-parallel', '--cov=build/report.cov');
-    [$data] = covFile($root . '/build/report.cov');
+    [$data] = coverageFile($root . '/build/report.cov');
 
     expect($status)->toBe(0, $output)
         ->and($output)->toContain('OK (2 tests, 3 assertions)')
@@ -575,7 +575,7 @@ it('names the tests that ran each covered line when asked, in parallel and in se
     $root = sondaProject();
 
     [$status, $output] = sonda($root, 'test', '--covered-by', '--cov=coverage.cov', ...$runner);
-    [$data, $tests] = covFile($root . '/coverage.cov');
+    [$data, $tests] = coverageFile($root . '/coverage.cov');
     $coveredBy = [];
 
     foreach (lineTestsOf($data) as $file => $lines) {

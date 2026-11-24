@@ -367,7 +367,7 @@ final readonly class TestCommand
 
         if ($options->phpReport !== null) {
             $file = Filesystem::absolute($options->phpReport, $projectRoot);
-            $api->writeCov($coverage, $file);
+            $api->writeCoverageFile($coverage, $file);
             fwrite($output, ".cov report in {$file}\n");
         }
 

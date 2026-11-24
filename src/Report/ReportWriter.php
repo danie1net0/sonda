@@ -23,6 +23,6 @@ final class ReportWriter
 
         $sourceFiles = SourceFiles::findAll($sourceDirectories, $excludedPaths);
 
-        CoverageApis::current()->writeCov(CoverageBuilder::build($run, $sourceFiles), $outputFile);
+        CoverageApis::current()->writeCoverageFile(CoverageBuilder::build($run, $sourceFiles), $outputFile);
     }
 }

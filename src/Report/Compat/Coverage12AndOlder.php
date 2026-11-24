@@ -46,7 +46,7 @@ trait Coverage12AndOlder
         return $coverage;
     }
 
-    public function writeCov(CodeCoverage $coverage, string $file): void
+    public function writeCoverageFile(CodeCoverage $coverage, string $file): void
     {
         /** @var non-empty-string $file the report writers refuse an empty path */
         new PHP()->process($coverage, $file);

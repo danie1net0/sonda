@@ -42,7 +42,7 @@ function measureFixtureProject(array $runner): array
     );
     $report = runCommand([PHP_BINARY, 'report.php', $directory . '/runs', $project . '/src', $directory . '/coverage.cov', $project . '/src/Ignored']);
 
-    [$data] = covFile($directory . '/coverage.cov');
+    [$data] = coverageFile($directory . '/coverage.cov');
     $lines = [];
     $branches = [];
 

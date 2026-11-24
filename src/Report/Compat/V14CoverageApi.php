@@ -82,7 +82,7 @@ final class V14CoverageApi implements CoverageApi
         return $coverage->getReport();
     }
 
-    public function writeCov(CodeCoverage $coverage, string $file): void
+    public function writeCoverageFile(CodeCoverage $coverage, string $file): void
     {
         /** @var non-empty-string $file the report writers refuse an empty path */
         new Serializer()->serialize($file, $coverage);

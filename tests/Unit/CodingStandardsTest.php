@@ -5,7 +5,7 @@ declare(strict_types=1);
 use PhpParser\{Node, NodeFinder, ParserFactory};
 use PhpParser\Node\{FunctionLike, Identifier, Name, PropertyItem, UseItem};
 use PhpParser\Node\Expr\{Array_, ArrowFunction, FuncCall, Variable};
-use PhpParser\Node\Stmt\{ClassLike, ElseIf_, Else_, GroupUse, If_, Namespace_, Return_, Use_};
+use PhpParser\Node\Stmt\{ClassLike, ClassMethod, ElseIf_, Else_, Function_, GroupUse, If_, Namespace_, Return_, Use_};
 
 /** @return Generator<string, array{string}> */
 function codingStandardFiles(): Generator
@@ -202,14 +202,15 @@ it('keeps a dedicated test file for each source class', function (): void {
     }
 });
 
-it('names variables, parameters and properties in full words', function (string $file): void {
+it('names variables, parameters, properties, functions, methods and classes in full words', function (string $file): void {
     $abbreviations = ['arg', 'args', 'arr', 'cb', 'cfg', 'cnt', 'conf', 'cov', 'ctx', 'cur', 'curr', 'cwd', 'def', 'dest', 'dst', 'elem', 'err', 'fn', 'func', 'idx', 'info', 'len', 'msg', 'num', 'obj', 'opt', 'opts', 'orig', 'param', 'params', 'pos', 'prev', 'req', 'res', 'resp', 'ret', 'src', 'str', 'tmp', 'val'];
     $nodes = new ParserFactory()->createForHostVersion()->parse(file_get_contents($file));
     $violations = [];
 
-    foreach (new NodeFinder()->find($nodes, static fn (Node $node): bool => $node instanceof Variable || $node instanceof PropertyItem) as $node) {
-        $name = $node instanceof PropertyItem ? $node->name->toString() : $node->name;
+    foreach (new NodeFinder()->find($nodes, static fn (Node $node): bool => $node instanceof Variable || $node instanceof PropertyItem || $node instanceof Function_ || $node instanceof ClassMethod || $node instanceof ClassLike) as $node) {
+        $name = $node instanceof Variable ? $node->name : $node->name?->toString();
 
+        // A variable variable ($$name) and an anonymous class have no name to read.
         if (! is_string($name)) {
             continue;
         }
@@ -219,7 +220,7 @@ it('names variables, parameters and properties in full words', function (string 
         $short = array_filter($words, static fn (string $word): bool => preg_match('/^[a-z]$/i', $word) === 1 || in_array(strtolower($word), $abbreviations, true));
 
         if ($short !== []) {
-            $violations[] = '$' . $name . ' on line ' . $node->getStartLine();
+            $violations[] = ($node instanceof Variable ? '$' : '') . $name . ' on line ' . $node->getStartLine();
         }
     }
 

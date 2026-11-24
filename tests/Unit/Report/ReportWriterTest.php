@@ -38,7 +38,7 @@ it('writes a php-code-coverage file with the lines and branches of the run', fun
 
     ReportWriter::write($run, [$directory . '/app'], [$directory . '/app/Providers'], $output);
 
-    [$data] = covFile($output);
+    [$data] = coverageFile($output);
     $lines = array_map(static fn (?array $tests): ?bool => $tests === null ? null : $tests !== [], $data->lineCoverage()[$order]);
     $branches = branchesOf($data->functionCoverage()[$order]['Order->total']);
 

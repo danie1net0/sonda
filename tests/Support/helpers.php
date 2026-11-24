@@ -449,7 +449,7 @@ function testIdsOf(array $tests, ?ProcessedCodeCoverageData $data): array
  *
  * @return array{0: ProcessedCodeCoverageData, 1: array<string, array{size: string, status: string, time: float}>}
  */
-function covFile(string $path): array
+function coverageFile(string $path): array
 {
     if (class_exists(Unserializer::class)) {
         $serialized = new Unserializer()->unserialize($path);

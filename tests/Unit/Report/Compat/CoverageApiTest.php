@@ -8,5 +8,5 @@ it('is the contract the api of the installed php-code-coverage fulfils', functio
     $methods = array_map(static fn (ReflectionMethod $method): string => $method->getName(), new ReflectionClass(CoverageApi::class)->getMethods());
 
     expect(CoverageApis::current())->toBeInstanceOf(CoverageApi::class)
-        ->and($methods)->toContain('branches', 'testHits', 'writeCov');
+        ->and($methods)->toContain('branches', 'testHits', 'writeCoverageFile');
 });

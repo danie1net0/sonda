@@ -48,7 +48,7 @@ it('hands the coverage itself to the report writers', function (): void {
 it('writes a .cov file that loads back as the report', function (): void {
     $file = TemporaryDirectory::create() . '/coverage.cov';
 
-    new Coverage12AndOlderUser()->writeCov(new CodeCoverage(new CoverageDriver(), new Filter()), $file);
+    new Coverage12AndOlderUser()->writeCoverageFile(new CodeCoverage(new CoverageDriver(), new Filter()), $file);
 
     expect(require $file)->toBeInstanceOf(CodeCoverage::class);
 });
