@@ -238,9 +238,23 @@ it('takes its own reference out of the variables a function asks for', function 
 });
 
 it('keeps the lines of a call to get_defined_vars that spans several', function (): void {
-    [$code] = instrumentCode("<?php\nfunction scope(): array\n{\n    return get_defined_vars(\n    );\n}\n", fast: true);
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    function scope(): array
+    {
+        return get_defined_vars(
+        );
+    }
+    PHP . "\n", fast: true);
 
-    expect($code)->toBe(expected("<?php\nfunction scope(): array\n{{ref}\n    {l0}return \\Sonda\\Hits::definedVariables(get_defined_vars(\n    ));\n}\n"));
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    function scope(): array
+    {{ref}
+        {l0}return \Sonda\Hits::definedVariables(get_defined_vars(
+        ));
+    }
+    PHP . "\n"));
 });
 
 it('names methods after their namespaced class and marks the entry branch', function (): void {
