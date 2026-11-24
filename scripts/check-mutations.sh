@@ -47,10 +47,33 @@ since_commit() {
     git merge-base "$base" HEAD 2>/dev/null || git rev-parse --verify "$base^{commit}"
 }
 
+# One line for a path, after the letter of its change. A line break would split the path into two lines, neither of
+# them the path: the gate refuses it rather than leave the file unmutated.
+path_line() {
+    if [[ "$2" == *$'\n'* ]]; then
+        echo "The mutation gate cannot take a path with a line break: $2" >&2
+
+        return 1
+    fi
+
+    printf '%s %s\n' "$1" "$2"
+}
+
 # Every path changed since the commit (committed, modified or new), after the letter of its change: D for deleted.
+# git ends each path with a NUL (-z) and then writes it as it is; otherwise it quotes a path with a byte outside ASCII
+# (core.quotePath) or a quote, which then matches no pattern of the gate, and the file goes unmutated. A command
+# substitution does not inherit set -e: a failure returns here, by hand.
 changed_paths() {
-    git diff --name-status --no-renames "$1" | tr '\t' ' '
-    git ls-files --others --exclude-standard | sed 's/^/A /'
+    local status
+    local path
+
+    git diff --name-status --no-renames --no-color -z "$1" | while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+        path_line "$status" "$path" || exit 1
+    done || return 1
+
+    git ls-files --others --exclude-standard -z | while IFS= read -r -d '' path; do
+        path_line A "$path" || exit 1
+    done
 }
 
 is_test() {
