@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Blade;
 
+use Closure;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\View\Compilers\BladeCompiler;
 use Sonda\{Filesystem, InstrumentationCache, Instrumenter, Scope, Settings};
@@ -23,6 +24,9 @@ use function class_exists, dirname, max, str_starts_with, substr;
  */
 final class Views
 {
+    /** A UUID as `Str::uuid()` writes it. */
+    private const string UUID = '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/';
+
     private static ?self $instance = null;
 
     /** @var array<string, array{0: string, 1: string}> file id => [view path, cache key] */
@@ -127,23 +131,45 @@ final class Views
     private function prepareView(BladeCompiler $compiler, string $view): void
     {
         $fileId = substr(sha1($view), 0, 12);
-        $key = sha1($view . filemtime($view) . $this->instrumenter->fingerprint() . 'blade');
+        $compile = static fn (string $template): string => $compiler->compileString($template);
         $compiledPath = $compiler->getCompiledPath($view);
 
-        if (! $this->cache->has($key)) {
-            try {
-                $this->cache->store($key, $this->viewInstrumenter->instrument($view, $compiledPath, $fileId, static fn (string $template): string => $compiler->compileString($template)));
-            } catch (Throwable $throwable) {
-                // A view that does not compile fails the tests that render it, with Laravel's own message.
-                fwrite($this->errors, "Sonda: the view {$view} did not compile and is not measured: {$throwable->getMessage()}\n");
+        try {
+            $key = $this->cacheKey($view, $compile);
 
-                return;
+            if (! $this->cache->has($key)) {
+                $this->cache->store($key, $this->viewInstrumenter->instrument($view, $compiledPath, $fileId, $compile));
             }
+        } catch (Throwable $throwable) {
+            // A view that does not compile fails the tests that render it, with Laravel's own message.
+            fwrite($this->errors, "Sonda: the view {$view} did not compile and is not measured: {$throwable->getMessage()}\n");
+
+            return;
         }
 
         copy($this->cache->codePath($key), $compiledPath);
         // Laravel compiles again, without probes, a view as new as its compiled file: a template saved this second stays older.
         touch($compiledPath, max(time(), filemtime($view) + 1));
         $this->files[$fileId] = [$view, $key];
+    }
+
+    /**
+     * The key of the instrumented copy of a view. Its compiled code depends on the application's
+     * Blade compiler as much as on the template (custom directives, component namespaces, the
+     * version of Laravel), so the key holds a hash of it: a compiler that changed makes another
+     * copy, which `php artisan view:clear`, blind to this cache, would not. The UUIDs that `@once`,
+     * `@pushOnce` and `@prependOnce` draw anew at each compile are left out of that hash, or no
+     * copy of such a view would ever be found again.
+     *
+     * One plain compile per view and process is the cost: a fraction of instrumenting it.
+     *
+     * @param Closure(string): string $compile
+     */
+    private function cacheKey(string $view, Closure $compile): string
+    {
+        // What lies between the UUIDs. preg_split() cannot fail here: the pattern has no backtracking to exhaust, and no /u to refuse a subject.
+        $compiled = serialize(preg_split(self::UUID, $compile(Filesystem::read($view))));
+
+        return sha1($view . filemtime($view) . sha1($compiled) . $this->instrumenter->fingerprint() . 'blade');
     }
 }

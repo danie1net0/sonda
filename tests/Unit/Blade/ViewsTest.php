@@ -43,6 +43,14 @@ function laravelLike(string $compiledDirectory): Container
     return $container;
 }
 
+/** The cache key of a view: its path, its modification time, its compiled code without UUIDs, the instrumenter. */
+function viewCacheKey(string $view, BladeCompiler $compiler, Instrumenter $instrumenter): string
+{
+    $compiled = serialize(preg_split('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/', $compiler->compileString((string) file_get_contents($view))));
+
+    return sha1($view . filemtime($view) . sha1($compiled) . $instrumenter->fingerprint() . 'blade');
+}
+
 afterEach(function (): void {
     putenv('VIEW_COMPILED_PATH');
     unset($_ENV['VIEW_COMPILED_PATH'], $_SERVER['VIEW_COMPILED_PATH']);
@@ -80,8 +88,8 @@ it('compiles and instruments the Blade views into the compiled directory, once, 
     $home = $viewsDirectory . '/home.blade.php';
     $item = $viewsDirectory . '/nested/item.blade.php';
 
-    $key = sha1($home . filemtime($home) . $instrumenter->fingerprint() . 'blade');
-    $itemKey = sha1($item . filemtime($item) . $instrumenter->fingerprint() . 'blade');
+    $key = viewCacheKey($home, $compiler, $instrumenter);
+    $itemKey = viewCacheKey($item, $compiler, $instrumenter);
     $cache = new InstrumentationCache($settings->cacheDirectory);
 
     $views->prepare($container);
@@ -134,16 +142,54 @@ it('reuses the cache of a view already instrumented', function (): void {
     ['views' => $viewsDirectory, 'settings' => $settings, 'compiled' => $compiled] = viewsProject();
     $instrumenter = new Instrumenter();
     $home = $viewsDirectory . '/home.blade.php';
-    $key = sha1($home . filemtime($home) . $instrumenter->fingerprint() . 'blade');
+    $container = laravelLike($compiled);
+    $key = viewCacheKey($home, $container->make('blade.compiler'), $instrumenter);
     $cache = new InstrumentationCache($settings->cacheDirectory);
     $cache->store($key, new InstrumentationResult('<?php // cached', [], [1 => 1], '<?php // clean'));
 
     $views = Views::configure($settings, $instrumenter);
-    $container = laravelLike($compiled);
 
     $views->prepare($container);
 
     expect(file_get_contents($container->make('blade.compiler')->getCompiledPath($home)))->toBe('<?php // cached');
+});
+
+it('makes another copy of a view once the Blade compiler of the application compiles it otherwise', function (): void {
+    ['views' => $viewsDirectory, 'settings' => $settings, 'compiled' => $compiled] = viewsProject();
+    $greeting = $viewsDirectory . '/greeting.blade.php';
+    file_put_contents($greeting, "<p>@greeting</p>\n");
+    $instrumenter = new Instrumenter();
+    $run = static function (string $word) use ($settings, $compiled, $instrumenter, $greeting): string {
+        // Each run of the suite is a new process: a new Views, the same cache, and the directive as the application now has it.
+        $container = laravelLike($compiled);
+        $container->make('blade.compiler')->directive('greeting', static fn (): string => "<?php echo '{$word}'; ?>");
+        new Views($settings->scope(), $settings->viewDirectories, new InstrumentationCache($settings->cacheDirectory), $compiled, $instrumenter)->prepare($container);
+
+        return (string) file_get_contents($container->make('blade.compiler')->getCompiledPath($greeting));
+    };
+
+    expect($run('hello'))->toContain("echo 'hello'")
+        ->and($run('bonjour'))->toContain("echo 'bonjour'")
+        ->and($run('hello'))->toContain("echo 'hello'");
+});
+
+it('finds again the copy of a view whose compiled code draws a new UUID each time, as @once does', function (): void {
+    ['views' => $viewsDirectory, 'settings' => $settings, 'compiled' => $compiled] = viewsProject();
+    $once = $viewsDirectory . '/once.blade.php';
+    file_put_contents($once, "<p>@fresh</p>\n");
+    $instrumenter = new Instrumenter();
+    $run = static function () use ($settings, $compiled, $instrumenter, $once): string {
+        $container = laravelLike($compiled);
+        $container->make('blade.compiler')->directive('fresh', static fn (): string => "<?php \$__env->markAsRenderedOnce('" . vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4)) . "'); ?>");
+        new Views($settings->scope(), $settings->viewDirectories, new InstrumentationCache($settings->cacheDirectory), $compiled, $instrumenter)->prepare($container);
+
+        return (string) file_get_contents($container->make('blade.compiler')->getCompiledPath($once));
+    };
+
+    $first = $run();
+
+    expect($first)->toMatch("/markAsRenderedOnce\\('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\\)/")
+        ->and($run())->toBe($first);
 });
 
 it('measures only the views in scope, as .blade.php files', function (): void {
