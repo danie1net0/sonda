@@ -451,7 +451,7 @@ final readonly class TestCommand
             return new RunnerInvocation($arguments);
         }
 
-        $generated = SuiteConfiguration::write($configuration->path, $selection->paths, $projectRoot);
+        $generated = SuiteConfiguration::write($configuration->path, $selection->paths, $projectRoot, $selection->testSuffixes());
 
         return new RunnerInvocation([...$selection->options, '--configuration=' . $generated], $generated);
     }

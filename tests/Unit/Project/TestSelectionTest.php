@@ -156,3 +156,15 @@ it('recognizes PHPUnit 13 value options even when the instrumenter uses an older
     expect(TestSelection::of([$option, 'value', 'tests/Unit']))
         ->toEqual(new TestSelection([$option, 'value'], ['tests/Unit']));
 })->with(['--coverage-jsonl', '--diff-context', '--repeat', '--retry', '--run-test-id', '--test-files-file', '--test-id-filter-file', '--timeout']);
+
+it('takes the suffixes of the test files from every --test-suffix, the runner its own without one', function (array $arguments, array $suffixes): void {
+    expect(TestSelection::of($arguments)->testSuffixes())->toBe($suffixes);
+})->with([
+    'none' => [['--filter', 'x', 'tests'], ['Test.php', '.phpt']],
+    'apart' => [['--test-suffix', 'Spec.php', 'tests'], ['Spec.php']],
+    'after =' => [['--test-suffix=Spec.php'], ['Spec.php']],
+    'repeated' => [['--test-suffix=Spec.php', '--test-suffix', 'Case.php'], ['Spec.php', 'Case.php']],
+    'separated by commas' => [['--test-suffix=Spec.php,,Case.php,'], ['Spec.php', 'Case.php']],
+    'without a value' => [['--test-suffix'], ['Test.php', '.phpt']],
+    'empty' => [['--test-suffix='], ['Test.php', '.phpt']],
+]);

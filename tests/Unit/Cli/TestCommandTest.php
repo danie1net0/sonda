@@ -434,12 +434,25 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and($two->command[1])->toBe('vendor/bin/paratest')
         ->and(array_slice($two->command, -2))->toEqual(['--filter=x', $generated[0] ?? ''])
         ->and($generated[0] ?? '')->toMatch('#^--configuration=' . preg_quote($root, '#') . '/\\.sonda-[0-9a-f]{8}\\.phpunit\\.xml$#')
-        ->and($two->generatedConfiguration)->toContain('<directory suffix="Test.php">' . $root . '/tests/Unit</directory>')
+        ->and($two->generatedConfiguration)->toContain('<directory suffix="Test.php">' . $root . '/tests/Unit</directory><directory suffix=".phpt">' . $root . '/tests/Unit</directory>')
         ->and(glob($root . '/.sonda-*'))->toBe([])
         ->and($configured->command[1])->toBe('vendor/bin/paratest')
         ->and(array_slice($configured->command, -1)[0])->toStartWith('--configuration=' . $root . '/.sonda-')
         ->and($series->command[1])->toBe('vendor/bin/phpunit')
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
+});
+
+it('looks in the directories given in parallel for the test files of the suffixes given to the runner, as it would', function (): void {
+    $root = fakeProject('<phpunit><testsuites><testsuite name="Unit"><directory suffix=".php">tests/Unit</directory></testsuite></testsuites><source><include><directory>app</directory></include></source></phpunit>');
+    touch($root . '/vendor/bin/paratest');
+    mkdir($root . '/tests/Unit', 0777, true);
+    mkdir($root . '/tests/Feature');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--test-suffix', 'Spec.php', 'tests/Unit', 'tests/Feature']), TemporaryDirectory::create());
+
+    expect($runner->generatedConfiguration)->toContain('<directory suffix="Spec.php">' . $root . '/tests/Unit</directory><directory suffix="Spec.php">' . $root . '/tests/Feature</directory></testsuite>')
+        ->not->toContain('suffix=".php"');
 });
 
 it('runs every path given in parallel despite the default suite and the suite filters of the project', function (): void {
