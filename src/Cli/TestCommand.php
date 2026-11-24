@@ -75,11 +75,7 @@ final readonly class TestCommand
             $checkedFiles = null;
         }
 
-        $workDirectory = $this->temporaryRoot . '/' . substr(sha1($projectRoot), 0, 12);
-        Filesystem::privateDirectory($this->temporaryRoot);
-        Filesystem::privateDirectory($workDirectory);
-        // php-code-coverage keeps real paths: a symlinked temporary directory would lose the views' data.
-        $workDirectory = Filesystem::realPath($workDirectory);
+        $workDirectory = $this->projectWorkDirectory($projectRoot);
         $runsDirectory = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
         $mapPath = $options->map !== null ? $this->reportPath($options->map, $projectRoot) : $workDirectory . '/tests.map';
         $wholeProject = new Scope($sourceDirectories, $configuration->excludedDirectories);
@@ -91,10 +87,47 @@ final readonly class TestCommand
         $scope = $hasFloor || $affectedTests === null ? $wholeProject : $narrowed;
         $sourceFiles = $this->sourceFiles($scope, $viewDirectories);
         $this->refuseDoubleDeclarations($sourceFiles, $scope, $projectRoot);
-        $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $affectedTests ?? []);
+        $status = $this->runTests($options, $configuration, $projectRoot, $scope, $sourceFiles, $viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
 
         try {
-            $status = $this->processes->run(
+            [$run, $coverage] = $this->measure($options, $configuration, $projectRoot, $sourceFiles, $runsDirectory, $mapPath);
+        } catch (RuntimeException $runtimeException) {
+            fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
+
+            return $status === 0 ? 1 : $status;
+        }
+
+        $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
+
+        return $this->verdict($options, $coverage, $changes, $checkedFiles, $status, $projectRoot, $output);
+    }
+
+    /** The private directory of the project's runs, as the real path php-code-coverage keeps. */
+    private function projectWorkDirectory(string $projectRoot): string
+    {
+        $workDirectory = $this->temporaryRoot . '/' . substr(sha1($projectRoot), 0, 12);
+        Filesystem::privateDirectory($this->temporaryRoot);
+        Filesystem::privateDirectory($workDirectory);
+
+        // php-code-coverage keeps real paths: a symlinked temporary directory would lose the views' data.
+        return Filesystem::realPath($workDirectory);
+    }
+
+    /**
+     * Runs the tests instrumented, each process writing its hits into the runs directory.
+     *
+     * @param list<string> $sourceFiles
+     * @param list<string> $viewDirectories
+     * @param list<string> $affectedTests
+     *
+     * @return int the exit code of the runner
+     */
+    private function runTests(TestOptions $options, TestConfiguration $configuration, string $projectRoot, Scope $scope, array $sourceFiles, array $viewDirectories, string $workDirectory, string $runsDirectory, array $affectedTests): int
+    {
+        $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $affectedTests);
+
+        try {
+            return $this->processes->run(
                 [...Runner::command($projectRoot, $options->parallel), '--no-coverage', '--bootstrap=' . $this->sondaRoot . '/bootstrap.php', ...$invocation->arguments],
                 $this->environment($configuration, $projectRoot, $scope->narrowsToFiles() ? $sourceFiles : [], $viewDirectories, $workDirectory . '/cache', $runsDirectory, $options, $this->includes($options, $sourceFiles, $projectRoot)),
                 $projectRoot,
@@ -104,20 +137,45 @@ final readonly class TestCommand
                 unlink($invocation->generatedConfiguration);
             }
         }
+    }
 
+    /**
+     * The coverage of what the tests wrote, which also teaches the map of the tests. The runs
+     * directory goes away either way.
+     *
+     * @param list<string> $sourceFiles
+     *
+     * @return array{Run, CodeCoverage}
+     *
+     * @throws RuntimeException when the tests wrote no coverage
+     */
+    private function measure(TestOptions $options, TestConfiguration $configuration, string $projectRoot, array $sourceFiles, string $runsDirectory, string $mapPath): array
+    {
         try {
             MemoryLimit::raiseTo($configuration->memoryLimit);
             $run = Run::loadDirectory($runsDirectory);
             $coverage = CoverageBuilder::build($run, $sourceFiles, $options->coveredBy);
             TestMap::load($mapPath, $projectRoot)->updatedWith($run, $sourceFiles)->save($mapPath, $projectRoot);
-        } catch (RuntimeException $runtimeException) {
-            fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
 
-            return $status === 0 ? 1 : $status;
+            $measured = [];
+            $measured[] = $run;
+            $measured[] = $coverage;
+
+            return $measured;
         } finally {
             Filesystem::removeDirectory($runsDirectory);
         }
+    }
 
+    /**
+     * The summary, the warnings and the reports of the run, and whether a floor failed it.
+     *
+     * @param resource $output
+     *
+     * @return int the exit code so far
+     */
+    private function report(TestOptions $options, Run $run, CodeCoverage $coverage, int $status, string $projectRoot, $output): int
+    {
         fwrite($output, "\n" . $this->summary($coverage) . "\n");
 
         foreach ($run->problems as $problem) {
@@ -129,9 +187,23 @@ final readonly class TestCommand
         }
 
         $belowMinimum = $this->belowMinimum($options, $coverage, $output);
-        $status = $status === 0 && $belowMinimum ? 1 : $status;
         $this->writeReports($options, $coverage, $projectRoot, $output);
 
+        return $status === 0 && $belowMinimum ? 1 : $status;
+    }
+
+    /**
+     * The verdict on the files checked: anything of them left uncovered fails the command. Null
+     * checks no file, only the floors.
+     *
+     * @param array<string, list<int>|null> $changes
+     * @param list<string>|null             $checkedFiles
+     * @param resource                      $output
+     *
+     * @return int the exit code
+     */
+    private function verdict(TestOptions $options, CodeCoverage $coverage, array $changes, ?array $checkedFiles, int $status, string $projectRoot, $output): int
+    {
         if ($checkedFiles === null) {
             // The gaps of the whole project only when the whole project is what was asked about: with
             // --changed or --files and nothing of them in scope, the floor measured it all, but nothing
