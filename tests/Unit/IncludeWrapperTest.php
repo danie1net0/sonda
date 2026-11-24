@@ -237,7 +237,7 @@ it('stats files and links, and answers false without a warning for a missing one
         ->and($stats['isLink'])->toBeTrue()
         ->and($stats['linkTargetIsFile'])->toBeTrue()
         ->and($stats['targetSize'])->toBe(1)
-        ->and($stats['linkSize'])->not->toBe(1)
+        ->and($stats['linkSize'])->toBe(strlen($directory . '/file.txt'))
         ->and($stats['dangling'])->toBeTrue()
         ->and($stats['missing'])->toBeFalse()
         ->and($stats['missingLink'])->toBeFalse()
