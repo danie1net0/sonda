@@ -6,11 +6,12 @@ namespace Sonda\Project;
 
 use DOMDocument;
 use DOMElement;
+use DOMXPath;
 use InvalidArgumentException;
 use RuntimeException;
 use Sonda\Filesystem;
 
-use function dirname;
+use function dirname, max, str_starts_with, trim;
 
 /**
  * A PHPUnit configuration like the project's, whose only test suite is the paths given: ParaTest
@@ -29,7 +30,7 @@ final class SuiteConfiguration
         $configurationPath = Filesystem::absolute($configurationPath, $projectRoot);
         $document = self::load($configurationPath);
 
-        self::replaceSuites($document, self::suite($document, $paths, $projectRoot));
+        self::replaceSuites($document, self::suite($document, $paths, $projectRoot, dirname($configurationPath)));
 
         $file = dirname($configurationPath) . '/.sonda-' . bin2hex(random_bytes(4)) . '.phpunit.xml';
         file_put_contents($file, $document->saveXML());
@@ -41,21 +42,22 @@ final class SuiteConfiguration
      * The suite of the paths given, each a directory or a file.
      *
      * @param list<string> $paths
+     * @param string       $base  the directory of the configuration, which its relative paths start from
      */
-    private static function suite(DOMDocument $document, array $paths, string $projectRoot): DOMElement
+    private static function suite(DOMDocument $document, array $paths, string $projectRoot, string $base): DOMElement
     {
         $suite = $document->createElement('testsuite');
         $suite->setAttribute('name', 'sonda');
 
         foreach ($paths as $path) {
-            $suite->appendChild(self::entry($document, $path, $projectRoot));
+            $suite->appendChild(self::entry($document, $path, $projectRoot, $base));
         }
 
         return $suite;
     }
 
-    /** A test path as the element of a suite: a directory takes the suffix of the project's test files. */
-    private static function entry(DOMDocument $document, string $path, string $projectRoot): DOMElement
+    /** A test path as the element of a suite: a directory takes the suffix of the project's suite it belongs to. */
+    private static function entry(DOMDocument $document, string $path, string $projectRoot, string $base): DOMElement
     {
         $absolute = realpath(Filesystem::absolute($path, $projectRoot));
 
@@ -67,7 +69,7 @@ final class SuiteConfiguration
         $element->appendChild($document->createTextNode($absolute));
 
         if (is_dir($absolute)) {
-            $element->setAttribute('suffix', self::suffix($document));
+            $element->setAttribute('suffix', self::suffix($document, $absolute, $base));
         }
 
         return $element;
@@ -112,17 +114,41 @@ final class SuiteConfiguration
         return $document;
     }
 
-    /** The suffix of the project's own suites, which tells its test files apart; PHPUnit's default otherwise. */
-    private static function suffix(DOMDocument $document): string
+    /**
+     * The suffix that tells the test files of a directory apart: that of the closest directory of
+     * the project's suites that is the directory or holds it, the first one listed among equals.
+     * PHPUnit's default when none holds it or the closest names no suffix.
+     */
+    private static function suffix(DOMDocument $document, string $path, string $base): string
     {
-        foreach ($document->getElementsByTagName('testsuite') as $testsuite) {
-            foreach ($testsuite->getElementsByTagName('directory') as $directory) {
-                if ($directory->hasAttribute('suffix')) {
-                    return $directory->getAttribute('suffix');
-                }
+        $suffixes = [];
+
+        /** @var iterable<DOMElement> $directories */
+        $directories = new DOMXPath($document)->query('/phpunit/testsuites/testsuite/directory');
+
+        foreach ($directories as $directory) {
+            // A pattern or a missing directory has no real path, and holds no directory given.
+            $realDirectory = realpath(Filesystem::absolute(trim($directory->textContent), $base));
+
+            if ($realDirectory === false || ! self::holds($realDirectory, $path)) {
+                continue;
             }
+
+            $suffixes[$realDirectory] ??= $directory->getAttribute('suffix');
         }
 
-        return 'Test.php';
+        if ($suffixes === []) {
+            return 'Test.php';
+        }
+
+        // The directories that hold the path all hold one another: the closest is the longest, the greatest.
+        $suffix = $suffixes[max(array_keys($suffixes))];
+
+        return $suffix !== '' ? $suffix : 'Test.php';
+    }
+
+    private static function holds(string $directory, string $path): bool
+    {
+        return $path === $directory || str_starts_with($path, $directory . '/');
     }
 }

@@ -112,3 +112,43 @@ it('leaves out the default suite of the project, which would filter out the gene
         ->and((string) $xml['colors'])->toBe('true')
         ->and((string) $xml->testsuites->testsuite['name'])->toBe('sonda');
 });
+
+/** @return array<string, string> the suffix of each directory of the suite written for the paths */
+function suffixesWritten(string $root, array $paths): array
+{
+    $xml = simplexml_load_file(SuiteConfiguration::write('phpunit.xml', $paths, $root));
+    $suffixes = [];
+
+    foreach ($xml === false ? [] : $xml->xpath('/phpunit/testsuites/testsuite/directory') as $directory) {
+        $suffixes[str_replace($root . '/', '', (string) $directory)] = (string) $directory['suffix'];
+    }
+
+    return $suffixes;
+}
+
+it('gives each directory the suffix of the suite it comes from', function (): void {
+    ['root' => $root] = configuredProject();
+
+    expect(suffixesWritten($root, ['tests/Feature', 'tests/Unit']))->toBe(['tests/Feature' => 'Test.php', 'tests/Unit' => '.php']);
+});
+
+it('takes the suffix of the closest suite directory that holds the directory given', function (): void {
+    ['root' => $root] = configuredProject('<testsuites><testsuite name="Unit"><directory suffix=".php">    ./tests/Unit    </directory></testsuite><testsuite name="All"><directory suffix="Spec.php">tests</directory></testsuite></testsuites>');
+    mkdir($root . '/tests/Unit/Models');
+    mkdir($root . '/tests/UnitHelpers');
+
+    expect(suffixesWritten($root, ['tests/Unit/Models', 'tests/Feature', 'tests/UnitHelpers', 'tests']))
+        ->toBe(['tests/Unit/Models' => '.php', 'tests/Feature' => 'Spec.php', 'tests/UnitHelpers' => 'Spec.php', 'tests' => 'Spec.php']);
+});
+
+it("takes the suffix a directory listed twice has first, PHPUnit's default for an empty one", function (): void {
+    ['root' => $root] = configuredProject('<testsuites><testsuite name="Unit"><directory suffix="">tests/Unit</directory><directory suffix=".php">tests/Unit</directory></testsuite><testsuite name="Feature"><directory suffix="Case.php">tests/Feature</directory><directory suffix=".php">tests/Feature</directory></testsuite></testsuites>');
+
+    expect(suffixesWritten($root, ['tests/Unit', 'tests/Feature']))->toBe(['tests/Unit' => 'Test.php', 'tests/Feature' => 'Case.php']);
+});
+
+it('passes over suite directories that are patterns or missing', function (): void {
+    ['root' => $root] = configuredProject('<testsuites><testsuite name="Modules"><directory suffix=".php">modules/*/tests</directory><directory suffix=".php">tests/Missing</directory></testsuite><testsuite name="Unit"><directory suffix="Spec.php">tests/Unit</directory></testsuite></testsuites>');
+
+    expect(suffixesWritten($root, ['tests/Unit']))->toBe(['tests/Unit' => 'Spec.php']);
+});
