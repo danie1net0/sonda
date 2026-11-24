@@ -36,10 +36,11 @@ function subscribersRegisteredByOpeningTheWindow(): array
 
 /**
  * Opens the window as the child of an isolated test does, on a fresh event facade, loads a class
- * before and after PHPUnit sets up the events of the child, and gives the subscribers of the
- * dispatcher the child sends its events to, at each of those times.
+ * before and after PHPUnit sets up the events of the child, and gives whether the watch is still
+ * registered after the first, the subscribers of the dispatcher the child sends its events to after
+ * the second, and whether the watch is still registered then.
  *
- * @return array{0: array<class-string, list<object>>, 1: array<class-string, list<object>>, 2: bool, 3: array<class-string, list<object>>} before, after, whether the watch is still registered, the subscribers of the facade the child replaces
+ * @return array{0: bool, 1: array<class-string, list<object>>, 2: bool, 3: array<class-string, list<object>>} whether the watch waits through a class loaded before, the subscribers after, whether the watch is still registered, the subscribers of the facade the child replaces
  */
 function subscribersOfAnIsolatedChild(): array
 {
@@ -57,8 +58,8 @@ function subscribersOfAnIsolatedChild(): array
         $watch = spl_autoload_functions()[0];
 
         class_exists('Sonda\\Missing\\BeforeIsolation');
+        $waitingBefore = in_array($watch, spl_autoload_functions(), true);
         $collecting = $fresh->initForIsolation(HRTime::fromSecondsAndNanoseconds(0, 0));
-        $before = isolatedSubscribers($collecting);
 
         class_exists('Sonda\\Missing\\AfterIsolation');
         $after = isolatedSubscribers($collecting);
@@ -79,7 +80,7 @@ function subscribersOfAnIsolatedChild(): array
     }
 
     $result = [];
-    $result[] = $before;
+    $result[] = $waitingBefore;
     $result[] = $after;
     $result[] = $stillWatching;
     $result[] = $onTheFacade;
@@ -113,10 +114,11 @@ it('collects per test and subscribes to the start, the preparation, the failure 
 });
 
 it('subscribes, in the child of an isolated test, to the events PHPUnit sets up there, at the first class loaded after them', function (): void {
-    [$before, $after, $stillWatching, $onTheFacade] = subscribersOfAnIsolatedChild();
+    [$waitingBefore, $after, $stillWatching, $onTheFacade] = subscribersOfAnIsolatedChild();
 
+    // A class loaded before PHPUnit sets up the events of the child leaves the watch waiting.
     expect(Hits::$perTest)->toBeTrue()
-        ->and($before)->not->toHaveKeys([PreparationStarted::class, Finished::class])
+        ->and($waitingBefore)->toBeTrue()
         ->and($after)->toHaveKeys([PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
         ->and($after[PreparationStarted::class][0])->toBeInstanceOf(StartTestSubscriber::class)
         ->and($after[Prepared::class][0])->toBeInstanceOf(PreparedSubscriber::class)
