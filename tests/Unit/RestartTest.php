@@ -29,7 +29,7 @@ it('does not start again a process whose code is not in a file', function (): vo
 
 it('gives without ini files every setting of the configuration, and no ini file to the PHP started again', function (): void {
     expect(Restart::optionsFor(false, false, ['precision' => '11', 'html_errors' => '0']))
-        ->toBe(['-n', '-d', 'precision=11', '-d', 'html_errors=0']);
+        ->toBe(['-n', '-d', 'precision="11"', '-d', 'html_errors="0"']);
 });
 
 it('gives the settings of the configuration that the scanned files do not give, the later files over the earlier', function (): void {
@@ -42,7 +42,7 @@ it('gives the settings of the configuration that the scanned files do not give, 
     $configuration['html_errors'] = '0';
 
     expect(Restart::optionsFor(false, "{$directory}/10-first.ini,\n{$directory}/20-second.ini\n", $configuration))
-        ->toBe(['-d', 'memory_limit=2G', '-d', 'html_errors=0']);
+        ->toBe(['-d', 'memory_limit="2G"', '-d', 'html_errors="0"']);
 });
 
 it('gives the loaded ini file, which the scanned files override, and the settings that neither gives', function (): void {
@@ -55,9 +55,9 @@ it('gives the loaded ini file, which the scanned files override, and the setting
     $configuration['date.timezone'] = 'UTC';
 
     expect(Restart::optionsFor($directory . '/php.ini', false, ['memory_limit' => '1G', 'date.timezone' => 'UTC']))
-        ->toBe(['-c', $directory . '/php.ini', '-d', 'date.timezone=UTC'])
+        ->toBe(['-c', $directory . '/php.ini', '-d', 'date.timezone="UTC"'])
         ->and(Restart::optionsFor($directory . '/php.ini', $directory . '/scanned.ini', $configuration))
-        ->toBe(['-c', $directory . '/php.ini', '-d', 'precision=9', '-d', 'date.timezone=UTC']);
+        ->toBe(['-c', $directory . '/php.ini', '-d', 'precision="9"', '-d', 'date.timezone="UTC"']);
 });
 
 it('gives as options the settings of an ini file it cannot read, without a warning, and reads the ones after it', function (): void {
@@ -81,8 +81,13 @@ it('gives as options the settings of an ini file it cannot read, without a warni
         ini_set('log_errors', (string) $logging);
     }
 
-    expect($options)->toBe(['-c', $directory . '/php.ini', '-d', 'precision=9'])
+    expect($options)->toBe(['-c', $directory . '/php.ini', '-d', 'precision="9"'])
         ->and(file_exists($log))->toBeFalse();
+});
+
+it('quotes each value, escaping its backslashes and double quotes, for the ini parser to read it as it is', function (): void {
+    expect(Restart::optionsFor(false, false, ['user_agent' => 'Mozilla (X11); say "hi" C:\\dir\\']))
+        ->toBe(['-n', '-d', 'user_agent="Mozilla (X11); say \\"hi\\" C:\\\\dir\\\\"']);
 });
 
 it('reads the options from the configuration of this process', function (): void {
@@ -103,7 +108,7 @@ it('starts the process again with the settings its interpreter was given', funct
     $directory = TemporaryDirectory::create();
     $sonda = dirname(__DIR__, 2);
     file_put_contents($directory . '/prepend.php', '<?php');
-    $report = 'echo ini_get("precision"), " ", ini_get("memory_limit"), " ", var_export(php_ini_loaded_file(), true);';
+    $report = 'echo ini_get("precision"), " ", ini_get("memory_limit"), " ", json_encode(ini_get("user_agent")), " ", var_export(php_ini_loaded_file(), true);';
     file_put_contents($directory . '/script.php', <<<PHP
     <?php
     require '{$sonda}/autoload.php';
@@ -127,6 +132,7 @@ it('starts the process again with the settings its interpreter was given', funct
 })->with([
     'with -d' => [['-d', 'precision=11', '-d', 'memory_limit=345M']],
     'without ini files' => [['-n', '-d', 'precision=11']],
+    'with values the ini parser reads apart unquoted' => [['-n', '-d', 'precision=11', '-d', 'user_agent="Mozilla (X11); a;b say \\"hi\\" C:\\dir\\\\"']],
 ]);
 
 it('writes a PHP that always runs with the prepend file, whatever the characters of its paths', function (): void {
