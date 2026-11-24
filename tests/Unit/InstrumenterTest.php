@@ -160,13 +160,15 @@ it('renders an instrumented template exactly as the original', function (): void
     };
     $original = writeSource($template);
     $instrumented = TemporaryDirectory::create() . '/template.php';
-    file_put_contents($instrumented, new Instrumenter(strict: true)->instrument($original, 'file')->code);
+    $code = new Instrumenter(strict: true)->instrument($original, 'file')->code;
+    file_put_contents($instrumented, $code);
 
     foreach ([[['a', 'b'], true], [[], false]] as [$items, $footer]) {
         expect($render($instrumented, $items, $footer))->toBe($render($original, $items, $footer));
     }
 
-    expect(Hits::$current['file'])->not->toBeEmpty();
+    expect(Hits::$current['file'])->not->toBeEmpty()
+        ->and(substr_count($code, "\n"))->toBe(substr_count($template, "\n"));
 });
 
 it('keeps the output and the lines of a template whose inline HTML starts with a newline', function (string $newline): void {

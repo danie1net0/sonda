@@ -2330,24 +2330,24 @@ it('does not count generated Livewire slot cleanup as a template decision', func
         ->and(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === 2))->not->toBeEmpty();
 });
 
-it('keeps decisions that only resemble generated Livewire slot cleanup', function (string $source, string $scope): void {
+it('keeps decisions that only resemble generated Livewire slot cleanup', function (string $source, string $scope, int $branches): void {
     [, $probes] = instrumentCode('<?php ' . $source, strict: true, mainScope: $scope);
 
-    expect(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))->not->toBeEmpty();
+    expect(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))->toHaveCount($branches);
 })->with([
-    ['if (isset($__slots)) unset($__slots);', '{main}'],
-    ['if (isset($__slots)) unset($__slots); elseif ($other) echo "other";', 'view'],
-    ['if (isset($__slots)) unset($__slots); else echo "empty";', 'view'],
-    ['if ($__slots) unset($__slots);', 'view'],
-    ['if (isset($__slots, $other)) unset($__slots);', 'view'],
-    ['if (isset($__slots[0])) unset($__slots);', 'view'],
-    ['if (isset($slots)) unset($__slots);', 'view'],
-    ['if (isset($__slots)) {}', 'view'],
-    ['if (isset($__slots)) { unset($__slots); echo "side effect"; }', 'view'],
-    ['if (isset($__slots)) echo "side effect";', 'view'],
-    ['if (isset($__slots)) unset($__slots, $other);', 'view'],
-    ['if (isset($__slots)) unset($__slots[0]);', 'view'],
-    ['if (isset($__slots)) unset($slots);', 'view'],
+    ['if (isset($__slots)) unset($__slots);', '{main}', 2],
+    ['if (isset($__slots)) unset($__slots); elseif ($other) echo "other";', 'view', 3],
+    ['if (isset($__slots)) unset($__slots); else echo "empty";', 'view', 2],
+    ['if ($__slots) unset($__slots);', 'view', 2],
+    ['if (isset($__slots, $other)) unset($__slots);', 'view', 2],
+    ['if (isset($__slots[0])) unset($__slots);', 'view', 2],
+    ['if (isset($slots)) unset($__slots);', 'view', 2],
+    ['if (isset($__slots)) {}', 'view', 2],
+    ['if (isset($__slots)) { unset($__slots); echo "side effect"; }', 'view', 2],
+    ['if (isset($__slots)) echo "side effect";', 'view', 2],
+    ['if (isset($__slots)) unset($__slots, $other);', 'view', 2],
+    ['if (isset($__slots)) unset($__slots[0]);', 'view', 2],
+    ['if (isset($__slots)) unset($slots);', 'view', 2],
 ]);
 
 it('preserves the behavior of compiled Livewire slot cleanup', function (bool $hasSlots): void {

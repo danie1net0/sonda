@@ -9,8 +9,7 @@ use SebastianBergmann\CodeCoverage\StaticAnalysis\{Registry, SourceAnalyser};
 use Sonda\Cli\ProcessRunner;
 use Sonda\Git\Git;
 use Sonda\Report\Compat\CoverageApis;
-use Sonda\{Filesystem, Hits, InstrumentingVisitor, Probe, SourceEditor, TestRecords};
-use PhpParser\{NodeTraverser, ParserFactory};
+use Sonda\{Filesystem, Hits, Instrumenter, Probe, TestRecords};
 use PHPUnit\Event\Code\{Test, TestDox, TestMethod};
 use PHPUnit\Event\TestData\TestDataCollection;
 use PHPUnit\Metadata\MetadataCollection;
@@ -251,24 +250,22 @@ function commitAll(string $directory, string $message = 'base'): void
 }
 
 /**
- * Runs the visitor over a piece of code and applies its edits.
+ * Instruments a piece of code as the file `f`, checking that every line stays where it was.
  *
  * @return array{0: string, 1: array<int, Probe>}
  */
 function instrumentCode(string $code, bool $strict = false, bool $fast = false, string $path = '/project/src/File.php', string $mainScope = '{main}'): array
 {
-    $parser = new ParserFactory()->createForHostVersion();
-    $ast = (array) $parser->parse($code);
+    $result = new Instrumenter($strict, $fast)->instrumentCode($code, $path, 'f', $mainScope);
+    $lineBreaks = static fn (string $text): int => (int) preg_match_all('/\r\n|\r|\n/', $text);
 
-    $visitor = new InstrumentingVisitor($parser->getTokens(), $code, 'f', $path, $strict, $fast, $mainScope);
-    $visitor->instrumentTopLevel($ast);
-    new NodeTraverser($visitor)->traverse($ast);
+    expect($lineBreaks($result->code))->toBe($lineBreaks($code), "The instrumented code has lines the original has not:\n{$result->code}");
 
-    $result = [];
-    $result[] = SourceEditor::apply($code, $visitor->edits());
-    $result[] = $visitor->probes();
+    $instrumented = [];
+    $instrumented[] = $result->code;
+    $instrumented[] = $result->probes;
 
-    return $result;
+    return $instrumented;
 }
 
 /**
