@@ -272,7 +272,9 @@ final readonly class TestCommand
     }
 
     /**
-     * The files of `--files=`, as the real paths the report uses when they exist.
+     * The files of `--files=`, as the real paths the report uses. One that is missing or a directory
+     * stops the command: it would narrow the check to nothing, and the verdict would be a green
+     * with nothing checked.
      *
      * @return list<string>
      */
@@ -282,7 +284,12 @@ final readonly class TestCommand
 
         foreach ($options->files as $file) {
             $absolute = Filesystem::absolute($file, $projectRoot);
-            $files[] = realpath($absolute) ?: $absolute;
+
+            if (! is_file($absolute)) {
+                throw new InvalidArgumentException("The option --files takes files that exist, and {$file} is not one.");
+            }
+
+            $files[] = Filesystem::realPath($absolute);
         }
 
         return $files;

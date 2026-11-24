@@ -248,6 +248,8 @@ it('passes when the given files are fully covered', function (): void {
 
 it('runs nothing when none of the given files is in the source', function (): void {
     $root = fakeProject();
+    mkdir($root . '/lib');
+    file_put_contents($root . '/lib/Other.php', '<?php');
     $runner = new FakeRunner();
 
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--files=app/Providers/AppProvider.php,lib/Other.php']), TemporaryDirectory::create());
@@ -256,6 +258,15 @@ it('runs nothing when none of the given files is in the source', function (): vo
         ->and($runner->calls)->toBe(0)
         ->and($output)->toBe("No changed file inside <source>: nothing to measure.\n");
 });
+
+it('refuses a file given that does not exist or is a directory, which would check nothing', function (string $file): void {
+    $root = fakeProject();
+    $runner = new FakeRunner();
+
+    expect(fn (): array => runTestCommand($runner, $root, TestOptions::parse(['--files=app/Order.php,' . $file]), TemporaryDirectory::create()))
+        ->toThrow(InvalidArgumentException::class, "The option --files takes files that exist, and {$file} is not one.")
+        ->and($runner->calls)->toBe(0);
+})->with(['app/Missing.php', 'app', 'app/Providers/']);
 
 it('still writes the reports asked for, empty, when there is nothing to measure', function (): void {
     $root = fakeProject();
