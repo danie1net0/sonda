@@ -132,6 +132,33 @@ final class ForeignFileWrapper
     }
 }
 
+/**
+ * Runs a command and gives its exit code and everything it printed, its error output merged into
+ * its output: reading one pipe to the end before the other would hang once the command filled the
+ * second one.
+ *
+ * @param list<string>               $command
+ * @param array<string, string>|null $environment the whole environment of the command, or null for the one of the suite
+ *
+ * @return array{0: int, 1: string}
+ */
+function commandStatusAndOutput(array $command, ?string $directory = null, ?array $environment = null): array
+{
+    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $directory, $environment);
+
+    if (! is_resource($process)) {
+        throw new RuntimeException('Could not start ' . implode(' ', $command) . '.');
+    }
+
+    $output = (string) stream_get_contents($pipes[1]);
+
+    $result = [];
+    $result[] = proc_close($process);
+    $result[] = $output;
+
+    return $result;
+}
+
 final class TemporaryDirectory
 {
     /** @var list<string> */

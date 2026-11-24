@@ -4,19 +4,6 @@ declare(strict_types=1);
 
 use Sonda\Restart;
 
-/** @return array{0: int, 1: string} the exit code and what the command printed */
-function commandStatusAndOutput(string ...$command): array
-{
-    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-
-    $result = [];
-    $result[] = proc_close($process);
-    $result[] = $output;
-
-    return $result;
-}
-
 it('starts the process again with the prepend file, keeping its arguments', function (): void {
     $script = TemporaryDirectory::create() . '/runner.php';
     file_put_contents($script, '<?php');
@@ -49,7 +36,7 @@ it('writes a PHP that always runs with the prepend file, whatever the characters
     file_put_contents($script, '<?php echo ini_get("auto_prepend_file"), ":", $argv[1], ":", PHP_BINARY; exit(7);');
 
     $launcher = Restart::launcher($directory, PHP_BINARY, $prepend);
-    [$status, $output] = commandStatusAndOutput($launcher, $script, 'two words');
+    [$status, $output] = commandStatusAndOutput([$launcher, $script, 'two words']);
 
     expect($launcher)->toBe($directory . '/php-with-prepend')
         ->and(fileperms($launcher) & 0o777)->toBe(0o700)

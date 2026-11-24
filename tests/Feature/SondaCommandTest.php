@@ -104,7 +104,7 @@ function laravelLikeProject(): string
         protected function setUp(): void
         {
             $token = getenv('TEST_TOKEN');
-            $compiled = (getenv('VIEW_COMPILED_PATH') ?: sys_get_temp_dir() . '/greeting-' . getmypid()) . ($token === false ? '' : '/test_' . $token);
+            $compiled = (getenv('VIEW_COMPILED_PATH') ?: dirname(__DIR__) . '/storage/views') . ($token === false ? '' : '/test_' . $token);
             $container = new Container();
             $container->instance('blade.compiler', new BladeCompiler(new Filesystem(), $compiled));
             Container::setInstance($container);
@@ -199,25 +199,11 @@ function sondaIn(string $root, array $environment, string ...$arguments): array
     $inherited = getenv();
     unset($inherited['TEST_TOKEN']);
 
-    $process = proc_open(
+    return commandStatusAndOutput(
         [PHP_BINARY, dirname(__DIR__, 2) . '/bin/sonda', ...$arguments],
-        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-        $pipes,
         $root,
         [...$inherited, 'XDG_CACHE_HOME' => $root . '/.cache', ...$environment],
     );
-
-    if (! is_resource($process)) {
-        throw new RuntimeException('Could not start o sonda.');
-    }
-
-    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-
-    $result = [];
-    $result[] = proc_close($process);
-    $result[] = $output;
-
-    return $result;
 }
 
 function commitEverything(string $root): void
