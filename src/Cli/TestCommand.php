@@ -44,6 +44,7 @@ final readonly class TestCommand
         $configuration = $this->configuration($options, $projectRoot);
         $selection = $this->sourceSelection($options, $configuration, $projectRoot);
         $checkedFiles = $selection->checkedFiles();
+        $this->sayViewsAreNotMeasured($selection->unmeasuredViews(), $projectRoot, $output);
 
         if ($checkedFiles === [] && ! $options->hasFloor()) {
             return $this->measureNothing($options, $projectRoot, $output);
@@ -73,6 +74,22 @@ final readonly class TestCommand
         $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : null;
 
         return SourceSelection::of($configuration, $changes, $this->explicitFiles($options, $projectRoot), $this->viewDirectories($options, $projectRoot));
+    }
+
+    /**
+     * The views of `--changed` and `--files` that the check leaves out, since no view is measured.
+     *
+     * @param list<string> $views
+     * @param resource     $output
+     */
+    private function sayViewsAreNotMeasured(array $views, string $projectRoot, $output): void
+    {
+        if ($views === []) {
+            return;
+        }
+
+        $files = array_map(static fn (string $view): string => Filesystem::relative($view, $projectRoot), $views);
+        fwrite($output, 'Blade views are not measured here (--no-blade, or no artisan and no --views), so the check leaves out: ' . implode(', ', $files) . "\n");
     }
 
     /**

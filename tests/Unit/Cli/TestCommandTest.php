@@ -629,6 +629,30 @@ it('hands the workers real paths, even when the temporary root is reached throug
         ->and($runner->environment['SONDA_OUT'])->toStartWith(realpath($real) . '/');
 });
 
+it('leaves out of the check the views of the source when no view is measured, saying so once', function (array $options, bool $laravel): void {
+    $root = laravelProject();
+    file_put_contents($root . '/app/card.blade.php', "<p>{{ \$total }}</p>\n");
+    file_put_contents($root . '/app/badge.blade.php', "<b>{{ \$total }}</b>\n");
+
+    if (! $laravel) {
+        unlink($root . '/artisan');
+    }
+
+    [$viewStatus, $viewOutput] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([...$options, '--files=app/card.blade.php,app/badge.blade.php']), TemporaryDirectory::create());
+    [$bothStatus, $bothOutput] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([...$options, '--files=app/Order.php,app/card.blade.php']), TemporaryDirectory::create());
+
+    $notMeasured = "Blade views are not measured here (--no-blade, or no artisan and no --views), so the check leaves out: ";
+
+    expect($viewStatus)->toBe(0)
+        ->and($viewOutput)->toBe($notMeasured . "app/badge.blade.php, app/card.blade.php\nNo changed file inside <source>: nothing to measure.\n")
+        ->and($bothStatus)->toBe(0)
+        ->and($bothOutput)->toStartWith($notMeasured . "app/card.blade.php\n\nCoverage: ")
+        ->and($bothOutput)->toEndWith("The changed files are 100% covered.\n");
+})->with([
+    'with --no-blade' => [['--no-blade'], true],
+    'without artisan nor --views' => [[], false],
+]);
+
 it('leaves the views out with --no-blade', function (): void {
     $root = laravelProject();
     $runner = new FakeRunner();

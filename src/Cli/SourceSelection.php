@@ -63,7 +63,7 @@ final readonly class SourceSelection
     /**
      * The files the verdict checks: those of `--changed` and `--files` in the source, none when
      * nothing of theirs is (a change of other files or deletions only), or null, nothing asked,
-     * without them.
+     * without them. The Blade views are left out when no view is measured.
      *
      * @return list<string>|null
      */
@@ -73,7 +73,22 @@ final readonly class SourceSelection
             return null;
         }
 
-        return $this->narrowed->narrowsToFiles() ? $this->filesOf($this->narrowed) : [];
+        return array_values(array_diff($this->namedFiles(), $this->unmeasuredViews()));
+    }
+
+    /**
+     * The Blade views among the files of `--changed` and `--files` when no view is measured, with
+     * `--no-blade` or outside a Laravel project without `--views`: no test could render them.
+     *
+     * @return list<string>
+     */
+    public function unmeasuredViews(): array
+    {
+        if ($this->viewDirectories !== []) {
+            return [];
+        }
+
+        return array_values(array_filter($this->namedFiles(), static fn (string $file): bool => str_ends_with($file, '.blade.php')));
     }
 
     /**
@@ -95,6 +110,16 @@ final readonly class SourceSelection
         }
 
         return $files;
+    }
+
+    /**
+     * The files of `--changed` and `--files` in the source, none without them.
+     *
+     * @return list<string>
+     */
+    private function namedFiles(): array
+    {
+        return $this->narrowed->narrowsToFiles() ? $this->filesOf($this->narrowed) : [];
     }
 
     private function isUnderTheViews(string $file): bool

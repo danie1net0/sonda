@@ -21,6 +21,12 @@ cobra as linhas e os branches da view toda.
 `--views=a,b` acrescenta outras pastas de views; `--no-blade` deixa as views de fora. Só as pastas
 `resources/views` do projeto são achadas sozinhas.
 
+Sem nenhuma view medida (`--no-blade`, ou um projeto sem `artisan` e sem `--views`), uma view do
+`--changed` ou do `--files` não tem como ser julgada, então o veredito a deixa de fora e diz isso uma
+vez: `Blade views are not measured here (--no-blade, or no artisan and no --views), so the check leaves
+out: <views>`. Uma view medida que nenhum teste renderizou reprova o veredito como `Not measured, as
+no test rendered them`.
+
 ## Como funciona
 
 Na primeira vez que um teste sobe a aplicação, o Sonda compila todas as views com o compilador Blade

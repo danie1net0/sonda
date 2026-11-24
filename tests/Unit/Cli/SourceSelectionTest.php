@@ -104,3 +104,18 @@ it('sorts the files of the source together with the views', function (): void {
 
     expect($selection->filesOf($selection->wholeProject))->toBe([$root . '/app/Invoice.php', $root . '/app/Order.php', $views . '/home.blade.php']);
 });
+
+it('leaves the views of the source out of the check when no view is measured, and tells them', function (): void {
+    $root = selectionProject();
+    file_put_contents($root . '/resources/Alpha.php', '<?php');
+    $views = $root . '/resources/views';
+    $changes = [$root . '/resources/Alpha.php' => [1], $views . '/home.blade.php' => [1], $root . '/resources/viewsOld/Legacy.php' => [1]];
+    $unmeasured = SourceSelection::of(selectionConfiguration($root, 'resources'), $changes, [], []);
+    $measured = SourceSelection::of(selectionConfiguration($root, 'resources'), $changes, [], [$views]);
+
+    expect($unmeasured->checkedFiles())->toBe([$root . '/resources/Alpha.php', $root . '/resources/viewsOld/Legacy.php'])
+        ->and($unmeasured->unmeasuredViews())->toBe([$views . '/home.blade.php'])
+        ->and($measured->checkedFiles())->toBe([$root . '/resources/Alpha.php', $views . '/home.blade.php', $root . '/resources/viewsOld/Legacy.php'])
+        ->and($measured->unmeasuredViews())->toBe([])
+        ->and(SourceSelection::of(selectionConfiguration($root, 'resources'), null, [], [])->unmeasuredViews())->toBe([]);
+});
