@@ -47,6 +47,7 @@ afterEach(function (): void {
     putenv('VIEW_COMPILED_PATH');
     unset($_ENV['VIEW_COMPILED_PATH'], $_SERVER['VIEW_COMPILED_PATH']);
     Container::setInstance();
+    new ReflectionProperty(Views::class, 'instance')->setValue(null, null);
 });
 
 it('points the compiled views of this process at the run directory, through the environment', function (): void {

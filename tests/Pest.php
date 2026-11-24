@@ -15,6 +15,7 @@ pest()
         Hits::$failed = [];
         Hits::$problems = [];
         new ReflectionProperty(Hits::class, 'tests')->setValue(null, null);
+        new ReflectionProperty(Hits::class, 'startedAt')->setValue(null, 0);
     })
     ->afterEach(function (): void {
         foreach (TemporaryDirectory::$created as $directory) {

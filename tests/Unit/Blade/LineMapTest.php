@@ -45,6 +45,14 @@ function linesContaining(string $compiled, array $map, string $text): array
     return $lines;
 }
 
+beforeEach(function (): void {
+    $this->containerBefore = new ReflectionProperty(Container::class, 'instance')->getValue();
+});
+
+afterEach(function (): void {
+    Container::setInstance($this->containerBefore);
+});
+
 it('maps each compiled line to the template line of the construct it comes from', function (): void {
     $compiler = bladeCompiler();
     $template = "<div>\n@if (\$show)\n    {{ \$title }}\n@endif\n@spread\n<p>after</p>\n{{-- a comment\nover two lines --}}\n@foreach (\$items as \$item)\n    <li>{{ \$item }}</li>\n@endforeach\n";
@@ -153,7 +161,9 @@ it('marks a template once per construct, including escaped echos, raw echos and 
 });
 
 it('marks a component tag once, at its start, so its attributes still compile and no line passes the template', function (): void {
-    Container::getInstance()->instance(Factory::class, test()->createStub(Factory::class));
+    $container = new Container();
+    $container->instance(Factory::class, test()->createStub(Factory::class));
+    Container::setInstance($container);
     $compiler = bladeCompiler();
     $compiler->component(LineMapCard::class, 'card');
 
@@ -167,8 +177,6 @@ it('marks a component tag once, at its start, so its attributes still compile an
         ->and(array_unique(array_values(linesContaining($compiled, $map, '$__componentOriginal'))))->toBe([2])
         ->and(array_values(linesContaining($compiled, $map, 'endif')))->toContain(8)
         ->and(array_values(linesContaining($compiled, $map, 'echo e($after)')))->toBe([9]);
-
-    Container::setInstance();
 });
 
 it('keeps the markers inside a custom HTML element, which Blade compiles as text', function (): void {

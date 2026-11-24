@@ -50,6 +50,18 @@ function fixtureProject(): array
     return $result;
 }
 
+beforeEach(function (): void {
+    $this->autoloadersBefore = spl_autoload_functions();
+});
+
+afterEach(function (): void {
+    foreach (spl_autoload_functions() as $autoloader) {
+        if (! in_array($autoloader, $this->autoloadersBefore, true)) {
+            spl_autoload_unregister($autoloader);
+        }
+    }
+});
+
 it('loads a class of the target directory from its instrumented copy', function (): void {
     ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
     $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
