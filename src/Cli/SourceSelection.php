@@ -42,7 +42,8 @@ final readonly class SourceSelection
             unset($changes[$file]);
         }
 
-        $sources = [...$configuration->sourceDirectories, ...$configuration->sourceFiles, ...$viewDirectories];
+        // The files PHPUnit measures, one by one: no directory says which of its files it measures.
+        $sources = [...$configuration->files, ...$viewDirectories];
 
         return new self(
             $changes,

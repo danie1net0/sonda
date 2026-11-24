@@ -5,20 +5,28 @@ declare(strict_types=1);
 namespace Sonda\Project;
 
 use RuntimeException;
+use SebastianBergmann\FileIterator\Facade;
 use SimpleXMLElement;
 use Sonda\Filesystem;
 
-use function dirname, trim;
+use function dirname, preg_match, str_replace, strpos, substr, trim;
 
-/** What sonda needs from the project's phpunit.xml: the bootstrap and the `<source>` directories and files. */
+/**
+ * What sonda needs from the project's phpunit.xml: the bootstrap, the test suites and the
+ * `<source>`, both as the files PHPUnit measures and as the directories that hold them. A
+ * directory of `<source>` is its path, its prefix, its suffix, and whether it counts for the coverage.
+ *
+ * @phpstan-type Directory array{non-empty-string, string, non-empty-string, bool}
+ */
 final readonly class TestConfiguration
 {
     /**
-     * @param list<string> $sourceDirectories
-     * @param list<string> $excludedPaths       directories and individual files excluded from the source
-     * @param list<string> $testPaths           the directories and files of the test suites
-     * @param string|null  $memoryLimit         the memory_limit of `<php><ini>`, what the tests may use
-     * @param list<string> $sourceFiles         the files of `<source><include><file>`, those that exist
+     * @param list<string> $sourceDirectories the directories of `<source><include>` that count for the coverage, patterns expanded, those that exist
+     * @param list<string> $excludedPaths     the directories and files `<source><exclude>` leaves out whole, whatever their names
+     * @param list<string> $testPaths         the directories and files of the test suites
+     * @param string|null  $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
+     * @param list<string> $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
+     * @param list<string> $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
      */
     public function __construct(
         public string $path,
@@ -28,6 +36,7 @@ final readonly class TestConfiguration
         public array $testPaths = [],
         public ?string $memoryLimit = null,
         public array $sourceFiles = [],
+        public array $files = [],
     ) {
     }
 
@@ -61,26 +70,210 @@ final readonly class TestConfiguration
 
         $base = dirname($path);
         $bootstrap = isset($xml['bootstrap']) ? Filesystem::absolute((string) $xml['bootstrap'], $base) : null;
-        $sources = self::paths($xml, '/phpunit/source/include/directory', $base);
-        $sourceFiles = self::existingFiles(self::paths($xml, '/phpunit/source/include/file', $base));
+        $included = self::directories($xml, '/phpunit/source/include/directory', $base);
+        $excluded = self::directories($xml, '/phpunit/source/exclude/directory', $base);
+        $includedFiles = self::files($xml, '/phpunit/source/include/file', $base);
+        $excludedFiles = array_keys(self::files($xml, '/phpunit/source/exclude/file', $base));
+        $sources = self::sourceDirectories($included);
+        $sourceFiles = self::existingFiles(array_keys(array_filter($includedFiles)));
 
         if ($sources === [] && $sourceFiles === []) {
-            throw new RuntimeException("The file {$path} has no <source><include><directory> nor an existing <source><include><file>: sonda needs one to know what to measure.");
+            throw new RuntimeException("The file {$path} has no existing <source><include><directory> nor <source><include><file>: sonda needs one to know what to measure.");
         }
 
         return new self(
             $path,
             $bootstrap,
             $sources,
-            self::paths($xml, '/phpunit/source/exclude/directory | /phpunit/source/exclude/file', $base),
+            [...self::wholeDirectories($excluded), ...$excludedFiles],
             self::paths($xml, '/phpunit/testsuites/testsuite/directory | /phpunit/testsuites/testsuite/file', $base),
             self::memoryLimit($xml),
             $sourceFiles,
+            self::coverageFiles($included, $includedFiles, $excluded, $excludedFiles),
         );
     }
 
     /**
-     * PHPUnit passes over a file of `<source><include>` that does not exist.
+     * The files PHPUnit measures, as its SourceMapper::mapForCodeCoverage() finds them: those of
+     * the directories included, by their prefixes and suffixes, outside their hidden directories,
+     * and the files included, minus those excluded, minus what does not count for the coverage.
+     *
+     * @param list<Directory>     $included
+     * @param array<string, bool> $includedFiles path => whether it counts for the coverage
+     * @param list<Directory>     $excluded
+     * @param list<string>        $excludedFiles
+     *
+     * @return list<string>
+     */
+    private static function coverageFiles(array $included, array $includedFiles, array $excluded, array $excludedFiles): array
+    {
+        $files = [];
+
+        foreach (self::aggregated($included) as $directory => [$prefixes, $suffixes]) {
+            $files = [...$files, ...self::visibleFiles($directory, $prefixes, $suffixes)];
+        }
+
+        $files = [...$files, ...self::realPaths(array_keys($includedFiles))];
+
+        foreach (self::aggregated($excluded) as $directory => [$prefixes, $suffixes]) {
+            $files = array_diff($files, new Facade()->getFilesAsArray($directory, $suffixes, $prefixes));
+        }
+
+        $files = array_diff($files, self::realPaths($excludedFiles));
+
+        foreach ($included as [$directory, $prefix, $suffix, $counts]) {
+            if (! $counts) {
+                $files = array_diff($files, new Facade()->getFilesAsArray($directory, $suffix, $prefix));
+            }
+        }
+
+        $files = array_unique(array_diff($files, self::realPaths(array_keys($includedFiles, false, true))));
+        sort($files);
+
+        return $files;
+    }
+
+    /**
+     * The files of a directory by its prefixes and suffixes, apart from those in a directory below
+     * it whose name starts with a dot.
+     *
+     * @param non-empty-string             $directory
+     * @param list<non-empty-string>       $prefixes
+     * @param list<non-empty-string>       $suffixes
+     *
+     * @return list<string>
+     */
+    private static function visibleFiles(string $directory, array $prefixes, array $suffixes): array
+    {
+        $realDirectory = (string) realpath($directory);
+        $hidden = static fn (string $file): bool => preg_match('=/\.[^/]*/=', str_replace($realDirectory, '', $file)) === 1;
+
+        return array_values(array_filter(new Facade()->getFilesAsArray($directory, $suffixes, $prefixes), static fn (string $file): bool => ! $hidden($file)));
+    }
+
+    /**
+     * The directories as PHPUnit walks them: those of the same path together, with the prefixes
+     * and suffixes of each, any of which a file may match.
+     *
+     * @param list<Directory> $directories
+     *
+     * @return array<non-empty-string, array{list<non-empty-string>, list<non-empty-string>}>
+     */
+    private static function aggregated(array $directories): array
+    {
+        $aggregated = [];
+
+        foreach ($directories as [$path, $prefix, $suffix]) {
+            $aggregated[$path] ??= [[], []];
+            $aggregated[$path][1][] = $suffix;
+
+            if ($prefix !== '') {
+                $aggregated[$path][0][] = $prefix;
+            }
+        }
+
+        return $aggregated;
+    }
+
+    /**
+     * The directories of `<source><include>` for the instrumentation to look in: those that count for
+     * the coverage, each pattern as the directories it matches. A pattern with `**` matches at any
+     * depth, so the directory it starts from stands for all it matches.
+     *
+     * @param list<Directory> $included
+     *
+     * @return list<string>
+     */
+    private static function sourceDirectories(array $included): array
+    {
+        $directories = [];
+
+        foreach ($included as [$path, , , $counts]) {
+            if (! $counts) {
+                continue;
+            }
+
+            $globstar = strpos($path, '**');
+            $directories = [...$directories, ...self::matches($globstar === false ? $path : substr($path, 0, $globstar))];
+        }
+
+        return $directories;
+    }
+
+    /**
+     * The directories of `<source><exclude>` that leave out every PHP file under them, which the
+     * instrumentation can leave out whole; the others only narrow the files PHPUnit measures.
+     *
+     * @param list<Directory> $excluded
+     *
+     * @return list<string>
+     */
+    private static function wholeDirectories(array $excluded): array
+    {
+        $directories = [];
+
+        foreach ($excluded as [$path, $prefix, $suffix]) {
+            if ($prefix === '' && $suffix === '.php') {
+                $directories = [...$directories, ...self::matches($path)];
+            }
+        }
+
+        return $directories;
+    }
+
+    /**
+     * The directories a path of the configuration names: those its pattern matches, or the path
+     * itself when it is a directory; none when nothing is there.
+     *
+     * @return list<string>
+     */
+    private static function matches(string $pattern): array
+    {
+        return glob($pattern, GLOB_ONLYDIR) ?: [];
+    }
+
+    /**
+     * The directories the query finds, each with its prefix and its suffix, `.php` when it names
+     * none, and whether it counts for the coverage, as PHPUnit reads them.
+     *
+     * @return list<Directory>
+     */
+    private static function directories(SimpleXMLElement $xml, string $query, string $base): array
+    {
+        $directories = [];
+
+        foreach ($xml->xpath($query) ?: [] as $element) {
+            $suffix = (string) $element['suffix'];
+            $directories[] = [Filesystem::absolute(trim((string) $element), $base), (string) $element['prefix'], $suffix !== '' ? $suffix : '.php', self::counts($element)];
+        }
+
+        return $directories;
+    }
+
+    /**
+     * The files the query finds, each with whether it counts for the coverage.
+     *
+     * @return array<string, bool>
+     */
+    private static function files(SimpleXMLElement $xml, string $query, string $base): array
+    {
+        $files = [];
+
+        foreach ($xml->xpath($query) ?: [] as $element) {
+            $files[Filesystem::absolute(trim((string) $element), $base)] = self::counts($element);
+        }
+
+        return $files;
+    }
+
+    /** Whether an entry of `<source><include>` counts for the coverage: all do, but those that say no. */
+    private static function counts(SimpleXMLElement $element): bool
+    {
+        return (string) $element['includeInCodeCoverage'] !== 'false';
+    }
+
+    /**
+     * PHPUnit passes over a file of `<source>` that does not exist.
      *
      * @param list<string> $paths
      *
@@ -89,6 +282,16 @@ final readonly class TestConfiguration
     private static function existingFiles(array $paths): array
     {
         return array_values(array_filter($paths, is_file(...)));
+    }
+
+    /**
+     * @param list<string> $paths
+     *
+     * @return list<string> the real paths of the files that exist
+     */
+    private static function realPaths(array $paths): array
+    {
+        return array_map(Filesystem::realPath(...), self::existingFiles($paths));
     }
 
     private static function memoryLimit(SimpleXMLElement $xml): ?string

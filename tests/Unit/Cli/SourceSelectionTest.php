@@ -23,7 +23,9 @@ function selectionProject(): string
 
 function selectionConfiguration(string $root, string $source = 'app'): TestConfiguration
 {
-    return new TestConfiguration($root . '/phpunit.xml', null, [$root . '/' . $source], [$root . '/app/Providers']);
+    file_put_contents($root . '/phpunit.xml', "<phpunit><source><include><directory>{$source}</directory></include><exclude><directory>app/Providers</directory></exclude></source></phpunit>");
+
+    return TestConfiguration::load($root . '/phpunit.xml');
 }
 
 it('checks no file when nothing changed and no file was named', function (): void {
@@ -70,10 +72,21 @@ it('checks a view named explicitly, from a view directory that is not in the sou
 it('lists the files the source includes one by one with those of its directories, sorted, each once', function (): void {
     $root = selectionProject();
     file_put_contents($root . '/bootstrap.php', '<?php');
-    $configuration = new TestConfiguration($root . '/phpunit.xml', null, [$root . '/app'], [$root . '/app/Providers'], sourceFiles: [$root . '/resources/viewsOld/Legacy.php', $root . '/app/Order.php', $root . '/app/Providers/AppProvider.php', $root . '/bootstrap.php']);
+    file_put_contents($root . '/phpunit.xml', '<phpunit><source><include><directory>app</directory><file>resources/viewsOld/Legacy.php</file><file>app/Order.php</file><file>app/Providers/AppProvider.php</file><file>bootstrap.php</file></include><exclude><directory>app/Providers</directory></exclude></source></phpunit>');
+    $configuration = TestConfiguration::load($root . '/phpunit.xml');
 
     $selection = SourceSelection::of($configuration, [$root . '/bootstrap.php' => [1]], [], []);
 
     expect($selection->filesOf($selection->wholeProject))->toBe([$root . '/app/Invoice.php', $root . '/app/Order.php', $root . '/bootstrap.php', $root . '/resources/viewsOld/Legacy.php'])
         ->and($selection->checkedFiles())->toBe([$root . '/bootstrap.php']);
+});
+
+it('measures only the files PHPUnit measures, not every file of the directories that hold them', function (): void {
+    $root = selectionProject();
+    file_put_contents($root . '/app/OrderInterface.php', '<?php');
+    file_put_contents($root . '/phpunit.xml', '<phpunit><source><include><directory>app</directory></include><exclude><directory suffix="Interface.php">app</directory></exclude></source></phpunit>');
+    $selection = SourceSelection::of(TestConfiguration::load($root . '/phpunit.xml'), [$root . '/app/OrderInterface.php' => [1]], [], []);
+
+    expect($selection->filesOf($selection->wholeProject))->toBe([$root . '/app/Invoice.php', $root . '/app/Order.php', $root . '/app/Providers/AppProvider.php'])
+        ->and($selection->checkedFiles())->toBe([]);
 });

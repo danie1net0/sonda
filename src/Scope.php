@@ -11,8 +11,11 @@ use function str_starts_with;
 /** Which files are instrumented and reported: the target directories and files, minus the excluded directories and files, narrowed to a list when given. */
 final readonly class Scope
 {
-    /** @var list<string> real paths; directories have a trailing slash, files do not */
-    private array $targets;
+    /** @var list<string> real paths, with a trailing slash */
+    private array $targetDirectories;
+
+    /** @var array<string, string> real paths, as keys and values: a scope may target thousands of files one by one */
+    private array $targetFiles;
 
     /** @var list<string> real paths; directories have a trailing slash, files do not */
     private array $excludedPaths;
@@ -27,7 +30,10 @@ final readonly class Scope
      */
     public function __construct(array $targets, array $excludedPaths = [], array $onlyFiles = [])
     {
-        $this->targets = $this->realTargets($targets);
+        $realTargets = $this->realTargets($targets);
+        $this->targetDirectories = array_values(array_filter($realTargets, static fn (string $target): bool => str_ends_with($target, '/')));
+        $targetFiles = array_diff($realTargets, $this->targetDirectories);
+        $this->targetFiles = array_combine($targetFiles, $targetFiles);
         $this->excludedPaths = $this->realExcludedPaths($excludedPaths);
         $this->onlyFiles = $this->realFiles($onlyFiles);
     }
@@ -42,7 +48,7 @@ final readonly class Scope
             return false;
         }
 
-        return $this->isUnder($realPath, $this->targets);
+        return isset($this->targetFiles[$realPath]) || $this->isUnder($realPath, $this->targetDirectories);
     }
 
     public function narrowsToFiles(): bool
@@ -53,13 +59,13 @@ final readonly class Scope
     /** @return list<string> real paths, with a trailing slash */
     public function targetDirectories(): array
     {
-        return array_values(array_filter($this->targets, static fn (string $target): bool => str_ends_with($target, '/')));
+        return $this->targetDirectories;
     }
 
     /** @return list<string> the real paths of the files targeted one by one */
     public function targetFiles(): array
     {
-        return array_values(array_filter($this->targets, static fn (string $target): bool => ! str_ends_with($target, '/')));
+        return array_values($this->targetFiles);
     }
 
     /** @return list<string> */

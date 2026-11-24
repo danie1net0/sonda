@@ -34,8 +34,24 @@ it('fails when the project has no configuration file', function (): void {
         ->toThrow(RuntimeException::class, "No phpunit.xml, phpunit.dist.xml or phpunit.xml.dist in {$directory}.");
 });
 
-it('reads the bootstrap and the source directories, relative to the file', function (): void {
+/** A project with the files given, each a PHP file, under a temporary directory. */
+function configurationProject(string ...$files): string
+{
     $directory = TemporaryDirectory::create();
+
+    foreach ($files as $file) {
+        if (! is_dir(dirname($directory . '/' . $file))) {
+            mkdir(dirname($directory . '/' . $file), 0o777, true);
+        }
+
+        file_put_contents($directory . '/' . $file, '<?php');
+    }
+
+    return $directory;
+}
+
+it('reads the bootstrap and the source directories, relative to the file', function (): void {
+    $directory = configurationProject('app/Order.php', 'app/Providers/AppProvider.php', 'src/Legacy.php', 'src/Money.php');
     $path = writeConfiguration($directory, <<<'XML'
     <?xml version="1.0"?>
     <phpunit bootstrap="tests/bootstrap.php">
@@ -56,24 +72,26 @@ it('reads the bootstrap and the source directories, relative to the file', funct
     expect(TestConfiguration::load($path))->toEqual(new TestConfiguration(
         $path,
         $directory . '/tests/bootstrap.php',
-        [$directory . '/app', $directory . '/src', '/absolute/lib'],
+        [$directory . '/app', $directory . '/src'],
         [$directory . '/app/Providers', $directory . '/src/Legacy.php'],
+        files: [$directory . '/app/Order.php', $directory . '/src/Money.php'],
     ));
 });
 
 it('reads a configuration without bootstrap or exclusions', function (): void {
-    $directory = TemporaryDirectory::create();
+    $directory = configurationProject('src/Money.php');
     $path = writeConfiguration($directory, '<phpunit><source><include><directory>src</directory></include></source></phpunit>');
 
     expect(TestConfiguration::load($path))
         ->bootstrap->toBeNull()
         ->sourceDirectories->toBe([$directory . '/src'])
         ->excludedPaths->toBe([])
-        ->testPaths->toBe([]);
+        ->testPaths->toBe([])
+        ->files->toBe([$directory . '/src/Money.php']);
 });
 
 it('reads the directories and files of every test suite, relative to the file', function (): void {
-    $directory = TemporaryDirectory::create();
+    $directory = configurationProject('src/Money.php');
     $path = writeConfiguration($directory, <<<'XML'
     <phpunit>
         <testsuites>
@@ -94,7 +112,8 @@ it('reads the directories and files of every test suite, relative to the file', 
 });
 
 it('keeps the parent folders of a relative path, as PHPUnit does', function (): void {
-    $directory = TemporaryDirectory::create();
+    $root = configurationProject('packages/acme/src/Money.php', 'packages/acme/src/Generated/Proxy.php', 'project/config/app/Order.php', 'project/config/.hidden/Secret.php');
+    $directory = $root . '/project/config';
     $path = writeConfiguration($directory, <<<'XML'
     <phpunit bootstrap="../../vendor/autoload.php">
         <testsuites>
@@ -122,11 +141,12 @@ it('keeps the parent folders of a relative path, as PHPUnit does', function (): 
         [$directory . '/app', $directory . '/../../packages/acme/src', $directory . '/.hidden'],
         [$directory . '/../../packages/acme/src/Generated'],
         [$directory . '/../../packages/acme/tests', $directory . '/../Smoke.php'],
+        files: [$root . '/packages/acme/src/Money.php', $directory . '/.hidden/Secret.php', $directory . '/app/Order.php'],
     ));
 });
 
 it('reads the memory_limit the tests get, and none without it', function (): void {
-    $directory = TemporaryDirectory::create();
+    $directory = configurationProject('src/Money.php');
     $limited = writeConfiguration($directory, '<phpunit><php><ini name="error_reporting" value="-1"/><ini name="memory_limit" value=" 1G "/></php><source><include><directory>src</directory></include></source></phpunit>');
     $unlimited = writeConfiguration($directory, '<phpunit><php><ini name="error_reporting" value="-1"/></php><source><include><directory>src</directory></include></source></phpunit>', 'other.xml');
 
@@ -139,10 +159,12 @@ it('fails without source directories or existing source files', function (string
     $path = writeConfiguration($directory, "<phpunit><source>{$include}</source></phpunit>");
 
     expect(fn (): TestConfiguration => TestConfiguration::load($path))
-        ->toThrow(RuntimeException::class, "The file {$path} has no <source><include><directory> nor an existing <source><include><file>: sonda needs one to know what to measure.");
+        ->toThrow(RuntimeException::class, "The file {$path} has no existing <source><include><directory> nor <source><include><file>: sonda needs one to know what to measure.");
 })->with([
     'empty include' => ['<include/>'],
     'missing file' => ['<include><file>src/Missing.php</file></include>'],
+    'missing directory' => ['<include><directory>src</directory></include>'],
+    'only what does not count for the coverage' => ['<include><directory includeInCodeCoverage="false">.</directory></include>'],
 ]);
 
 it('reads the files of <source><include>, relative to the file, passing over those that do not exist as PHPUnit does', function (): void {
@@ -169,7 +191,8 @@ it('reads the files of <source><include>, relative to the file, passing over tho
     expect(TestConfiguration::load($path))
         ->sourceDirectories->toBe([$directory . '/src'])
         ->sourceFiles->toBe([$directory . '/src/helpers.php', $directory . '/bootstrap.php'])
-        ->excludedPaths->toBe([$directory . '/src/Legacy.php']);
+        ->excludedPaths->toBe([$directory . '/src/Legacy.php'])
+        ->files->toBe([$directory . '/bootstrap.php', $directory . '/src/helpers.php']);
 });
 
 it('measures a configuration whose source is only files', function (): void {
@@ -179,7 +202,8 @@ it('measures a configuration whose source is only files', function (): void {
 
     expect(TestConfiguration::load($path))
         ->sourceDirectories->toBe([])
-        ->sourceFiles->toBe([$directory . '/helpers.php']);
+        ->sourceFiles->toBe([$directory . '/helpers.php'])
+        ->files->toBe([$directory . '/helpers.php']);
 });
 
 it('fails on invalid XML', function (): void {
@@ -193,7 +217,7 @@ it('fails on invalid XML', function (): void {
 });
 
 it('trims the text of the directories', function (): void {
-    $directory = TemporaryDirectory::create();
+    $directory = configurationProject('app/Order.php');
     $path = writeConfiguration($directory, "<phpunit><source><include><directory>\n    app\n  </directory></include></source></phpunit>");
 
     expect(TestConfiguration::load($path))->sourceDirectories->toBe([$directory . '/app']);
@@ -211,4 +235,103 @@ it('leaves no libxml error behind when the caller collects them', function (): v
     } finally {
         libxml_use_internal_errors(false);
     }
+});
+
+it('measures the files of each directory by its prefix and suffix, as PHPUnit does', function (string $source, array $files): void {
+    $directory = configurationProject('src/FooInterface.php', 'src/FooService.php', 'src/Helper.php', 'src/Readme.txt', 'src/Sub/BarService.php');
+    $path = writeConfiguration($directory, "<phpunit><source>{$source}</source></phpunit>");
+
+    expect(TestConfiguration::load($path)->files)->toBe(array_map(static fn (string $file): string => $directory . '/src/' . $file, $files));
+})->with([
+    'a suffix' => ['<include><directory suffix="Service.php">src</directory></include>', ['FooService.php', 'Sub/BarService.php']],
+    'a prefix' => ['<include><directory prefix="Foo">src</directory></include>', ['FooInterface.php', 'FooService.php']],
+    'an empty suffix, which is .php' => ['<include><directory suffix="">src</directory></include>', ['FooInterface.php', 'FooService.php', 'Helper.php', 'Sub/BarService.php']],
+    'the suffixes of the same directory, any of them' => ['<include><directory suffix="Interface.php">src</directory><directory suffix="Helper.php">src</directory></include>', ['FooInterface.php', 'Helper.php']],
+    'the prefixes of the same directory, any of them' => ['<include><directory prefix="Bar">src</directory><directory prefix="Help">src</directory></include>', ['Helper.php', 'Sub/BarService.php']],
+    'an exclusion by suffix' => ['<include><directory>src</directory></include><exclude><directory suffix="Interface.php">src</directory></exclude>', ['FooService.php', 'Helper.php', 'Sub/BarService.php']],
+    'an exclusion by prefix' => ['<include><directory>src</directory></include><exclude><directory prefix="Foo">src</directory></exclude>', ['Helper.php', 'Sub/BarService.php']],
+    'an excluded file' => ['<include><directory>src</directory></include><exclude><file>src/Helper.php</file><file>src/Missing.php</file></exclude>', ['FooInterface.php', 'FooService.php', 'Sub/BarService.php']],
+    'an included file that is excluded' => ['<include><file>src/Helper.php</file><file>src/FooService.php</file></include><exclude><directory>src/Sub</directory><file>src/Helper.php</file></exclude>', ['FooService.php']],
+]);
+
+it('leaves the excluded directories that narrow by name out of those the instrumentation skips whole', function (): void {
+    $directory = configurationProject('src/FooInterface.php', 'src/Legacy/Old.php');
+    $path = writeConfiguration($directory, '<phpunit><source><include><directory>src</directory></include><exclude><directory suffix="Interface.php">src</directory><directory prefix="Foo">src</directory><directory suffix=".php">src/Legacy</directory></exclude></source></phpunit>');
+
+    expect(TestConfiguration::load($path))
+        ->excludedPaths->toBe([$directory . '/src/Legacy'])
+        ->files->toBe([]);
+});
+
+it('measures no file in a hidden directory below a directory included, as PHPUnit does', function (): void {
+    $directory = configurationProject('src/Helper.php', 'src/.cache/Cached.php', 'src/Deep/.git/hooks/Hook.php');
+    $path = writeConfiguration($directory, '<phpunit><source><include><directory>src</directory></include></source></phpunit>');
+
+    expect(TestConfiguration::load($path))
+        ->sourceDirectories->toBe([$directory . '/src'])
+        ->files->toBe([$directory . '/src/Helper.php']);
+});
+
+it('keeps a file of a hidden directory that another entry includes', function (): void {
+    $directory = configurationProject('src/.cache/Cached.php');
+    $path = writeConfiguration($directory, '<phpunit><source><include><directory>src</directory><directory>src/.cache</directory><file>src/.cache/Cached.php</file></include></source></phpunit>');
+
+    expect(TestConfiguration::load($path)->files)->toBe([$directory . '/src/.cache/Cached.php']);
+});
+
+it('leaves out of the coverage what includeInCodeCoverage="false" marks', function (): void {
+    $directory = configurationProject('src/Helper.php', 'src/helpers.php', 'modules/Blog/src/Post.php', 'modules/Blog/src/PostTest.php', 'bootstrap.php');
+    $path = writeConfiguration($directory, <<<'XML'
+    <phpunit>
+        <source>
+            <include>
+                <directory>src</directory>
+                <directory>modules</directory>
+                <directory includeInCodeCoverage="false" suffix="Test.php">modules</directory>
+                <directory includeInCodeCoverage="true">src</directory>
+                <file includeInCodeCoverage="false">src/helpers.php</file>
+                <file includeInCodeCoverage="false">src/Missing.php</file>
+                <file>bootstrap.php</file>
+            </include>
+        </source>
+    </phpunit>
+    XML);
+
+    expect(TestConfiguration::load($path))
+        ->sourceDirectories->toBe([$directory . '/src', $directory . '/modules', $directory . '/src'])
+        ->sourceFiles->toBe([$directory . '/bootstrap.php'])
+        ->files->toBe([$directory . '/bootstrap.php', $directory . '/modules/Blog/src/Post.php', $directory . '/src/Helper.php']);
+});
+
+it('expands the patterns of the directories and passes over those that do not exist, as PHPUnit does', function (): void {
+    $directory = configurationProject('src/Helper.php', 'modules/Blog/src/Post.php', 'modules/Shop/src/Cart.php', 'modules/Shop/src/Generated/Proxy.php', 'modules/Shop/tests/CartTest.php');
+    $path = writeConfiguration($directory, <<<'XML'
+    <phpunit>
+        <source>
+            <include>
+                <directory>src</directory>
+                <directory>packages</directory>
+                <directory>modules/*/src</directory>
+            </include>
+            <exclude>
+                <directory>modules/*/src/Generated</directory>
+                <directory>missing/*</directory>
+            </exclude>
+        </source>
+    </phpunit>
+    XML);
+
+    expect(TestConfiguration::load($path))
+        ->sourceDirectories->toBe([$directory . '/src', $directory . '/modules/Blog/src', $directory . '/modules/Shop/src'])
+        ->excludedPaths->toBe([$directory . '/modules/Shop/src/Generated'])
+        ->files->toBe([$directory . '/modules/Blog/src/Post.php', $directory . '/modules/Shop/src/Cart.php', $directory . '/src/Helper.php']);
+});
+
+it('looks for the matches of a pattern with ** in the directory it starts from', function (): void {
+    $directory = configurationProject('modules/Blog/src/Post.php', 'modules/Shop/Deep/src/Cart.php', 'modules/Shop/tests/CartTest.php');
+    $path = writeConfiguration($directory, '<phpunit><source><include><directory>modules/**/src</directory></include></source></phpunit>');
+
+    expect(TestConfiguration::load($path))
+        ->sourceDirectories->toBe([$directory . '/modules/'])
+        ->files->toBe([$directory . '/modules/Blog/src/Post.php', $directory . '/modules/Shop/Deep/src/Cart.php']);
 });
