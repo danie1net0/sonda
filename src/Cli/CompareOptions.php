@@ -6,7 +6,7 @@ namespace Sonda\Cli;
 
 use InvalidArgumentException;
 
-use function str_starts_with, substr;
+use function in_array, str_starts_with, substr;
 
 /** The options of `sonda compare`: the output directory, the knobs of the comparison script, and the rest for the runner. */
 final readonly class CompareOptions
@@ -31,6 +31,11 @@ final readonly class CompareOptions
         $runnerArguments = [];
 
         foreach ($arguments as $argument) {
+            // Bare, the value of an option of the comparison would pass for the output directory.
+            if (in_array($argument, ['--processes', '--batch', '--xdebug'], true)) {
+                throw new InvalidArgumentException("The option {$argument} takes its value after =: {$argument}=<value>.");
+            }
+
             if (str_starts_with($argument, '--processes=')) {
                 $processes = self::count($argument, '--processes');
 

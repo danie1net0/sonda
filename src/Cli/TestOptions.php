@@ -143,6 +143,11 @@ final readonly class TestOptions
             return $settings;
         }
 
+        // Bare, the value of an option of sonda would go to the runner as one of its arguments.
+        if (isset(self::TEXT_OPTIONS[$argument]) || isset(self::LIST_OPTIONS[$argument]) || isset(self::PERCENTAGE_OPTIONS[$argument])) {
+            throw new InvalidArgumentException("The option {$argument} takes its value after =: {$argument}=<value>.");
+        }
+
         if (preg_match('/^(--[a-z-]+)=(.*)$/s', $argument, $parts) !== 1) {
             $settings['runnerArguments'][] = $argument;
 
