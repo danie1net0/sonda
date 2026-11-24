@@ -463,7 +463,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterCase(Case_ $node): void
     {
-        // Constant cases may compile to a jump table: their line has no code of its own.
+        // A case line holds only its condition. A literal keeps its comparison on that line, even
+        // when the cases make a jump table, which falls back to the comparisons for a subject of
+        // another type. A constant PHP resolves while compiling (`self::` constants, `PHP_INT_MAX`)
+        // is folded, and when it comes before every case PHP cannot fold, its comparison goes on the
+        // line of the switch: its own line has no code. An enum case is never folded, but nothing
+        // tells it from a class constant: no constant is probed, so no case line counts without code.
         if ($node->cond instanceof Expr && ! $node->cond instanceof ClassConstFetch && ! $node->cond instanceof ConstFetch) {
             $this->wrapExpression($node->cond, false);
         }
@@ -636,7 +641,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach ($node->arms as $arm) {
-            // A non-literal condition runs a comparison on its line, even when the arm is not taken.
+            // The line of an arm holds its body, already probed: a probe on a condition only makes the
+            // line count as run also when the arm is reached but not taken, as a comparison of PHP's
+            // own on that line would. Literal conditions have none: with literals alone the arms make
+            // a jump table, a single MATCH on the line of the match. Other conditions are compared on
+            // their own line, enum cases included, which PHP never folds; only a constant it folds
+            // before every condition it cannot fold is compared on the line of the match instead.
             foreach ($arm->conds ?? [] as $condition) {
                 if (! $condition instanceof Scalar) {
                     $this->wrapExpression($condition, false);
