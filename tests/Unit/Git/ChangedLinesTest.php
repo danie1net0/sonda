@@ -49,10 +49,11 @@ function repositoryWithLineChanges(): string
 
 /**
  * Sets in a repository what a user's configuration may, each of which changes what git diff prints:
- * other prefixes or none, paths from the subdirectory, colours, an external diff, a text
- * conversion of PHP files, no renames and more context.
+ * other prefixes or none, paths from the subdirectory, colours, an external diff, no renames, more
+ * context (merging nearby hunks, blank lines of it printed empty, a GIT_DIFF_OPTS in the
+ * environment) and an attribute for PHP files: a text conversion or none at all, as binary.
  */
-function configureGitDiffAgainstParsing(string $repository): void
+function configureGitDiffAgainstParsing(string $repository, string $attribute): void
 {
     $settings = [];
     $settings['diff.mnemonicPrefix'] = 'true';
@@ -63,21 +64,40 @@ function configureGitDiffAgainstParsing(string $repository): void
     $settings['diff.external'] = 'true';
     $settings['diff.renames'] = 'false';
     $settings['diff.context'] = '5';
+    $settings['diff.interHunkContext'] = '10';
+    $settings['diff.suppressBlankEmpty'] = 'true';
     $settings['diff.banner.textconv'] = "sh -c 'echo banner; cat \"\$0\"'";
 
     foreach ($settings as $key => $value) {
         Git::run($repository, ['config', $key, $value]);
     }
 
+    // git takes GIT_DIFF_OPTS over the --unified of its command line; afterEach() clears it.
+    putenv('GIT_DIFF_OPTS=--unified=2');
     Filesystem::ensureDirectory($repository . '/.git/info');
-    file_put_contents($repository . '/.git/info/attributes', "*.php diff=banner\n");
+    file_put_contents($repository . '/.git/info/attributes', "*.php {$attribute}\n");
 }
 
-it('maps each changed PHP file to the lines its change added or replaced, and an untracked file to null', function (bool $configured): void {
+/** @return array<string, array{string|null}> */
+function gitConfigurations(): array
+{
+    $configurations = [];
+    $configurations['as git prints it by default'] = [null];
+    $configurations['whatever the configuration of git says'] = ['diff=banner'];
+    $configurations['with PHP files diffed as binary'] = ['-diff'];
+
+    return $configurations;
+}
+
+afterEach(function (): void {
+    putenv('GIT_DIFF_OPTS');
+});
+
+it('maps each changed PHP file to the lines its change added or replaced, and an untracked file to null', function (?string $attribute): void {
     $repository = repositoryWithLineChanges();
 
-    if ($configured) {
-        configureGitDiffAgainstParsing($repository);
+    if ($attribute !== null) {
+        configureGitDiffAgainstParsing($repository, $attribute);
     }
 
     $real = (string) realpath($repository);
@@ -91,7 +111,7 @@ it('maps each changed PHP file to the lines its change added or replaced, and an
         $real . '/app/Shrunk.php' => [],
         $real . '/app/Staged.php' => [1, 2],
     ]);
-})->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);
+})->with(gitConfigurations());
 
 it('reads an added line that starts with ++ as a line, not as the header of another file', function (): void {
     $repository = TemporaryDirectory::create();
@@ -99,13 +119,56 @@ it('reads an added line that starts with ++ as a line, not as the header of anot
     file_put_contents($repository . '/Counter.php', "<?php\n\$count = 0;\n-- \$count;\n// keep\n// keep\n// keep\n// end\n");
     file_put_contents($repository . '/Second.php', "<?php\n// one\n");
     commitAll($repository);
-    // Without context, the diff shows `-- $count;` as `--- $count;` and `++ $count;` as `+++ $count;`, then the hunk of line 7.
+    // The diff shows `-- $count;` as `--- $count;` and `++ $count;` as `+++ $count;`, then line 7 within the same hunk.
     file_put_contents($repository . '/Counter.php', "<?php\n\$count = 0;\n++ \$count;\n// keep\n// keep\n// keep\n// finish\n");
     file_put_contents($repository . '/Second.php', "<?php\n// two\n");
 
     expect(ChangedLines::since($repository, 'master'))->toBe([
         $repository . '/Counter.php' => [3, 7],
         $repository . '/Second.php' => [2],
+    ]);
+});
+
+it('counts the lines of the new version through the context of the hunks, blank lines and a missing last newline included', function (?string $attribute): void {
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+
+    if ($attribute !== null) {
+        configureGitDiffAgainstParsing($repository, $attribute);
+    }
+
+    // Blank lines of context between the changes, and a last line without a newline, which git notes with `\\ No newline at end of file`.
+    file_put_contents($repository . '/Spaced.php', "<?php\n\n// three\n\n// five\n\n// seven\n\n// nine\n\n// eleven");
+    commitAll($repository);
+    file_put_contents($repository . '/Spaced.php', "<?php\n\n// changed three\n\n// five\n\n// seven\n\n// nine\n\n// changed eleven");
+
+    expect(ChangedLines::since($repository, 'master'))->toBe([$repository . '/Spaced.php' => [3, 11]]);
+})->with(gitConfigurations());
+
+it('leaves out a link, committed, untracked or a file turned into one, and keeps the lines of its target', function (): void {
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    mkdir($repository . '/src');
+    $fiveLines = "<?php\n// line 2\n// line 3\n// line 4\n// line 5\n";
+
+    foreach (['src/Real.php', 'B.php', 'C.php'] as $file) {
+        file_put_contents($repository . '/' . $file, $fiveLines);
+    }
+
+    commitAll($repository);
+    Git::run($repository, ['checkout', '-q', '-b', 'feature']);
+    file_put_contents($repository . '/src/Real.php', str_replace('// line 4', '// changed 4', $fiveLines));
+    file_put_contents($repository . '/B.php', str_replace('// line 2', '// changed 2', $fiveLines));
+    // A link resolves to its target and its diff is the target's path, as line 1: sorted after the target, it would take its place.
+    symlink('src/Real.php', $repository . '/zlink.php');
+    commitAll($repository, 'feature');
+    unlink($repository . '/C.php');
+    symlink('B.php', $repository . '/C.php');
+    symlink('src/Real.php', $repository . '/zuntracked.php');
+
+    expect(ChangedLines::since($repository, 'master'))->toBe([
+        $repository . '/B.php' => [2],
+        $repository . '/src/Real.php' => [4],
     ]);
 });
 
@@ -163,22 +226,29 @@ it('takes the reference itself as the base when there is no merge base, as in a 
         ->and(fn (): array => ChangedLines::since($repository, 'nowhere'))->toThrow(RuntimeException::class);
 });
 
-it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (bool $configured): void {
+it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (?string $attribute): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
+    mkdir($repository . '/shared');
     gitRepository($repository);
 
-    if ($configured) {
-        configureGitDiffAgainstParsing($repository);
+    if ($attribute !== null) {
+        configureGitDiffAgainstParsing($repository, $attribute);
     }
 
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// two\n");
+    file_put_contents($repository . '/shared/old.php', "<?php\n// one\n");
     commitAll($repository);
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// changed\n");
     file_put_contents($repository . '/project/app/Fresh.php', "<?php\n");
+    file_put_contents($repository . '/shared/old.php', "<?php\n// two\n");
+    // Untracked outside the project: git ls-files run in the project would list only what is below it.
+    file_put_contents($repository . '/shared/new.php', "<?php\n");
 
     expect(ChangedLines::since($repository . '/project', 'master'))->toBe([
         $repository . '/project/app/Fresh.php' => null,
         $repository . '/project/app/Order.php' => [3],
+        $repository . '/shared/new.php' => null,
+        $repository . '/shared/old.php' => [2],
     ]);
-})->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);
+})->with(gitConfigurations());

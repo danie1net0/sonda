@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Git;
 
-use function preg_match, str_starts_with, substr, trim;
+use function preg_match, str_starts_with, substr;
 
 /**
  * The PHP files changed since a reference and, in each, the lines the change added or replaced:
@@ -16,65 +16,73 @@ final class ChangedLines
 {
     /**
      * The diff as addedLinesByFile() reads it, whatever the configuration of git says: no colour,
-     * no external diff nor text conversion, renames found, and the new path from the top level
-     * under `b/` (`diff.relative` is set by `-c`, as `--no-relative` only came with git 2.28).
+     * no external diff nor text conversion, every file as text (a `-diff` or `binary` attribute
+     * would print `Binary files differ` instead of its lines), renames found, and the new path under
+     * `b/`. It runs at the top level, as the listings do, so the path is from there whatever
+     * `diff.relative` says.
      */
-    private const array DIFF = ['-c', 'diff.relative=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--dst-prefix=b/', '--unified=0'];
+    private const array DIFF = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--text', '--find-renames', '--dst-prefix=b/'];
 
     /** @return array<string, list<int>|null> real path => changed lines, sorted by path */
     public static function since(string $repository, string $reference): array
     {
-        // The listings and the diff headers name paths from the top level, which a project in a subdirectory of the repository is not.
-        $root = trim(Git::run($repository, ['rev-parse', '--show-toplevel']));
-        $base = Git::base($repository, $reference);
-        $hunks = self::addedLinesByFile(Git::run($repository, [...self::DIFF, $base]));
-        $changes = [];
+        $changes = ChangedFiles::since($repository, $reference);
+        $hunks = self::addedLinesByFile(Git::run($changes->root, [...self::DIFF, $changes->base]));
+        $lines = [];
 
-        foreach (self::phpFiles($root, Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', '-z', $base])) as $relative => $path) {
-            $changes[$path] = $hunks['b/' . $relative] ?? [];
+        foreach (self::phpFiles($changes->root, $changes->changed) as $relative => $path) {
+            $lines[$path] = $hunks['b/' . $relative] ?? [];
         }
 
-        foreach (self::phpFiles($root, Git::run($repository, ['ls-files', '-z', '--others', '--exclude-standard', '--full-name'])) as $path) {
-            $changes[$path] = null;
+        foreach (self::phpFiles($changes->root, $changes->untracked) as $path) {
+            $lines[$path] = null;
         }
 
-        ksort($changes);
+        ksort($lines);
 
-        return $changes;
+        return $lines;
     }
 
     /**
      * The PHP files of a listing that still exist, by their path in the listing, which is relative
-     * to the top level. The listing ends each path with a NUL byte (`-z`), and names it as it is:
-     * without it, git quotes a path that holds a non-ASCII byte.
+     * to the top level. A link is left out: its real path is its target's, whose lines its own
+     * diff (the target's path, as one line) would take the place of; the target comes through its
+     * own entry when it changed.
+     *
+     * @param list<string> $listing
      *
      * @return array<string, string> relative path => real path
      */
-    private static function phpFiles(string $root, string $listing): array
+    private static function phpFiles(string $root, array $listing): array
     {
         $files = [];
 
-        foreach (explode("\0", $listing) as $relative) {
-            $path = realpath($root . '/' . $relative);
+        foreach ($listing as $relative) {
+            $entry = $root . '/' . $relative;
+            $path = realpath($entry);
 
-            // A deleted file has no real path; the empty last entry resolves to the top level itself.
-            if ($path !== false && str_ends_with($path, '.php')) {
-                $files[$relative] = $path;
+            // A deleted file has no real path.
+            if ($path === false || is_link($entry) || ! str_ends_with($path, '.php')) {
+                continue;
             }
+
+            $files[$relative] = $path;
         }
 
         return $files;
     }
 
     /**
-     * The lines of the new version that a diff without context added or replaced, by file: each
-     * file starts with `diff --git`, its `+++ b/<path>` header names it (`+++ /dev/null` a deleted
-     * one, whose hunks add no line), and each `@@ -a,b +c,d @@` hunk header adds `d` lines from
-     * `c`, one when `d` is absent, none when it is zero. The diff covers the whole tree so that a
-     * renamed file keeps only the lines its content changed.
+     * The lines of the new version that a diff added or replaced, by file: each file starts with
+     * `diff --git`, its `+++ b/<path>` header names it (`+++ /dev/null` a deleted one, whose hunks
+     * add no line), and each `@@ -a,b +c,d @@` hunk header starts the count of the new version at
+     * `c`. The count walks the lines of the hunk, as the `+c,d` range would take in the lines of
+     * context the configuration may ask for (`diff.context`, `diff.interHunkContext`, the
+     * `--unified` of `GIT_DIFF_OPTS`). The diff covers the whole tree so that a renamed file keeps
+     * only the lines its content changed.
      *
-     * Only the first `+++ ` line of a file is its header: after it, one is an added line whose
-     * content starts with `++ `, as `++ $count;` does.
+     * Outside a hunk, a `+++ ` line is a header; within one, it is an added line whose content
+     * starts with `++ `, as `++ $count;` does.
      *
      * @return array<string, list<int>> name in the `+++` header => lines
      */
@@ -82,27 +90,53 @@ final class ChangedLines
     {
         $lines = [];
         $file = null;
+        // The line of the new version that the next line of the hunk stands for; null outside a hunk.
+        $next = null;
 
         foreach (explode("\n", $diff) as $diffLine) {
             if (str_starts_with($diffLine, 'diff --git ')) {
-                $file = null;
-            }
+                $next = null;
 
-            if ($file === null && str_starts_with($diffLine, '+++ ')) {
-                $file = self::headerName(substr($diffLine, 4));
-            }
-
-            if (preg_match('/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/', $diffLine, $hunk) !== 1) {
                 continue;
             }
 
-            // A hunk without its count is one line: that group comes last, so the match leaves it out.
-            foreach (self::hunkLines((int) $hunk[1], (int) ($hunk[2] ?? 1)) as $line) {
-                $lines[$file][] = $line;
+            if ($next === null && str_starts_with($diffLine, '+++ ')) {
+                $file = self::headerName(substr($diffLine, 4));
+
+                continue;
             }
+
+            if (preg_match('/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/', $diffLine, $hunk) === 1) {
+                $next = (int) $hunk[1];
+
+                continue;
+            }
+
+            // Outside a hunk, the other lines are headers: `---`, `index`, `rename from` and the like.
+            if ($next === null) {
+                continue;
+            }
+
+            if (str_starts_with($diffLine, '+')) {
+                $lines[$file][] = $next;
+            }
+
+            $next += self::newLinesOf($diffLine);
         }
 
         return $lines;
+    }
+
+    /** How many lines of the new version a line of a hunk stands for: one or none. */
+    private static function newLinesOf(string $hunkLine): int
+    {
+        // A removed line is no line of the new version, nor is the note that a side ends without a newline.
+        if (str_starts_with($hunkLine, '-') || str_starts_with($hunkLine, '\\')) {
+            return 0;
+        }
+
+        // An added line or one of context, which `diff.suppressBlankEmpty` prints empty when it is blank.
+        return 1;
     }
 
     /**
@@ -120,17 +154,5 @@ final class ChangedLines
         }
 
         return stripcslashes($quoted[1]);
-    }
-
-    /** @return list<int> the lines of a hunk, from its first one */
-    private static function hunkLines(int $start, int $count): array
-    {
-        $lines = [];
-
-        for ($line = $start; $line < $start + $count; $line++) {
-            $lines[] = $line;
-        }
-
-        return $lines;
     }
 }
