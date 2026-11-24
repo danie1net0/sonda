@@ -969,10 +969,10 @@ it('leaves the map out of what changed even when --map reaches it through anothe
 });
 
 it('warns when the details of some test could not be read, keeping the coverage', function (): void {
-    [$status, $output] = runTestCommand(new FakeRunner(problems: ['Cannot access private property']), fakeProject(), new TestOptions(), TemporaryDirectory::create());
+    [$status, $output] = runTestCommand(new FakeRunner(problems: ['Sonda could not read the file or the size of some test: Cannot access private property', 'Sonda could not instrument app/Order.php']), fakeProject(), new TestOptions(), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($output)->toContain("Coverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nWarning: Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: Cannot access private property\n");
+        ->and($output)->toContain("Coverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nWarning: Sonda could not read the file or the size of some test: Cannot access private property\nWarning: Sonda could not instrument app/Order.php\n");
 });
 
 it('points at nothing in Code Quality when what changed since the reference is outside the source', function (): void {

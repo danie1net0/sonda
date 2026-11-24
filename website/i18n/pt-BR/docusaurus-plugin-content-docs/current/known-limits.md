@@ -42,6 +42,10 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 - **`get_defined_vars()` chamado por outro nome.** No modo rápido (o padrão), cada função tem uma
   referência local chamada `$__sonda`. A chamada direta a `get_defined_vars()` não a vê; a que
   chega a ela por outro caminho (`compact('__sonda')`, variável variável) vê.
+- **Um php-parser mais antigo que o PHP.** O Sonda lê o código com o php-parser, que aprende a
+  sintaxe de cada PHP depois dele (o operador pipe `|>` do PHP 8.5 pede o php-parser 5.5). Um
+  arquivo do alvo que o PHP roda e o php-parser não lê roda sem sondas: o comando avisa que ele
+  fica sem medição, com o erro do parser. Atualizar o `nikic/php-parser` resolve.
 - **Carregado antes da instrumentação, num processo que não pode recomeçar.** Um arquivo do alvo
   que já está carregado quando o bootstrap roda faz o processo começar de novo (veja como
   funciona). Um teste que o PHPUnit roda em processo separado, e um worker do paralelo iniciado sem

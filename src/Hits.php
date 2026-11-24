@@ -21,7 +21,7 @@ final class Hits
     /** When true, only probes hit inside a test count (the window PHPUnit gives Xdebug). */
     public static bool $perTest = false;
 
-    /** @var array<string, true> what kept the details of some test from being read, by message */
+    /** @var array<string, true> what the run could not measure or read, each in a sentence of its own, by sentence */
     public static array $problems = [];
 
     /** @var array<string, true> tests that failed or errored, until they finish */

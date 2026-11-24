@@ -25,7 +25,7 @@ final class FinishTestSubscriber implements FinishedSubscriber
             $file = $this->file($test);
             $size = $this->size($test);
         } catch (Throwable $throwable) {
-            Hits::$problems[$throwable->getMessage()] = true;
+            Hits::$problems["Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: {$throwable->getMessage()}"] = true;
             $file = $test->file();
             $size = 'unknown';
         }

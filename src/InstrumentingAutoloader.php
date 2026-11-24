@@ -185,13 +185,18 @@ final class InstrumentingAutoloader
 
     /**
      * The instrumented copy of a file of the scope, or null when it does not parse: PHP, given the
-     * file itself, then raises its own ParseError, which the parser's error would stand in for.
+     * file itself, then raises its own ParseError, which the parser's error would stand in for. A
+     * php-parser older than the PHP that runs the tests does not parse some code that PHP does
+     * (the pipe operator of PHP 8.5 needs php-parser 5.5): the file then runs without probes, and
+     * the run says that it is not measured, which its 0% alone would not.
      */
     private function copyOf(string $path): ?string
     {
         try {
             return $this->instrumented($path);
-        } catch (Error) {
+        } catch (Error $error) {
+            Hits::$problems["Sonda could not instrument {$path}, so it is not measured: {$error->getMessage()}"] = true;
+
             return null;
         }
     }

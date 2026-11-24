@@ -221,7 +221,7 @@ final readonly class TestCommand
         fwrite($output, "\n" . $this->summary($coverage) . "\n");
 
         foreach ($run->problems as $problem) {
-            fwrite($output, "Warning: Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: {$problem}\n");
+            fwrite($output, "Warning: {$problem}\n");
         }
 
         if ($options->text) {

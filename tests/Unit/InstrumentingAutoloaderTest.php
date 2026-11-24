@@ -276,6 +276,24 @@ it('leaves a file of the scope that does not parse to PHP, which gives its own P
         ->and($autoloader->run()->files)->toBe([]);
 });
 
+it('says that a file of the scope php-parser does not parse is not measured, for PHP may still run it', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    $path = $directory . '/app/broken.php';
+    // A php-parser older than PHP fails the same way on code that PHP runs, as on code that never parses.
+    file_put_contents($path, "<?php\n\nreturn [1, 2;\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+
+    $copy = $autoloader->copyFor($path);
+
+    $problems = $autoloader->run()->problems;
+
+    // What the parser expects in its place varies between versions of php-parser.
+    expect($copy)->toBeNull()
+        ->and($problems)->toHaveCount(1)
+        ->and($problems[0])->toStartWith("Sonda could not instrument {$path}, so it is not measured: Syntax error, unexpected ';'")
+        ->toEndWith(' on line 3');
+});
+
 it('leaves a Blade template of the scope to the views, which instrument its compiled code', function (): void {
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
     file_put_contents($directory . '/app/home.blade.php', '<?php echo 1;');

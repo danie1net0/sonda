@@ -80,5 +80,6 @@ it('keeps the probes of a test whose details cannot be read, and says what went 
         ->and(recordsOf(Hits::tests())[$test->id()][1])->toBe('unknown')
         // What PHPUnit says of a class it cannot load depends on whether assertions run.
         ->and(array_values(Hits::$problems))->toBe([true])
-        ->and((string) array_key_first(Hits::$problems))->not->toBe('');
+        ->and((string) array_key_first(Hits::$problems))->toStartWith('Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: ')
+        ->not->toEndWith(': ');
 });

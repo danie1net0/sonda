@@ -42,6 +42,10 @@ The limits found so far; an issue is welcome for any other.
 - **`get_defined_vars()` called by another name.** In the fast mode (the default) each function
   has a local reference named `$__sonda`. A direct call to `get_defined_vars()` does not see it;
   a call that reaches it another way (`compact('__sonda')`, a variable variable) does.
+- **A php-parser older than PHP.** Sonda reads the code with php-parser, which learns the syntax
+  of each PHP after it (the pipe operator `|>` of PHP 8.5 needs php-parser 5.5). A file of the
+  target that PHP runs and php-parser does not parse runs without probes: the command says that it
+  is not measured, with the error of the parser. Updating `nikic/php-parser` fixes it.
 - **Loaded before the instrumentation, in a process that cannot start again.** A file of the
   target that is already loaded when the bootstrap runs makes the process start again (see how it
   works). A test that PHPUnit runs in a separate process, and a parallel worker started without
