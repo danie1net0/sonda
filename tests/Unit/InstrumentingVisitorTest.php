@@ -763,6 +763,48 @@ it('probes empty bodies as outcomes without a line, in braces, in the alternativ
         ]);
 });
 
+it('probes bodies holding only comments as the empty bodies they are', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a) { // todo
+    }
+    if ($b) {
+        // one
+    } elseif ($c) { /* two */ } else { # three
+    }
+    while ($a) { /* wait */ }
+    do { /* wait */ } while ($a);
+    foreach ($a as $b): // each
+    endforeach;
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a) { // todo
+    {p5}}
+    {p1}if ($b) {
+        // one
+    {p6}} elseif ({o7}$c{c}) { /* two */ {p8}} else { # three
+    {p9}}
+    {p2}while ($a) { /* wait */ {p10}}
+    {p3}do {{p12} /* wait */ } while ({o11}$a{c});
+    {p4}foreach ($a as $b): // each
+    {p13}endforeach;
+    PHP . "\n"))
+        ->and(branchLinesOf($probes))->toBe([3, 6, 7, 8, 9, 11]);
+});
+
+it('gives an if whose body holds only a comment both outcomes in strict mode', function (): void {
+    [$code, $probes] = instrumentCode("<?php\nif (\$a) { // todo\n}\n", strict: true);
+
+    expect($code)->toBe(expected("<?php\n{p0}if (\$a) { // todo\n{p1}} else { {p2} }\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(null, true, '{main}', 3, 3),
+            2 => new Probe(null, true, '{main}', 3, 3),
+        ]);
+});
+
 it('probes a lone ; body of the alternative syntax after its colon, inside it, before an elseif or else too', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php

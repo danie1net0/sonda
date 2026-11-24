@@ -707,19 +707,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Body of if/elseif/else/loops. An unbraced body (always a single statement) gets
-     * braces, so its probe can go before it. An empty body gets a probe of its own, with
-     * no line: running it is an outcome, even though no line runs. A body Blade wrote around the
-     * template is not an outcome: its lines are probed, the decision is not.
+     * braces, so its probe can go before it. An empty body, or one holding only comments, gets a
+     * probe of its own, with no line: running it is an outcome, even though no line runs. A body
+     * Blade wrote around the template is not an outcome: its lines are probed, the decision is not.
      *
      * @param array<Node> $statements
      */
     private function body(Node $owner, array $statements, bool $isOutcome = true): void
     {
-        if ($statements === [] && $isOutcome) {
+        $isEmpty = array_all($statements, static fn (Node $statement): bool => $statement instanceof Nop);
+
+        if ($isEmpty && $isOutcome) {
             $this->emptyBody($owner);
         }
 
-        if ($statements === []) {
+        if ($isEmpty) {
             return;
         }
 
