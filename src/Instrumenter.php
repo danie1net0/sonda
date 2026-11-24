@@ -7,8 +7,8 @@ namespace Sonda;
 use PhpParser\{Node, NodeTraverser, Parser, ParserFactory};
 
 /**
- * Source-level instrumenter: inserts probe text at byte offsets of the original source,
- * so line numbers never move.
+ * Source-level instrumenter: inserts probe text, which holds no newline, at byte offsets of the
+ * original source and takes none of its newlines away, so line numbers never move.
  */
 final readonly class Instrumenter
 {

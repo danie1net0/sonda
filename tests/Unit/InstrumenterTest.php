@@ -169,6 +169,22 @@ it('renders an instrumented template exactly as the original', function (): void
     expect(Hits::$current['file'])->not->toBeEmpty();
 });
 
+it('keeps the output and the lines of a template whose inline HTML starts with a newline', function (string $newline): void {
+    $template = "{$newline}<p>x</p>{$newline}<?php echo __LINE__; ?>{$newline}{$newline}<p>y</p><?php echo __LINE__;";
+    $render = static function (string $path): string {
+        ob_start();
+        require $path;
+
+        return (string) ob_get_clean();
+    };
+    $original = writeSource($template);
+    $instrumented = TemporaryDirectory::create() . '/template.php';
+    file_put_contents($instrumented, new Instrumenter()->instrument($original, 'file')->code);
+
+    expect($render($original))->toBe("{$newline}<p>x</p>{$newline}3{$newline}<p>y</p>5")
+        ->and($render($instrumented))->toBe($render($original));
+})->with(["\n", "\r\n", "\r"]);
+
 it('keeps the behavior of ?-> chains, also with undefined values in silent contexts', function (): void {
     $code = <<<'PHP'
     <?php

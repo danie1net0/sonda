@@ -811,10 +811,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $code = $prefix . $this->probeCode($id) . ';';
 
-        // Inline HTML runs as an echo: its probe opens PHP mode for itself. The closing tag eats
-        // one newline, so a newline the HTML starts with (at the top of the file) is given back.
+        // Inline HTML runs as an echo: its probe opens PHP mode for itself. The closing tag of the
+        // probe eats a newline the HTML starts with: the probe prints it, and no line is added.
         if ($statement instanceof InlineHTML) {
-            $code = '<?php ' . $code . ' ?>' . $this->leadingNewline($this->tokens[$statement->getStartTokenPos()]->text);
+            $code = '<?php ' . $code . $this->leadingNewlineEcho($this->tokens[$statement->getStartTokenPos()]->text) . ' ?>';
         }
 
         $this->edits[] = Edit::opening($statement->getStartFilePos(), $code);
@@ -850,13 +850,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->close($expression->getEndFilePos() + 1, ') : null)');
     }
 
-    private function leadingNewline(string $text): string
+    /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
+    private function leadingNewlineEcho(string $text): string
     {
-        if (str_starts_with($text, "\r\n")) {
-            return "\r\n";
+        if (preg_match('/^(\r\n|\n|\r)/', $text, $newline) !== 1) {
+            return '';
         }
 
-        return str_starts_with($text, "\n") ? "\n" : '';
+        return ' echo "' . addcslashes($newline[1], "\r\n") . '";';
     }
 
     /**

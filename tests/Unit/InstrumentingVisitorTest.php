@@ -80,13 +80,17 @@ it('probes inline HTML in a PHP tag of its own, as the echo it is', function ():
         ]);
 });
 
-it('gives back the newline the closing tag of the probe eats at the top of a template', function (): void {
+it('prints the newline the closing tag of the probe eats before inline HTML, so no line moves', function (): void {
     [$unix] = instrumentCode("\n<p>x</p>\n<?php echo 1;\n");
     [$windows] = instrumentCode("\r\n<p>x</p>\r\n<?php echo 1;\r\n");
+    [$classicMac] = instrumentCode("\r<p>x</p>\n<?php echo 1;\n");
+    [$middle] = instrumentCode("<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 1;\n");
     [$plain] = instrumentCode("<p>x</p>\n<?php echo 1;\n");
 
-    expect($unix)->toBe(expected("<?php {p0} ?>\n\n<p>x</p>\n<?php {p1}echo 1;\n"))
-        ->and($windows)->toBe(expected("<?php {p0} ?>\r\n\r\n<p>x</p>\r\n<?php {p1}echo 1;\r\n"))
+    expect($unix)->toBe(expected("<?php {p0} echo \"\\n\"; ?>\n<p>x</p>\n<?php {p1}echo 1;\n"))
+        ->and($windows)->toBe(expected("<?php {p0} echo \"\\r\\n\"; ?>\r\n<p>x</p>\r\n<?php {p1}echo 1;\r\n"))
+        ->and($classicMac)->toBe(expected("<?php {p0} echo \"\\r\"; ?>\r<p>x</p>\n<?php {p1}echo 1;\n"))
+        ->and($middle)->toBe(expected("<?php {p0}\$a = 1; ?>\n<?php {p1} echo \"\\n\"; ?>\n<p>x</p>\n<?php {p2}echo 1;\n"))
         ->and($plain)->toBe(expected("<?php {p0} ?><p>x</p>\n<?php {p1}echo 1;\n"));
 });
 
@@ -2020,10 +2024,10 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
         ]);
 });
 
-it('gives back the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
+it('prints the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
     [$code] = instrumentCode("\r\n<p>x</p><?php echo 1;\r\n");
 
-    expect($code)->toBe(expected("<?php {p0} ?>\r\n\r\n<p>x</p><?php {p1}echo 1;\r\n"));
+    expect($code)->toBe(expected("<?php {p0} echo \"\\r\\n\"; ?>\r\n<p>x</p><?php {p1}echo 1;\r\n"));
 });
 
 it('leaves a hook declared without a body alone, by reference or not', function (): void {
