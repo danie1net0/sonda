@@ -118,7 +118,9 @@ jobs:
   # covers. PCOV maps tests to lines; the opcache stays off in the CLI, where it hides lines from that map.
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The whole of src/ (no base, or a change to the helpers of tests/) is about 3900 mutants: 16 minutes on 8 cores
+    # in Docker, so some 35 to 45 on the 4 vCPUs of a runner. 90 leaves room for src/ to grow and for a slow runner.
+    timeout-minutes: 90
     name: Mutation testing of changed code
     steps:
       - uses: actions/checkout@v7
