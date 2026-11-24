@@ -798,17 +798,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * A branch probe inside an empty body: before its closing brace, before the `endif`-like
-     * keyword of the alternative syntax, or after the `:` that opens an empty `else:`. A body
-     * that is a lone `;` has nowhere to hold one.
+     * A branch probe inside an empty body: before its closing brace, after the `{` of a `do` or the
+     * `:` of the alternative syntax, after that `:` when the body is a lone `;`, or before the
+     * `endif`-like keyword that ends the node. An unbraced lone `;` has nowhere to hold one.
      */
     private function emptyBody(Node $owner): void
     {
-        $closing = $this->bodyClosing($owner);
-        $position = match (true) {
-            $closing->text === '}' => $closing->pos,
-            $closing->text === '{', $closing->text === ':' => $closing->pos + 1,
-            default => $this->alternativeClosingPosition($owner->getEndTokenPos()),
+        $closingPosition = $this->bodyClosing($owner);
+        $closing = $this->tokens[$closingPosition];
+        $position = match ($closing->text) {
+            '}' => $closing->pos,
+            '{', ':' => $closing->pos + 1,
+            default => $this->alternativeBodyPosition($closingPosition),
         };
 
         if ($position === null) {
@@ -823,28 +824,36 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The token that closes the body of a node: the brace a `do` opens with, the brace or colon
+     * The index of the token that closes the body of a node: the brace a `do` opens with, the token
      * before the `elseif` or `else` that follows an `if`, or else the last token of the node.
      */
-    private function bodyClosing(Node $owner): Token
+    private function bodyClosing(Node $owner): int
     {
         if ($owner instanceof Do_) {
-            return $this->tokens[$this->nextSignificantToken($owner->getStartTokenPos())];
+            return $this->nextSignificantToken($owner->getStartTokenPos());
         }
 
         $follower = $owner instanceof If_ ? ($owner->elseifs[0] ?? $owner->else) : null;
 
         if ($follower instanceof Node) {
-            return $this->previousSignificantToken($follower->getStartTokenPos());
+            return $this->previousSignificantPosition($follower->getStartTokenPos());
         }
 
-        return $this->tokens[$owner->getEndTokenPos()];
+        return $owner->getEndTokenPos();
     }
 
-    /** The position of the `endif`, `endwhile`, `endfor` or `endforeach` that ends a body, when there is one. */
-    private function alternativeClosingPosition(int $end): ?int
+    /**
+     * Where an empty body that ends with a `;` holds its probe, by the token before that `;`: after
+     * the `:` that opens a lone `;` in the alternative syntax, before the `endif`, `endwhile`, `endfor`
+     * or `endforeach` that ends the node, and nowhere after anything else (an unbraced lone `;`).
+     */
+    private function alternativeBodyPosition(int $semicolon): ?int
     {
-        $token = $this->previousSignificantToken($end);
+        $token = $this->previousSignificantToken($semicolon);
+
+        if ($token->text === ':') {
+            return $token->pos + 1;
+        }
 
         return $token->is([T_ENDIF, T_ENDWHILE, T_ENDFOR, T_ENDFOREACH]) ? $token->pos : null;
     }
@@ -951,14 +960,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->edits[] = Edit::closing($position, -$this->visitIndex, $text);
     }
 
-    /** Skips whitespace, comments and `?>`, which in templates sits between a brace and the HTML it opens. */
     private function previousSignificantToken(int $position): Token
+    {
+        return $this->tokens[$this->previousSignificantPosition($position)];
+    }
+
+    /** Skips whitespace, comments and `?>`, which in templates sits between a brace and the HTML it opens. */
+    private function previousSignificantPosition(int $position): int
     {
         do {
             $position--;
         } while ($this->tokens[$position]->isIgnorable() || $this->tokens[$position]->id === T_CLOSE_TAG);
 
-        return $this->tokens[$position];
+        return $position;
     }
 
     /**

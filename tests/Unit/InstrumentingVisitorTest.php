@@ -649,6 +649,46 @@ it('probes empty bodies as outcomes without a line, in braces, in the alternativ
         ]);
 });
 
+it('probes a lone ; body of the alternative syntax after its colon, inside it, before an elseif or else too', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a): ; else: run(); endif;
+    if ($a): ; elseif ($b): ; else: ; endif;
+    if ($a) ; else run();
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a):{p3} ; else: {p4}run(); endif;
+    {p1}if ($a):{p5} ; elseif ({o6}$b{c}):{p7} ; else:{p8} ; endif;
+    {p2}if ($a) ; else { {p9}run(); }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(3, false, '{main}', 0, 0),
+            2 => new Probe(4, false, '{main}', 0, 0),
+            3 => new Probe(null, true, '{main}', 2, 2),
+            4 => new Probe(2, true, '{main}', 2, 2),
+            5 => new Probe(null, true, '{main}', 3, 3),
+            6 => new Probe(3, false, '{main}', 3, 3),
+            7 => new Probe(null, true, '{main}', 3, 3),
+            8 => new Probe(null, true, '{main}', 3, 3),
+            9 => new Probe(4, true, '{main}', 4, 4),
+        ]);
+});
+
+it('keeps the probe of a lone ; body in its own branch when strict mode adds the else', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a): ; elseif ($b): run(); endif;
+    PHP . "\n", strict: true);
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a):{p1} ; elseif ({o3}$b{c}): {p4}run(); else: {p2} endif;
+    PHP . "\n"));
+});
+
 it('adds an else to ifs without one in strict mode, alternative syntax included', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
