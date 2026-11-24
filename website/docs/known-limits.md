@@ -52,6 +52,10 @@ The limits found so far; an issue is welcome for any other.
   target that is already loaded when the bootstrap runs makes the process start again (see how it
   works). A test that PHPUnit runs in a separate process, and a parallel worker started without
   Symfony's `PhpExecutableFinder`, cannot: Sonda says which files are not measured in that process.
+  PHPUnit 11 starts the process of an isolated test without the prepend file, so a helper of
+  Composer's `files` is not measured there. Anything that process writes to its error output
+  PHPUnit takes for an error of the test, so Sonda writes nothing there: the command gives the
+  warning after the suite.
 - **Extensions of the command line, in a process started again.** The process started again keeps
   the settings its PHP was given (`-d`, the file of `-c`, `-n`), but not an extension loaded with
   `-d extension=` or `-d zend_extension=`, nor a value with `${`, which the ini parser reads as an

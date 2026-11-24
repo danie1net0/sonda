@@ -52,7 +52,10 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   que já está carregado quando o bootstrap roda faz o processo começar de novo (veja como
   funciona). Um teste que o PHPUnit roda em processo separado, e um worker do paralelo iniciado sem
   o `PhpExecutableFinder` do Symfony, não podem: o Sonda diz quais arquivos ficam sem medição
-  naquele processo.
+  naquele processo. O PHPUnit 11 inicia o processo de um teste isolado sem o arquivo de prepend,
+  então um helper da chave `files` do Composer fica sem medição ali. O PHPUnit toma qualquer coisa
+  que esse processo escreva na saída de erro por um erro do teste, então o Sonda não escreve nada
+  ali: o comando dá o aviso depois da suíte.
 - **Extensões da linha de comando, num processo que recomeça.** O processo que começa de novo
   mantém as configurações dadas ao PHP (`-d`, o arquivo do `-c`, `-n`), mas não uma extensão
   carregada com `-d extension=` ou `-d zend_extension=`, nem um valor com `${`, que o leitor de ini

@@ -180,6 +180,20 @@ function projectLoadedBeforeTheBootstrap(): string
     return $root;
 }
 
+/**
+ * The helpers project with PHPUnit as Composer installs it: the runner requires the project's
+ * autoloader, helpers included, and so does the child of each isolated test, before the bootstrap.
+ */
+function projectRequiredByTheRunnerInEachProcess(): string
+{
+    $root = helpersProject();
+    $runner = dirname(__DIR__, 2) . '/vendor/phpunit/phpunit/phpunit';
+    unlink($root . '/vendor/bin/phpunit');
+    file_put_contents($root . '/vendor/bin/phpunit', "<?php\n\n\$GLOBALS['_composer_autoload_path'] = __DIR__ . '/../autoload.php';\n\nrequire '{$runner}';\n");
+
+    return $root;
+}
+
 /** @return array{0: int, 1: string} the exit code and everything the command printed */
 function sonda(string $root, string ...$arguments): array
 {
@@ -422,6 +436,17 @@ it('warns, and declares nothing twice, in a process it cannot start again', func
         ->and($output)->toContain('OK (3 tests, 4 assertions)')
         ->toContain("Sonda: loaded before the instrumentation, in a process that cannot be started again, and not measured in it:\n  {$root}/src/helpers.php\n  {$root}/src/Shipping.php\n")
         ->not->toContain('Cannot redeclare');
+});
+
+it('warns after the suite of what the process of an isolated test could not measure, without making an error of the test', function (): void {
+    $root = projectRequiredByTheRunnerInEachProcess();
+
+    // A process that cannot start again gives its children no prepend file, as PHPUnit 11 gives none to them.
+    [$status, $output] = sondaIn($root, ['TEST_TOKEN' => '1'], 'test', '--no-parallel', '--', '--process-isolation');
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('OK (3 tests, 4 assertions)')
+        ->toContain("Warning: Sonda, in the process of an isolated test: loaded before the instrumentation, in a process that cannot be started again, and not measured in it:\n  {$root}/src/helpers.php\n");
 });
 
 it('shows the classes of the source under their own files, to reflection and to the code that reads their variables', function (): void {

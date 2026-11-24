@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Cli\Version;
+use Sonda\Run;
 
 /**
  * Runs an entry point of sonda (bootstrap.php, report.php) in a process of its own.
@@ -194,6 +195,16 @@ it('says that the files included by their path are not measured where another st
     expect($output)->toBe("Sonda: another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.\n")
         ->and($status)->toBe(0)
         ->and(glob($directory . '/runs/run-*.ser'))->toHaveCount(1);
+
+    // The child of an isolated test, which PHPUnit makes recognizable by a function of its own.
+    file_put_contents($directory . '/child.php', '<?php function __phpunit_run_isolated_test(): void {}');
+    $environment = [...getenv(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/child-runs', 'SONDA_INCLUDES' => '1'];
+
+    [$childStatus, $childOutput] = commandStatusAndOutput([PHP_BINARY, '-d', 'auto_prepend_file=' . $directory . '/child.php', $sonda . '/bootstrap.php'], $directory, $environment);
+
+    expect($childOutput)->toBe('')
+        ->and($childStatus)->toBe(0)
+        ->and(Run::loadDirectory($directory . '/child-runs')->problems)->toBe(['Sonda, in the process of an isolated test: another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.']);
 });
 
 it('registers the autoloader of the sonda classes once in a process that runs the prepend file and then the bootstrap', function (): void {
