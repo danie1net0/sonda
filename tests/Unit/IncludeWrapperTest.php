@@ -140,11 +140,32 @@ it('passes the stream options it knows on to the file and declines the others', 
     expect(stream_set_blocking($handle, true))->toBeTrue()
         ->and(stream_set_blocking($handle, false))->toBeTrue()
         ->and(stream_set_timeout($handle, 1))->toBeFalse()
-        ->and(stream_set_write_buffer($handle, 0))->toBe(-1)
-        ->and(stream_set_read_buffer($handle, 0))->toBe(0)
-        ->and(stream_set_read_buffer($handle, 4096))->toBe(0);
+        ->and(stream_set_write_buffer($handle, 0))->toBe(-1);
 
     fclose($handle);
+});
+
+it('keeps the read buffer, which PHP keeps for a wrapper of PHP code, and refuses to drop it', function (): void {
+    $path = TemporaryDirectory::create() . '/file.txt';
+    file_put_contents($path, str_repeat('a', 20));
+    wrapping(static fn (): ?string => null);
+
+    $reader = fopen($path, 'r');
+    $unbuffered = stream_set_read_buffer($reader, 0);
+    $buffered = stream_set_read_buffer($reader, 4096);
+    $first = fread($reader, 5);
+    // Another writer changes bytes the reader has not consumed yet: they are in its buffer already.
+    $writer = fopen($path, 'r+');
+    fseek($writer, 5);
+    fwrite($writer, 'BBBBB');
+    fclose($writer);
+    $second = fread($reader, 5);
+    fclose($reader);
+
+    expect($unbuffered)->toBe(-1)
+        ->and($buffered)->toBe(0)
+        ->and($first)->toBe('aaaaa')
+        ->and($second)->toBe('aaaaa');
 });
 
 it('hands the underlying stream to stream_select', function (): void {

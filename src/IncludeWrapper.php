@@ -194,13 +194,22 @@ final class IncludeWrapper
     }
 
     /**
-     * What a plain file answers: it takes the blocking mode, which changes nothing for it, and a
-     * read buffer, which PHP keeps on the stream it reads this one through; it has no timeouts,
-     * nor a write buffer, which PHP's own wrapper only sets on a file of the C library.
+     * What a plain file answers: it takes the blocking mode, which changes nothing for it; it has
+     * no timeouts, nor a write buffer, which PHP's own wrapper only sets on a file of the C library.
+     * PHP reads this stream through a read buffer of its own, which it drops for a stream of its
+     * own wrapper and never for one of a wrapper of PHP code, whatever that answers: the buffer is
+     * taken, and dropping it refused, or a reader told its stream is unbuffered would read bytes
+     * another writer has changed since.
+     *
+     * @param int $value for the read buffer, STREAM_BUFFER_NONE to drop it, or the kind of buffer to keep
      */
-    public function stream_set_option(int $option): bool
+    public function stream_set_option(int $option, int $value): bool
     {
-        return $option === STREAM_OPTION_BLOCKING || $option === STREAM_OPTION_READ_BUFFER;
+        if ($option === STREAM_OPTION_READ_BUFFER) {
+            return $value !== STREAM_BUFFER_NONE;
+        }
+
+        return $option === STREAM_OPTION_BLOCKING;
     }
 
     /** @return resource */

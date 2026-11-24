@@ -33,7 +33,9 @@ The limits found so far; an issue is welcome for any other.
   where an ACL, or root, may write what the bits forbid, the answer differs from the one without
   Sonda. Opening the file still gets the system's answer. And an include of a file that is not
   there gives the two warnings of PHP, the first one with the `stream_open` of the wrapper in place
-  of the reason of the system. `--no-includes` keeps the wrapper out of the tests.
+  of the reason of the system. A file opened there keeps its read buffer, which PHP never drops for
+  a stream wrapper of PHP code: `stream_set_read_buffer($file, 0)` gives -1, and the file stays
+  buffered. `--no-includes` keeps the wrapper out of the tests.
 - **OPcache in the test processes.** OPcache keeps compiled code by the path of the file, and the
   instrumented code is read under the path of the original: it would give one in place of the
   other, in the run and in later processes that share its file cache. Sonda turns OPcache off in

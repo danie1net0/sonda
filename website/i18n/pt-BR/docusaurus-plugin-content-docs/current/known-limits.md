@@ -33,7 +33,9 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   escrito em PHP, e não pelo sistema: onde uma ACL, ou o root, pode escrever o que os bits proíbem,
   a resposta difere da que se tem sem o Sonda. Abrir o arquivo continua com a resposta do sistema.
   E o include de um arquivo que não existe dá os dois avisos do PHP, o primeiro com o `stream_open`
-  do wrapper no lugar do motivo do sistema. O `--no-includes` deixa o wrapper fora dos testes.
+  do wrapper no lugar do motivo do sistema. Um arquivo aberto ali mantém o buffer de leitura, que
+  o PHP nunca tira de um stream wrapper escrito em PHP: o `stream_set_read_buffer($arquivo, 0)` dá
+  -1, e o arquivo segue com buffer. O `--no-includes` deixa o wrapper fora dos testes.
 - **OPcache nos processos dos testes.** O OPcache guarda o código compilado pelo caminho do
   arquivo, e o código instrumentado é lido com o caminho do original: um tomaria o lugar do outro,
   na execução e nos processos seguintes que dividem o cache em arquivo dela. O Sonda desliga o
