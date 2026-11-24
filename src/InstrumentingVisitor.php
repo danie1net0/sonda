@@ -528,18 +528,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->statementList($node->stmts, true);
 
-        // The catch line itself runs when the exception is caught.
-        $instrumentable = $this->instrumentable($node->stmts);
+        // The catch line itself runs when the exception is caught. Its probe goes right after the
+        // `{`, which leaves PHP mode only after it: a first statement may start with `<?=`, in HTML.
         $id = $this->probe(new Probe(
             $node->getStartLine(),
-            $instrumentable === [],
+            $this->instrumentable($node->stmts) === [],
             $this->currentFunction(),
             $node->getStartLine(),
             $node->getEndLine(),
         ));
-        $position = $instrumentable !== [] ? $instrumentable[0]->getStartFilePos() : $node->getEndFilePos();
+        $brace = $this->tokens[$this->nextTokenOfKind($node->getStartTokenPos(), '{')];
 
-        $this->edits[] = Edit::opening($position, $this->probeCode($id) . ';');
+        $this->edits[] = Edit::opening($brace->pos + 1, $this->probeCode($id) . ';');
     }
 
     private function enterCoalesce(Coalesce $node): void

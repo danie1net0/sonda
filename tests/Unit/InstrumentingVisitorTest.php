@@ -1025,12 +1025,12 @@ it('probes catch lines, empty catches and finally', function (): void {
     <?php
     {p0}try {
         {p1}run();
-    } catch (RuntimeException $exception) {
-        {p2}{p3}report($exception);
-    } catch (LogicException) {
+    } catch (RuntimeException $exception) {{p3}
+        {p2}report($exception);
+    } catch (LogicException) {{p4}
         // ignored
-    {p4}} catch (Error) {
-    {p5}} finally {
+    } catch (Error) {{p5}
+    } finally {
         {p6}cleanup();
     }
     PHP . "\n"))
@@ -1044,6 +1044,23 @@ it('probes catch lines, empty catches and finally', function (): void {
             6 => new Probe(10, true, '{main}', 10, 10),
         ]);
 });
+
+it('keeps the probe of a catch line in PHP mode when its first statement is a <?= echo', function (bool $strict, bool $fast): void {
+    $source = <<<'PHP'
+    <?php try { throw new Exception("boom"); } catch (Exception $e) { ?>
+    <?= $e->getMessage() ?>
+    <?php } ?>
+    PHP;
+    [$code] = instrumentCode($source, $strict, $fast);
+
+    ob_start();
+    eval('?>' . str_replace("'f'", "'t'", $code));
+
+    expect(ob_get_clean())->toBe('boom');
+})->with([
+    'plain' => [false, false],
+    'strict and fast' => [true, true],
+]);
 
 it('probes the statements of a standalone block', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
