@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Sonda\Cli\Version;
+
 /**
  * Runs an entry point of sonda (bootstrap.php, report.php) in a process of its own.
  *
@@ -48,4 +50,45 @@ it('ends the report with the message of a run directory it cannot read', functio
 
     expect($status)->toBe(1)
         ->and($output)->toBe("The directory {$directory}/runs has no sonda runs.\n");
+});
+
+it("runs the sonda classes of its own copy where the project's Composer maps the Sonda namespace elsewhere", function (): void {
+    $root = TemporaryDirectory::create();
+    $sonda = dirname(__DIR__, 2);
+    mkdir($root . '/vendor');
+    mkdir($root . '/decoy/Cli', 0o777, true);
+    // What Composer's autoload.php does: its class loader goes ahead of the ones already registered.
+    file_put_contents($root . '/vendor/autoload.php', <<<PHP
+    <?php
+    require '{$sonda}/vendor/autoload.php';
+
+    \$loader = new \\Composer\\Autoload\\ClassLoader(__DIR__);
+    \$loader->addPsr4('Sonda\\\\', __DIR__ . '/../decoy');
+    \$loader->register(true);
+
+    return \$loader;
+    PHP);
+    file_put_contents($root . '/decoy/Cli/Application.php', <<<'PHP'
+    <?php
+    namespace Sonda\Cli;
+
+    final class Application
+    {
+        public function __construct(mixed ...$parts)
+        {
+        }
+
+        public function run(mixed ...$parts): int
+        {
+            echo "the decoy ran\n";
+
+            return 9;
+        }
+    }
+    PHP);
+
+    [$status, $output] = runEntryPoint('bin/sonda', ['--version'], $root);
+
+    expect($output)->toBe('sonda ' . Version::of($sonda) . "\n")
+        ->and($status)->toBe(0);
 });
