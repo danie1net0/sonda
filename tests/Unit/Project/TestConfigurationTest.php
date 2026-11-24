@@ -304,6 +304,20 @@ it('leaves the excluded directories that narrow by name out of those the instrum
         ->files->toBe([]);
 });
 
+it('skips an excluded directory whole only when it leaves out every file the source includes, whatever their names', function (string $include, array $excludedPaths, array $files): void {
+    $directory = configurationProject('src/Legacy/Old.php', 'src/Legacy/helpers.inc', 'src/Legacy/Kept.php');
+    $path = writeConfiguration($directory, "<phpunit><source><include>{$include}</include><exclude><directory>src/Legacy</directory><directory suffix=\"Old.php\">src</directory></exclude></source></phpunit>");
+
+    expect(TestConfiguration::load($path))
+        ->excludedPaths->toBe(array_map(static fn (string $excluded): string => $directory . '/' . $excluded, $excludedPaths))
+        ->files->toBe(array_map(static fn (string $file): string => $directory . '/' . $file, $files));
+})->with([
+    'PHP files only' => ['<directory>src</directory><directory suffix="Service.php">src</directory>', ['src/Legacy'], []],
+    'another suffix too' => ['<directory>src</directory><directory suffix=".inc">src</directory>', [], ['src/Legacy/helpers.inc']],
+    'a file of another suffix' => ['<directory>src</directory><file>src/Legacy/helpers.inc</file>', [], ['src/Legacy/helpers.inc']],
+    'a PHP file' => ['<directory>src</directory><file>src/Legacy/Kept.php</file>', ['src/Legacy'], []],
+]);
+
 it('measures no file in a hidden directory below a directory included, as PHPUnit does', function (): void {
     $directory = configurationProject('src/Helper.php', 'src/.cache/Cached.php', 'src/Deep/.git/hooks/Hook.php');
     $path = writeConfiguration($directory, '<phpunit><source><include><directory>src</directory></include></source></phpunit>');

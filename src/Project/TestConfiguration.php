@@ -85,7 +85,7 @@ final readonly class TestConfiguration
             $path,
             $bootstrap,
             $sources,
-            [...self::wholeDirectories($excluded), ...$excludedFiles],
+            [...self::wholeDirectories($excluded, [...array_column($included, 2), ...array_keys($includedFiles)]), ...$excludedFiles],
             self::testPaths($xml, $base),
             self::memoryLimit($xml),
             $sourceFiles,
@@ -184,19 +184,22 @@ final readonly class TestConfiguration
     }
 
     /**
-     * The directories of `<source><exclude>` that leave out every PHP file under them, which the
-     * instrumentation can leave out whole; the others only narrow the files PHPUnit measures.
+     * The directories of `<source><exclude>` that leave out every file under them that `<include>`
+     * takes, which the instrumentation can leave out whole: those without a prefix whose suffix ends
+     * the suffix of every included directory and the name of every included file. The others only
+     * narrow the files PHPUnit measures.
      *
      * @param list<Directory> $excluded
+     * @param list<string>    $includedNames the suffixes of the included directories and the paths of the included files
      *
      * @return list<string>
      */
-    private static function wholeDirectories(array $excluded): array
+    private static function wholeDirectories(array $excluded, array $includedNames): array
     {
         $directories = [];
 
         foreach ($excluded as [$path, $prefix, $suffix]) {
-            if ($prefix === '' && $suffix === '.php') {
+            if ($prefix === '' && array_all($includedNames, static fn (string $name): bool => str_ends_with($name, $suffix))) {
                 $directories = [...$directories, ...self::matches($path)];
             }
         }
