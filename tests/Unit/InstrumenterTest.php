@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use PhpParser\{ErrorHandler, Parser};
+use PhpParser\Error;
 use Sonda\{Hits, InstrumentationResult, Instrumenter, Probe};
 
 function writeSource(string $code): string
@@ -249,22 +249,9 @@ it('fails when the file cannot be read', function (): void {
         ->toThrow(RuntimeException::class, 'The file /missing/File.php could not be read.');
 });
 
-it('fails when the parser gives no syntax tree', function (): void {
-    $parser = new class() implements Parser {
-        public function parse(string $code, ?ErrorHandler $errorHandler = null): ?array
-        {
-            return null;
-        }
-
-        public function getTokens(): array
-        {
-            return [];
-        }
-    };
-    $path = writeSource('<?php');
-
-    expect(fn (): InstrumentationResult => new Instrumenter(parser: $parser)->instrument($path, 'file'))
-        ->toThrow(RuntimeException::class, "The file {$path} could not be parsed.");
+it('fails on code that does not parse, which the parser never answers with an empty tree', function (): void {
+    expect(fn (): InstrumentationResult => new Instrumenter()->instrumentCode('<?php if (', '/project/File.php', 'file'))
+        ->toThrow(Error::class);
 });
 
 it('names the file-level code as asked, so its branches can count toward a declared function', function (): void {
