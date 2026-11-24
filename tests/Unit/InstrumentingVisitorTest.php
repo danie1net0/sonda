@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\Probe;
+use Sonda\{Hits, Probe};
 
 it('puts a probe before each statement', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
@@ -382,7 +382,7 @@ it('turns a by-reference arrow function with only parameters into a closure with
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$get = function &(array &$items) { {p1} return $items; };
+    {p0}$get = function &(array &$items) { {p1} return  $items; };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
@@ -461,7 +461,7 @@ it('probes property hooks with a block body, an expression body, and one returni
             set => {o1}strtoupper($value){c};
         }
         public array $items {
-            &get { {p2} return $this->items; }
+            &get { {p2} return  $this->items; }
         }
     }
     PHP . "\n"))
@@ -470,6 +470,97 @@ it('probes property hooks with a block body, an expression body, and one returni
             1 => new Probe(8, true, '{hook}', 8, 8, [8]),
             2 => new Probe(11, true, '{hook}', 11, 11, [11]),
         ]);
+});
+
+it('probes the property hooks of a promoted parameter and leaves the default values alone', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    class Point
+    {
+        public function __construct(
+            public int $x { get => $this->x * 2; },
+            public int $y = 1 ?: 2 { get { return $this->y; } },
+        ) {
+        }
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    class Point
+    {
+        public function __construct(
+            public int $x { get => {o1}$this->x * 2{c}; },
+            public int $y = 1 ?: 2 { get { {p2}return $this->y; } },
+        ) {
+        {p0}}
+    }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(8, true, 'Point->__construct', 8, 8),
+            1 => new Probe(5, true, '{hook}', 5, 5, [5]),
+            2 => new Probe(6, true, '{hook}', 6, 6),
+        ]);
+});
+
+it('probes a static variable that starts from code, which runs once, and leaves a constant one alone', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    function cache(int $seed): void
+    {
+        static $called = load() ?: fallback();
+        static $read = $seed ?: 1;
+        static $built = function (): int { return 1; };
+        static $object = new Box(1 ?: 2);
+        static $empty;
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    function cache(int $seed): void
+    {
+        {p0}static $called = load() ?: {o5}fallback(){c};
+        {p1}static $read = $seed ?: {o6}1{c};
+        {p2}static $built = function (): int { {p7}return 1; };
+        {p3}static $object = new Box(1 ?: 2);
+        {p4}static $empty;
+    }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(4, true, 'cache', 4, 8),
+            1 => new Probe(5, false, 'cache', 0, 0),
+            2 => new Probe(6, false, 'cache', 0, 0),
+            3 => new Probe(7, false, 'cache', 0, 0),
+            4 => new Probe(8, false, 'cache', 0, 0),
+            5 => new Probe(4, true, 'cache', 4, 4),
+            6 => new Probe(5, true, 'cache', 5, 5),
+            7 => new Probe(6, true, '{closure}', 6, 6),
+        ]);
+});
+
+it('runs the initializer of a static variable once, probes included, and keeps a constant one known before the call', function (): void {
+    $source = <<<'PHP'
+    <?php
+    function sondaStaticCounter(): int
+    {
+        static $count = random_int(0, 0) ?: 10;
+        static $limit = 1 ?: 2;
+
+        return ++$count;
+    }
+
+    $before = new ReflectionFunction('sondaStaticCounter')->getStaticVariables();
+
+    return [$before['limit'], sondaStaticCounter(), sondaStaticCounter()];
+    PHP . "\n";
+    [$code, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+
+    // The probes of the file, then those of the function, and last the one of the right side of `?:`.
+    expect(eval('?>' . str_replace("'f'", "'t'", $code)))->toBe([1, 11, 12])
+        ->and($probes[5])->toEqual(new Probe(4, true, 'sondaStaticCounter', 4, 4))
+        ->and(Hits::$current['t'])->toEqual([0 => 1, 1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1]);
 });
 
 it('probes the statements of a declare block', function (): void {
@@ -647,6 +738,46 @@ it('probes empty bodies as outcomes without a line, in braces, in the alternativ
             24 => new Probe(null, true, '{main}', 15, 15),
             25 => new Probe(null, true, '{main}', 16, 16),
         ]);
+});
+
+it('probes a lone ; body of the alternative syntax after its colon, inside it, before an elseif or else too', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a): ; else: run(); endif;
+    if ($a): ; elseif ($b): ; else: ; endif;
+    if ($a) ; else run();
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a):{p3} ; else: {p4}run(); endif;
+    {p1}if ($a):{p5} ; elseif ({o6}$b{c}):{p7} ; else:{p8} ; endif;
+    {p2}if ($a) ; else { {p9}run(); }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(3, false, '{main}', 0, 0),
+            2 => new Probe(4, false, '{main}', 0, 0),
+            3 => new Probe(null, true, '{main}', 2, 2),
+            4 => new Probe(2, true, '{main}', 2, 2),
+            5 => new Probe(null, true, '{main}', 3, 3),
+            6 => new Probe(3, false, '{main}', 3, 3),
+            7 => new Probe(null, true, '{main}', 3, 3),
+            8 => new Probe(null, true, '{main}', 3, 3),
+            9 => new Probe(4, true, '{main}', 4, 4),
+        ]);
+});
+
+it('keeps the probe of a lone ; body in its own branch when strict mode adds the else', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a): ; elseif ($b): run(); endif;
+    PHP . "\n", strict: true);
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a):{p1} ; elseif ({o3}$b{c}): {p4}run(); else: {p2} endif;
+    PHP . "\n"));
 });
 
 it('adds an else to ifs without one in strict mode, alternative syntax included', function (): void {
@@ -1727,10 +1858,10 @@ it('turns an arrow function returning by reference into the closure it stands fo
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$f = function &(int $x, $y = A::B) use ($a): int { {p4} return $a[$x]; };
-    {p1}$g = static function &() use ($b) { {p5} return $b; };
-    {p2}$h = function &($x) use ($z, $list, $w) { {p6} return $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
-    {p3}$i = #[Pure] function &() use ($items): array { {p10} return $items; };
+    {p0}$f = function&(int $x, $y = A::B) use ($a): int { {p4} return  $a[$x]; };
+    {p1}$g = static function&() use ($b) { {p5} return  $b; };
+    {p2}$h = function&($x) use ($z, $list, $w) { {p6} return  $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
+    {p3}$i = #[Pure] function&() use ($items): array { {p10} return  $items; };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
@@ -1744,6 +1875,47 @@ it('turns an arrow function returning by reference into the closure it stands fo
             8 => new Probe(4, true, '{closure}', 4, 4),
             9 => new Probe(4, false, '{closure}', 0, 0),
             10 => new Probe(5, true, '{closure}', 5, 5, [5]),
+        ]);
+});
+
+it('rewrites a by-reference body by its own arrow, keeping parentheses, line breaks and the arrows before it', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $wrapped = fn&() => ($x);
+    $split = fn&(
+        array $options = [1 => (2)],
+    )
+        => $options[$key];
+    class Box
+    {
+        public array $items {
+            #[Marker([1 => 2])] &get =>
+                ($this->items);
+        }
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$wrapped = function&() use ($x) { {p2} return  ($x); };
+    {p1}$split = function&(
+        array $options = [1 => (2)],
+    ) use ($key)
+        { {p3} return  $options[$key]; };
+    class Box
+    {
+        public array $items {
+            #[Marker([1 => 2])] &get { {p4} return 
+                ($this->items); }
+        }
+    }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(3, false, '{main}', 0, 0),
+            2 => new Probe(2, true, '{closure}', 2, 2, [2]),
+            3 => new Probe(6, true, '{closure}', 6, 6, [6]),
+            4 => new Probe(11, true, '{hook}', 11, 11, [11]),
         ]);
 });
 
