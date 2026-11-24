@@ -21,47 +21,15 @@ final readonly class Scope
     private array $onlyFiles;
 
     /**
-     * @param list<string> $targetDirectories   must exist
-     * @param list<string> $excludedPaths directories or individual files; a missing one excludes nothing
-     * @param list<string> $onlyFiles           when not empty, only these files are in scope
+     * @param list<string> $targetDirectories must exist
+     * @param list<string> $excludedPaths     directories or individual files; a missing one excludes nothing
+     * @param list<string> $onlyFiles         when not empty, only these files are in scope
      */
     public function __construct(array $targetDirectories, array $excludedPaths = [], array $onlyFiles = [])
     {
-        $targets = [];
-
-        foreach ($targetDirectories as $directory) {
-            $realDirectory = realpath($directory);
-
-            if ($realDirectory === false) {
-                throw new InvalidArgumentException("The directory {$directory} does not exist.");
-            }
-
-            $targets[] = $realDirectory . '/';
-        }
-
-        $excluded = [];
-
-        foreach ($excludedPaths as $path) {
-            $realPath = realpath($path);
-
-            if ($realPath !== false) {
-                $excluded[] = is_dir($realPath) ? $realPath . '/' : $realPath;
-            }
-        }
-
-        $only = [];
-
-        foreach ($onlyFiles as $file) {
-            $realFile = realpath($file);
-
-            if ($realFile !== false) {
-                $only[$realFile] = $realFile;
-            }
-        }
-
-        $this->targetDirectories = $targets;
-        $this->excludedPaths = $excluded;
-        $this->onlyFiles = $only;
+        $this->targetDirectories = $this->realDirectories($targetDirectories);
+        $this->excludedPaths = $this->realExcludedPaths($excludedPaths);
+        $this->onlyFiles = $this->realFiles($onlyFiles);
     }
 
     public function includes(string $realPath): bool
@@ -92,6 +60,68 @@ final readonly class Scope
     public function excludedPaths(): array
     {
         return $this->excludedPaths;
+    }
+
+    /**
+     * @param list<string> $directories
+     *
+     * @return list<string> real paths, with a trailing slash
+     */
+    private function realDirectories(array $directories): array
+    {
+        $realDirectories = [];
+
+        foreach ($directories as $directory) {
+            $realDirectory = realpath($directory);
+
+            if ($realDirectory === false) {
+                throw new InvalidArgumentException("The directory {$directory} does not exist.");
+            }
+
+            $realDirectories[] = $realDirectory . '/';
+        }
+
+        return $realDirectories;
+    }
+
+    /**
+     * @param list<string> $paths
+     *
+     * @return list<string> real paths of those that exist; directories with a trailing slash
+     */
+    private function realExcludedPaths(array $paths): array
+    {
+        $realPaths = [];
+
+        foreach ($paths as $path) {
+            $realPath = realpath($path);
+
+            if ($realPath !== false) {
+                $realPaths[] = is_dir($realPath) ? $realPath . '/' : $realPath;
+            }
+        }
+
+        return $realPaths;
+    }
+
+    /**
+     * @param list<string> $files
+     *
+     * @return array<string, string> real paths of those that exist, as keys and values
+     */
+    private function realFiles(array $files): array
+    {
+        $realFiles = [];
+
+        foreach ($files as $file) {
+            $realFile = realpath($file);
+
+            if ($realFile !== false) {
+                $realFiles[$realFile] = $realFile;
+            }
+        }
+
+        return $realFiles;
     }
 
     /** @param list<string> $paths directories, with a trailing slash, and files */
