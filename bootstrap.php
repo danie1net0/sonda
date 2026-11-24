@@ -61,7 +61,7 @@ $views = Views::configure($settings, $autoloader->instrumenter());
 // too, when the scope has such files, in the processes that run tests. The parallel orchestrator
 // follows the output files of its workers as they grow, which a stream wrapper would see end at
 // the first end of file.
-$runsTests = CollectionWindow::open();
+$runsTests = CollectionWindow::open(function_exists('__phpunit_run_isolated_test'));
 
 if ($runsTests && $settings->includes) {
     IncludeWrapper::register($autoloader->copyFor(...));

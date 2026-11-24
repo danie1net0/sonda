@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Sonda;
 
+use function max;
+
 /**
  * What each finished test hit, for the report to say which tests cover a line.
  *
@@ -53,8 +55,10 @@ final class TestRecords
     }
 
     /**
-     * The records of several runs in one, starting from the first: a test that more than one run
-     * recorded keeps the record of the first.
+     * The records of several runs in one, starting from the first. A test that more than one run
+     * recorded hit what each of them saw, passed only where each says so, and took the longest
+     * of their times: PHPUnit runs an isolated test in a child process, and the parent records it
+     * too, from the events of the child, without its probes.
      *
      * @param non-empty-list<self> $all
      */
@@ -94,26 +98,60 @@ final class TestRecords
     {
         $pairs = [];
 
-        /** @var array<int, int> $pairIds a packed list of ids always unpacks */
-        $pairIds = unpack('V*', $packedPairIds);
-
-        foreach ($pairIds as $pairId) {
+        foreach ($this->unpacked($packedPairIds) as $pairId) {
             $pairs[$pairId] = $this->pairs[$pairId];
         }
 
         return $pairs;
     }
 
-    /** Adds the records of the tests this one lacks, their pairs moved into this table. */
+    /** Adds the records of another table, their pairs moved into this one, joining those of a test both have. */
     private function absorb(self $other): void
     {
         foreach ($other->records as $testId => [$testFile, $size, $passed, $seconds, $packedPairIds]) {
+            $packedHits = $other->packedHitsOf($packedPairIds);
+
             if (isset($this->records[$testId])) {
+                $this->join($testId, $passed, $seconds, $packedHits);
+
                 continue;
             }
 
-            $this->add($testId, $testFile, $size, $passed, $seconds, array_column($other->pairsOf($packedPairIds), 1, 0));
+            $this->add($testId, $testFile, $size, $passed, $seconds, $packedHits);
         }
+    }
+
+    /**
+     * Joins to the record of a test what another run recorded of it; the file and the size of the
+     * test are the same in both.
+     *
+     * @param array<string, string> $packedHits file id => probe ids packed
+     */
+    private function join(string $testId, bool $passed, float $seconds, array $packedHits): void
+    {
+        [$testFile, $size, $passedHere, $secondsHere, $packedPairIds] = $this->records[$testId];
+
+        foreach ($this->packedHitsOf($packedPairIds) as $fileId => $packed) {
+            $probes = [...$this->unpacked($packed), ...$this->unpacked($packedHits[$fileId] ?? '')];
+            $packedHits[$fileId] = pack('V*', ...array_unique($probes));
+        }
+
+        $this->add($testId, $testFile, $size, $passed && $passedHere, max($seconds, $secondsHere), $packedHits);
+    }
+
+    /** @return array<int, int> the ids of a packed list */
+    private function unpacked(string $packed): array
+    {
+        /** @var array<int, int> $ids a packed list of ids always unpacks */
+        $ids = unpack('V*', $packed);
+
+        return $ids;
+    }
+
+    /** @return array<string, string> file id => probe ids packed, of the pairs of a record */
+    private function packedHitsOf(string $packedPairIds): array
+    {
+        return array_column($this->pairsOf($packedPairIds), 1, 0);
     }
 
     private function pairId(string $fileId, string $packed): int

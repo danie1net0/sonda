@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Sonda\PhpUnit;
 
+use Closure;
+use ReflectionProperty;
 use Sonda\Hits;
-use PHPUnit\Event\{EventFacadeIsSealedException, Facade};
+use PHPUnit\Event\{DirectDispatcher, Emitter, EventFacadeIsSealedException, Facade, Subscriber};
 
 /**
  * Only counts probes hit while a test runs: the window PHPUnit gives Xdebug. Also prepares the
@@ -17,13 +19,24 @@ use PHPUnit\Event\{EventFacadeIsSealedException, Facade};
  */
 final class CollectionWindow
 {
-    /** @return bool whether this process runs tests: the parallel orchestrator does not */
-    public static function open(): bool
+    /**
+     * @param bool $inIsolation whether this process is the child that PHPUnit starts to run one
+     *                          test in a process of its own (`processIsolation`, `#[RunInSeparateProcess]`)
+     *
+     * @return bool whether this process runs tests: the parallel orchestrator does not
+     */
+    public static function open(bool $inIsolation): bool
     {
         Hits::$perTest = true;
 
+        if ($inIsolation) {
+            self::openInIsolation(Facade::emitter());
+
+            return true;
+        }
+
         try {
-            Facade::instance()->registerSubscribers(new StartTestSubscriber(), new PreparedSubscriber(), new FailedTestSubscriber(), new ErroredTestSubscriber(), new FinishTestSubscriber());
+            Facade::instance()->registerSubscribers(...self::subscribers());
         } catch (EventFacadeIsSealedException) {
             // The parallel orchestrator loads the bootstrap after sealing, and runs no tests:
             // with the window never opened, nothing it executes counts as covered.
@@ -31,5 +44,57 @@ final class CollectionWindow
         }
 
         return true;
+    }
+
+    /**
+     * The child of an isolated test runs the bootstrap before PHPUnit sets up its events anew,
+     * with a dispatcher that knows none of the subscribers registered before, and the events of
+     * the test reach the parent only after the child is gone. The subscribers join the new
+     * dispatcher at the first class the child loads once it exists, which comes before the test
+     * starts: PHPUnit loads its test runner, at the latest, to run the test.
+     */
+    private static function openInIsolation(Emitter $emitterOfTheBootstrap): void
+    {
+        $watch = null;
+        $watch = static function () use ($emitterOfTheBootstrap, &$watch): void {
+            $emitter = Facade::emitter();
+
+            if ($emitter === $emitterOfTheBootstrap) {
+                return;
+            }
+
+            /** @var Closure(string): void $watch */
+            spl_autoload_unregister($watch);
+            self::subscribeTo($emitter);
+        };
+
+        spl_autoload_register($watch, prepend: true);
+    }
+
+    /** Registers the subscribers with the dispatcher that the child of an isolated test sends its events to. */
+    private static function subscribeTo(Emitter $emitter): void
+    {
+        /** @var object $collecting the CollectingDispatcher that PHPUnit\Event\Facade::initForIsolation() makes */
+        $collecting = new ReflectionProperty($emitter, 'dispatcher')->getValue($emitter);
+
+        /** @var DirectDispatcher $direct */
+        $direct = new ReflectionProperty($collecting, 'isolatedDirectDispatcher')->getValue($collecting);
+
+        foreach (self::subscribers() as $subscriber) {
+            $direct->registerSubscriber($subscriber);
+        }
+    }
+
+    /** @return list<Subscriber> */
+    private static function subscribers(): array
+    {
+        $subscribers = [];
+        $subscribers[] = new StartTestSubscriber();
+        $subscribers[] = new PreparedSubscriber();
+        $subscribers[] = new FailedTestSubscriber();
+        $subscribers[] = new ErroredTestSubscriber();
+        $subscribers[] = new FinishTestSubscriber();
+
+        return $subscribers;
     }
 }
