@@ -90,13 +90,14 @@ final readonly class TestCommand
         $status = $this->runTests($options, $configuration, $projectRoot, $scope, $sourceFiles, $viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
 
         try {
-            [$run, $coverage] = $this->measure($options, $configuration, $projectRoot, $sourceFiles, $runsDirectory, $mapPath);
+            [$run, $coverage] = $this->measure($options, $configuration, $sourceFiles, $runsDirectory);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
 
             return $status === 0 ? 1 : $status;
         }
 
+        $this->updateTestMap($mapPath, $projectRoot, $run, $sourceFiles, $output);
         $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
 
         return $this->verdict($options, $coverage, $changes, $checkedFiles, $status, $projectRoot, $output);
@@ -140,8 +141,7 @@ final readonly class TestCommand
     }
 
     /**
-     * The coverage of what the tests wrote, which also teaches the map of the tests. The runs
-     * directory goes away either way.
+     * The coverage of what the tests wrote. The runs directory goes away either way.
      *
      * @param list<string> $sourceFiles
      *
@@ -149,13 +149,12 @@ final readonly class TestCommand
      *
      * @throws RuntimeException when the tests wrote no coverage
      */
-    private function measure(TestOptions $options, TestConfiguration $configuration, string $projectRoot, array $sourceFiles, string $runsDirectory, string $mapPath): array
+    private function measure(TestOptions $options, TestConfiguration $configuration, array $sourceFiles, string $runsDirectory): array
     {
         try {
             MemoryLimit::raiseTo($configuration->memoryLimit);
             $run = Run::loadDirectory($runsDirectory);
             $coverage = CoverageBuilder::build($run, $sourceFiles, $options->coveredBy);
-            TestMap::load($mapPath, $projectRoot)->updatedWith($run, $sourceFiles)->save($mapPath, $projectRoot);
 
             $measured = [];
             $measured[] = $run;
@@ -164,6 +163,23 @@ final readonly class TestCommand
             return $measured;
         } finally {
             Filesystem::removeDirectory($runsDirectory);
+        }
+    }
+
+    /**
+     * Teaches the map of the tests what the run learned. A map that cannot be read or saved costs
+     * only the speed of the next `--affected`, which then runs the whole suite: the coverage of
+     * this run still holds, so it is a warning and the command goes on.
+     *
+     * @param list<string> $sourceFiles
+     * @param resource     $output
+     */
+    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, array $sourceFiles, $output): void
+    {
+        try {
+            TestMap::load($mapPath, $projectRoot)->updatedWith($run, $sourceFiles)->save($mapPath, $projectRoot);
+        } catch (RuntimeException $runtimeException) {
+            fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
     }
 

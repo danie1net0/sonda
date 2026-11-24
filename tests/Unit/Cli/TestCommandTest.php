@@ -806,6 +806,16 @@ it('keeps the test map where --map says, relative to the project', function (): 
         ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
 });
 
+it('warns and still reports the coverage and the verdict when the test map cannot be saved', function (): void {
+    $root = fakeProject();
+    file_put_contents($root . '/blocker', '');
+
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--map=blocker/tests.map', '--files=app/Order.php']), TemporaryDirectory::create());
+
+    expect($status)->toBe(0)
+        ->and($output)->toBe("Warning: Sonda could not save the test map, so the next --affected may run the whole suite: The directory {$root}/blocker could not be created.\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nThe changed files are 100% covered.\n");
+});
+
 it('leaves the map out of what changed even when --map reaches it through another path', function (): void {
     $root = affectedFakeProject();
     $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
