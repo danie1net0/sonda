@@ -70,7 +70,7 @@ final readonly class TestCommand
 
     private function sourceSelection(TestOptions $options, TestConfiguration $configuration, string $projectRoot): SourceSelection
     {
-        $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : [];
+        $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : null;
 
         return SourceSelection::of($configuration, $changes, $this->explicitFiles($options, $projectRoot), $this->viewDirectories($options, $projectRoot));
     }

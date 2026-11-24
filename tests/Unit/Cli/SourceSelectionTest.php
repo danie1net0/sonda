@@ -28,9 +28,9 @@ function selectionConfiguration(string $root, string $source = 'app'): TestConfi
     return TestConfiguration::load($root . '/phpunit.xml');
 }
 
-it('checks no file when nothing changed and no file was named', function (): void {
+it('checks no file without --changed and --files', function (): void {
     $root = selectionProject();
-    $selection = SourceSelection::of(selectionConfiguration($root), [], [], []);
+    $selection = SourceSelection::of(selectionConfiguration($root), null, [], []);
 
     expect($selection->checkedFiles())->toBeNull()
         ->and($selection->changes)->toBe([])
@@ -38,6 +38,12 @@ it('checks no file when nothing changed and no file was named', function (): voi
         ->and($selection->viewDirectories)->toBe([])
         ->and($selection->narrowed->narrowsToFiles())->toBeFalse()
         ->and($selection->filesOf($selection->wholeProject))->toBe([$root . '/app/Invoice.php', $root . '/app/Order.php']);
+});
+
+it('checks none of the files when what changed has none of the source', function (): void {
+    $root = selectionProject();
+
+    expect(SourceSelection::of(selectionConfiguration($root), [], [], [])->checkedFiles())->toBe([]);
 });
 
 it('checks the files that changed and those named, the named ones whole', function (): void {

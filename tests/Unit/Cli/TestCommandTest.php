@@ -274,6 +274,23 @@ it('runs nothing when none of the given files is in the source', function (): vo
         ->and($output)->toBe("No changed file inside <source>: nothing to measure.\n");
 });
 
+it('runs nothing when what changed since the reference has no PHP file, only other files or deletions', function (string $change): void {
+    $root = committedFakeProject();
+    file_put_contents($root . '/README.md', "# Order\n");
+    commitAll($root);
+    match ($change) {
+        'README' => file_put_contents($root . '/README.md', "# Orders\n"),
+        'deletion' => unlink($root . '/app/Order.php'),
+    };
+    $runner = new FakeRunner();
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master']), TemporaryDirectory::create());
+
+    expect($status)->toBe(0)
+        ->and($runner->calls)->toBe(0)
+        ->and($output)->toBe("No changed file inside <source>: nothing to measure.\n");
+})->with(['README', 'deletion']);
+
 it('refuses a file given that does not exist or is a directory, which would check nothing', function (string $file): void {
     $root = fakeProject();
     $runner = new FakeRunner();
