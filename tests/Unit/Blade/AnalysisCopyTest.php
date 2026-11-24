@@ -20,6 +20,7 @@ function analysed(string $copy): array
 
         $executable = array_keys($analyser->executableLinesIn($path));
         sort($executable);
+
         $result = [];
         $result['functions'] = $functions;
         $result['executable'] = $executable;
@@ -27,13 +28,13 @@ function analysed(string $copy): array
         return $result;
     }
 
-    $result = $analyser->analyse($path);
+    $analysis = $analyser->analyse($path);
 
-    foreach ($result->functions() as $name => $function) {
+    foreach ($analysis->functions() as $name => $function) {
         $functions[$name] = [$function->startLine(), $function->endLine()];
     }
 
-    $executable = array_keys($result->executableLines());
+    $executable = array_keys($analysis->executableLines());
 
     sort($executable);
 
