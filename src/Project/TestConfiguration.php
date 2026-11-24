@@ -9,7 +9,7 @@ use SebastianBergmann\FileIterator\Facade;
 use SimpleXMLElement;
 use Sonda\Filesystem;
 
-use function dirname, preg_match, str_replace, strpos, substr, trim;
+use function dirname, strpos, substr, trim;
 
 /**
  * What sonda needs from the project's phpunit.xml: the bootstrap, the test suites and the
@@ -109,8 +109,9 @@ final readonly class TestConfiguration
     {
         $files = [];
 
+        // The iterator leaves out the directories whose name starts with a dot, as PHPUnit does.
         foreach (self::aggregated($included) as $directory => [$prefixes, $suffixes]) {
-            $files = [...$files, ...self::visibleFiles($directory, $prefixes, $suffixes)];
+            $files = [...$files, ...new Facade()->getFilesAsArray($directory, $suffixes, $prefixes)];
         }
 
         $files = [...$files, ...self::realPaths(array_keys($includedFiles))];
@@ -127,28 +128,10 @@ final readonly class TestConfiguration
             }
         }
 
-        $files = array_unique(array_diff($files, self::realPaths(array_keys($includedFiles, false, true))));
+        $files = array_unique(array_diff($files, self::realPaths(array_keys(array_diff_key($includedFiles, array_filter($includedFiles))))));
         sort($files);
 
         return $files;
-    }
-
-    /**
-     * The files of a directory by its prefixes and suffixes, apart from those in a directory below
-     * it whose name starts with a dot.
-     *
-     * @param non-empty-string             $directory
-     * @param list<non-empty-string>       $prefixes
-     * @param list<non-empty-string>       $suffixes
-     *
-     * @return list<string>
-     */
-    private static function visibleFiles(string $directory, array $prefixes, array $suffixes): array
-    {
-        $realDirectory = (string) realpath($directory);
-        $hidden = static fn (string $file): bool => preg_match('=/\.[^/]*/=', str_replace($realDirectory, '', $file)) === 1;
-
-        return array_values(array_filter(new Facade()->getFilesAsArray($directory, $suffixes, $prefixes), static fn (string $file): bool => ! $hidden($file)));
     }
 
     /**
@@ -164,7 +147,7 @@ final readonly class TestConfiguration
         $aggregated = [];
 
         foreach ($directories as [$path, $prefix, $suffix]) {
-            $aggregated[$path] ??= [[], []];
+            $aggregated[$path][0] ??= [];
             $aggregated[$path][1][] = $suffix;
 
             if ($prefix !== '') {
