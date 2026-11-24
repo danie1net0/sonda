@@ -121,7 +121,7 @@ final readonly class TestCommand
             return $status === 0 ? 1 : $status;
         }
 
-        $this->updateTestMap($mapPath, $projectRoot, $run, $sourceFiles, $output);
+        $this->updateTestMap($mapPath, $projectRoot, $run, $output);
         $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
 
         return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $status, $projectRoot, $output);
@@ -195,13 +195,12 @@ final readonly class TestCommand
      * only the speed of the next `--affected`, which then runs the whole suite: the coverage of
      * this run still holds, so it is a warning and the command goes on.
      *
-     * @param list<string> $sourceFiles
-     * @param resource     $output
+     * @param resource $output
      */
-    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, array $sourceFiles, $output): void
+    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, $output): void
     {
         try {
-            TestMap::load($mapPath, $projectRoot)->updatedWith($run, $sourceFiles)->save($mapPath, $projectRoot);
+            TestMap::load($mapPath, $projectRoot)->updatedWith($run)->save($mapPath, $projectRoot);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }

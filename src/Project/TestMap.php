@@ -13,7 +13,7 @@ use function dirname;
 
 /**
  * Which source files the tests of each test file ran, kept between runs: what tells the tests
- * a change affects. Each run updates the test files it ran, for the source files it measured.
+ * a change affects. Each run adds what the test files it ran ran.
  */
 final readonly class TestMap
 {
@@ -55,12 +55,13 @@ final readonly class TestMap
     }
 
     /**
-     * The map after a run: each test file it ran now maps to what its tests ran among the measured
-     * source files, and keeps the rest it mapped before; a test file gone from disk leaves the map.
-     *
-     * @param list<string> $measured the source files the run measured
+     * The map after a run: each test file it ran maps to what it mapped before and what its tests
+     * ran now; a test file gone from disk leaves the map. A run tells only what it ran, which may be
+     * some of the tests of a file (a filter, a group, a stop at the first failure, a crash): that a
+     * test file no longer runs a source file never comes from a run, or the map would leave out a
+     * test the change of that file affects.
      */
-    public function updatedWith(Run $run, array $measured): self
+    public function updatedWith(Run $run): self
     {
         $ran = [];
 
@@ -72,12 +73,10 @@ final readonly class TestMap
             }
         }
 
-        $isMeasured = array_flip($measured);
         $sources = $this->sources;
 
         foreach ($ran as $testFile => $hit) {
-            $kept = array_filter($sources[$testFile] ?? [], static fn (string $source): bool => ! isset($isMeasured[$source]));
-            $merged = array_unique([...$kept, ...$hit]);
+            $merged = array_unique([...$sources[$testFile] ?? [], ...$hit]);
             sort($merged);
             $sources[$testFile] = $merged;
         }

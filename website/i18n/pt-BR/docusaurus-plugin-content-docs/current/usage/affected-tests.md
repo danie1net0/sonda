@@ -52,9 +52,11 @@ Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
 - Com os testes a rodar já dados ao runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
 
-Um mapa desatualizado nunca deixa um teste afetado de fora: cada rodada regrava o que os arquivos de
-teste que rodaram executam, e um arquivo do `<source>` que o mapa não conhece faz a suíte inteira
-rodar. O que ele pode fazer é rodar testes a mais.
+Um mapa desatualizado nunca deixa um teste afetado de fora: cada rodada acrescenta o que os arquivos
+de teste que rodaram executam, e nunca tira nada, já que uma rodada com `--filter`, `--group` ou
+parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
+não conhece faz a suíte inteira rodar, e também um cujos testes conhecidos foram todos renomeados ou
+apagados desde então. O que ele pode fazer é rodar testes a mais.
 
 ## `--map=<arquivo>`
 

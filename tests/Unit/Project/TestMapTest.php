@@ -118,7 +118,7 @@ it('reads a map whose properties are not of their types as an empty one', functi
 it('maps each test file of a run to the source files its tests ran, sorted', function (): void {
     [$firstTest, $secondTest] = existingTestFiles();
 
-    $map = new TestMap()->updatedWith(runOfTests([$firstTest => ['/app/Z.php', '/app/A.php'], $secondTest => []]), ['/app/A.php', '/app/Z.php']);
+    $map = new TestMap()->updatedWith(runOfTests([$firstTest => ['/app/Z.php', '/app/A.php'], $secondTest => []]));
 
     expect($map->sources)->toBe([$firstTest => ['/app/A.php', '/app/Z.php'], $secondTest => []]);
 });
@@ -130,22 +130,35 @@ it('merges the tests of one test file, each source file once', function (): void
         $firstTest . '::second' => [$firstTest, 'unknown', true, 0.0, ['x' => pack('V', 1), 'y' => pack('V', 0)]],
     ]));
 
-    expect(new TestMap()->updatedWith($run, ['/app/X.php', '/app/Y.php', '/app/Z.php'])->sources)->toBe([$firstTest => ['/app/X.php', '/app/Y.php', '/app/Z.php']]);
+    expect(new TestMap()->updatedWith($run)->sources)->toBe([$firstTest => ['/app/X.php', '/app/Y.php', '/app/Z.php']]);
 });
 
-it('replaces what a test file ran among the measured files and keeps the rest', function (): void {
+it('adds what a test file ran to what it ran before, and keeps the test files the run did not run', function (): void {
     [$firstTest, $secondTest] = existingTestFiles();
     $before = new TestMap([$firstTest => ['/app/Kept.php', '/app/Measured.php'], $secondTest => ['/app/Other.php']]);
 
-    $map = $before->updatedWith(runOfTests([$firstTest => ['/app/New.php']]), ['/app/Measured.php', '/app/New.php']);
+    $map = $before->updatedWith(runOfTests([$firstTest => ['/app/New.php', '/app/Measured.php']]));
 
-    expect($map->sources)->toBe([$firstTest => ['/app/Kept.php', '/app/New.php'], $secondTest => ['/app/Other.php']]);
+    expect($map->sources)->toBe([$firstTest => ['/app/Kept.php', '/app/Measured.php', '/app/New.php'], $secondTest => ['/app/Other.php']]);
+});
+
+it('keeps what the tests of a file ran when a run ran only some of them', function (): void {
+    [$firstTest] = existingTestFiles();
+    $full = new Run('/cache', ['a' => ['/app/A.php', 'k'], 'b' => ['/app/B.php', 'k']], [], testRecords([
+        $firstTest . '::first' => [$firstTest, 'unknown', true, 0.0, ['a' => pack('V', 0)]],
+        $firstTest . '::second' => [$firstTest, 'unknown', true, 0.0, ['b' => pack('V', 0)]],
+    ]));
+    $filtered = new Run('/cache', ['a' => ['/app/A.php', 'k']], [], testRecords([
+        $firstTest . '::first' => [$firstTest, 'unknown', true, 0.0, ['a' => pack('V', 0)]],
+    ]));
+
+    expect(new TestMap()->updatedWith($full)->updatedWith($filtered)->testsOf(['/app/B.php']))->toBe([$firstTest]);
 });
 
 it('forgets the test files gone from disk', function (): void {
     [$firstTest] = existingTestFiles();
 
-    $map = new TestMap(['/gone/GoneTest.php' => ['/app/A.php'], $firstTest => ['/app/A.php']])->updatedWith(runOfTests([]), []);
+    $map = new TestMap(['/gone/GoneTest.php' => ['/app/A.php'], $firstTest => ['/app/A.php']])->updatedWith(runOfTests([]));
 
     expect($map->sources)->toBe([$firstTest => ['/app/A.php']]);
 });
@@ -153,7 +166,7 @@ it('forgets the test files gone from disk', function (): void {
 it('sorts the test files', function (): void {
     [$firstTest, $secondTest, $thirdTest] = existingTestFiles();
 
-    $map = new TestMap([$thirdTest => [], $firstTest => []])->updatedWith(runOfTests([$secondTest => []]), []);
+    $map = new TestMap([$thirdTest => [], $firstTest => []])->updatedWith(runOfTests([$secondTest => []]));
 
     expect(array_keys($map->sources))->toBe([$firstTest, $secondTest, $thirdTest]);
 });
