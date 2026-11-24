@@ -422,15 +422,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
+        $this->syntheticElse($node);
+    }
+
+    /** Strict mode: an if without else gets one, holding the probe of the outcome where no body runs. */
+    private function syntheticElse(If_ $node): void
+    {
         $endif = $this->endifToken($node);
 
         if ($endif instanceof Token) {
-            $id = $this->probe(new Probe(null, true, $this->currentFunction(), $endif->line, $endif->line));
-            // An if without else right before the endif would take the else: as its own (dangling else);
-            // an empty statement closes it first.
-            $separator = $this->endsWithIfWithoutElse($node) ? '; ' : '';
-
-            $this->close($endif->pos, $separator . 'else: ' . $this->probeCode($id) . '; ');
+            $this->alternativeSyntheticElse($node, $endif);
 
             return;
         }
@@ -439,6 +440,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $id = $this->probe(new Probe(null, true, $this->currentFunction(), $line, $line));
 
         $this->close($node->getEndFilePos() + 1, ' else { ' . $this->probeCode($id) . '; }');
+    }
+
+    /**
+     * `else: probe;` right before the `endif`. An if without else right before the endif would take
+     * the else as its own (dangling else): an empty statement closes it first.
+     */
+    private function alternativeSyntheticElse(If_ $node, Token $endif): void
+    {
+        $id = $this->probe(new Probe(null, true, $this->currentFunction(), $endif->line, $endif->line));
+        $separator = $this->endsWithIfWithoutElse($node) ? '; ' : '';
+
+        $this->close($endif->pos, $separator . 'else: ' . $this->probeCode($id) . '; ');
     }
 
     /** @param array<Node> $statements */
@@ -700,23 +713,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $isOutcome && $isFirst ? $lastLine : 0,
             ));
 
-            // `<?=` opens PHP mode itself: a probe before it would be printed as HTML.
-            if ($this->isShortEcho($statement)) {
-                $this->wrap($id, $statement->exprs[0]);
-
-                continue;
-            }
-
-            $code = ($isFirst ? $prefix : '') . $this->probeCode($id) . ';';
-
-            // Inline HTML runs as an echo: its probe opens PHP mode for itself. The closing tag eats
-            // one newline, so a newline the HTML starts with (at the top of the file) is given back.
-            if ($statement instanceof InlineHTML) {
-                $code = '<?php ' . $code . ' ?>' . $this->leadingNewline($this->tokens[$statement->getStartTokenPos()]->text);
-            }
-
-            $this->edits[] = Edit::opening($statement->getStartFilePos(), $code);
+            $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
         }
+    }
+
+    /** @param string $prefix code placed before the probe */
+    private function statementProbe(Node $statement, int $id, string $prefix): void
+    {
+        // `<?=` opens PHP mode itself: a probe before it would be printed as HTML.
+        if ($this->isShortEcho($statement)) {
+            $this->wrap($id, $statement->exprs[0]);
+
+            return;
+        }
+
+        $code = $prefix . $this->probeCode($id) . ';';
+
+        // Inline HTML runs as an echo: its probe opens PHP mode for itself. The closing tag eats
+        // one newline, so a newline the HTML starts with (at the top of the file) is given back.
+        if ($statement instanceof InlineHTML) {
+            $code = '<?php ' . $code . ' ?>' . $this->leadingNewline($this->tokens[$statement->getStartTokenPos()]->text);
+        }
+
+        $this->edits[] = Edit::opening($statement->getStartFilePos(), $code);
     }
 
     /** @param list<int> $extraLines */
