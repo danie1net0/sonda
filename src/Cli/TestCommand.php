@@ -371,6 +371,9 @@ final readonly class TestCommand
         $environment['SONDA_FAST'] = $options->fast ? '1' : '0';
         $environment['SONDA_CHAIN'] = $chained;
         $environment['SONDA_INCLUDES'] = $includes ? '1' : '0';
+        // The PHP of the runner for its parallel workers too (see Sonda\Restart::launcher): one inherited
+        // from a sonda run around this one is that run's launcher, whose prepend file would take these settings.
+        $environment['PHP_BINARY'] = PHP_BINARY;
 
         return $environment;
     }

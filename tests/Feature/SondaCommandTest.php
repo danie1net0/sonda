@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Fixture\Project\Tests\{DiscountTest, ShippingTest};
+use Sonda\Restart;
 
 /**
  * A project in its own directory, built from the fixture: the sonda vendor stands in for its
@@ -217,6 +218,20 @@ it('measures a project in parallel with nothing installed in it', function (): v
     expect($status)->toBe(0, $output)
         ->and($output)->toContain('OK (2 tests, 3 assertions)')
         ->toContain("\nCoverage: lines 3/5 (60.00%), branches 4/7 (57.14%)\n");
+});
+
+it('starts the parallel workers with its own PHP inside a sonda run that was started again', function (): void {
+    $root = sondaProject();
+    $outer = TemporaryDirectory::create();
+    // What the prepend file of another copy of sonda would do with the settings of this run.
+    file_put_contents($outer . '/prepend.php', "<?php\n\nif (getenv('SONDA_AUTOLOAD') !== false) {\n    file_put_contents(__DIR__ . '/taken', getenv('SONDA_AUTOLOAD'));\n}\n");
+    $launcher = Restart::launcher($outer, PHP_BINARY, $outer . '/prepend.php');
+
+    [$status, $output] = sondaIn($root, ['PHP_BINARY' => $launcher], 'test');
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('OK (2 tests, 3 assertions)')
+        ->and($outer . '/taken')->not->toBeFile();
 });
 
 it('runs several test paths in parallel, through a configuration generated for them', function (): void {

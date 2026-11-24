@@ -41,6 +41,8 @@ function measureFixtureProject(array $runner): array
             'SONDA_OUT' => $directory . '/runs',
             'SONDA_STRICT' => '1',
             'SONDA_CHAIN' => $project . '/chained.php',
+            // As `sonda test` gives it: under self-coverage, this suite has the launcher of that run.
+            'PHP_BINARY' => PHP_BINARY,
         ],
     );
     $report = runCommand([PHP_BINARY, 'report.php', $directory . '/runs', $project . '/src', $directory . '/coverage.cov', $project . '/src/Ignored']);
