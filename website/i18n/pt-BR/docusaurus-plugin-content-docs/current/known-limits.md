@@ -24,6 +24,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   wrapper responde por `file://` (o do `dg/bypass-finals`, por exemplo), a cópia instrumentada é
   incluída pelo próprio caminho: o `ReflectionClass::getFileName()` e os stack traces mostram a
   cópia no cache.
+- **OPcache nos processos dos testes.** O OPcache guarda o código compilado pelo caminho do
+  arquivo, e o código instrumentado é lido com o caminho do original: um tomaria o lugar do outro,
+  na execução e nos processos seguintes que dividem o cache em arquivo dela. O Sonda desliga o
+  OPcache nos processos que rodam os testes, do bootstrap em diante, e a suíte fica sem o que o
+  OPcache pouparia ali.
 - **`get_defined_vars()` chamado por outro nome.** No modo rápido (o padrão), cada função tem uma
   referência local chamada `$__sonda`. A chamada direta a `get_defined_vars()` não a vê; a que
   chega a ela por outro caminho (`compact('__sonda')`, variável variável) vê.

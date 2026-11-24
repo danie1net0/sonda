@@ -24,6 +24,11 @@ The limits found so far; an issue is welcome for any other.
   wrapper answers for `file://` (the one of `dg/bypass-finals`, for example), the instrumented
   copy is included by its own path instead: `ReflectionClass::getFileName()` and the stack traces
   show the copy in the cache.
+- **OPcache in the test processes.** OPcache keeps compiled code by the path of the file, and the
+  instrumented code is read under the path of the original: it would give one in place of the
+  other, in the run and in later processes that share its file cache. Sonda turns OPcache off in
+  the processes that run the tests, from the bootstrap on, and the suite does without what OPcache
+  would save it there.
 - **`get_defined_vars()` called by another name.** In the fast mode (the default) each function
   has a local reference named `$__sonda`. A direct call to `get_defined_vars()` does not see it;
   a call that reaches it another way (`compact('__sonda')`, a variable variable) does.

@@ -15,6 +15,9 @@ use Sonda\{ComposerFiles, Settings};
 if (getenv('SONDA_AUTOLOAD') !== false) {
     require __DIR__ . '/autoload.php';
 
+    // Before the first file of the scope, as in the bootstrap: OPcache would mix the instrumented code with the original.
+    ini_set('opcache.enable', '0');
+
     ComposerFiles::intercept(Settings::fromEnvironment(getenv()));
 }
 

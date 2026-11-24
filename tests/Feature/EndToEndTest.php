@@ -141,6 +141,25 @@ it('measures the tests that run each in a process of its own, with what each of 
     expectFixtureCoverage($measured);
 });
 
+it("keeps the instrumented code out of OPcache, which would give it to a later include of the original file", function (): void {
+    $fileCache = TemporaryDirectory::create();
+    $opcache = [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_cache=' . $fileCache, '-d', 'opcache.validate_timestamps=0', '-d', 'opcache.file_update_protection=0'];
+    $sources = realpath(__DIR__ . '/../Fixtures/Project/src');
+    $costOfShipping = [...$opcache, '-r', "require '{$sources}/Shipping.php'; echo Fixture\\Project\\Shipping::cost(5);"];
+    $rateOfDiscount = [...$opcache, '-r', "require '{$sources}/Discount.php'; echo Fixture\\Project\\Discount::rate(20);"];
+    // Cached before sonda runs: the run must not get the original code from the cache.
+    $before = runCommand($costOfShipping);
+
+    $measured = measureFixtureProject([...$opcache, 'vendor/bin/phpunit', '--no-coverage']);
+
+    // Cached by the run, the instrumented code would ask for the class of sonda's probes.
+    expect($before)->toBe('10')
+        ->and(runCommand($costOfShipping))->toBe('10')
+        ->and(runCommand($rateOfDiscount))->toBe('10');
+
+    expectFixtureCoverage($measured);
+});
+
 it('refuses to build a report without the required arguments', function (): void {
     [$status, $output] = commandStatusAndOutput([PHP_BINARY, 'report.php', '/runs'], dirname(__DIR__, 2));
 
