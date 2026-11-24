@@ -34,7 +34,7 @@ if php -m 2>/dev/null | grep -qix xdebug; then
     [ -n "$XDEBUG_SO" ] && echo "PHP already loads Xdebug: XDEBUG_SO=$XDEBUG_SO is not used." >&2
 else
     XDEBUG_SO=${XDEBUG_SO:-$(php -r 'echo ini_get("extension_dir");')/xdebug.so}
-    [ -f "$XDEBUG_SO" ] || { echo "Xdebug not found at $XDEBUG_SO (XDEBUG_SO=... or --xdebug=...)." >&2; exit 1; }
+    [ -f "$XDEBUG_SO" ] || { echo "Xdebug not found at $XDEBUG_SO (set XDEBUG_SO to the path of xdebug.so)." >&2; exit 1; }
     XDEBUG_LOAD="zend_extension=$XDEBUG_SO"
 fi
 RUNNER=vendor/bin/pest; [ -x "$RUNNER" ] || RUNNER=vendor/bin/paratest
@@ -140,7 +140,7 @@ step "sonda: start"
 start=$(date +%s)
 # XDEBUG_MODE=off: an Xdebug that PHP loads from its conf.d would slow the Sonda side for nothing.
 XDEBUG_MODE=off $CAFFEINATE "$SONDA/bin/sonda" test --cov="$OUT/sonda.cov" "$@" > "$OUT/sonda.log" 2>&1
-step "sonda: exit=$? $(( $(date +%s) - start ))s | $(tests_line "$OUT/sonda.log") | $(sed 's/\x1b\[[0-9;]*m//g' "$OUT/sonda.log" | grep -E '^Cobertura' | tail -1)"
+step "sonda: exit=$? $(( $(date +%s) - start ))s | $(tests_line "$OUT/sonda.log") | $(sed 's/\x1b\[[0-9;]*m//g' "$OUT/sonda.log" | grep -E '^Coverage: lines' | tail -1)"
 
 # 2. phpunit.xml with absolute paths and pathCoverage on: --path-coverage does not go through ParaTest,
 #    and a config outside the root resolves relative paths from its own directory.
