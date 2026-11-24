@@ -145,6 +145,33 @@ it('counts the lines of the new version through the context of the hunks, blank 
     expect(ChangedLines::since($repository, 'master'))->toBe([$repository . '/Spaced.php' => [3, 11]]);
 })->with(gitConfigurations());
 
+it('leaves out a link, committed, untracked or a file turned into one, and keeps the lines of its target', function (): void {
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    mkdir($repository . '/src');
+    $fiveLines = "<?php\n// line 2\n// line 3\n// line 4\n// line 5\n";
+
+    foreach (['src/Real.php', 'B.php', 'C.php'] as $file) {
+        file_put_contents($repository . '/' . $file, $fiveLines);
+    }
+
+    commitAll($repository);
+    Git::run($repository, ['checkout', '-q', '-b', 'feature']);
+    file_put_contents($repository . '/src/Real.php', str_replace('// line 4', '// changed 4', $fiveLines));
+    file_put_contents($repository . '/B.php', str_replace('// line 2', '// changed 2', $fiveLines));
+    // A link resolves to its target and its diff is the target's path, as line 1: sorted after the target, it would take its place.
+    symlink('src/Real.php', $repository . '/zlink.php');
+    commitAll($repository, 'feature');
+    unlink($repository . '/C.php');
+    symlink('B.php', $repository . '/C.php');
+    symlink('src/Real.php', $repository . '/zuntracked.php');
+
+    expect(ChangedLines::since($repository, 'master'))->toBe([
+        $repository . '/B.php' => [2],
+        $repository . '/src/Real.php' => [4],
+    ]);
+});
+
 it('finds the files whose names git quotes or pads: with a non-ASCII byte, a quote, a space or both', function (): void {
     $repository = TemporaryDirectory::create();
     $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
