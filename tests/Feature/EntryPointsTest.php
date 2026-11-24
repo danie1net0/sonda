@@ -13,19 +13,8 @@ declare(strict_types=1);
 function runEntryPoint(string $script, array $arguments, string $directory, array $environment = []): array
 {
     $command = [PHP_BINARY, dirname(__DIR__, 2) . '/' . $script, ...$arguments];
-    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $directory, [...getenv(), 'XDEBUG_MODE' => 'off', ...$environment]);
 
-    if (! is_resource($process)) {
-        throw new RuntimeException('Could not start ' . $script . '.');
-    }
-
-    $output = (string) stream_get_contents($pipes[1]);
-
-    $result = [];
-    $result[] = proc_close($process);
-    $result[] = $output;
-
-    return $result;
+    return commandStatusAndOutput($command, $directory, [...getenv(), 'XDEBUG_MODE' => 'off', ...$environment]);
 }
 
 it('stops the bootstrap with a message in English when the autoload gives no ClassLoader of Composer', function (): void {
