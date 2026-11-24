@@ -14,3 +14,15 @@ it('carries the gaps of a change and the size of the part it touched', function 
         ->executableBranches->toBe(3)
         ->executedBranches->toBe(2);
 });
+
+it('adds up with the part of another file', function (): void {
+    $order = new ChangeCoverage(['/app/Order.php' => ['lines' => [8], 'branches' => []]], 6, 3, 3, 2);
+    $invoice = new ChangeCoverage(['/app/Invoice.php' => ['lines' => [], 'branches' => [[4, 5]]]], 10, 9, 7, 5);
+
+    expect($order->plus($invoice))
+        ->uncovered->toBe(['/app/Order.php' => ['lines' => [8], 'branches' => []], '/app/Invoice.php' => ['lines' => [], 'branches' => [[4, 5]]]])
+        ->executableLines->toBe(16)
+        ->executedLines->toBe(12)
+        ->executableBranches->toBe(10)
+        ->executedBranches->toBe(7);
+});

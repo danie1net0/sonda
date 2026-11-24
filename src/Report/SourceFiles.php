@@ -40,6 +40,11 @@ final class SourceFiles
         foreach ($iterator as $file) {
             $path = $file->getRealPath();
 
+            // A broken link has no real path.
+            if ($path === false) {
+                continue;
+            }
+
             if ($file->getExtension() === 'php' && ! self::isExcluded($path, $excluded)) {
                 $files[] = $path;
             }

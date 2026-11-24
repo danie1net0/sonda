@@ -37,11 +37,7 @@ final readonly class TestAttribution
         $tests = [];
 
         foreach ($run->tests->records as $testId => [, $size, $passed, $time, $packedPairIds]) {
-            $test = [];
-            $test['size'] = $size;
-            $test['status'] = $passed ? 'success' : 'failure';
-            $test['time'] = $time;
-            $tests[$testId] = $test;
+            $tests[$testId] = self::described($size, $passed, $time);
 
             foreach ($run->tests->pairsOf($packedPairIds) as $pairId => [$fileId]) {
                 // A pair of a file outside the report was never expanded.
@@ -63,6 +59,21 @@ final readonly class TestAttribution
         }
 
         return new self($lines, $branches, $tests);
+    }
+
+    /**
+     * A test as php-code-coverage describes it.
+     *
+     * @return array{size: string, status: string, time: float}
+     */
+    private static function described(string $size, bool $passed, float $time): array
+    {
+        $test = [];
+        $test['size'] = $size;
+        $test['status'] = $passed ? 'success' : 'failure';
+        $test['time'] = $time;
+
+        return $test;
     }
 
     /**

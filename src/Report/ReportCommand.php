@@ -7,7 +7,7 @@ namespace Sonda\Report;
 use InvalidArgumentException;
 use Sonda\Run;
 
-/** `report.php <run directory> <source directory> <output .cov> [excluded directory]...`. */
+/** `report.php <runs directory> <source directory> <output .cov file> [excluded directory]...`. */
 final class ReportCommand
 {
     public const string USAGE = 'usage: report.php <runs directory> <source directory> <output .cov file> [excluded directory]...';

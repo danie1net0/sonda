@@ -46,14 +46,7 @@ final class CoverageBuilder
             $tests = $attribution->tests;
         }
 
-        foreach ($views as $viewPath => [$analysisPath, $lineMap]) {
-            // php-code-coverage has the lines of every file it analysed, an empty one included; the
-            // functions only of a copy that declares one, which an empty view does not.
-            $lines[$viewPath] = self::mapped($lines[$analysisPath], $lineMap, $api);
-            $functions[$viewPath] = self::mappedFunctions($functions[$analysisPath] ?? [], $lineMap, $api);
-            unset($lines[$analysisPath], $functions[$analysisPath]);
-        }
-
+        [$lines, $functions] = self::onTemplates($lines, $functions, $views, $api);
         /** @phpstan-ignore argument.type (the tests of each line, of the kind the installed version keeps) */
         $data->setLineCoverage($lines);
         $api->setFunctionCoverage($data, $functions);
@@ -72,6 +65,32 @@ final class CoverageBuilder
         $api = CoverageApis::current();
 
         return self::coverage($api, [], $api->analyser([]));
+    }
+
+    /**
+     * The lines and functions of each view moved from its analysis copy onto its template.
+     *
+     * @param array<string, array<int, array<mixed>|null>>              $lines
+     * @param array<string, array<string, mixed>>                       $functions
+     * @param array<string, array{0: string, 1: array<int, int>}>       $views     view path => [analysis path, compiled line => template line]
+     *
+     * @return array{array<string, array<int, array<mixed>|null>>, array<string, array<string, mixed>>}
+     */
+    private static function onTemplates(array $lines, array $functions, array $views, CoverageApi $api): array
+    {
+        foreach ($views as $viewPath => [$analysisPath, $lineMap]) {
+            // php-code-coverage has the lines of every file it analysed, an empty one included; the
+            // functions only of a copy that declares one, which an empty view does not.
+            $lines[$viewPath] = self::mapped($lines[$analysisPath], $lineMap, $api);
+            $functions[$viewPath] = self::mappedFunctions($functions[$analysisPath] ?? [], $lineMap, $api);
+            unset($lines[$analysisPath], $functions[$analysisPath]);
+        }
+
+        $mapped = [];
+        $mapped[] = $lines;
+        $mapped[] = $functions;
+
+        return $mapped;
     }
 
     /**

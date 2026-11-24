@@ -45,7 +45,7 @@ final class TextSummary
         return str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
     }
 
-    /** `97,50%`; nothing to cover counts as all covered. */
+    /** `97.50%`; nothing to cover counts as all covered. */
     public static function percentage(int $covered, int $total): string
     {
         return self::format(self::ratio($covered, $total));

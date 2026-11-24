@@ -8,7 +8,7 @@ use Sonda\Report\Compat\{CoverageApi, CoverageApis};
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Node\File;
 
-use function implode, str_starts_with, substr;
+use function implode;
 
 /**
  * What a report leaves uncovered, per file: lines never executed and branches never taken,
@@ -38,12 +38,8 @@ final class Uncovered
     public static function ofChanges(CodeCoverage $coverage, array $changes, ?array $files = null): ChangeCoverage
     {
         $checked = $files === null ? null : array_flip($files);
-        $uncovered = [];
-        $executableLines = 0;
-        $executedLines = 0;
-        $executableBranches = 0;
-        $executedBranches = 0;
         $api = CoverageApis::current();
+        $change = new ChangeCoverage([], 0, 0, 0, 0);
 
         foreach ($coverage->getReport() as $node) {
             if (! $node instanceof File) {
@@ -56,28 +52,10 @@ final class Uncovered
                 continue;
             }
 
-            $changedLines = $changes[$file] ?? null;
-            $functions = $api->functionSpans($node);
-            $checkedLines = null;
-
-            if ($changedLines !== null) {
-                $functions = self::touched($functions, $changedLines);
-                $checkedLines = self::checkedLines($changedLines, $functions);
-            }
-
-            [$lines, $executable, $executed] = self::lineGaps($node, $checkedLines);
-            $executableLines += $executable;
-            $executedLines += $executed;
-            [$branches, $executable, $executed] = self::branchGaps($api, $node, $functions);
-            $executableBranches += $executable;
-            $executedBranches += $executed;
-
-            if ($lines !== [] || $branches !== []) {
-                $uncovered[$file] = ['lines' => $lines, 'branches' => $branches];
-            }
+            $change = $change->plus(self::ofFile($api, $node, $changes[$file] ?? null));
         }
 
-        return new ChangeCoverage($uncovered, $executableLines, $executedLines, $executableBranches, $executedBranches);
+        return $change;
     }
 
     /**
@@ -87,7 +65,6 @@ final class Uncovered
      */
     public static function describe(array $uncovered, string $root): string
     {
-        $prefix = rtrim($root, '/') . '/';
         $lines = [];
 
         foreach ($uncovered as $file => $gaps) {
@@ -101,8 +78,7 @@ final class Uncovered
                 $parts[] = 'branches ' . self::list($gaps['branches']);
             }
 
-            $relative = str_starts_with($file, $prefix) ? substr($file, strlen($prefix)) : $file;
-            $lines[] = $relative . ': ' . implode('; ', $parts);
+            $lines[] = TextSummary::relative($file, $root) . ': ' . implode('; ', $parts);
         }
 
         return implode("\n", $lines);
@@ -142,6 +118,34 @@ final class Uncovered
     }
 
     /**
+     * The gaps of one file within its changed lines and the functions they touch, or in the
+     * whole file when it has no changed lines (null).
+     *
+     * @param list<int>|null $changedLines
+     */
+    private static function ofFile(CoverageApi $api, File $node, ?array $changedLines): ChangeCoverage
+    {
+        $functions = $api->functionSpans($node);
+        $checkedLines = null;
+
+        if ($changedLines !== null) {
+            $functions = self::touched($functions, $changedLines);
+            $checkedLines = self::checkedLines($changedLines, $functions);
+        }
+
+        [$lines, $executableLines, $executedLines] = self::lineGaps($node, $checkedLines);
+        [$branches, $executableBranches, $executedBranches] = self::branchGaps($api, $node, $functions);
+
+        $uncovered = [];
+
+        if ($lines !== [] || $branches !== []) {
+            $uncovered[$node->pathAsString()] = ['lines' => $lines, 'branches' => $branches];
+        }
+
+        return new ChangeCoverage($uncovered, $executableLines, $executedLines, $executableBranches, $executedBranches);
+    }
+
+    /**
      * The lines of a file never executed, among those checked (all when null), with how many
      * were executable and how many ran.
      *
@@ -172,6 +176,7 @@ final class Uncovered
         }
 
         sort($lines);
+
         $gaps = [];
         $gaps[] = $lines;
         $gaps[] = $executable;
@@ -215,6 +220,7 @@ final class Uncovered
         }
 
         sort($branches);
+
         $gaps = [];
         $gaps[] = $branches;
         $gaps[] = $executable;
@@ -254,7 +260,7 @@ final class Uncovered
      */
     private static function checkedLines(array $changedLines, array $functions): array
     {
-        $lines = array_flip($changedLines);
+        $lines = array_combine($changedLines, $changedLines);
 
         foreach ($functions as [$start, $end]) {
             for ($line = $start; $line <= $end; $line++) {

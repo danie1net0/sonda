@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Report;
 
-use function implode, str_starts_with, substr;
+use function implode;
 
 /**
  * The gaps of a report as a GitLab Code Quality report: one issue per run of uncovered lines and
@@ -23,7 +23,7 @@ final class CodeQuality
         $issues = [];
 
         foreach ($uncovered as $file => $gaps) {
-            $path = self::relative($file, $root);
+            $path = TextSummary::relative($file, $root);
 
             foreach (Uncovered::runs($gaps['lines']) as [$begin, $end]) {
                 $what = $begin === $end ? "Line {$begin} uncovered" : "Lines {$begin}-{$end} uncovered";
@@ -60,12 +60,5 @@ final class CodeQuality
         $issue['location'] = $location;
 
         return $issue;
-    }
-
-    private static function relative(string $file, string $root): string
-    {
-        $prefix = rtrim($root, '/') . '/';
-
-        return str_starts_with($file, $prefix) ? substr($file, strlen($prefix)) : $file;
     }
 }

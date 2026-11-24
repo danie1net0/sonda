@@ -21,4 +21,16 @@ final readonly class ChangeCoverage
         public int $executedBranches,
     ) {
     }
+
+    /** This part of a change together with another one, of other files. */
+    public function plus(self $other): self
+    {
+        return new self(
+            [...$this->uncovered, ...$other->uncovered],
+            $this->executableLines + $other->executableLines,
+            $this->executedLines + $other->executedLines,
+            $this->executableBranches + $other->executableBranches,
+            $this->executedBranches + $other->executedBranches,
+        );
+    }
 }

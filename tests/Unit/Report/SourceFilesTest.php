@@ -73,3 +73,15 @@ it('finds the files of several directories, each once, sorted', function (): voi
         $directory . '/Models/Order.php',
     ]);
 });
+
+it('skips a link that points nowhere', function (): void {
+    $directory = sourceTree();
+    symlink($directory . '/Models/Gone.php', $directory . '/Models/Broken.php');
+
+    expect(SourceFiles::find($directory))->toBe([
+        $directory . '/Actions/Deep/Refund.php',
+        $directory . '/Actions/Pay.php',
+        $directory . '/Models/Order.php',
+        $directory . '/Providers/AppProvider.php',
+    ]);
+});
