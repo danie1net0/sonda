@@ -66,14 +66,10 @@ final class IncludeWrapper
 
     /**
      * Puts PHP's own wrapper back, unless another one took the place of this one, which then
-     * stays where it is; a second call finds nothing to undo.
+     * stays where it is; a second call finds PHP's in place, and leaves it there.
      */
     public static function unregister(): void
     {
-        if (! self::$registered) {
-            return;
-        }
-
         self::forget();
 
         if (self::anotherAnswers()) {
@@ -304,7 +300,8 @@ final class IncludeWrapper
             return false;
         }
 
-        return fopen($path, $mode, false, $this->context);
+        // PHP has resolved the include path already.
+        return fopen($path, $mode, context: $this->context);
     }
 
     /** The file whose code an included path gets: the one given for that include, or the copy the closure maps. */
