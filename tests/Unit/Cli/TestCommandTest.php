@@ -862,6 +862,24 @@ it('counts the affected test files instead of naming them when they are more tha
     expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
 });
 
+it('counts the new test files among those the affected ones are counted against', function (): void {
+    $root = affectedFakeProject(11);
+    $temporaryRoot = TemporaryDirectory::create();
+    $sources = [];
+
+    foreach (range(1, 10) as $number) {
+        $sources[$root . "/tests/Order{$number}Test.php"] = [$root . '/app/Order.php'];
+    }
+
+    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root);
+    file_put_contents($root . '/tests/Order12Test.php', '<?php');
+    file_put_contents($root . '/tests/Order13Test.php', '<?php');
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
+
+    expect($output)->toStartWith("Running only the affected tests: 12 of 12 test files\n");
+});
+
 it('names the affected test files when they are ten', function (): void {
     $root = affectedFakeProject(10);
     $temporaryRoot = TemporaryDirectory::create();

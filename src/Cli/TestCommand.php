@@ -561,14 +561,15 @@ final readonly class TestCommand
     }
 
     /**
-     * Up to ten test files are named; more only counted, against the test files the map knows.
+     * Up to ten test files are named; more only counted, against the test files the map knows and
+     * those new to it that run too.
      *
      * @param list<string> $tests
      */
     private function describeTests(array $tests, TestMap $testMap, string $projectRoot): string
     {
         if (count($tests) > 10) {
-            return count($tests) . ' of ' . count($testMap->sources) . ' test files';
+            return count($tests) . ' of ' . count(array_unique([...array_keys($testMap->sources), ...$tests])) . ' test files';
         }
 
         return implode(', ', array_map(static fn (string $test): string => Filesystem::relative($test, $projectRoot), $tests));
