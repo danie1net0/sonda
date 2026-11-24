@@ -209,7 +209,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterFunction(Node $function, string $name, ?array $statements): void
     {
         $instrumentable = $this->instrumentable($statements ?? []);
-        $local = $this->fast && $instrumentable !== [] && ! $this->isShortEcho($instrumentable[0]);
+        $local = $this->fast && $instrumentable !== [];
 
         $this->enterScope($function, $name, $local);
 
@@ -223,9 +223,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $reference = $local ? '$__sonda = &' . self::HITS . '::$current[\'' . $this->fileId . "'];" : '';
+        if ($local) {
+            $this->bindLocalReference($statements[0]);
+        }
 
-        $this->statementList($statements, true, $reference);
+        $this->statementList($statements, true);
+    }
+
+    /**
+     * Fast mode: the reference the probes of a function write through, bound right after the `{` of
+     * its body, before every statement: a `declare` block, which has no probe before it, holds probes.
+     */
+    private function bindLocalReference(Node $firstStatement): void
+    {
+        $brace = $this->previousSignificantToken($firstStatement->getStartTokenPos());
+
+        $this->edits[] = Edit::opening($brace->pos + 1, '$__sonda = &' . self::HITS . '::$current[\'' . $this->fileId . "'];");
     }
 
     private function enterArrowFunction(ArrowFunction $node): void

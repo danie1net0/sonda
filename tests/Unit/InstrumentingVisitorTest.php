@@ -184,8 +184,8 @@ it('takes its own reference out of the variables a function asks for', function 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     function scope(int $first): array
-    {
-        {ref}{l0}$names = array_keys(\Sonda\Hits::definedVariables(get_defined_vars()));
+    {{ref}
+        {l0}$names = array_keys(\Sonda\Hits::definedVariables(get_defined_vars()));
         {l1}$again = \Sonda\Hits::definedVariables(\Get_Defined_Vars());
         {l2}$others = \App\get_defined_vars() + $callable() + compact('first');
 
@@ -197,7 +197,7 @@ it('takes its own reference out of the variables a function asks for', function 
 it('keeps the lines of a call to get_defined_vars that spans several', function (): void {
     [$code] = instrumentCode("<?php\nfunction scope(): array\n{\n    return get_defined_vars(\n    );\n}\n", fast: true);
 
-    expect($code)->toBe(expected("<?php\nfunction scope(): array\n{\n    {ref}{l0}return \\Sonda\\Hits::definedVariables(get_defined_vars(\n    ));\n}\n"));
+    expect($code)->toBe(expected("<?php\nfunction scope(): array\n{{ref}\n    {l0}return \\Sonda\\Hits::definedVariables(get_defined_vars(\n    ));\n}\n"));
 });
 
 it('names methods after their namespaced class and marks the entry branch', function (): void {
@@ -1500,8 +1500,8 @@ it('binds a local reference in fast mode, except in arrow functions and declarat
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     function total(array $items): int
-    {
-        {ref}{l1}$sum = 0;
+    {{ref}
+        {l1}$sum = 0;
         {l2}foreach ($items as $item) {
             {l5}$sum += $item ?: {L6}0{c};
         }
@@ -1512,8 +1512,8 @@ it('binds a local reference in fast mode, except in arrow functions and declarat
     function onlyDeclarations(): void
     {
         function inner(): void
-        {
-            {ref}{l9}echo 1;
+        {{ref}
+            {l9}echo 1;
         }
     {p8}}
     {p0}$top = 1;
@@ -1627,8 +1627,8 @@ it('keeps using the local reference after a nested arrow function', function ():
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     function pick(array $items): int
-    {
-        {ref}{l0}$first = fn (array $list): int => {o2}$list[0]{c};
+    {{ref}
+        {l0}$first = fn (array $list): int => {o2}$list[0]{c};
 
         {l1}return $first($items) ?: {L3}0{c};
     }
@@ -1881,7 +1881,19 @@ it('keeps probes inside PHP mode in templates', function (): void {
         ]);
 });
 
-it('binds the local reference inside the tag of inline HTML that opens a function', function (): void {
+it('binds the local reference before a declare block that opens a function, whose probes use it', function (): void {
+    [$code] = instrumentCode("<?php\nfunction f(): void\n{\n    declare(ticks=1) {\n        echo 1;\n    }\n    echo 2;\n}\n", fast: true);
+
+    expect($code)->toBe(expected("<?php\nfunction f(): void\n{{ref}\n    declare(ticks=1) {\n        {l1}echo 1;\n    }\n    {l0}echo 2;\n}\n"));
+});
+
+it('binds the local reference in a function that opens with a short echo', function (): void {
+    [$code] = instrumentCode("<?php function cell(string \$name): void { ?><?= \$name ?><?php }\n", fast: true);
+
+    expect($code)->toBe(expected("<?php function cell(string \$name): void {{ref} ?><?= {L0}\$name{c} ?><?php }\n"));
+});
+
+it('binds the local reference after the brace of a function that opens with inline HTML', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php function row(string $name): void { ?>
         <td><?= $name ?></td>
@@ -1890,8 +1902,8 @@ it('binds the local reference inside the tag of inline HTML that opens a functio
     PHP . "\n", fast: true);
 
     expect($code)->toBe(expected(<<<'PHP'
-    <?php function row(string $name): void { ?>
-    <?php {ref}{l0} ?>    <td><?= {L1}$name{c} ?><?php {l2} ?></td>
+    <?php function row(string $name): void {{ref} ?>
+    <?php {l0} ?>    <td><?= {L1}$name{c} ?><?php {l2} ?></td>
         <?php {l3}echo 1; ?>
     <?php }
     PHP . "\n"))

@@ -106,6 +106,14 @@ it('keeps the behavior of the code in strict and fast modes', function (): void 
     expect(Hits::$current['file'])->not->toBeEmpty();
 });
 
+it('records in fast mode the hits of a declare block that opens a function', function (): void {
+    $instrumented = instrumentedClosure("<?php\nreturn static function (): int {\n    declare(ticks=1) {\n        \$value = 1;\n    }\n\n    return \$value;\n};\n", new Instrumenter(fast: true));
+    Hits::$current['file'] = [];
+
+    expect($instrumented())->toBe(1)
+        ->and(Hits::$current['file'])->toBe([2 => 1, 1 => 1]);
+});
+
 it('fingerprints the code of its sources and its mode', function (): void {
     $contents = implode('', array_map(file_get_contents(...), Instrumenter::sources()));
 
