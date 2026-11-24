@@ -73,8 +73,8 @@ app/Models/ScheduleResource.php: branches 272
 
 ## Mais rápido: só os testes afetados
 
-`--affected` roda só os arquivos de teste que executam o que mudou, por um mapa que cada rodada
-grava. Guarde o mapa no cache do CI com `--map` para ele passar de um job ao outro:
+`--affected` roda só os arquivos de teste que executam o que mudou, por um mapa que o Sonda
+mantém. Guarde o mapa no cache do CI com `--map` para ele passar de um job ao outro:
 
 ```yaml
 coverage:

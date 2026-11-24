@@ -6,7 +6,7 @@ namespace Sonda\Cli;
 
 use InvalidArgumentException;
 
-use function is_numeric, preg_match, str_replace;
+use function is_numeric, preg_match, str_replace, str_starts_with, strstr, substr;
 
 /**
  * The options of `sonda test`; whatever it does not know goes to the test runner, but its
@@ -38,8 +38,13 @@ final readonly class TestOptions
         '--cobertura' => 'cobertura',
         '--code-quality' => 'codeQuality',
         '--map' => 'map',
-        '--bootstrap' => 'bootstrap',
     ];
+
+    /**
+     * The options of the runner that Sonda reads before it: PHPUnit's parser expands an
+     * abbreviation of any of them, which Sonda would not recognize.
+     */
+    private const array READ_FROM_THE_RUNNER = ['--bootstrap', '--configuration'];
 
     /** The options that take a list separated by commas, which add up when they repeat. */
     private const array LIST_OPTIONS = ['--files' => 'files', '--views' => 'views'];
@@ -85,20 +90,33 @@ final readonly class TestOptions
     ) {
     }
 
-    /** @param list<string> $arguments */
+    /**
+     * After `--`, everything is the runner's, but its `--bootstrap`, which must still give way to
+     * sonda's own; after a second `--`, which the runner reads as the end of its options, everything
+     * goes to it untouched.
+     *
+     * @param list<string> $arguments
+     */
     public static function parse(array $arguments): self
     {
         $settings = [];
         $settings['runnerArguments'] = [];
+        $forTheRunner = false;
         $count = count($arguments);
 
         for ($index = 0; $index < $count; $index++) {
             $argument = $arguments[$index];
 
-            if ($argument === '--') {
-                array_push($settings['runnerArguments'], ...array_slice($arguments, $index + 1));
+            if ($argument === '--' && $forTheRunner) {
+                array_push($settings['runnerArguments'], ...array_slice($arguments, $index));
 
                 break;
+            }
+
+            if ($argument === '--') {
+                $forTheRunner = true;
+
+                continue;
             }
 
             // The runner keeps the last --bootstrap it is given, which must be sonda's own: the one given
@@ -106,6 +124,20 @@ final readonly class TestOptions
             if ($argument === '--bootstrap') {
                 $index++;
                 $settings['bootstrap'] = self::valueOf($argument, $arguments[$index] ?? '');
+
+                continue;
+            }
+
+            if (str_starts_with($argument, '--bootstrap=')) {
+                $settings['bootstrap'] = self::valueOf('--bootstrap', substr($argument, strlen('--bootstrap=')));
+
+                continue;
+            }
+
+            self::refuseAbbreviation($argument);
+
+            if ($forTheRunner) {
+                $settings['runnerArguments'][] = $argument;
 
                 continue;
             }
@@ -179,6 +211,21 @@ final readonly class TestOptions
         $settings['runnerArguments'][] = $argument;
 
         return $settings;
+    }
+
+    /**
+     * An abbreviation of an option of the runner that Sonda reads, as `--boot=x` or `--config x`,
+     * stops the command: the runner would expand it, and Sonda would miss it.
+     */
+    private static function refuseAbbreviation(string $argument): void
+    {
+        $option = strstr($argument, '=', true) ?: $argument;
+
+        foreach (self::READ_FROM_THE_RUNNER as $full) {
+            if (str_starts_with($option, '--') && $option !== $full && str_starts_with($full, $option)) {
+                throw new InvalidArgumentException("The option {$option} may stand for {$full}, which Sonda reads before the runner does: write {$full} in full.");
+            }
+        }
     }
 
     /** A percentage from 0 to 100, with comma or point. */

@@ -31,8 +31,9 @@ final readonly class TestSelection
         '--diff-context', '--repeat', '--retry', '--run-test-id', '--test-files-file',
         '--test-id-filter-file', '--timeout',
         '--max-batch-size', '-m', '--passthru-php', '--processes', '-p', '--max-processes',
-        '--runner', '--tmp-dir', '--shard', '--shard-test-distribution',
+        '--runner', '--tmp-dir', '--shard', '--shard-test-distribution', '--shard-test-distribution-seed',
         '--min', '--exactly', '--id', '--class', '--ignore', '--issue', '--pr', '--pull-request',
+        '--test-directory', '--assignee', '--ticket',
     ];
 
     /**
@@ -186,6 +187,11 @@ final readonly class TestSelection
         // ParaTest gives these an optional value of their own, which may come apart. Written with an
         // empty `=`, the value is the empty one and the next argument stays apart, as Symfony Console reads it.
         if ($parallel && in_array($option, ['--colors', '--coverage-text'], true)) {
+            return ! str_starts_with($next, '-');
+        }
+
+        // ParaTest gives --shard an optional value too, but Pest reads it before, always with the next argument.
+        if ($parallel && ! $pest && $option === '--shard') {
             return ! str_starts_with($next, '-');
         }
 

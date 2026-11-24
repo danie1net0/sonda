@@ -1,7 +1,7 @@
 ---
 title: Só os testes afetados
 sidebar_position: 4
-description: Rode só os testes que executam o que mudou, pelo mapa de testes que cada rodada grava.
+description: Rode só os testes que executam o que mudou, pelo mapa de testes que o Sonda mantém.
 ---
 
 `--affected` transforma o veredito do `--changed` ou do `--files` numa rodada de segundos: rodam só
@@ -13,8 +13,11 @@ os arquivos de teste que executam o código alterado.
 sonda test --changed=origin/master --affected
 ```
 
-Cada rodada grava, fora do projeto, um mapa de quais arquivos do `<source>` os testes de cada arquivo
-de teste executaram. Com `--affected`, junto do `--changed` ou do `--files`, o Sonda roda só os
+Cada rodada que instrumenta o `<source>` inteiro grava, fora do projeto, um mapa de quais arquivos
+dele os testes de cada arquivo de teste executaram: uma rodada do projeto inteiro, e toda rodada com
+`--affected`, que instrumenta o `<source>` inteiro mesmo para os poucos testes que roda e só relata o
+que mudou. Uma rodada estreitada só por `--changed` ou `--files` instrumenta só os arquivos deles e
+não ensina nada ao mapa: um teste visto pela primeira vez ali ficaria mapeado só a esses arquivos. Com `--affected`, junto do `--changed` ou do `--files`, o Sonda roda só os
 arquivos de teste que executam o que mudou, mais os arquivos de teste que mudaram. Os testes que
 cobrem o código alterado são todos esses, então o veredito é o mesmo, em segundos em vez da suíte
 inteira. O comando diz o que está rodando:
@@ -43,6 +46,7 @@ Os motivos:
 |---|---|
 | `this project has no test map yet; this run creates it` | a primeira rodada, ou o arquivo do mapa sumiu |
 | `no known test runs <path>` | mudou um arquivo do `<source>` que nenhum teste conhecido executa: um arquivo novo, ou um nunca executado |
+| `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
 | `<path> changed and is neither a <source> file nor a test` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo |
 
 Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
@@ -55,8 +59,8 @@ Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
 Um mapa desatualizado nunca deixa um teste afetado de fora: cada rodada acrescenta o que os arquivos
 de teste que rodaram executam, e nunca tira nada, já que uma rodada com `--filter`, `--group` ou
 parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
-não conhece faz a suíte inteira rodar, e também um cujos testes conhecidos foram todos renomeados ou
-apagados desde então. O que ele pode fazer é rodar testes a mais.
+não conhece faz a suíte inteira rodar, e também um de cujos testes conhecidos algum foi renomeado ou
+apagado desde então. O que ele pode fazer é rodar testes a mais.
 
 ## `--map=<arquivo>`
 

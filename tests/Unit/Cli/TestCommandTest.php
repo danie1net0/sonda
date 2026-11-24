@@ -164,13 +164,14 @@ it('chains the bootstrap given to the runner in place of the configuration one, 
     file_put_contents($root . '/tests/ci.php', '<?php');
     $runner = new FakeRunner();
 
-    runTestCommand($runner, $root, TestOptions::parse([...$arguments, '--no-parallel']), TemporaryDirectory::create());
+    runTestCommand($runner, $root, TestOptions::parse(['--no-parallel', ...$arguments]), TemporaryDirectory::create());
 
     expect($runner->environment)->toHaveKey('SONDA_CHAIN', $root . '/tests/ci.php')
         ->and($runner->command)->toBe([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', '--filter=Order']);
 })->with([
     'apart' => [['--bootstrap', 'tests/ci.php', '--filter=Order']],
     'after =' => [['--filter=Order', '--bootstrap=tests/ci.php']],
+    'after the separator' => [['--', '--filter=Order', '--bootstrap', 'tests/ci.php']],
 ]);
 
 it('chains no bootstrap given to the runner that is the autoload', function (): void {
@@ -273,6 +274,23 @@ it('runs nothing when none of the given files is in the source', function (): vo
         ->and($runner->calls)->toBe(0)
         ->and($output)->toBe("No changed file inside <source>: nothing to measure.\n");
 });
+
+it('runs nothing when what changed since the reference has no PHP file, only other files or deletions', function (string $change): void {
+    $root = committedFakeProject();
+    file_put_contents($root . '/README.md', "# Order\n");
+    commitAll($root);
+    match ($change) {
+        'README' => file_put_contents($root . '/README.md', "# Orders\n"),
+        'deletion' => unlink($root . '/app/Order.php'),
+    };
+    $runner = new FakeRunner();
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master']), TemporaryDirectory::create());
+
+    expect($status)->toBe(0)
+        ->and($runner->calls)->toBe(0)
+        ->and($output)->toBe("No changed file inside <source>: nothing to measure.\n");
+})->with(['README', 'deletion']);
 
 it('refuses a file given that does not exist or is a directory, which would check nothing', function (string $file): void {
     $root = fakeProject();
@@ -611,6 +629,30 @@ it('hands the workers real paths, even when the temporary root is reached throug
         ->and($runner->environment['SONDA_OUT'])->toStartWith(realpath($real) . '/');
 });
 
+it('leaves out of the check the views of the source when no view is measured, saying so once', function (array $options, bool $laravel): void {
+    $root = laravelProject();
+    file_put_contents($root . '/app/card.blade.php', "<p>{{ \$total }}</p>\n");
+    file_put_contents($root . '/app/badge.blade.php', "<b>{{ \$total }}</b>\n");
+
+    if (! $laravel) {
+        unlink($root . '/artisan');
+    }
+
+    [$viewStatus, $viewOutput] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([...$options, '--files=app/card.blade.php,app/badge.blade.php']), TemporaryDirectory::create());
+    [$bothStatus, $bothOutput] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([...$options, '--files=app/Order.php,app/card.blade.php']), TemporaryDirectory::create());
+
+    $notMeasured = "Blade views are not measured here (--no-blade, or no artisan and no --views), so the check leaves out: ";
+
+    expect($viewStatus)->toBe(0)
+        ->and($viewOutput)->toBe($notMeasured . "app/badge.blade.php, app/card.blade.php\nNo changed file inside <source>: nothing to measure.\n")
+        ->and($bothStatus)->toBe(0)
+        ->and($bothOutput)->toStartWith($notMeasured . "app/card.blade.php\n\nCoverage: ")
+        ->and($bothOutput)->toEndWith("The changed files are 100% covered.\n");
+})->with([
+    'with --no-blade' => [['--no-blade'], true],
+    'without artisan nor --views' => [[], false],
+]);
+
 it('leaves the views out with --no-blade', function (): void {
     $root = laravelProject();
     $runner = new FakeRunner();
@@ -767,8 +809,40 @@ it('runs only the test files the map says run what changed', function (): void {
 
     expect($status)->toBe(0, $output)
         ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n\nCoverage: ")
-        ->and(array_slice($runner->command, -1))->toBe([$root . '/tests/OrderTest.php'])
-        ->and($runner->environment['SONDA_ONLY'])->toBe($root . '/app/Order.php');
+        ->and(array_slice($runner->command, -1))->toBe([$root . '/tests/OrderTest.php']);
+});
+
+it('instruments the whole project for the affected tests, for the map to learn all they run, and reports only what changed', function (): void {
+    $root = affectedFakeProject();
+    file_put_contents($root . '/app/Invoice.php', "<?php\n\nfinal class Invoice\n{\n    public function total(): int\n    {\n        return 1;\n    }\n}\n");
+    Git::run($root, ['add', 'app/Invoice.php']);
+    Git::run($root, ['commit', '-q', '-m', 'invoice']);
+    touch($root . '/tests/NewTest.php');
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save($mapPath, $root);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'NewTest::test' => [$root . '/tests/NewTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--text']), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("Running only the affected tests: tests/NewTest.php, tests/OrderTest.php\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n")
+        ->and($runner->environment['SONDA_ONLY'])->toBe('')
+        ->and($output)->not->toContain('Invoice.php')
+        ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/NewTest.php' => [$root . '/app/Order.php'], $root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
+});
+
+it('teaches the map nothing from a run that instruments only some files', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--no-parallel']), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($runner->environment['SONDA_ONLY'])->toBe($root . '/app/Order.php')
+        ->and(is_file($mapPath))->toBeFalse();
 });
 
 it('recognizes explicit test paths after Pest flags when deciding whether to use affected tests', function (): void {
@@ -875,6 +949,23 @@ it('counts the affected test files instead of naming them when they are more tha
     expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
 });
 
+it('counts the affected test files against those of the map that still exist', function (): void {
+    $root = affectedFakeProject(12);
+    $temporaryRoot = TemporaryDirectory::create();
+    $sources = [];
+
+    foreach (range(1, 12) as $number) {
+        $sources[$root . "/tests/Order{$number}Test.php"] = $number <= 11 ? [$root . '/app/Order.php'] : [];
+    }
+
+    $sources[$root . '/tests/GoneTest.php'] = [];
+    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root);
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
+
+    expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
+});
+
 it('counts the new test files among those the affected ones are counted against', function (): void {
     $root = affectedFakeProject(11);
     $temporaryRoot = TemporaryDirectory::create();
@@ -952,10 +1043,10 @@ it('warns and still reports the coverage and the verdict when the test map canno
     $root = fakeProject();
     file_put_contents($root . '/blocker', '');
 
-    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--map=blocker/tests.map', '--files=app/Order.php']), TemporaryDirectory::create());
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--map=blocker/tests.map', '--files=app/Order.php', '--affected']), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($output)->toBe("Warning: Sonda could not save the test map, so the next --affected may run the whole suite: The directory {$root}/blocker could not be created.\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nThe changed files are 100% covered.\n");
+        ->and($output)->toBe("Running the whole suite and measuring the whole project: this project has no test map yet; this run creates it.\nWarning: Sonda could not save the test map, so the next --affected may run the whole suite: The directory {$root}/blocker could not be created.\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nThe changed files are 100% covered.\n");
 });
 
 it('leaves the map out of what changed even when --map reaches it through another path', function (): void {

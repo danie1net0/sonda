@@ -20,6 +20,7 @@ final readonly class SourceSelection
      * @param array<string, list<int>|null> $changes         the changed lines of each changed file, the files named left out
      * @param list<string>                  $explicitFiles   the files of `--files`, checked whole
      * @param list<string>                  $viewDirectories the directories of the Blade views, as real paths
+     * @param bool                          $checks          whether `--changed` or `--files` asks for a verdict on files
      */
     public function __construct(
         public array $changes,
@@ -27,16 +28,20 @@ final readonly class SourceSelection
         public array $viewDirectories,
         public Scope $narrowed,
         public Scope $wholeProject,
+        public bool $checks,
     ) {
     }
 
     /**
-     * @param array<string, list<int>|null> $changes
-     * @param list<string>                  $explicitFiles
-     * @param list<string>                  $viewDirectories
+     * @param array<string, list<int>|null>|null $changes the changed files of `--changed`, null without it
+     * @param list<string>                       $explicitFiles
+     * @param list<string>                       $viewDirectories
      */
-    public static function of(TestConfiguration $configuration, array $changes, array $explicitFiles, array $viewDirectories): self
+    public static function of(TestConfiguration $configuration, ?array $changes, array $explicitFiles, array $viewDirectories): self
     {
+        $checks = $changes !== null || $explicitFiles !== [];
+        $changes ??= [];
+
         // A file named explicitly is checked whole, even when it also changed.
         foreach ($explicitFiles as $file) {
             unset($changes[$file]);
@@ -51,18 +56,39 @@ final readonly class SourceSelection
             $viewDirectories,
             new Scope($sources, $configuration->excludedPaths, [...$explicitFiles, ...array_keys($changes)]),
             new Scope($sources, $configuration->excludedPaths),
+            $checks,
         );
     }
 
     /**
-     * The files the verdict checks: those of `--changed` and `--files`, or null, none to check,
-     * without them.
+     * The files the verdict checks: those of `--changed` and `--files` in the source, none when
+     * nothing of theirs is (a change of other files or deletions only), or null, nothing asked,
+     * without them. The Blade views are left out when no view is measured.
      *
      * @return list<string>|null
      */
     public function checkedFiles(): ?array
     {
-        return $this->narrowed->narrowsToFiles() ? $this->filesOf($this->narrowed) : null;
+        if (! $this->checks) {
+            return null;
+        }
+
+        return array_values(array_diff($this->namedFiles(), $this->unmeasuredViews()));
+    }
+
+    /**
+     * The Blade views among the files of `--changed` and `--files` when no view is measured, with
+     * `--no-blade` or outside a Laravel project without `--views`: no test could render them.
+     *
+     * @return list<string>
+     */
+    public function unmeasuredViews(): array
+    {
+        if ($this->viewDirectories !== []) {
+            return [];
+        }
+
+        return array_values(array_filter($this->namedFiles(), static fn (string $file): bool => str_ends_with($file, '.blade.php')));
     }
 
     /**
@@ -84,6 +110,16 @@ final readonly class SourceSelection
         }
 
         return $files;
+    }
+
+    /**
+     * The files of `--changed` and `--files` in the source, none without them.
+     *
+     * @return list<string>
+     */
+    private function namedFiles(): array
+    {
+        return $this->narrowed->narrowsToFiles() ? $this->filesOf($this->narrowed) : [];
     }
 
     private function isUnderTheViews(string $file): bool

@@ -34,7 +34,7 @@ final readonly class Application
       --views=a,b       measures the Blade views of these directories too
       --text            lists the coverage of each file
       --affected        with --changed or --files, runs only the tests that execute what changed,
-                        by the map each run writes; without a map, or with a change it does not
+                        by the map Sonda keeps; without a map, or with a change it does not
                         explain (config, routes, a new file), runs the whole suite
       --includes        measures the files loaded by a direct include/require too (default: only
                         when the source has files without a class, such as migrations)
@@ -44,9 +44,13 @@ final readonly class Application
                         in a large project the HTML passes 1 GB)
       --min-lines=<n>   fails if the line coverage of the project is below n%
       --min-branches=<n> the same for branches
-      -c <file>         the phpunit.xml to use, also passed on to the runner
+      -c <file|dir>     the phpunit.xml to use, or the directory that holds it, also passed on to
+                        the runner
+      --bootstrap <file> the runner's bootstrap: taken off its command and run after Sonda's own
 
-    Any other argument goes to the runner (php artisan test, pest or phpunit).
+    The options of Sonda take their value after = (--changed=<ref>). Any other argument goes to
+    the runner (php artisan test, pest or phpunit), and so does everything after --, but
+    --bootstrap. Write --bootstrap and --configuration in full: an abbreviation is refused.
 
     sonda --version prints the version of this sonda.
 

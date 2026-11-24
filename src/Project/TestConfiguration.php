@@ -23,7 +23,7 @@ final readonly class TestConfiguration
     /**
      * @param list<string> $sourceDirectories the directories of `<source><include>` that count for the coverage, patterns expanded, those that exist
      * @param list<string> $excludedPaths     the directories and files `<source><exclude>` leaves out whole, whatever their names
-     * @param list<array{string, string}> $testPaths the directories and files of the test suites, as real paths, each with the suffix of its test files (none for a file)
+     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites, as real paths, each with the prefix and the suffix of its test files and the real paths its suite excludes (none for a file)
      * @param string|null  $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
      * @param list<string> $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
      * @param list<string> $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
@@ -85,7 +85,7 @@ final readonly class TestConfiguration
             $path,
             $bootstrap,
             $sources,
-            [...self::wholeDirectories($excluded), ...$excludedFiles],
+            [...self::wholeDirectories($excluded, [...array_column($included, 2), ...array_keys($includedFiles)]), ...$excludedFiles],
             self::testPaths($xml, $base),
             self::memoryLimit($xml),
             $sourceFiles,
@@ -184,19 +184,22 @@ final readonly class TestConfiguration
     }
 
     /**
-     * The directories of `<source><exclude>` that leave out every PHP file under them, which the
-     * instrumentation can leave out whole; the others only narrow the files PHPUnit measures.
+     * The directories of `<source><exclude>` that leave out every file under them that `<include>`
+     * takes, which the instrumentation can leave out whole: those without a prefix whose suffix ends
+     * the suffix of every included directory and the name of every included file. The others only
+     * narrow the files PHPUnit measures.
      *
      * @param list<Directory> $excluded
+     * @param list<string>    $includedNames the suffixes of the included directories and the paths of the included files
      *
      * @return list<string>
      */
-    private static function wholeDirectories(array $excluded): array
+    private static function wholeDirectories(array $excluded, array $includedNames): array
     {
         $directories = [];
 
         foreach ($excluded as [$path, $prefix, $suffix]) {
-            if ($prefix === '' && $suffix === '.php') {
+            if ($prefix === '' && array_all($includedNames, static fn (string $name): bool => str_ends_with($name, $suffix))) {
                 $directories = [...$directories, ...self::matches($path)];
             }
         }
@@ -279,41 +282,78 @@ final readonly class TestConfiguration
 
     /**
      * The directories and files of the test suites as real paths, the patterns expanded and what
-     * does not exist left out, as PHPUnit finds them; a directory with the suffix of its test files,
-     * `Test.php` when it names none.
+     * does not exist left out, as PHPUnit finds them: a directory with the prefix and the suffix of
+     * its test files, `Test.php` when it names none, and the paths its suite excludes; a file alone.
      *
-     * @return list<array{string, string}>
+     * @return list<array{string, string, string, list<string>}>
      */
     private static function testPaths(SimpleXMLElement $xml, string $base): array
     {
         $testPaths = [];
 
-        foreach ($xml->xpath('/phpunit/testsuites/testsuite/directory') ?: [] as $element) {
-            $suffix = (string) $element['suffix'];
-            $testPaths = [...$testPaths, ...self::testPathsOf(self::matches(Filesystem::absolute(trim((string) $element), $base)), $suffix !== '' ? $suffix : 'Test.php')];
-        }
-
-        foreach (self::existingFiles(array_keys(self::files($xml, '/phpunit/testsuites/testsuite/file', $base))) as $file) {
-            $testPaths[] = [Filesystem::realPath($file), ''];
+        foreach ($xml->xpath('/phpunit/testsuites/testsuite') ?: [] as $suite) {
+            $testPaths = [...$testPaths, ...self::suiteTestPaths($suite, $base)];
         }
 
         return $testPaths;
     }
 
     /**
-     * @param list<string> $paths that exist
+     * The directories and files of one test suite. What it excludes applies to its directories, not
+     * to the files it lists, as in PHPUnit.
      *
-     * @return list<array{string, string}> each real path with the suffix given
+     * @return list<array{string, string, string, list<string>}>
      */
-    private static function testPathsOf(array $paths, string $suffix): array
+    private static function suiteTestPaths(SimpleXMLElement $suite, string $base): array
     {
+        $excluded = self::suiteExclusions($suite, $base);
         $testPaths = [];
 
-        foreach ($paths as $path) {
-            $testPaths[] = [Filesystem::realPath($path), $suffix];
+        foreach ($suite->directory as $element) {
+            $suffix = (string) $element['suffix'];
+
+            foreach (self::matches(Filesystem::absolute(trim((string) $element), $base)) as $directory) {
+                $testPaths[] = [Filesystem::realPath($directory), (string) $element['prefix'], $suffix !== '' ? $suffix : 'Test.php', $excluded];
+            }
+        }
+
+        foreach ($suite->file as $element) {
+            $file = Filesystem::absolute(trim((string) $element), $base);
+
+            if (is_file($file)) {
+                $testPaths[] = [Filesystem::realPath($file), '', '', []];
+            }
         }
 
         return $testPaths;
+    }
+
+    /**
+     * The real paths a suite excludes, as PHPUnit's file iterator resolves them: the directories a
+     * pattern matches, or the path itself, a file; none when nothing is there. An empty one, which
+     * PHPUnit passes over, would be the directory of the configuration.
+     *
+     * @return list<string>
+     */
+    private static function suiteExclusions(SimpleXMLElement $suite, string $base): array
+    {
+        $excluded = [];
+
+        foreach ($suite->exclude as $element) {
+            $pattern = trim((string) $element);
+
+            if ($pattern === '') {
+                continue;
+            }
+
+            $pattern = Filesystem::absolute($pattern, $base);
+
+            foreach (self::matches($pattern) ?: [$pattern] as $path) {
+                $excluded[] = realpath($path);
+            }
+        }
+
+        return array_values(array_filter($excluded));
     }
 
     private static function memoryLimit(SimpleXMLElement $xml): ?string

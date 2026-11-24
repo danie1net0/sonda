@@ -47,12 +47,38 @@ it('leaves the configuration file to the runner, which sonda reads its choice fr
     'short without a file' => [['-c']],
 ]);
 
-it('passes everything after -- to the runner untouched', function (): void {
-    expect(TestOptions::parse(['--no-fast', '--filter=x', '--', '--no-strict', '--changed=x']))
+it('passes everything after -- to the runner but its bootstrap, and all after a second -- untouched', function (): void {
+    expect(TestOptions::parse(['--no-fast', '--filter=x', '--', '--no-strict', '--changed=x', '--bootstrap', 'a.php', '--', '--bootstrap=b.php', '--boot']))
         ->fast->toBeFalse()
         ->strict->toBeTrue()
         ->changed->toBeNull()
-        ->runnerArguments->toBe(['--filter=x', '--no-strict', '--changed=x']);
+        ->bootstrap->toBe('a.php')
+        ->runnerArguments->toBe(['--filter=x', '--no-strict', '--changed=x', '--', '--bootstrap=b.php', '--boot']);
+});
+
+it('takes the bootstrap given to the runner after --, with its value apart or after =', function (array $arguments): void {
+    expect(TestOptions::parse($arguments))->toEqual(new TestOptions(bootstrap: 'tests/bootstrap.php', runnerArguments: ['--filter=x']));
+})->with([
+    'apart' => [['--', '--bootstrap', 'tests/bootstrap.php', '--filter=x']],
+    'after =' => [['--', '--bootstrap=tests/bootstrap.php', '--filter=x']],
+]);
+
+it('refuses an abbreviation of the bootstrap or the configuration, which the runner would expand', function (array $arguments, string $option, string $full): void {
+    expect(fn (): TestOptions => TestOptions::parse($arguments))
+        ->toThrow(InvalidArgumentException::class, "The option {$option} may stand for {$full}, which Sonda reads before the runner does: write {$full} in full.");
+})->with([
+    'bootstrap after =' => [['--boot=tests/ci.php'], '--boot', '--bootstrap'],
+    'bootstrap apart' => [['--b', 'tests/ci.php'], '--b', '--bootstrap'],
+    'bootstrap after --' => [['--', '--bootstra=tests/ci.php'], '--bootstra', '--bootstrap'],
+    'configuration' => [['--config=conf/phpunit.xml'], '--config', '--configuration'],
+    'configuration after --' => [['--', '--c', 'conf'], '--c', '--configuration'],
+]);
+
+it('passes on the runner arguments that abbreviate nothing Sonda reads', function (): void {
+    $arguments = ['--configuration=conf', '--colors', '--bail', '-', '', '-c', 'conf'];
+
+    expect(TestOptions::parse($arguments))->runnerArguments->toBe($arguments)
+        ->and(TestOptions::parse(['--', ...$arguments]))->runnerArguments->toBe($arguments);
 });
 
 it('runs the affected tests only with something that says what changed', function (): void {

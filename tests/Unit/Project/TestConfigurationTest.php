@@ -112,11 +112,40 @@ it('reads the directories and files of every test suite, relative to the file', 
     XML);
 
     expect(TestConfiguration::load($path)->testPaths)->toBe([
-        [$directory . '/tests/Unit', 'Test.php'],
-        [$directory . '/tests/Feature', 'Test.php'],
-        [$directory . '/tests/Feature', '.phpt'],
-        [$directory . '/modules/Blog/tests', 'Test.php'],
-        [$directory . '/tests/Smoke.php', ''],
+        [$directory . '/tests/Unit', '', 'Test.php', []],
+        [$directory . '/tests/Smoke.php', '', '', []],
+        [$directory . '/tests/Feature', '', 'Test.php', []],
+        [$directory . '/tests/Feature', '', '.phpt', []],
+        [$directory . '/modules/Blog/tests', '', 'Test.php', []],
+    ]);
+});
+
+it('reads the prefix of the test directories and what their suite excludes, as PHPUnit finds them', function (): void {
+    $directory = configurationProject('tests/Unit/MoneyTest.php', 'tests/Unit/Fixtures/FailingTest.php', 'tests/Unit/LegacyTest.php', 'tests/Feature/HomeTest.php', 'modules/Blog/tests/Fixtures/PostTest.php', 'tests/Smoke.php');
+    $path = writeConfiguration($directory, <<<'XML'
+    <phpunit>
+        <testsuites>
+            <testsuite name="Unit">
+                <directory prefix="Money">tests/Unit</directory>
+                <file> tests/Smoke.php </file>
+                <exclude></exclude>
+                <exclude>tests/Unit/Missing</exclude>
+                <exclude>tests/Unit/Fixtures</exclude>
+                <exclude> ./tests/Unit/LegacyTest.php </exclude>
+                <exclude>modules/*/tests/Fixtures</exclude>
+            </testsuite>
+            <testsuite name="Feature">
+                <directory>tests/Feature</directory>
+            </testsuite>
+        </testsuites>
+        <source><include><directory>tests</directory></include></source>
+    </phpunit>
+    XML);
+
+    expect(TestConfiguration::load($path)->testPaths)->toBe([
+        [$directory . '/tests/Unit', 'Money', 'Test.php', [$directory . '/tests/Unit/Fixtures', $directory . '/tests/Unit/LegacyTest.php', $directory . '/modules/Blog/tests/Fixtures']],
+        [$directory . '/tests/Smoke.php', '', '', []],
+        [$directory . '/tests/Feature', '', 'Test.php', []],
     ]);
 });
 
@@ -149,7 +178,7 @@ it('keeps the parent folders of a relative path, as PHPUnit does', function (): 
         $directory . '/../../vendor/autoload.php',
         [$directory . '/app', $directory . '/../../packages/acme/src', $directory . '/.hidden'],
         [$directory . '/../../packages/acme/src/Generated'],
-        [[$root . '/packages/acme/tests', 'Test.php'], [$root . '/project/Smoke.php', '']],
+        [[$root . '/packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
         files: [$root . '/packages/acme/src/Money.php', $directory . '/.hidden/Secret.php', $directory . '/app/Order.php'],
     ));
 });
@@ -274,6 +303,20 @@ it('leaves the excluded directories that narrow by name out of those the instrum
         ->excludedPaths->toBe([$directory . '/src/Legacy'])
         ->files->toBe([]);
 });
+
+it('skips an excluded directory whole only when it leaves out every file the source includes, whatever their names', function (string $include, array $excludedPaths, array $files): void {
+    $directory = configurationProject('src/Legacy/Old.php', 'src/Legacy/helpers.inc', 'src/Legacy/Kept.php');
+    $path = writeConfiguration($directory, "<phpunit><source><include>{$include}</include><exclude><directory>src/Legacy</directory><directory suffix=\"Old.php\">src</directory></exclude></source></phpunit>");
+
+    expect(TestConfiguration::load($path))
+        ->excludedPaths->toBe(array_map(static fn (string $excluded): string => $directory . '/' . $excluded, $excludedPaths))
+        ->files->toBe(array_map(static fn (string $file): string => $directory . '/' . $file, $files));
+})->with([
+    'PHP files only' => ['<directory>src</directory><directory suffix="Service.php">src</directory>', ['src/Legacy'], []],
+    'another suffix too' => ['<directory>src</directory><directory suffix=".inc">src</directory>', [], ['src/Legacy/helpers.inc']],
+    'a file of another suffix' => ['<directory>src</directory><file>src/Legacy/helpers.inc</file>', [], ['src/Legacy/helpers.inc']],
+    'a PHP file' => ['<directory>src</directory><file>src/Legacy/Kept.php</file>', ['src/Legacy'], []],
+]);
 
 it('measures no file in a hidden directory below a directory included, as PHPUnit does', function (): void {
     $directory = configurationProject('src/Helper.php', 'src/.cache/Cached.php', 'src/Deep/.git/hooks/Hook.php');

@@ -23,6 +23,12 @@ the lines and branches of the whole view.
 `--views=a,b` adds other view directories; `--no-blade` leaves the views out. Only the project's
 `resources/views` directories are found on their own.
 
+With no view measured (`--no-blade`, or a project without `artisan` and without `--views`), a view
+of `--changed` or `--files` cannot be judged, so the verdict leaves it out and says so once:
+`Blade views are not measured here (--no-blade, or no artisan and no --views), so the check leaves
+out: <views>`. A measured view that no test rendered fails the verdict as `Not measured, as no test
+rendered them`.
+
 ## How it works
 
 The first time a test boots the application, Sonda compiles every view with the application's own

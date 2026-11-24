@@ -9,9 +9,9 @@ use function str_starts_with;
 /**
  * The test files a change affects, by the test map: those whose tests ran a changed source file,
  * plus the test files that changed. Whatever the map cannot answer for runs the whole suite: a
- * source file no test is known to run (new, or never run), a deleted source file, a test support
- * file, and any other file (configuration, routes, migrations, dependencies), since any test may
- * read it.
+ * source file no test is known to run (new, or never run), one a known test of which is gone (its
+ * new name runs it, unknown to the map), a deleted source file, a test support file, and any other
+ * file (configuration, routes, migrations, dependencies), since any test may read it.
  */
 final readonly class AffectedTests
 {
@@ -28,7 +28,7 @@ final readonly class AffectedTests
     /**
      * @param list<string>                $changed     every changed path, deleted ones included, as real paths
      * @param list<string>                $sourceFiles every source file of the project
-     * @param list<array{string, string}> $testPaths   the directories and files of the test suites, as real paths, each with the suffix of its test files
+     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites, as TestConfiguration reads them
      */
     public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths): self
     {
@@ -41,11 +41,11 @@ final readonly class AffectedTests
         $tests = [];
 
         foreach ($changedSources as $source) {
-            // A test file the map knows may be gone since, renamed: the runner would stop at it.
-            $runners = array_filter($map->testsOf([$source]), is_file(...));
+            $runners = $map->testsOf([$source]);
+            $unknown = self::unknownRunners($source, $runners);
 
-            if ($runners === []) {
-                return new self(null, "no known test runs {$source}");
+            if ($unknown !== '') {
+                return new self(null, $unknown);
             }
 
             $tests = [...$tests, ...array_combine($runners, $runners)];
@@ -68,13 +68,49 @@ final readonly class AffectedTests
     }
 
     /**
-     * Whether a path is a test file of the suites: one they list, or one of their directories holds
-     * with the suffix of its test files.
+     * Why the map cannot tell the test files that run a source file, or empty when it can: no test
+     * file is known to run it, or one known to is gone, renamed perhaps, with what it ran under a
+     * name the map does not know.
      *
-     * @param list<array{string, string}> $testPaths
+     * @param list<string> $runners the test files the map knows run it
+     */
+    private static function unknownRunners(string $source, array $runners): string
+    {
+        if ($runners === []) {
+            return "no known test runs {$source}";
+        }
+
+        foreach ($runners as $runner) {
+            if (! is_file($runner)) {
+                return "{$runner}, which ran {$source}, is gone";
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Whether a path is a test file of the suites: one they list, or one of their directories holds
+     * with the prefix and the suffix of its test files, outside what its suite excludes.
+     *
+     * @param list<array{string, string, string, list<string>}> $testPaths
      */
     private static function isTest(string $path, array $testPaths): bool
     {
-        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || (str_starts_with($path, $testPath[0] . '/') && str_ends_with($path, $testPath[1])));
+        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || self::isTestOf($path, ...$testPath));
+    }
+
+    /** @param list<string> $excluded */
+    private static function isTestOf(string $path, string $directory, string $prefix, string $suffix, array $excluded): bool
+    {
+        $isNamedAsTest = str_starts_with(basename($path), $prefix) && str_ends_with($path, $suffix);
+
+        return str_starts_with($path, $directory . '/') && $isNamedAsTest && ! self::isExcluded($path, $excluded);
+    }
+
+    /** @param list<string> $excluded */
+    private static function isExcluded(string $path, array $excluded): bool
+    {
+        return array_any($excluded, static fn (string $exclusion): bool => $path === $exclusion || str_starts_with($path, $exclusion . '/'));
     }
 }

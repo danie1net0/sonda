@@ -19,7 +19,7 @@ line and branch coverage of the `<source>` of `phpunit.xml`. Nothing is installe
 |---|---|
 | `--changed=<ref>` | measures only the `<source>` files changed since the merge-base with the reference (committed, modified and new) and fails if the changed lines or the touched methods have anything uncovered. See [Only what changed](only-what-changed.md) |
 | `--files=a,b` | measures only those files and fails if anything is left uncovered in them, whole |
-| `--affected` | with `--changed` or `--files`, runs only the tests that execute what changed, by the map each run writes; without a map, or with a change it does not explain (config, routes, a new file), runs the whole suite. See [Only the affected tests](affected-tests.md) |
+| `--affected` | with `--changed` or `--files`, runs only the tests that execute what changed, by the map Sonda keeps; without a map, or with a change it does not explain (config, routes, a new file), runs the whole suite. See [Only the affected tests](affected-tests.md) |
 | `--map=<file>` | where to keep the test map of `--affected`, for the CI cache |
 | `--min-lines=<n>` | fails if the line coverage of the whole project is below n% (global floor, on top of the 100% of what changed). With a floor, Sonda instruments and measures the whole `<source>` even with `--changed` or `--files`, whose verdict keeps looking only at their files; the printed total is the project's |
 | `--min-branches=<n>` | the same for branches |
@@ -47,13 +47,19 @@ line and branch coverage of the `<source>` of `phpunit.xml`. Nothing is installe
 | `--views=a,b` | also measures the Blade views of those directories. See [Blade views](../blade-views.md) |
 | `--includes` | also measures the files of the target directory loaded by a direct `include` or `require` (default: only when the source has files without a class, such as migrations) |
 | `--no-includes` | does not measure those files |
-| `-c <file>` | the `phpunit.xml` to use, also passed on to the runner |
+| `-c <file>` | the `phpunit.xml` to use, also passed on to the runner. A directory stands, as for the runner, for the `phpunit.xml`, `phpunit.dist.xml` or `phpunit.xml.dist` in it |
+| `--bootstrap <file>` | the runner's bootstrap, apart or after `=`: Sonda takes it off the runner's command, where its own bootstrap goes, and runs it after its own, in place of the one of `phpunit.xml` |
 
 ### Runner arguments
 
-Any other argument goes to the runner (`php artisan test`, `pest`, `paratest` or `phpunit`,
-whichever the project has): `sonda test --filter=Order`, `sonda test tests/Feature/Actions`,
-`sonda test --processes=3`. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
+The options of Sonda take their value after `=` (`--changed=origin/master`, `--files=a.php`):
+written apart, the value would go to the runner, so Sonda refuses it. Any other argument goes to
+the runner (`php artisan test`, `pest`, `paratest` or `phpunit`, whichever the project has):
+`sonda test --filter=Order`, `sonda test tests/Feature/Actions`, `sonda test --processes=3`.
+Everything after `--` goes to the runner too, even what looks like an option of Sonda, but
+`--bootstrap`, which still gives way to Sonda's; after a second `--`, everything goes untouched.
+PHPUnit takes an abbreviation of its options (`--boot=x` for `--bootstrap=x`), which Sonda would not
+see: write `--bootstrap` and `--configuration` in full, or Sonda refuses the abbreviation. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
 parallel just the same: ParaTest only takes one on the command line, so Sonda puts them in a
 `phpunit.xml` generated next to the project's, deleted at the end.
 

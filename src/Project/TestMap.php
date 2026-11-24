@@ -12,7 +12,8 @@ use function dirname;
 
 /**
  * Which source files the tests of each test file ran, kept between runs: what tells the tests
- * a change affects. Each run adds what the test files it ran ran.
+ * a change affects. Each run that instruments the whole project adds what the test files it ran
+ * ran.
  */
 final readonly class TestMap
 {

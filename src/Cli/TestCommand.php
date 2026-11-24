@@ -44,6 +44,7 @@ final readonly class TestCommand
         $configuration = $this->configuration($options, $projectRoot);
         $selection = $this->sourceSelection($options, $configuration, $projectRoot);
         $checkedFiles = $selection->checkedFiles();
+        $this->sayViewsAreNotMeasured($selection->unmeasuredViews(), $projectRoot, $output);
 
         if ($checkedFiles === [] && ! $options->hasFloor()) {
             return $this->measureNothing($options, $projectRoot, $output);
@@ -70,9 +71,25 @@ final readonly class TestCommand
 
     private function sourceSelection(TestOptions $options, TestConfiguration $configuration, string $projectRoot): SourceSelection
     {
-        $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : [];
+        $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : null;
 
         return SourceSelection::of($configuration, $changes, $this->explicitFiles($options, $projectRoot), $this->viewDirectories($options, $projectRoot));
+    }
+
+    /**
+     * The views of `--changed` and `--files` that the check leaves out, since no view is measured.
+     *
+     * @param list<string> $views
+     * @param resource     $output
+     */
+    private function sayViewsAreNotMeasured(array $views, string $projectRoot, $output): void
+    {
+        if ($views === []) {
+            return;
+        }
+
+        $files = array_map(static fn (string $view): string => Filesystem::relative($view, $projectRoot), $views);
+        fwrite($output, 'Blade views are not measured here (--no-blade, or no artisan and no --views), so the check leaves out: ' . implode(', ', $files) . "\n");
     }
 
     /**
@@ -110,21 +127,28 @@ final readonly class TestCommand
         $affectedTests = $options->affected ? $this->affectedTests($options, $configuration, $selection, $mapPath, $projectRoot, $output) : [];
         // A floor is a promise about the whole project: with one, the whole project is measured, and
         // the verdict of --changed and --files still looks only at their files.
-        $scope = $options->hasFloor() || $affectedTests === null ? $selection->wholeProject : $selection->narrowed;
-        $sourceFiles = $selection->filesOf($scope);
+        $reported = $options->hasFloor() || $affectedTests === null ? $selection->wholeProject : $selection->narrowed;
+        // The map learns only from a run that instruments the whole project: one that instruments some
+        // files would map a test it sees first to those alone, and a change elsewhere would leave it
+        // out. So --affected instruments the whole project, for the few tests it runs.
+        $instrumented = $options->affected ? $selection->wholeProject : $reported;
+        $sourceFiles = $selection->filesOf($instrumented);
 
-        $this->refuseDoubleDeclarations($sourceFiles, $scope, $projectRoot);
-        $status = $this->runTests($options, $configuration, $projectRoot, $scope, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
+        $this->refuseDoubleDeclarations($sourceFiles, $instrumented, $projectRoot);
+        $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
 
         try {
-            [$run, $coverage] = $this->measure($options, $configuration, $sourceFiles, $runsDirectory);
+            [$run, $coverage] = $this->measure($options, $configuration, $selection->filesOf($reported), $runsDirectory);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
 
             return $status === 0 ? 1 : $status;
         }
 
-        $this->updateTestMap($mapPath, $projectRoot, $run, $output);
+        if (! $instrumented->narrowsToFiles()) {
+            $this->updateTestMap($mapPath, $projectRoot, $run, $output);
+        }
+
         $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
 
         return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $status, $projectRoot, $output);
@@ -583,15 +607,17 @@ final readonly class TestCommand
     }
 
     /**
-     * Up to ten test files are named; more only counted, against the test files the map knows and
-     * those new to it that run too.
+     * Up to ten test files are named; more only counted, against the test files the map knows that
+     * still exist and those new to it that run too.
      *
      * @param list<string> $tests
      */
     private function describeTests(array $tests, TestMap $testMap, string $projectRoot): string
     {
         if (count($tests) > 10) {
-            return count($tests) . ' of ' . count(array_unique([...array_keys($testMap->sources), ...$tests])) . ' test files';
+            $known = array_filter(array_keys($testMap->sources), is_file(...));
+
+            return count($tests) . ' of ' . count(array_unique([...$known, ...$tests])) . ' test files';
         }
 
         return implode(', ', array_map(static fn (string $test): string => Filesystem::relative($test, $projectRoot), $tests));
