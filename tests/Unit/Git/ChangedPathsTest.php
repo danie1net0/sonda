@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Git\{ChangedPaths, Git};
+use Sonda\Report\SourceFiles;
 
 it('lists every path changed since the merge base: committed, modified, deleted, renamed and new, of any kind', function (): void {
     $repository = TemporaryDirectory::create();
@@ -56,6 +57,24 @@ it('names the paths git would quote, with a non-ASCII byte or a space, as they a
         $repository . '/nova nota.txt',
         $repository . '/relatório.md',
     ]);
+});
+
+it('spells a changed path that exists as its directory lists it, as the report finds the source files, whatever git lists', function (): void {
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    // Decomposed (NFD), as a directory of macOS may keep them: git lists them precomposed there.
+    $tracked = "relato\u{0301}rios/Ac\u{0327}a\u{0303}o.php";
+    $untracked = "relato\u{0301}rios/Nova\u{0303}.php";
+    mkdir($repository . "/relato\u{0301}rios");
+    file_put_contents($repository . '/' . $tracked, "<?php\n// one\n");
+    commitAll($repository);
+    file_put_contents($repository . '/' . $tracked, "<?php\n// two\n");
+    file_put_contents($repository . '/' . $untracked, "<?php\n");
+
+    $paths = ChangedPaths::since($repository, 'master');
+
+    expect($paths)->toBe([$repository . '/' . $tracked, $repository . '/' . $untracked])
+        ->and($paths)->toBe(SourceFiles::find($repository));
 });
 
 it('lists nothing when nothing changed', function (): void {
