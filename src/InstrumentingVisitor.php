@@ -7,8 +7,8 @@ namespace Sonda;
 use PhpParser\Node\{Arg, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitor, NodeVisitorAbstract, Token};
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, ArrowFunction, BinaryOp, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, Variable};
+use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
+use PhpParser\Node\Expr\{ArrayDimFetch, ArrowFunction, BinaryOp, CallLike, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -73,6 +73,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> bodies Blade wrote around the template: lines, not outcomes; each holds itself */
     private SplObjectStorage $plainBodies;
 
+    /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
+    private SplObjectStorage $constantExpressions;
+
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
 
@@ -94,6 +97,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->view = $mainScope !== '{main}';
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
+        $this->constantExpressions = new SplObjectStorage();
         $this->enclosingClassNames = new SplObjectStorage();
         $this->enclosingScopes = new SplObjectStorage();
     }
@@ -124,7 +128,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->visitIndex++;
 
-        if ($this->isConstantContext($node) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node)) {
+        if ($this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node)) {
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
 
@@ -137,6 +141,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Closure => $this->enterFunction($node, '{closure}', $node->stmts),
             $node instanceof ArrowFunction => $this->enterArrowFunction($node),
             $node instanceof PropertyHook => $this->enterPropertyHook($node),
+            $node instanceof Param => $this->leaveAlone($node->default),
+            $node instanceof StaticVar => $this->enterStaticVariable($node),
             $node instanceof If_ => $this->enterIf($node),
             $node instanceof ElseIf_,
             $node instanceof Do_ => $this->enterConditionalBody($node, $node->cond, $node->stmts),
@@ -393,6 +399,45 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->wrapExpression($body, true, $this->ownLines($body));
+    }
+
+    /**
+     * A constant expression inside a node whose other parts are probed, children included: the
+     * default value of a parameter, beside the property hooks of a promoted one, which are code.
+     */
+    private function leaveAlone(?Expr $expression): void
+    {
+        if (! $expression instanceof Expr) {
+            return;
+        }
+
+        $this->constantExpressions[$expression] = $expression;
+    }
+
+    /**
+     * Since PHP 8.3 a static variable can start from any expression, evaluated the first time its
+     * statement runs: probes there run that once too. A constant one is evaluated ahead, as
+     * `getStaticVariables()` shows before the first call; a probe would make it wait for the call,
+     * so it is left alone.
+     */
+    private function enterStaticVariable(StaticVar $node): void
+    {
+        if (! $node->default instanceof Expr || $this->runsCode($node->default)) {
+            return;
+        }
+
+        $this->leaveAlone($node->default);
+    }
+
+    /** Whether an expression holds a variable, a call or a function, which no constant expression has. */
+    private function runsCode(Expr $expression): bool
+    {
+        $found = new NodeFinder()->findFirst(
+            $expression,
+            static fn (Node $node): bool => $node instanceof Variable || ($node instanceof CallLike && ! $node instanceof New_) || $node instanceof FunctionLike,
+        );
+
+        return $found instanceof Node;
     }
 
     private function enterScope(Node $function, string $name, bool $local): void
@@ -1108,8 +1153,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Constant-expression contexts: probes are not valid there. */
     private function isConstantContext(Node $node): bool
     {
-        return $node instanceof Param || $node instanceof PropertyItem || $node instanceof NodeConstant
-            || $node instanceof AttributeGroup || $node instanceof EnumCase || $node instanceof StaticVar;
+        return $node instanceof PropertyItem || $node instanceof NodeConstant || $node instanceof AttributeGroup || $node instanceof EnumCase;
     }
 
     /** @phpstan-assert-if-true BinaryOp $node */

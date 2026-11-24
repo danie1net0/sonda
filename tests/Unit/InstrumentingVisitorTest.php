@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\Probe;
+use Sonda\{Hits, Probe};
 
 it('puts a probe before each statement', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
@@ -470,6 +470,97 @@ it('probes property hooks with a block body, an expression body, and one returni
             1 => new Probe(8, true, '{hook}', 8, 8, [8]),
             2 => new Probe(11, true, '{hook}', 11, 11, [11]),
         ]);
+});
+
+it('probes the property hooks of a promoted parameter and leaves the default values alone', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    class Point
+    {
+        public function __construct(
+            public int $x { get => $this->x * 2; },
+            public int $y = 1 ?: 2 { get { return $this->y; } },
+        ) {
+        }
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    class Point
+    {
+        public function __construct(
+            public int $x { get => {o1}$this->x * 2{c}; },
+            public int $y = 1 ?: 2 { get { {p2}return $this->y; } },
+        ) {
+        {p0}}
+    }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(8, true, 'Point->__construct', 8, 8),
+            1 => new Probe(5, true, '{hook}', 5, 5, [5]),
+            2 => new Probe(6, true, '{hook}', 6, 6),
+        ]);
+});
+
+it('probes a static variable that starts from code, which runs once, and leaves a constant one alone', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    function cache(int $seed): void
+    {
+        static $called = load() ?: fallback();
+        static $read = $seed ?: 1;
+        static $built = function (): int { return 1; };
+        static $object = new Box(1 ?: 2);
+        static $empty;
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    function cache(int $seed): void
+    {
+        {p0}static $called = load() ?: {o5}fallback(){c};
+        {p1}static $read = $seed ?: {o6}1{c};
+        {p2}static $built = function (): int { {p7}return 1; };
+        {p3}static $object = new Box(1 ?: 2);
+        {p4}static $empty;
+    }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(4, true, 'cache', 4, 8),
+            1 => new Probe(5, false, 'cache', 0, 0),
+            2 => new Probe(6, false, 'cache', 0, 0),
+            3 => new Probe(7, false, 'cache', 0, 0),
+            4 => new Probe(8, false, 'cache', 0, 0),
+            5 => new Probe(4, true, 'cache', 4, 4),
+            6 => new Probe(5, true, 'cache', 5, 5),
+            7 => new Probe(6, true, '{closure}', 6, 6),
+        ]);
+});
+
+it('runs the initializer of a static variable once, probes included, and keeps a constant one known before the call', function (): void {
+    $source = <<<'PHP'
+    <?php
+    function sondaStaticCounter(): int
+    {
+        static $count = random_int(0, 0) ?: 10;
+        static $limit = 1 ?: 2;
+
+        return ++$count;
+    }
+
+    $before = new ReflectionFunction('sondaStaticCounter')->getStaticVariables();
+
+    return [$before['limit'], sondaStaticCounter(), sondaStaticCounter()];
+    PHP . "\n";
+    [$code, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+
+    // The probes of the file, then those of the function, and last the one of the right side of `?:`.
+    expect(eval('?>' . str_replace("'f'", "'t'", $code)))->toBe([1, 11, 12])
+        ->and($probes[5])->toEqual(new Probe(4, true, 'sondaStaticCounter', 4, 4))
+        ->and(Hits::$current['t'])->toEqual([0 => 1, 1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1]);
 });
 
 it('probes the statements of a declare block', function (): void {
