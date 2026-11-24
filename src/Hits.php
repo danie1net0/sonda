@@ -41,7 +41,7 @@ final class Hits
 
     public static function startTest(): void
     {
-        self::$current = [];
+        self::emptyWindow();
         self::$startedAt = hrtime(true);
     }
 
@@ -144,13 +144,31 @@ final class Hits
         $packedHits = [];
 
         foreach (self::$current as $fileId => $hits) {
+            // A file an earlier test hit and this one did not: its entry stays, empty (see emptyWindow()).
+            if ($hits === []) {
+                continue;
+            }
+
             self::$accumulated[$fileId] = (self::$accumulated[$fileId] ?? []) + $hits;
             $packedHits[$fileId] = pack('V*', ...array_keys($hits));
         }
 
-        self::$current = [];
+        self::emptyWindow();
         self::$startedAt = null;
 
         return $packedHits;
+    }
+
+    /**
+     * Empties the probes of each file in place. In the fast mode a running function holds a
+     * reference to the entry of its file, bound once per call: a generator or a fiber that one
+     * test started and a later one resumes still writes there. A new array in place of the old
+     * one would leave that reference writing to an array nobody reads.
+     */
+    private static function emptyWindow(): void
+    {
+        foreach (array_keys(self::$current) as $fileId) {
+            self::$current[$fileId] = [];
+        }
     }
 }

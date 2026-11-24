@@ -16,7 +16,7 @@ it('keeps the probes hit by a finished test, under its id and file', function ()
     new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
 
     expect(Hits::$accumulated)->toBe(['abc' => [1 => 1]])
-        ->and(Hits::$current)->toBe([])
+        ->and(Hits::$current)->toBe(['abc' => []])
         ->and(Hits::tests()->records)->toHaveKey($test->id())
         ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/UnsizedTest.php')
         ->and(recordsOf(Hits::tests())[$test->id()][4])->toBe(['abc' => pack('V', 1)]);
