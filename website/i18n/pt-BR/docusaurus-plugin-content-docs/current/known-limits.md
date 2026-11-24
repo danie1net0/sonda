@@ -23,7 +23,9 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   original, então a reflexão e os stack traces mostram o arquivo do projeto. Onde outro stream
   wrapper responde por `file://` (o do `dg/bypass-finals`, por exemplo), a cópia instrumentada é
   incluída pelo próprio caminho: o `ReflectionClass::getFileName()` e os stack traces mostram a
-  cópia no cache.
+  cópia no cache. O Sonda deixa esse wrapper no lugar dele, então um arquivo do alvo que o código
+  inclui pelo caminho fica sem medição; quando o wrapper já está lá antes do bootstrap, o Sonda
+  avisa.
 - **OPcache nos processos dos testes.** O OPcache guarda o código compilado pelo caminho do
   arquivo, e o código instrumentado é lido com o caminho do original: um tomaria o lugar do outro,
   na execução e nos processos seguintes que dividem o cache em arquivo dela. O Sonda desliga o

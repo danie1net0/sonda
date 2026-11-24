@@ -23,7 +23,9 @@ The limits found so far; an issue is welcome for any other.
   original file, so reflection and stack traces show the file of the project. Where another stream
   wrapper answers for `file://` (the one of `dg/bypass-finals`, for example), the instrumented
   copy is included by its own path instead: `ReflectionClass::getFileName()` and the stack traces
-  show the copy in the cache.
+  show the copy in the cache. Sonda leaves that wrapper in its place, so a file of the target that
+  the code includes by its path is not measured; where the wrapper is there before the bootstrap,
+  Sonda says so.
 - **OPcache in the test processes.** OPcache keeps compiled code by the path of the file, and the
   instrumented code is read under the path of the original: it would give one in place of the
   other, in the run and in later processes that share its file cache. Sonda turns OPcache off in

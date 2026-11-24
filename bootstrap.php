@@ -69,8 +69,9 @@ $views = Views::configure($settings, $autoloader->instrumenter());
 // the first end of file.
 $runsTests = CollectionWindow::open(function_exists('__phpunit_run_isolated_test'));
 
-if ($runsTests && $settings->includes) {
-    IncludeWrapper::register($autoloader->copyFor(...));
+// Another stream wrapper for files keeps its place (see Sonda\IncludeWrapper::register).
+if ($runsTests && $settings->includes && ! IncludeWrapper::register($autoloader->copyFor(...))) {
+    fwrite(STDERR, "Sonda: another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.\n");
 }
 
 if ($settings->chainedBootstrap !== null) {

@@ -40,16 +40,34 @@ final class IncludeWrapper
     /** @var resource the open directory, from a successful dir_opendir on */
     private mixed $directory;
 
-    /** @param Closure(string): ?string $copyFor the instrumented copy to include in place of a path, or null for none */
-    public static function register(Closure $copyFor): void
+    /**
+     * Takes the place of PHP's own wrapper. Where another stream wrapper answers for `file://`
+     * (the one of dg/bypass-finals, for example), it stays out: taking that one's place would
+     * drop it for the rest of the run, and a wrapper that hands its operations on to PHP's own
+     * would leave this one out of them in turn.
+     *
+     * @param Closure(string): ?string $copyFor the instrumented copy to include in place of a path, or null for none
+     *
+     * @return bool whether it took the place of PHP's wrapper
+     */
+    public static function register(Closure $copyFor): bool
     {
+        if (self::anotherAnswers()) {
+            return false;
+        }
+
         self::$copyFor = $copyFor;
         self::$registered = true;
         stream_wrapper_unregister(self::PROTOCOL);
         stream_wrapper_register(self::PROTOCOL, self::class);
+
+        return true;
     }
 
-    /** Puts PHP's own wrapper back; a second call finds nothing to undo. */
+    /**
+     * Puts PHP's own wrapper back, unless another one took the place of this one, which then
+     * stays where it is; a second call finds nothing to undo.
+     */
     public static function unregister(): void
     {
         if (! self::$registered) {
@@ -57,6 +75,11 @@ final class IncludeWrapper
         }
 
         self::forget();
+
+        if (self::anotherAnswers()) {
+            return;
+        }
+
         stream_wrapper_unregister(self::PROTOCOL);
         stream_wrapper_restore(self::PROTOCOL);
     }
