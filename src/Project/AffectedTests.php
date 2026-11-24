@@ -37,20 +37,21 @@ final readonly class AffectedTests
         }
 
         $isSource = array_flip($sourceFiles);
-        $changedSources = [];
+        $changedSources = array_values(array_filter($changed, static fn (string $path): bool => isset($isSource[$path])));
         $tests = [];
 
-        foreach ($changed as $path) {
-            if (isset($isSource[$path]) && ! $map->knows($path)) {
-                return new self(null, "no known test runs {$path}");
+        foreach ($changedSources as $source) {
+            // A test file the map knows may be gone since, renamed: the runner would stop at it.
+            $runners = array_values(array_filter($map->testsOf([$source]), is_file(...)));
+
+            if ($runners === []) {
+                return new self(null, "no known test runs {$source}");
             }
 
-            if (isset($isSource[$path])) {
-                $changedSources[] = $path;
+            $tests = [...$tests, ...array_combine($runners, $runners)];
+        }
 
-                continue;
-            }
-
+        foreach (array_diff($changed, $changedSources) as $path) {
             if (! isset($map->sources[$path]) && ! self::isTest($path, $testPaths)) {
                 return new self(null, "{$path} changed and is neither a <source> file nor a test");
             }
@@ -59,10 +60,6 @@ final readonly class AffectedTests
             if (is_file($path)) {
                 $tests[$path] = $path;
             }
-        }
-
-        foreach ($map->testsOf($changedSources) as $test) {
-            $tests[$test] = $test;
         }
 
         ksort($tests);

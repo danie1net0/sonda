@@ -93,3 +93,12 @@ it('runs the whole suite when a file that is neither source nor test changes', f
     'a support file under a test directory' => 'tests/Unit/helpers.php',
     'a file beside a test directory with its name as prefix' => 'tests/UnitTest.php',
 ]);
+
+it('leaves out the test files the map knows that are gone, renamed since', function (): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
+    rename($root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/BasketTest.php');
+
+    expect(AffectedTests::of([$root . '/app/Money.php'], $map, $sources, $testPaths)->tests)->toBe([$root . '/tests/Unit/OrderTest.php'])
+        ->and(AffectedTests::of([$root . '/app/Cart.php', $root . '/tests/Unit/BasketTest.php'], $map, $sources, $testPaths))
+        ->toEqual(new AffectedTests(null, "no known test runs {$root}/app/Cart.php"));
+});

@@ -634,7 +634,8 @@ it('fails the floor on the whole project even when the files given are all cover
  * The fake project committed, with a test suite of tests/OrderTest.php and tests/OtherTest.php,
  * and Order.php changed since master.
  */
-function affectedFakeProject(): string
+/** @param int $orderTests how many test files tests/Order{n}Test.php it has, beside OrderTest.php and OtherTest.php */
+function affectedFakeProject(int $orderTests = 0): string
 {
     $root = fakeProject(<<<'XML'
     <phpunit bootstrap="vendor/autoload.php">
@@ -648,6 +649,11 @@ function affectedFakeProject(): string
     mkdir($root . '/tests');
     touch($root . '/tests/OrderTest.php');
     touch($root . '/tests/OtherTest.php');
+
+    for ($number = 1; $number <= $orderTests; $number++) {
+        touch($root . "/tests/Order{$number}Test.php");
+    }
+
     gitRepository($root);
     commitAll($root);
     file_put_contents($root . '/app/Order.php', str_replace('return $quantity;', 'return $quantity; // changed', (string) file_get_contents($root . '/app/Order.php')));
@@ -768,7 +774,7 @@ it('takes the files given as what changed when there is no reference', function 
 });
 
 it('counts the affected test files instead of naming them when they are more than ten', function (): void {
-    $root = affectedFakeProject();
+    $root = affectedFakeProject(12);
     $temporaryRoot = TemporaryDirectory::create();
     $sources = [];
 
@@ -784,7 +790,7 @@ it('counts the affected test files instead of naming them when they are more tha
 });
 
 it('names the affected test files when they are ten', function (): void {
-    $root = affectedFakeProject();
+    $root = affectedFakeProject(10);
     $temporaryRoot = TemporaryDirectory::create();
     $sources = [];
 

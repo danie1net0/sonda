@@ -158,13 +158,6 @@ it('sorts the test files', function (): void {
     expect(array_keys($map->sources))->toBe([$firstTest, $secondTest, $thirdTest]);
 });
 
-it('knows the source files some test runs', function (): void {
-    $map = new TestMap(['/tests/ATest.php' => ['/app/A.php'], '/tests/BTest.php' => ['/app/B.php']]);
-
-    expect($map->knows('/app/B.php'))->toBeTrue()
-        ->and($map->knows('/app/C.php'))->toBeFalse();
-});
-
 it('lists the test files whose tests ran any of the source files', function (): void {
     $map = new TestMap(['/tests/ATest.php' => ['/app/A.php'], '/tests/BTest.php' => ['/app/B.php', '/app/C.php'], '/tests/CTest.php' => ['/app/C.php']]);
 

@@ -9,7 +9,7 @@ use RuntimeException;
 use TypeError;
 use Sonda\{Filesystem, Run};
 
-use function dirname, in_array;
+use function dirname;
 
 /**
  * Which source files the tests of each test file ran, kept between runs: what tells the tests
@@ -86,12 +86,6 @@ final readonly class TestMap
         ksort($sources);
 
         return new self($sources);
-    }
-
-    /** Whether some test is known to run the source file. */
-    public function knows(string $source): bool
-    {
-        return array_any($this->sources, static fn (array $sources): bool => in_array($source, $sources, true));
     }
 
     /**
