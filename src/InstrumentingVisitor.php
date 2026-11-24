@@ -248,8 +248,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $returnType = $node->returnType instanceof Node ? ': ' . $this->sourceBetween($node->returnType->getStartFilePos(), $node->returnType->getEndFilePos() + 1) : '';
         $captured = $this->capturedVariables($node);
         $use = $captured === [] ? '' : ' use ($' . implode(', $', $captured) . ')';
-        $line = $node->expr->getStartLine();
-        $id = $this->probe(new Probe($line, true, $this->currentFunction(), $line, $node->expr->getEndLine(), $this->ownLines($node->expr)));
+        $id = $this->expressionProbe($node->expr, true, $this->ownLines($node->expr));
 
         $this->edits[] = Edit::opening($arrowKeyword->pos, 'function ' . $parameters . $use . $returnType . ' { ' . $this->probeCode($id) . '; return ', $node->expr->getStartFilePos() - $arrowKeyword->pos);
         $this->close($node->expr->getEndFilePos() + 1, '; }');
@@ -358,8 +357,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         if ($node->byRef) {
             // `&get => expr;` must return a reference: it becomes `&get { probe; return expr; }`.
             $arrow = $this->nextTokenOfKind($node->getStartTokenPos(), T_DOUBLE_ARROW);
-            $line = $body->getStartLine();
-            $id = $this->probe(new Probe($line, true, $this->currentFunction(), $line, $body->getEndLine(), $this->ownLines($body)));
+            $id = $this->expressionProbe($body, true, $this->ownLines($body));
+
             $this->edits[] = Edit::opening($arrow->pos, '{ ' . $this->probeCode($id) . '; return', 2);
             $this->close($node->getEndFilePos() + 1, ' }');
 
@@ -696,7 +695,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @param list<int> $extraLines */
     private function wrapExpression(Expr $expression, bool $isBranch, array $extraLines = []): void
     {
-        $id = $this->probe(new Probe(
+        $this->wrap($this->expressionProbe($expression, $isBranch, $extraLines), $expression);
+    }
+
+    /**
+     * A probe that runs right before an expression is evaluated, on the lines of the expression.
+     *
+     * @param list<int> $extraLines
+     */
+    private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
+    {
+        return $this->probe(new Probe(
             $expression->getStartLine(),
             $isBranch,
             $this->currentFunction(),
@@ -704,8 +713,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression->getEndLine(),
             $extraLines,
         ));
-
-        $this->wrap($id, $expression);
     }
 
     /** `((probe) ? (expression) : null)`: the probe runs exactly when the expression is evaluated. */
