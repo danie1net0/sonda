@@ -235,6 +235,37 @@ final class TemporaryDirectory
     }
 }
 
+/**
+ * Keeps the git of the tests away from the configuration of the machine that runs them: a global
+ * commit.gpgsign or core.hooksPath (a signing key, a commit-msg hook) would fail every commit the
+ * suite makes. gitRepository() gives each repository the author its commits need. The environment
+ * reaches the git processes the tests start, and goes back to what it was after each test.
+ */
+final class IsolatedGit
+{
+    private const array ENVIRONMENT = ['GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_CONFIG_NOSYSTEM' => '1'];
+
+    /** @var array<string, false|string> */
+    private static array $previous = [];
+
+    public static function begin(): void
+    {
+        foreach (self::ENVIRONMENT as $name => $value) {
+            self::$previous[$name] = getenv($name);
+            putenv($name . '=' . $value);
+        }
+    }
+
+    public static function end(): void
+    {
+        foreach (self::$previous as $name => $value) {
+            putenv($value === false ? $name : $name . '=' . $value);
+        }
+
+        self::$previous = [];
+    }
+}
+
 /** Makes a directory a git repository on master, with an author for its commits. */
 function gitRepository(string $directory): void
 {

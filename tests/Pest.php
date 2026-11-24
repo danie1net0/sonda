@@ -9,6 +9,7 @@ require __DIR__ . '/Support/helpers.php';
 pest()
     ->beforeEach(function (): void {
         useNativeFileWrapper();
+        IsolatedGit::begin();
         Hits::$current = [];
         Hits::$accumulated = [];
         Hits::$perTest = false;
@@ -18,6 +19,8 @@ pest()
         new ReflectionProperty(Hits::class, 'startedAt')->setValue(null, 0);
     })
     ->afterEach(function (): void {
+        IsolatedGit::end();
+
         foreach (TemporaryDirectory::$created as $directory) {
             TemporaryDirectory::remove($directory);
         }

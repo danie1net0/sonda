@@ -96,3 +96,31 @@ it('reads what git prints while it fills its standard error, instead of waiting 
                 ->and(substr_count($runtimeException->getMessage(), "warning\n"))->toBe(100000);
         });
 });
+
+it('runs git in the tests without the global and system configuration of the machine', function (): void {
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+
+    $origins = collectOrigins(Git::run($repository, ['config', '--list', '--show-origin']));
+
+    // A global commit.gpgsign or core.hooksPath (a signing key, a commit-msg hook) would fail every commit of the suite.
+    expect($origins)->toBe(['file:.git/config'])
+        ->and(getenv('GIT_CONFIG_GLOBAL'))->toBe('/dev/null')
+        ->and(getenv('GIT_CONFIG_NOSYSTEM'))->toBe('1');
+});
+
+/**
+ * The files that each entry of a git config --show-origin listing came from.
+ *
+ * @return list<string>
+ */
+function collectOrigins(string $listing): array
+{
+    $origins = [];
+
+    foreach (explode("\n", trim($listing)) as $entry) {
+        $origins[] = explode("\t", $entry)[0];
+    }
+
+    return array_values(array_unique($origins));
+}
