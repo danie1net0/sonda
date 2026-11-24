@@ -97,6 +97,26 @@ it('maps each changed PHP file to the lines its change added or replaced, and an
     ]);
 })->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);
 
+it('reads an added line that starts with ++ as a line, not as the header of another file', function (): void {
+    $repository = TemporaryDirectory::create();
+    $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
+    $git('init', '-q', '-b', 'master');
+    $git('config', 'user.email', 'tests@example.com');
+    $git('config', 'user.name', 'Tests');
+    file_put_contents($repository . '/Counter.php', "<?php\n\$count = 0;\n-- \$count;\n// keep\n// keep\n// keep\n// end\n");
+    file_put_contents($repository . '/Second.php', "<?php\n// one\n");
+    $git('add', '-A');
+    $git('commit', '-q', '-m', 'base');
+    // Without context, the diff shows `-- $count;` as `--- $count;` and `++ $count;` as `+++ $count;`, then the hunk of line 7.
+    file_put_contents($repository . '/Counter.php', "<?php\n\$count = 0;\n++ \$count;\n// keep\n// keep\n// keep\n// finish\n");
+    file_put_contents($repository . '/Second.php', "<?php\n// two\n");
+
+    expect(ChangedLines::since($repository, 'master'))->toBe([
+        $repository . '/Counter.php' => [3, 7],
+        $repository . '/Second.php' => [2],
+    ]);
+});
+
 it('maps nothing when nothing changed', function (): void {
     $repository = TemporaryDirectory::create();
     Git::run($repository, ['init', '-q', '-b', 'master']);

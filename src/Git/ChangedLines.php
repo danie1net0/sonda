@@ -31,7 +31,7 @@ final class ChangedLines
         $changes = [];
 
         foreach (self::phpFiles($root, Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', $base])) as $relative => $path) {
-            $changes[$path] = $hunks[$relative] ?? [];
+            $changes[$path] = $hunks['b/' . $relative] ?? [];
         }
 
         foreach (self::phpFiles($root, Git::run($repository, ['ls-files', '--others', '--exclude-standard', '--full-name'])) as $path) {
@@ -65,12 +65,16 @@ final class ChangedLines
     }
 
     /**
-     * The lines of the new version that a diff without context added or replaced, by file: the
-     * `+++ b/<path>` header names the file, and each `@@ -a,b +c,d @@` hunk header adds `d` lines
-     * from `c`, one when `d` is absent, none when it is zero. The diff covers the whole tree so
-     * that a renamed file keeps only the lines its content changed.
+     * The lines of the new version that a diff without context added or replaced, by file: each
+     * file starts with `diff --git`, its `+++ b/<path>` header names it (`+++ /dev/null` a deleted
+     * one, whose hunks add no line), and each `@@ -a,b +c,d @@` hunk header adds `d` lines from
+     * `c`, one when `d` is absent, none when it is zero. The diff covers the whole tree so that a
+     * renamed file keeps only the lines its content changed.
      *
-     * @return array<string, list<int>> path from the top level => lines
+     * Only the first `+++ ` line of a file is its header: after it, one is an added line whose
+     * content starts with `++ `, as `++ $count;` does.
+     *
+     * @return array<string, list<int>> name in the `+++` header => lines
      */
     private static function addedLinesByFile(string $diff): array
     {
@@ -78,13 +82,15 @@ final class ChangedLines
         $file = null;
 
         foreach (explode("\n", $diff) as $diffLine) {
-            if (str_starts_with($diffLine, '+++ ')) {
-                $file = str_starts_with($diffLine, '+++ b/') ? substr($diffLine, 6) : null;
-
-                continue;
+            if (str_starts_with($diffLine, 'diff --git ')) {
+                $file = null;
             }
 
-            if ($file === null || preg_match('/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/', $diffLine, $hunk) !== 1) {
+            if ($file === null && str_starts_with($diffLine, '+++ ')) {
+                $file = substr($diffLine, 4);
+            }
+
+            if (preg_match('/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/', $diffLine, $hunk) !== 1) {
                 continue;
             }
 
