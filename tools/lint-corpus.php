@@ -16,7 +16,7 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory
     }
 
     $path = $file->getPathname();
-    $originalLint = shell_exec('php -l ' . escapeshellarg($path) . ' 2>&1');
+    $originalLint = shell_exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($path) . ' 2>&1');
 
     if (! str_contains($originalLint, 'No syntax errors')) {
         continue;
@@ -31,7 +31,7 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory
     }
 
     file_put_contents($output, $result->code);
-    $lint = shell_exec('php -l ' . escapeshellarg($output) . ' 2>&1');
+    $lint = shell_exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($output) . ' 2>&1');
 
     $isValid = str_contains($lint, 'No syntax errors');
     $valid += (int) $isValid;
