@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Sonda\Filesystem;
 use Sonda\Git\{ChangedLines, Git};
+use Sonda\Report\SourceFiles;
 
 /**
  * A repository with master and a branch whose changes replace one line, add two, drop one, create
@@ -199,6 +200,24 @@ it('finds the files whose names git quotes or pads: with a non-ASCII byte, a quo
         $repository . '/say "hi".php' => [2],
         $repository . '/with space.php' => [2],
     ]);
+});
+
+it('spells a changed file as its directory lists it, as the report finds the source files, whatever git lists', function (): void {
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    // Decomposed (NFD), as a directory of macOS may keep them: git lists them precomposed there.
+    $tracked = "relato\u{0301}rios/Ac\u{0327}a\u{0303}o.php";
+    $untracked = "relato\u{0301}rios/Nova\u{0303}.php";
+    mkdir($repository . "/relato\u{0301}rios");
+    file_put_contents($repository . '/' . $tracked, "<?php\n// one\n");
+    commitAll($repository);
+    file_put_contents($repository . '/' . $tracked, "<?php\n// two\n");
+    file_put_contents($repository . '/' . $untracked, "<?php\n");
+
+    $changes = ChangedLines::since($repository, 'master');
+
+    expect($changes)->toBe([$repository . '/' . $tracked => [2], $repository . '/' . $untracked => null])
+        ->and(array_keys($changes))->toBe(SourceFiles::find($repository));
 });
 
 it('maps nothing when nothing changed', function (): void {
