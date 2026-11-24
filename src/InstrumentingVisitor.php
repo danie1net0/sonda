@@ -1223,11 +1223,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         foreach ($statements as $statement) {
             if ($statement instanceof Nop || $statement instanceof Namespace_ || $statement instanceof Declare_
                 || $statement instanceof Use_ || $statement instanceof GroupUse
-                || $statement instanceof ClassLike || $statement instanceof Function_ || $statement instanceof Const_) {
-                continue;
-            }
-
-            if ($statement instanceof HaltCompiler && $this->returnsAfter($statement)) {
+                || $statement instanceof ClassLike || $statement instanceof Function_ || $statement instanceof Const_
+                || $this->isHaltReturningAfter($statement)) {
                 continue;
             }
 
@@ -1244,13 +1241,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The file returns where PHP stops reading it: on the `;` or `?>` that ends `__halt_compiler()`,
-     * or on the next line when the `?>` eats the newline after it. php-code-coverage counts the lines
-     * of the statement, which run only in the first case; in the second, no line of it runs.
+     * A `__halt_compiler()` the file returns after. The file returns where PHP stops reading it: on
+     * the `;` or `?>` that ends `__halt_compiler()`, or on the next line when the `?>` eats the
+     * newline after it. php-code-coverage counts the lines of the statement, which run only in the
+     * first case; in the second, no line of it runs.
      */
-    private function returnsAfter(HaltCompiler $halt): bool
+    private function isHaltReturningAfter(Node $statement): bool
     {
-        return preg_match('/[\r\n]$/', $this->tokens[$halt->getEndTokenPos()]->text) === 1;
+        return $statement instanceof HaltCompiler && preg_match('/[\r\n]$/', $this->tokens[$statement->getEndTokenPos()]->text) === 1;
     }
 
     /**
