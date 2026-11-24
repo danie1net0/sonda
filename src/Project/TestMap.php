@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sonda\Project;
 
 use Closure;
+use RuntimeException;
 use TypeError;
 use Sonda\{Filesystem, Run};
 
@@ -44,7 +45,7 @@ final readonly class TestMap
             }
 
             return $map->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
-        } catch (TypeError) {
+        } catch (TypeError|RuntimeException) {
             return new self();
         }
     }

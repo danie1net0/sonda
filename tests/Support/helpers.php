@@ -161,6 +161,34 @@ function commandStatusAndOutput(array $command, ?string $directory = null, ?arra
     return $result;
 }
 
+/**
+ * A stream in memory, for what a command writes.
+ *
+ * @return resource
+ */
+function memoryStream(): mixed
+{
+    $stream = fopen('php://memory', 'w+');
+
+    if ($stream === false) {
+        throw new RuntimeException('Could not open a memory stream.');
+    }
+
+    return $stream;
+}
+
+/**
+ * All that was written to a stream, from its start.
+ *
+ * @param resource $stream
+ */
+function streamContents($stream): string
+{
+    rewind($stream);
+
+    return (string) stream_get_contents($stream);
+}
+
 /** Stands in for a process runner: records the last command it was given and ends it with a status. */
 final class RecordingRunner implements ProcessRunner
 {

@@ -71,7 +71,8 @@ final class Filesystem
 
         /** @var SplFileInfo $entry */
         foreach ($entries as $entry) {
-            if ($entry->isDir()) {
+            // A link to a directory is a directory to isDir(), but goes away as a file.
+            if ($entry->isDir() && ! $entry->isLink()) {
                 rmdir($entry->getPathname());
 
                 continue;

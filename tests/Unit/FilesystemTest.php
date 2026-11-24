@@ -138,4 +138,17 @@ it('refuses to write where the directory cannot be written, instead of falling b
     }
 
     expect(scandir($directory))->toBe(['.', '..']);
+})->skip(getmyuid() === 0, 'root writes anywhere');
+
+it('removes a link to a directory as a link, leaving the directory it points to', function (): void {
+    $outside = TemporaryDirectory::create();
+    file_put_contents($outside . '/kept.txt', 'kept');
+    $directory = TemporaryDirectory::create() . '/removed';
+    mkdir($directory);
+    symlink($outside, $directory . '/link');
+
+    Filesystem::removeDirectory($directory);
+
+    expect(file_exists($directory))->toBeFalse()
+        ->and(file_get_contents($outside . '/kept.txt'))->toBe('kept');
 });

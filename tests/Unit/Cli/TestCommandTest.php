@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
 use Sonda\Project\TestMap;
+use Sonda\Git\Git;
 use Sonda\Cli\{ProcessRunner, TestCommand, TestOptions};
 
 /**
@@ -82,18 +83,12 @@ function fakeProject(string $configuration = ''): string
 /** @return array{0: int, 1: string} the exit code and the output */
 function runTestCommand(FakeRunner $runner, string $root, TestOptions $options, string $temporaryRoot): array
 {
-    $output = fopen('php://memory', 'w+');
-
-    if ($output === false) {
-        throw new RuntimeException('No memory for the output.');
-    }
-
+    $output = memoryStream();
     $status = new TestCommand($runner, '/opt/sonda', $temporaryRoot . '/sonda')->run($options, $root, $output);
-    rewind($output);
 
     $result = [];
     $result[] = $status;
-    $result[] = (string) stream_get_contents($output);
+    $result[] = streamContents($output);
 
     return $result;
 }
@@ -709,6 +704,21 @@ it('leaves --affected aside with a floor or with the tests to run given', functi
         ->and($floorRunner->command)->not->toContain($root . '/tests/OrderTest.php')
         ->and($withPath)->toStartWith("--affected ignored: the tests to run were given.\n")
         ->and(array_slice($pathRunner->command, -1))->toBe(['tests/OtherTest.php']);
+});
+
+it('takes the files given as changed too when there is a reference', function (): void {
+    $root = affectedFakeProject();
+    file_put_contents($root . '/app/Invoice.php', "<?php\n\nfinal class Invoice\n{\n}\n");
+    Git::run($root, ['add', 'app/Invoice.php']);
+    Git::run($root, ['commit', '-q', '-m', 'invoice']);
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => [$root . '/app/Invoice.php']])->save(testMapPath($temporaryRoot, $root), $root);
+    $runner = new FakeRunner();
+
+    [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=HEAD', '--files=app/Invoice.php', '--affected', '--no-parallel']), $temporaryRoot);
+
+    expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php, tests/OtherTest.php\n")
+        ->and(array_slice($runner->command, -2))->toBe([$root . '/tests/OrderTest.php', $root . '/tests/OtherTest.php']);
 });
 
 it('takes the files given as what changed when there is no reference', function (): void {

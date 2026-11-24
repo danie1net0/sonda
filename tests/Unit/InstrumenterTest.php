@@ -274,7 +274,7 @@ it('names the file-level code as asked, so its branches can count toward a decla
         ->and(array_filter($result->probes, static fn (Probe $probe): bool => $probe->countsAsBranch()))->toHaveCount(2);
 });
 
-it('documents every parameter of instrumentCode in the one doc comment PHP attaches to it', function (): void {
+it('keeps the notes on \$path and \$mainScope in the one doc comment PHP attaches to instrumentCode', function (): void {
     $documentation = (string) new ReflectionMethod(Instrumenter::class, 'instrumentCode')->getDocComment();
 
     expect($documentation)->toContain('@param string $path ')

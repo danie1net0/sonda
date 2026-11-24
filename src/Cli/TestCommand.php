@@ -529,14 +529,14 @@ final readonly class TestCommand
     }
 
     /**
-     * What changed for `--affected`: the paths changed since the reference, or the files given
-     * without one, apart from the map itself, which the project keeps for CI to cache.
+     * What changed for `--affected`: the paths changed since the reference and the files given,
+     * apart from the map itself, which the project keeps for CI to cache.
      *
      * @return list<string>
      */
     private function changedPaths(TestOptions $options, SourceSelection $selection, string $mapPath, string $projectRoot): array
     {
-        $changed = $options->changed !== null ? ChangedPaths::since($projectRoot, $options->changed) : $selection->explicitFiles;
+        $changed = $options->changed !== null ? [...ChangedPaths::since($projectRoot, $options->changed), ...$selection->explicitFiles] : $selection->explicitFiles;
         $map = realpath($mapPath) ?: $mapPath;
         $paths = [];
 

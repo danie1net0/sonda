@@ -3,14 +3,19 @@
 declare(strict_types=1);
 
 use Sonda\Cli\Version;
+use Sonda\Git\Git;
 
 /** A checkout of sonda in a git repository with one commit, tagged when asked. */
 function checkout(?string $tag): string
 {
     $directory = TemporaryDirectory::create();
     file_put_contents($directory . '/README.md', 'sonda');
-    $git = 'git -C ' . escapeshellarg($directory) . ' -c user.name=t -c user.email=t@t';
-    exec("{$git} init -q && {$git} add . && {$git} commit -q -m initial" . ($tag !== null ? " && {$git} tag {$tag}" : ''));
+    gitRepository($directory);
+    commitAll($directory, 'initial');
+
+    if ($tag !== null) {
+        Git::run($directory, ['tag', $tag]);
+    }
 
     return $directory;
 }

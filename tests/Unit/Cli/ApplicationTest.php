@@ -8,13 +8,8 @@ use Sonda\Cli\{Application, CompareCommand, TestCommand};
 function application(): array
 {
     $processes = new RecordingRunner();
-    $output = fopen('php://memory', 'w+');
-    $error = fopen('php://memory', 'w+');
-
-    if ($output === false || $error === false) {
-        throw new RuntimeException('No memory for the output.');
-    }
-
+    $output = memoryStream();
+    $error = memoryStream();
     $result = [];
     $result[] = new Application(new TestCommand($processes, '/sonda', TemporaryDirectory::create() . '/sonda'), new CompareCommand($processes, '/sonda'), '1.2.3');
     $result[] = $output;
@@ -24,43 +19,35 @@ function application(): array
     return $result;
 }
 
-/** @param resource $stream */
-function contents($stream): string
-{
-    rewind($stream);
-
-    return (string) stream_get_contents($stream);
-}
-
 it('prints the usage for help', function (string $argument): void {
     [$application, $output, $error] = application();
 
     expect($application->run([$argument], '/project', $output, $error))->toBe(0)
-        ->and(contents($output))->toBe(Application::USAGE . "\n")
-        ->and(contents($error))->toBe('');
+        ->and(streamContents($output))->toBe(Application::USAGE . "\n")
+        ->and(streamContents($error))->toBe('');
 })->with(['help', '--help', '-h']);
 
 it('prints its version', function (string $argument): void {
     [$application, $output, $error] = application();
 
     expect($application->run([$argument], '/project', $output, $error))->toBe(0)
-        ->and(contents($output))->toBe("sonda 1.2.3\n")
-        ->and(contents($error))->toBe('');
+        ->and(streamContents($output))->toBe("sonda 1.2.3\n")
+        ->and(streamContents($error))->toBe('');
 })->with(['--version', '-V']);
 
 it('prints the usage without a command', function (): void {
     [$application, $output, $error] = application();
 
     expect($application->run([], '/project', $output, $error))->toBe(0)
-        ->and(contents($output))->toContain('usage: sonda test');
+        ->and(streamContents($output))->toContain('usage: sonda test');
 });
 
 it('rejects an unknown command', function (): void {
     [$application, $output, $error] = application();
 
     expect($application->run(['measure'], '/project', $output, $error))->toBe(1)
-        ->and(contents($error))->toBe("Unknown command: measure\n\n" . Application::USAGE . "\n")
-        ->and(contents($output))->toBe('');
+        ->and(streamContents($error))->toBe("Unknown command: measure\n\n" . Application::USAGE . "\n")
+        ->and(streamContents($output))->toBe('');
 });
 
 it('reports a failure of the test command on the error stream', function (): void {
@@ -68,14 +55,14 @@ it('reports a failure of the test command on the error stream', function (): voi
     $project = TemporaryDirectory::create();
 
     expect($application->run(['test'], $project, $output, $error))->toBe(1)
-        ->and(contents($error))->toBe("No phpunit.xml, phpunit.dist.xml or phpunit.xml.dist in {$project}.\n");
+        ->and(streamContents($error))->toBe("No phpunit.xml, phpunit.dist.xml or phpunit.xml.dist in {$project}.\n");
 });
 
 it('reports a bad option on the error stream', function (): void {
     [$application, $output, $error] = application();
 
     expect($application->run(['test', '--changed='], '/project', $output, $error))->toBe(1)
-        ->and(contents($error))->toBe("The option --changed needs a value.\n");
+        ->and(streamContents($error))->toBe("The option --changed needs a value.\n");
 });
 
 it('hands the arguments after the command to the test command', function (): void {
@@ -102,5 +89,5 @@ it('hands the compare command its output directory and options, and reports a mi
         ->and($processes->command)->toBe(['bash', '/sonda/tools/compare-with-xdebug.sh', 'build/compare', '--filter=Order'])
         ->and($processes->environment)->toBe(['PROCESSES' => '4'])
         ->and($missing)->toBe(1)
-        ->and(contents($error))->toContain('The compare command needs the output directory: sonda compare <output>.');
+        ->and(streamContents($error))->toContain('The compare command needs the output directory: sonda compare <output>.');
 });

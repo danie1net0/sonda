@@ -207,16 +207,15 @@ it('measures only the views in scope, as .blade.php files', function (): void {
 it('leaves out a view that does not compile, saying so', function (): void {
     ['views' => $viewsDirectory, 'settings' => $settings, 'compiled' => $compiled] = viewsProject();
     file_put_contents($viewsDirectory . '/nested/item.blade.php', "@boom\n");
-    $errors = fopen('php://memory', 'w+');
+    $errors = memoryStream();
     $views = new Views($settings->scope(), $settings->viewDirectories, new InstrumentationCache($settings->cacheDirectory), $compiled, new Instrumenter(), $errors);
     $container = laravelLike($compiled);
     $container->make('blade.compiler')->directive('boom', static fn (): string => throw new RuntimeException('boom'));
 
     $views->prepare($container);
-    rewind($errors);
 
     expect(array_column($views->files(), 0))->toBe([$viewsDirectory . '/home.blade.php'])
-        ->and(stream_get_contents($errors))->toBe("Sonda: the view {$viewsDirectory}/nested/item.blade.php did not compile and is not measured: boom\n");
+        ->and(streamContents($errors))->toBe("Sonda: the view {$viewsDirectory}/nested/item.blade.php did not compile and is not measured: boom\n");
 });
 
 it('does nothing with a container that has no Blade compiler, and tries again later', function (): void {
@@ -247,14 +246,13 @@ it('creates the subdirectory per worker that Laravel compiles into under paralle
 
 it('refuses compiled views outside its directory, which would reach the project cache with probes in them', function (): void {
     ['root' => $root, 'settings' => $settings, 'compiled' => $compiled] = viewsProject();
-    $errors = fopen('php://memory', 'w+');
+    $errors = memoryStream();
     $views = new Views($settings->scope(), $settings->viewDirectories, new InstrumentationCache($settings->cacheDirectory), $compiled, new Instrumenter(), $errors);
 
     $views->prepare(laravelLike($compiled . '-twin'));
-    rewind($errors);
 
     expect($views->files())->toBe([])
-        ->and(stream_get_contents($errors))->toBe("Sonda: the compiled views are not in {$compiled} (VIEW_COMPILED_PATH did not reach the configuration): views not measured.\n")
+        ->and(streamContents($errors))->toBe("Sonda: the compiled views are not in {$compiled} (VIEW_COMPILED_PATH did not reach the configuration): views not measured.\n")
         ->and(is_dir($compiled))->toBeFalse();
 });
 

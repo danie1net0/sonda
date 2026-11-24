@@ -294,14 +294,16 @@ it('fails to open what does not exist with the warnings PHP gives', function ():
 
 it("puts PHP's own wrapper back after each operation and when unregistered", function (): void {
     wrapping(static fn (): ?string => null);
-    file_put_contents(TemporaryDirectory::create() . '/file.txt', 'x');
-
-    expect(stream_get_wrappers())->toContain('file');
+    $file = TemporaryDirectory::create() . '/file.txt';
+    file_put_contents($file, 'x');
+    $whileRegistered = stream_get_meta_data(fopen($file, 'r'))['wrapper_type'];
 
     IncludeWrapper::unregister();
     IncludeWrapper::unregister();
 
-    expect(new ReflectionProperty(IncludeWrapper::class, 'registered')->getValue())->toBeFalse();
+    expect($whileRegistered)->toBe('user-space')
+        ->and(stream_get_meta_data(fopen($file, 'r'))['wrapper_type'])->toBe('plainfile')
+        ->and(new ReflectionProperty(IncludeWrapper::class, 'registered')->getValue())->toBeFalse();
 });
 
 it('opens a file through the include path when asked to', function (): void {

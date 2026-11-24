@@ -57,6 +57,22 @@ it('starts empty when nothing was saved, and when the file holds something else'
     expect(TestMap::load($path, '/project')->sources)->toBe([]);
 });
 
+it('starts empty when the file cannot be read', function (): void {
+    $path = TemporaryDirectory::create() . '/tests.map';
+    new TestMap(['/project/tests/OrderTest.php' => ['/project/app/Order.php']])->save($path, '/project');
+    chmod($path, 0o000);
+    set_error_handler(static fn (): bool => true);
+
+    try {
+        $sources = TestMap::load($path, '/project')->sources;
+    } finally {
+        restore_error_handler();
+        chmod($path, 0o600);
+    }
+
+    expect($sources)->toBe([]);
+})->skip(getmyuid() === 0, 'root reads anything');
+
 it('saves and loads a map, leaving no temporary file behind', function (): void {
     $directory = TemporaryDirectory::create();
     $map = new TestMap(['/project/tests/ATest.php' => ['/project/app/A.php', '/vendor/lib/B.php']]);

@@ -21,8 +21,7 @@ it('measures its own classes in isolation and propagates the coverage verdict', 
     $environment['TMPDIR'] = $temporary;
 
     $status = new SystemProcessRunner(STDIN, $output, $output)->run($command, $environment, $root);
-    rewind($output);
-    $text = stream_get_contents($output);
+    $text = streamContents($output);
     fclose($output);
 
     expect($status)->toBe($expectedStatus, $text)
@@ -47,8 +46,7 @@ it('keeps a restricted self-coverage scope out of the fixture subprocesses', fun
     $command[] = '--processes=2';
 
     $status = new SystemProcessRunner(STDIN, $output, $output)->run($command, [], $root);
-    rewind($output);
-    $text = stream_get_contents($output);
+    $text = streamContents($output);
     fclose($output);
 
     expect($status)->toBe(0, $text)
