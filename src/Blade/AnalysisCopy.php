@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use PhpToken;
 use Sonda\{Edit, Pattern, SourceEditor};
 
-use function max, str_starts_with, substr;
+use function max, substr;
 
 /**
  * The copy of a compiled view that php-code-coverage analyses in place of the template: the same
@@ -19,6 +19,7 @@ use function max, str_starts_with, substr;
  * - Inline HTML ending in a newline gets `<?php ?>` before it, so the next line is not taken as
  *   part of the HTML statement: an `@endif` line stays non-executable instead of never covered.
  * - The copy has at least as many lines as the template, so the function spans every template line.
+ * - The function opening adds no line: its `?>` takes a newline after it, which still counts.
  * - An empty view gets an empty copy.
  */
 final class AnalysisCopy
@@ -36,7 +37,7 @@ final class AnalysisCopy
         $code = self::padded(SourceEditor::apply($compiled, self::edits($compiled, $tokens)), $template);
         $inHtml = $tokens[count($tokens) - 1]->is([T_INLINE_HTML, T_CLOSE_TAG]);
 
-        return self::opening($code) . self::closed($code, $inHtml ? '<?php } ?>' : ' }');
+        return self::OPENING . self::closed($code, $inHtml ? '<?php } ?>' : ' }');
     }
 
     /**
@@ -144,12 +145,6 @@ final class AnalysisCopy
         $missing = substr_count($template, "\n") - substr_count($code, "\n");
 
         return $code . str_repeat("\n", max(0, $missing));
-    }
-
-    /** The function opening, with one more newline when the code starts with one: `?>` eats it. */
-    private static function opening(string $code): string
-    {
-        return self::OPENING . (str_starts_with($code, "\n") || str_starts_with($code, "\r\n") ? "\n" : '');
     }
 
     /** The code with the function closed before its final newline, so no line is added. */
