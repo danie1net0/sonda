@@ -832,6 +832,59 @@ it('probes bodies holding only comments as the empty bodies they are', function 
         ->and(branchLinesOf($probes))->toBe([3, 6, 7, 8, 9, 11]);
 });
 
+it('probes the outcome of a body that only declares, which has no line of its own', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a) {
+        function legacy(): int { return 1; }
+    } else { class Legacy {} }
+    while ($a): interface Old {}
+        enum Older {} endwhile;
+    do declare(ticks=1); while ($a);
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a) {{p3}
+        function legacy(): int { {p4}return 1; }
+    } else {{p5} class Legacy {} }
+    {p1}while ($a):{p6} interface Old {}
+        enum Older {} endwhile;
+    {p2}do { {p8}declare(ticks=1); } while ({o7}$a{c});
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(5, false, '{main}', 0, 0),
+            2 => new Probe(7, false, '{main}', 0, 0),
+            3 => new Probe(null, true, '{main}', 3, 3),
+            4 => new Probe(3, true, 'legacy', 3, 3),
+            5 => new Probe(null, true, '{main}', 4, 4),
+            6 => new Probe(null, true, '{main}', 5, 6),
+            7 => new Probe(7, false, '{main}', 7, 7),
+            8 => new Probe(null, true, '{main}', 7, 7),
+        ]);
+});
+
+it('gives no outcome to a body of declarations that Blade wrote around the template', function (): void {
+    [$code, $probes] = instrumentCode("<?php\nif (isset(\$component)) { function helper() {} }\nif (isset(\$attributes)) declare(ticks=1);\n", mainScope: 'view');
+
+    expect($code)->toBe(expected("<?php\n{p0}if (isset(\$component)) { function helper() {{p2}} }\n{p1}if (isset(\$attributes)) declare(ticks=1);\n"))
+        ->and(branchLinesOf(array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === 'view')))->toBe([]);
+});
+
+it('keeps valid an if whose last body only declares before the closing tag that ends it, in strict mode', function (string $source): void {
+    [$code] = instrumentCode($source, strict: true);
+    $path = TemporaryDirectory::create() . '/declarations.php';
+    file_put_contents($path, $code);
+    exec(sprintf('%s -l %s 2>&1', escapeshellarg(PHP_BINARY), escapeshellarg($path)), $lint, $status);
+
+    expect($status)->toBe(0, implode("\n", $lint) . "\n" . $code);
+})->with([
+    "<?php if (\$a) declare(ticks=1) ?>x",
+    "<?php if (\$a) echo 1; elseif (\$b) declare(ticks=1) ?>x",
+    "<?php if (\$a) ?>x",
+]);
+
 it('gives an if whose body holds only a comment both outcomes in strict mode', function (): void {
     [$code, $probes] = instrumentCode("<?php\nif (\$a) { // todo\n}\n", strict: true);
 
@@ -1822,7 +1875,7 @@ it('adds an else to an unbraced if whose last elseif holds an alternative-syntax
             6 => new Probe(null, true, '{main}', 3, 3),
         ]);
 });
-it('leaves an unbraced body that cannot be probed unbraced', function (): void {
+it('gives braces to an unbraced declare body, to hold the probe of its outcome', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     if ($a) declare(ticks=1);
@@ -1831,14 +1884,16 @@ it('leaves an unbraced body that cannot be probed unbraced', function (): void {
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if ($a) declare(ticks=1);
+    {p0}if ($a) { {p2}declare(ticks=1); }
     {p1}echo 2;
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(3, false, '{main}', 0, 0),
+            2 => new Probe(null, true, '{main}', 2, 2),
         ]);
 });
+
 it('keeps probes inside PHP mode in templates', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <ul>

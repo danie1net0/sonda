@@ -501,8 +501,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         // The line of the last token, which a closing tag that eats a newline ends past.
         $line = $this->tokens[$node->getEndTokenPos()]->line;
         $id = $this->probe(new Probe(null, true, $this->currentFunction(), $line, $line));
-        // Before the closing tag that may end the if, a last body left without braces still needs its `;`.
-        $semicolon = $this->instrumentable($this->lastBody($node)) === [] ? ';' : '';
+        // Before the closing tag that may end the if, an empty last body, left without braces, still needs its `;`.
+        $semicolon = $this->isEmpty($this->lastBody($node)) ? ';' : '';
 
         $this->closeAfter($node, ' else { ' . $this->probeCode($id) . '; }', $semicolon);
     }
@@ -720,7 +720,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function body(Node $owner, array $statements, bool $isOutcome = true): void
     {
-        $isEmpty = array_all($statements, static fn (Node $statement): bool => $statement instanceof Nop);
+        $isEmpty = $this->isEmpty($statements);
 
         if ($isEmpty && $isOutcome) {
             $this->emptyBody($owner);
@@ -731,20 +731,57 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $first = $statements[0];
-        $previous = $this->previousSignificantToken($first->getStartTokenPos())->text;
-
-        if ($previous === '{' || $previous === ':') {
-            $this->statementList($statements, $isOutcome);
-
-            return;
-        }
+        $opening = $this->previousSignificantToken($first->getStartTokenPos());
+        $prefix = $opening->text === '{' || $opening->text === ':' ? '' : '{ ';
 
         if ($this->instrumentable($statements) === []) {
+            $this->declarationsBody($statements, $opening, $prefix, $isOutcome);
+
             return;
         }
 
-        $this->statementList($statements, $isOutcome, '{ ');
+        $this->statementList($statements, $isOutcome, $prefix);
+
+        if ($prefix !== '') {
+            $this->closeAfter($first, ' }', ';');
+        }
+    }
+
+    /**
+     * A body of declarations alone (a conditional function or class, a `declare`) has no line, but
+     * running it is an outcome: its probe has no line, as that of an empty body. It goes right after
+     * the `{` or `:` that opens the body; an unbraced body, a `declare`, gets braces around it.
+     *
+     * @param array<Node> $statements
+     */
+    private function declarationsBody(array $statements, Token $opening, string $prefix, bool $isOutcome): void
+    {
+        if (! $isOutcome) {
+            return;
+        }
+
+        $first = $statements[0];
+        $last = $statements[count($statements) - 1];
+        $id = $this->probe(new Probe(null, true, $this->currentFunction(), $first->getStartLine(), $last->getEndLine()));
+
+        if ($prefix === '') {
+            $this->edits[] = Edit::opening($opening->pos + 1, $this->probeCode($id) . ';');
+
+            return;
+        }
+
+        $this->edits[] = Edit::opening($first->getStartFilePos(), $prefix . $this->probeCode($id) . ';');
         $this->closeAfter($first, ' }', ';');
+    }
+
+    /**
+     * Whether a body holds no statement, only comments at most.
+     *
+     * @param array<Node> $statements
+     */
+    private function isEmpty(array $statements): bool
+    {
+        return array_all($statements, static fn (Node $statement): bool => $statement instanceof Nop);
     }
 
     /**
