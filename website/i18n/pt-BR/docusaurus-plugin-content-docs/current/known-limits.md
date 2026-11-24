@@ -8,6 +8,14 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 
 - **Views do Blade**: só as pastas `resources/views` do projeto são achadas sozinhas; outra pasta
   entra com `--views`.
+- **Views do Blade com `view.cache` desligado.** Com `'cache' => false` no `config/view.php`, o
+  Laravel compila cada view de novo a cada renderização, por cima da cópia instrumentada, e as views
+  rodam sem sondas. O Sonda as deixa fora do relatório e avisa no stderr:
+
+  ```
+  Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.
+  ```
+
 - **Arquivo da chave `files` do Composer carregado duas vezes.** Um arquivo da chave `files` do
   Composer que outro arquivo do diretório alvo também carrega por `require` direto seria declarado
   duas vezes, da cópia instrumentada e do próprio caminho. O comando se recusa a rodar nesse caso,

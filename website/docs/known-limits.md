@@ -8,6 +8,14 @@ The limits found so far; an issue is welcome for any other.
 
 - **Blade views**: only the project's `resources/views` directories are found on their own;
   another directory comes in with `--views`.
+- **Blade views with `view.cache` off.** With `'cache' => false` in `config/view.php`, Laravel
+  compiles every view again at each render, over the instrumented copy, so the views run without
+  probes. Sonda leaves them out of the report and says so on stderr:
+
+  ```
+  Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.
+  ```
+
 - **A file of Composer's `files` key loaded twice.** A file of Composer's `files` key that another
   file of the target directory also loads by a direct `require` would be declared twice, from the
   instrumented copy and from its own path. The command refuses to run in that case, resolving

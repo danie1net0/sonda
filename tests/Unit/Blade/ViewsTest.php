@@ -256,6 +256,32 @@ it('refuses compiled views outside its directory, which would reach the project 
         ->and(is_dir($compiled))->toBeFalse();
 });
 
+it('leaves the views out when Laravel compiles them again at every render, with view.cache off, saying so', function (): void {
+    ['settings' => $settings, 'compiled' => $compiled] = viewsProject();
+    $errors = memoryStream();
+    $views = new Views($settings->scope(), $settings->viewDirectories, new InstrumentationCache($settings->cacheDirectory), $compiled, new Instrumenter(), $errors);
+    $container = new Container();
+    $container->instance('blade.compiler', new BladeCompiler(new Filesystem(), $compiled, shouldCache: false));
+
+    $views->prepare($container);
+
+    expect($views->files())->toBe([])
+        ->and(streamContents($errors))->toBe("Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.\n");
+});
+
+it('says nothing about view.cache when there is no view to prepare', function (): void {
+    ['root' => $root, 'settings' => $settings, 'compiled' => $compiled] = viewsProject();
+    $errors = memoryStream();
+    $views = new Views($settings->scope(), [$root . '/runs'], new InstrumentationCache($settings->cacheDirectory), $compiled, new Instrumenter(), $errors);
+    $container = new Container();
+    $container->instance('blade.compiler', new BladeCompiler(new Filesystem(), $compiled, shouldCache: false));
+
+    $views->prepare($container);
+
+    expect($views->files())->toBe([])
+        ->and(streamContents($errors))->toBe('');
+});
+
 it('prepares from the container class when it is loaded, and skips an unknown one', function (): void {
     ['settings' => $settings, 'compiled' => $compiled] = viewsProject();
     $views = Views::configure($settings, new Instrumenter());
