@@ -39,7 +39,7 @@ function subscribersRegisteredByOpeningTheWindow(): array
  * before and after PHPUnit sets up the events of the child, and gives the subscribers of the
  * dispatcher the child sends its events to, at each of those times.
  *
- * @return array{0: array<class-string, list<object>>, 1: array<class-string, list<object>>, 2: bool} before, after, whether the watch is still registered
+ * @return array{0: array<class-string, list<object>>, 1: array<class-string, list<object>>, 2: bool, 3: array<class-string, list<object>>} before, after, whether the watch is still registered, the subscribers of the facade the child replaces
  */
 function subscribersOfAnIsolatedChild(): array
 {
@@ -49,6 +49,7 @@ function subscribersOfAnIsolatedChild(): array
     $inIsolation = $isolation->getValue();
     $fresh = new Facade();
     $instance->setValue(null, $fresh);
+    $autoloaders = spl_autoload_functions();
 
     try {
         expect(CollectionWindow::open(true))->toBeTrue();
@@ -62,15 +63,26 @@ function subscribersOfAnIsolatedChild(): array
         class_exists('Sonda\\Missing\\AfterIsolation');
         $after = isolatedSubscribers($collecting);
         $stillWatching = in_array($watch, spl_autoload_functions(), true);
+        $deferring = new ReflectionProperty(Facade::class, 'deferringDispatcher')->getValue($fresh);
+        $direct = new ReflectionProperty($deferring, 'dispatcher')->getValue($deferring);
+        $onTheFacade = new ReflectionProperty($direct, 'subscribers')->getValue($direct);
     } finally {
         $instance->setValue(null, $running);
         $isolation->setValue(null, $inIsolation);
+
+        // A watch left behind would answer every class the suite loads next, against its events.
+        foreach (spl_autoload_functions() as $autoloader) {
+            if (! in_array($autoloader, $autoloaders, true)) {
+                spl_autoload_unregister($autoloader);
+            }
+        }
     }
 
     $result = [];
     $result[] = $before;
     $result[] = $after;
     $result[] = $stillWatching;
+    $result[] = $onTheFacade;
 
     return $result;
 }
@@ -101,7 +113,7 @@ it('collects per test and subscribes to the start, the preparation, the failure 
 });
 
 it('subscribes, in the child of an isolated test, to the events PHPUnit sets up there, at the first class loaded after them', function (): void {
-    [$before, $after, $stillWatching] = subscribersOfAnIsolatedChild();
+    [$before, $after, $stillWatching, $onTheFacade] = subscribersOfAnIsolatedChild();
 
     expect(Hits::$perTest)->toBeTrue()
         ->and($before)->not->toHaveKeys([PreparationStarted::class, Finished::class])
@@ -112,7 +124,8 @@ it('subscribes, in the child of an isolated test, to the events PHPUnit sets up 
         ->and($after[Errored::class][0])->toBeInstanceOf(ErroredTestSubscriber::class)
         ->and($after[Finished::class])->toHaveCount(1)
         ->and($after[Finished::class][0])->toBeInstanceOf(FinishTestSubscriber::class)
-        ->and($stillWatching)->toBeFalse();
+        ->and($stillWatching)->toBeFalse()
+        ->and($onTheFacade)->not->toHaveKeys([PreparationStarted::class, Finished::class]);
 });
 
 it('counts nothing in a process whose events are already sealed, which runs no tests', function (): void {
