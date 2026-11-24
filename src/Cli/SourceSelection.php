@@ -48,8 +48,8 @@ final readonly class SourceSelection
             $changes,
             $explicitFiles,
             $viewDirectories,
-            new Scope($sourceDirectories, $configuration->excludedDirectories, [...$explicitFiles, ...array_keys($changes)]),
-            new Scope($sourceDirectories, $configuration->excludedDirectories),
+            new Scope($sourceDirectories, $configuration->excludedPaths, [...$explicitFiles, ...array_keys($changes)]),
+            new Scope($sourceDirectories, $configuration->excludedPaths),
         );
     }
 
@@ -74,7 +74,7 @@ final readonly class SourceSelection
     {
         $files = [];
 
-        foreach (SourceFiles::findAll($scope->targetDirectories(), $scope->excludedDirectories()) as $file) {
+        foreach (SourceFiles::findAll($scope->targetDirectories(), $scope->excludedPaths()) as $file) {
             if ($scope->includes($file) && (str_ends_with($file, '.blade.php') || ! $this->isUnderTheViews($file))) {
                 $files[] = $file;
             }

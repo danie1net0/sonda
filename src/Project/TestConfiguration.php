@@ -15,7 +15,7 @@ final readonly class TestConfiguration
 {
     /**
      * @param list<string> $sourceDirectories
-     * @param list<string> $excludedDirectories directories and individual files excluded from the source
+     * @param list<string> $excludedPaths       directories and individual files excluded from the source
      * @param list<string> $testPaths           the directories and files of the test suites
      * @param string|null  $memoryLimit         the memory_limit of `<php><ini>`, what the tests may use
      */
@@ -23,7 +23,7 @@ final readonly class TestConfiguration
         public string $path,
         public ?string $bootstrap,
         public array $sourceDirectories,
-        public array $excludedDirectories,
+        public array $excludedPaths,
         public array $testPaths = [],
         public ?string $memoryLimit = null,
     ) {
@@ -59,7 +59,7 @@ final readonly class TestConfiguration
 
         $base = dirname($path);
         $bootstrap = isset($xml['bootstrap']) ? Filesystem::absolute((string) $xml['bootstrap'], $base) : null;
-        $sources = self::directories($xml, '/phpunit/source/include/directory', $base);
+        $sources = self::paths($xml, '/phpunit/source/include/directory', $base);
 
         if ($sources === []) {
             throw new RuntimeException("The file {$path} has no <source><include><directory>: sonda needs it to know what to measure.");
@@ -69,8 +69,8 @@ final readonly class TestConfiguration
             $path,
             $bootstrap,
             $sources,
-            self::directories($xml, '/phpunit/source/exclude/directory | /phpunit/source/exclude/file', $base),
-            self::directories($xml, '/phpunit/testsuites/testsuite/directory | /phpunit/testsuites/testsuite/file', $base),
+            self::paths($xml, '/phpunit/source/exclude/directory | /phpunit/source/exclude/file', $base),
+            self::paths($xml, '/phpunit/testsuites/testsuite/directory | /phpunit/testsuites/testsuite/file', $base),
             self::memoryLimit($xml),
         );
     }
@@ -82,15 +82,19 @@ final readonly class TestConfiguration
         return $values === [] ? null : trim((string) $values[0]);
     }
 
-    /** @return list<string> */
-    private static function directories(SimpleXMLElement $xml, string $query, string $base): array
+    /**
+     * The directories and files the query finds, as absolute paths.
+     *
+     * @return list<string>
+     */
+    private static function paths(SimpleXMLElement $xml, string $query, string $base): array
     {
-        $directories = [];
+        $paths = [];
 
         foreach ($xml->xpath($query) ?: [] as $element) {
-            $directories[] = Filesystem::absolute(trim((string) $element), $base);
+            $paths[] = Filesystem::absolute(trim((string) $element), $base);
         }
 
-        return $directories;
+        return $paths;
     }
 }

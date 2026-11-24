@@ -333,7 +333,7 @@ final readonly class TestCommand
         $environment['SONDA_AUTOLOAD'] = $autoload;
         $environment['SONDA_TARGET'] = implode(PATH_SEPARATOR, [...$configuration->sourceDirectories, ...$viewDirectories]);
         $environment['SONDA_VIEWS'] = implode(PATH_SEPARATOR, $viewDirectories);
-        $environment['SONDA_EXCLUDE'] = implode(PATH_SEPARATOR, $configuration->excludedDirectories);
+        $environment['SONDA_EXCLUDE'] = implode(PATH_SEPARATOR, $configuration->excludedPaths);
         $environment['SONDA_ONLY'] = implode(PATH_SEPARATOR, $onlyFiles);
         $environment['SONDA_CACHE'] = $cacheDirectory;
         $environment['SONDA_OUT'] = $runsDirectory;

@@ -24,7 +24,7 @@ it('reads the required settings and defaults the optional ones', function (): vo
     expect(Settings::fromEnvironment(environment()))
         ->autoloadPath->toBe('vendor/autoload.php')
         ->targetDirectories->toBe(['app'])
-        ->excludedDirectories->toBe([])
+        ->excludedPaths->toBe([])
         ->onlyFiles->toBe([])
         ->cacheDirectory->toBe('/tmp/cache')
         ->outputDirectory->toBe('/tmp/runs')
@@ -48,7 +48,7 @@ it('reads the optional settings', function (): void {
 
     expect($settings)
         ->targetDirectories->toBe(['app', 'src'])
-        ->excludedDirectories->toBe(['app/Providers', 'app/Console'])
+        ->excludedPaths->toBe(['app/Providers', 'app/Console'])
         ->onlyFiles->toBe(['app/Order.php'])
         ->strict->toBeTrue()
         ->fast->toBeTrue()

@@ -68,7 +68,7 @@ it('reads a configuration without bootstrap or exclusions', function (): void {
     expect(TestConfiguration::load($path))
         ->bootstrap->toBeNull()
         ->sourceDirectories->toBe([$directory . '/src'])
-        ->excludedDirectories->toBe([])
+        ->excludedPaths->toBe([])
         ->testPaths->toBe([]);
 });
 

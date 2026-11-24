@@ -8,24 +8,24 @@ use InvalidArgumentException;
 
 use function str_starts_with;
 
-/** Which files are instrumented and reported: the target directories, minus the excluded ones, narrowed to a list when given. */
+/** Which files are instrumented and reported: the target directories, minus the excluded directories and files, narrowed to a list when given. */
 final readonly class Scope
 {
     /** @var list<string> real paths, with a trailing slash */
     private array $targetDirectories;
 
     /** @var list<string> real paths; directories have a trailing slash, files do not */
-    private array $excludedDirectories;
+    private array $excludedPaths;
 
     /** @var array<string, string> real paths, as keys and values */
     private array $onlyFiles;
 
     /**
      * @param list<string> $targetDirectories   must exist
-     * @param list<string> $excludedDirectories directories or individual files; a missing one excludes nothing
+     * @param list<string> $excludedPaths directories or individual files; a missing one excludes nothing
      * @param list<string> $onlyFiles           when not empty, only these files are in scope
      */
-    public function __construct(array $targetDirectories, array $excludedDirectories = [], array $onlyFiles = [])
+    public function __construct(array $targetDirectories, array $excludedPaths = [], array $onlyFiles = [])
     {
         $targets = [];
 
@@ -41,11 +41,11 @@ final readonly class Scope
 
         $excluded = [];
 
-        foreach ($excludedDirectories as $directory) {
-            $realDirectory = realpath($directory);
+        foreach ($excludedPaths as $path) {
+            $realPath = realpath($path);
 
-            if ($realDirectory !== false) {
-                $excluded[] = is_dir($realDirectory) ? $realDirectory . '/' : $realDirectory;
+            if ($realPath !== false) {
+                $excluded[] = is_dir($realPath) ? $realPath . '/' : $realPath;
             }
         }
 
@@ -60,7 +60,7 @@ final readonly class Scope
         }
 
         $this->targetDirectories = $targets;
-        $this->excludedDirectories = $excluded;
+        $this->excludedPaths = $excluded;
         $this->onlyFiles = $only;
     }
 
@@ -70,7 +70,7 @@ final readonly class Scope
             return false;
         }
 
-        if ($this->isUnder($realPath, $this->excludedDirectories)) {
+        if ($this->isUnder($realPath, $this->excludedPaths)) {
             return false;
         }
 
@@ -89,14 +89,14 @@ final readonly class Scope
     }
 
     /** @return list<string> */
-    public function excludedDirectories(): array
+    public function excludedPaths(): array
     {
-        return $this->excludedDirectories;
+        return $this->excludedPaths;
     }
 
-    /** @param list<string> $directories */
-    private function isUnder(string $path, array $directories): bool
+    /** @param list<string> $paths directories, with a trailing slash, and files */
+    private function isUnder(string $path, array $paths): bool
     {
-        return array_any($directories, fn (string $directory): bool => $path === $directory || (str_ends_with($directory, '/') && str_starts_with($path, $directory)));
+        return array_any($paths, fn (string $entry): bool => $path === $entry || (str_ends_with($entry, '/') && str_starts_with($path, $entry)));
     }
 }
