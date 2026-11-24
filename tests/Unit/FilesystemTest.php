@@ -136,41 +136,108 @@ it('writes a file with the permissions asked for', function (): void {
         ->and(file_get_contents($path))->toBe("#!/bin/sh\n");
 });
 
-/** A limit of posix_getrlimit() as posix_setrlimit() takes it. */
-function fileSizeLimit(int|string $limit): int
+/**
+ * PHP's own `file://` wrapper behind one that takes only the first bytes of a write and none after,
+ * as a full disk does.
+ */
+final class FullDiskFileWrapper
 {
-    return $limit === 'unlimited' ? POSIX_RLIMIT_INFINITY : (int) $limit;
+    private const int ROOM = 16;
+
+    /** @var resource|null */
+    public mixed $context = null;
+
+    /** @var resource */
+    private mixed $handle;
+
+    private bool $full = false;
+
+    public static function install(): void
+    {
+        stream_wrapper_unregister('file');
+        stream_wrapper_register('file', self::class);
+    }
+
+    public static function remove(): void
+    {
+        stream_wrapper_unregister('file');
+        stream_wrapper_restore('file');
+    }
+
+    public function stream_open(string $path, string $mode): bool
+    {
+        self::remove();
+        $this->handle = fopen($path, $mode);
+        self::install();
+
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        if ($this->full) {
+            return 0;
+        }
+
+        $this->full = true;
+
+        return (int) fwrite($this->handle, substr($data, 0, self::ROOM));
+    }
+
+    public function stream_close(): void
+    {
+        fclose($this->handle);
+    }
+
+    /** @return array<int|string, int>|false */
+    public function url_stat(string $path): array|false
+    {
+        self::remove();
+        $status = stat($path);
+        self::install();
+
+        return $status;
+    }
+
+    public function unlink(string $path): bool
+    {
+        self::remove();
+        $removed = unlink($path);
+        self::install();
+
+        return $removed;
+    }
 }
 
 it('leaves no cut file in place when the disk takes only part of it', function (): void {
     $directory = TemporaryDirectory::create();
     file_put_contents($directory . '/map.ser', 'old');
-    [$soft, $hard] = array_map(fileSizeLimit(...), posix_getrlimit(POSIX_RLIMIT_FSIZE));
-    // A limit on the size of the files this process writes stands for a full disk; ignored, the
-    // signal of the limit leaves the write short instead of ending the process.
-    pcntl_signal(SIGXFSZ, SIG_IGN);
     // The warnings of the short write would reach PHP's own log: the exception alone tells.
     $log = TemporaryDirectory::create() . '/errors.log';
     $logging = ini_set('log_errors', '1');
     $logFile = ini_set('error_log', $log);
     $reporting = error_reporting(E_ALL);
-    posix_setrlimit(POSIX_RLIMIT_FSIZE, 16, $hard);
+    $failure = null;
+    // Under the wrapper nothing can be autoloaded: it only writes.
+    class_exists(Filesystem::class);
+    FullDiskFileWrapper::install();
 
     try {
-        expect(static fn () => Filesystem::writeAtomically($directory . '/map.ser', str_repeat('new', 100)))
-            ->toThrow(RuntimeException::class, "The file {$directory}/map.ser could not be written whole: the disk may be full.");
+        Filesystem::writeAtomically($directory . '/map.ser', str_repeat('new', 100));
+    } catch (RuntimeException $runtimeException) {
+        $failure = $runtimeException->getMessage();
     } finally {
-        posix_setrlimit(POSIX_RLIMIT_FSIZE, $soft, $hard);
+        FullDiskFileWrapper::remove();
         error_reporting($reporting);
         ini_set('error_log', (string) $logFile);
         ini_set('log_errors', (string) $logging);
-        pcntl_signal(SIGXFSZ, SIG_DFL);
     }
 
-    expect(file_get_contents($directory . '/map.ser'))->toBe('old')
+    expect($failure)->toBe("The file {$directory}/map.ser could not be written whole: the disk may be full.")
+        ->and(file_get_contents($directory . '/map.ser'))->toBe('old')
         ->and(scandir($directory))->toBe(['.', '..', 'map.ser'])
         ->and(file_exists($log))->toBeFalse();
-})->skip(! function_exists('posix_setrlimit') || ! function_exists('pcntl_signal'), 'posix and pcntl are not installed.');
+});
 
 it('refuses to write where the directory cannot be written, instead of falling back to the temporary one', function (): void {
     $directory = TemporaryDirectory::create();
