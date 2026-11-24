@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Sonda;
 
-use PhpParser\Node\{Arg, Const_ as NodeConstant};
-use PhpParser\{Node, NodeFinder, NodeVisitor, NodeVisitorAbstract, Token};
+use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
+use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, ArrowFunction, BinaryOp, CallLike, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, Variable};
+use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, UnaryMinus, UnaryPlus, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -36,6 +36,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private const string LIVEWIRE_EXTEND_BLADE = 'Livewire\\Mechanisms\\ExtendBlade\\ExtendBlade';
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
+
+    /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
+    private const array EVALUATED_AHEAD = [
+        Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
+        Cast::class, Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
+    ];
 
     /** @var list<Edit> */
     private array $edits = [];
@@ -76,6 +82,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
     private SplObjectStorage $constantExpressions;
 
+    /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
+    private ?Node $leftAlone = null;
+
+    /** @var SplObjectStorage<Node, ?Node> the node left alone in force before each closure, if any */
+    private SplObjectStorage $enclosingLeftAlone;
+
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
 
@@ -100,6 +112,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->constantExpressions = new SplObjectStorage();
         $this->enclosingClassNames = new SplObjectStorage();
         $this->enclosingScopes = new SplObjectStorage();
+        $this->enclosingLeftAlone = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -127,14 +140,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     public function enterNode(Node $node): ?int
     {
         $this->visitIndex++;
+        $this->replaceFileConstant($node);
 
-        if ($this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node)) {
-            $this->replacePathsIn($node);
+        if ($node instanceof Closure) {
+            $this->enterClosure($node);
 
-            return NodeVisitor::DONT_TRAVERSE_CHILDREN;
+            return null;
         }
 
-        $this->replacePath($node);
+        if ($this->leftAlone instanceof Node) {
+            return null;
+        }
+
+        if ($this->isLeftAlone($node)) {
+            $this->leftAlone = $node;
+
+            return null;
+        }
 
         match (true) {
             $node instanceof Namespace_ => $this->enterNamespace($node),
@@ -142,7 +164,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof ClassLike => $this->enterClass($node),
             $node instanceof ClassMethod => $this->enterFunction($node, $this->className . '->' . $node->name->toString(), $node->stmts),
             $node instanceof Function_ => $this->enterFunction($node, $this->namespace . $node->name->toString(), $node->stmts),
-            $node instanceof Closure => $this->enterFunction($node, '{closure}', $node->stmts),
             $node instanceof ArrowFunction => $this->enterArrowFunction($node),
             $node instanceof PropertyHook => $this->enterPropertyHook($node),
             $node instanceof Param => $this->leaveAlone($node->default),
@@ -166,7 +187,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof InterpolatedString,
             $node instanceof ShellExec => $this->enterInterpolation($node->parts),
             $this->isCallTo($node, 'get_defined_vars') => $this->enterDefinedVariables($node),
-            $node instanceof ConstFetch => $this->enterConstant($node),
             $node instanceof Isset_ => $this->silence($node->vars),
             $node instanceof Empty_ => $this->silence([$node->expr]),
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
@@ -180,6 +200,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     public function leaveNode(Node $node): null
     {
+        if ($node === $this->leftAlone) {
+            $this->leftAlone = null;
+        }
+
+        if (isset($this->enclosingLeftAlone[$node])) {
+            $this->leftAlone = $this->enclosingLeftAlone[$node];
+            unset($this->enclosingLeftAlone[$node]);
+        }
+
         if (isset($this->enclosingClassNames[$node])) {
             $this->className = $this->enclosingClassNames[$node];
             unset($this->enclosingClassNames[$node]);
@@ -191,6 +220,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return null;
+    }
+
+    /**
+     * A node left alone keeps its code as it is: a constant expression, where a probe is not valid,
+     * or code Blade and Livewire write around a template, whose outcomes the template does not decide.
+     */
+    private function isLeftAlone(Node $node): bool
+    {
+        return $this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node);
+    }
+
+    /**
+     * A closure is code of its own, even inside a node left alone: since PHP 8.5 a constant expression
+     * may hold a static closure, whose body runs when it is called, like any other.
+     */
+    private function enterClosure(Closure $node): void
+    {
+        $this->enclosingLeftAlone[$node] = $this->leftAlone;
+        $this->leftAlone = null;
+
+        $this->enterFunction($node, '{closure}', $node->stmts);
     }
 
     private function enterNamespace(Namespace_ $node): void
@@ -210,7 +260,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterFunction(Node $function, string $name, ?array $statements): void
     {
         $instrumentable = $this->instrumentable($statements ?? []);
-        $local = $this->fast && $instrumentable !== [] && ! $this->isShortEcho($instrumentable[0]);
+        $local = $this->fast && $instrumentable !== [];
 
         $this->enterScope($function, $name, $local);
 
@@ -224,9 +274,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $reference = $local ? '$__sonda = &' . self::HITS . '::$current[\'' . $this->fileId . "'];" : '';
+        if ($local) {
+            $this->bindLocalReference($statements[0]);
+        }
 
-        $this->statementList($statements, true, $reference);
+        $this->statementList($statements, true);
+    }
+
+    /**
+     * Fast mode: the reference the probes of a function write through, bound right after the `{` of
+     * its body, before every statement: a `declare` block, which has no probe before it, holds probes.
+     */
+    private function bindLocalReference(Node $firstStatement): void
+    {
+        $brace = $this->previousSignificantToken($firstStatement->getStartTokenPos());
+
+        $this->edits[] = Edit::opening($brace->pos + 1, '$__sonda = &' . self::HITS . '::$current[\'' . $this->fileId . "'];");
     }
 
     private function enterArrowFunction(ArrowFunction $node): void
@@ -247,12 +310,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * becomes the closure it is sugar for, `function&(...) use (...) { probe; return expr; }`, with
      * the variables of the expression captured by value, as the arrow function captures them. Only
      * the keyword and the arrow are replaced, so the line breaks of the signature stay where they are.
+     *
+     * The arrow function skips a variable its scope lacks, where `use` warns: `@` keeps the creation
+     * of the closure silent. The body runs later, out of its reach.
      */
     private function rewriteByReferenceArrowFunction(ArrowFunction $node): void
     {
         $arrowKeyword = $this->nextTokenOfKind($node->getStartTokenPos(), T_FN);
         $captured = $this->capturedVariables($node);
         $use = $captured === [] ? '' : ' use ($' . implode(', $', $captured) . ')';
+
+        if ($captured !== []) {
+            $this->edits[] = Edit::opening($node->getStartFilePos(), '@');
+        }
 
         $this->edits[] = Edit::opening($this->tokens[$arrowKeyword]->pos, 'function', 2);
         $this->edits[] = Edit::opening($this->parametersEnd($node, $arrowKeyword)->pos + 1, $use);
@@ -301,8 +371,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The variables an arrow function takes from its scope: those its expression reads, minus its
-     * parameters; the parameters of nested arrow functions and the bodies of nested closures do not
-     * count, but what those closures `use` does.
+     * parameters; the parameters of nested arrow functions and the bodies of nested closures and
+     * anonymous classes do not count, but what those closures `use` and those classes get does.
      *
      * @return list<string>
      */
@@ -325,6 +395,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->collectVariables($use->var, $excluded, $found);
             }
 
+            return;
+        }
+
+        if ($node instanceof ClassLike) {
             return;
         }
 
@@ -434,12 +508,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->leaveAlone($node->default);
     }
 
-    /** Whether an expression holds a variable, a call or a function, which no constant expression has. */
+    /**
+     * Whether an expression holds anything but what PHP evaluates ahead in a static variable: literals,
+     * constants, operators, casts and arrays. `new`, `match`, `isset()`, a call or a closure, among
+     * others, wait for the statement.
+     */
     private function runsCode(Expr $expression): bool
     {
         $found = new NodeFinder()->findFirst(
             $expression,
-            static fn (Node $node): bool => $node instanceof Variable || ($node instanceof CallLike && ! $node instanceof New_) || $node instanceof FunctionLike,
+            static fn (Node $node): bool => ! array_any(self::EVALUATED_AHEAD, static fn (string $kind): bool => $node instanceof $kind),
         );
 
         return $found instanceof Node;
@@ -489,8 +567,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         // The line of the last token, which a closing tag that eats a newline ends past.
         $line = $this->tokens[$node->getEndTokenPos()]->line;
         $id = $this->probe(new Probe(null, true, $this->currentFunction(), $line, $line));
-        // Before the closing tag that may end the if, a last body left without braces still needs its `;`.
-        $semicolon = $this->instrumentable($this->lastBody($node)) === [] ? ';' : '';
+        // Before the closing tag that may end the if, an empty last body, left without braces, still needs its `;`.
+        $semicolon = $this->isEmpty($this->lastBody($node)) ? ';' : '';
 
         $this->closeAfter($node, ' else { ' . $this->probeCode($id) . '; }', $semicolon);
     }
@@ -616,25 +694,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The fast mode keeps a reference named `$__sonda` in each function, which the function
-     * would see among its own variables: the call goes through a function that takes it out.
+     * would see among its own variables: the result goes through a function that takes it out.
+     * The call itself stays as written, with the line breaks between its parentheses: its last
+     * parenthesis becomes two, which close the call and the function around it.
      */
     private function enterDefinedVariables(Node $node): void
     {
-        $this->replace($node, self::HITS . '::definedVariables(\get_defined_vars())');
-    }
-
-    /**
-     * `__COMPILER_HALT_OFFSET__` is where the data after `__halt_compiler();` starts in the file
-     * PHP compiled, the instrumented code, which is longer than the file the code reads the data
-     * from: the offset in the original file takes its place.
-     */
-    private function enterConstant(ConstFetch $node): void
-    {
-        if ($this->haltOffset === null || $node->name->toString() !== '__COMPILER_HALT_OFFSET__') {
-            return;
-        }
-
-        $this->replace($node, (string) $this->haltOffset);
+        $this->edits[] = Edit::opening($node->getStartFilePos(), self::HITS . '::definedVariables(');
+        $this->edits[] = Edit::opening($node->getEndFilePos(), '))', 1);
     }
 
     /**
@@ -720,7 +787,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function body(Node $owner, array $statements, bool $isOutcome = true): void
     {
-        $isEmpty = array_all($statements, static fn (Node $statement): bool => $statement instanceof Nop);
+        $isEmpty = $this->isEmpty($statements);
 
         if ($isEmpty && $isOutcome) {
             $this->emptyBody($owner);
@@ -731,20 +798,57 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $first = $statements[0];
-        $previous = $this->previousSignificantToken($first->getStartTokenPos())->text;
-
-        if ($previous === '{' || $previous === ':') {
-            $this->statementList($statements, $isOutcome);
-
-            return;
-        }
+        $opening = $this->previousSignificantToken($first->getStartTokenPos());
+        $prefix = $opening->text === '{' || $opening->text === ':' ? '' : '{ ';
 
         if ($this->instrumentable($statements) === []) {
+            $this->declarationsBody($statements, $opening, $prefix, $isOutcome);
+
             return;
         }
 
-        $this->statementList($statements, $isOutcome, '{ ');
+        $this->statementList($statements, $isOutcome, $prefix);
+
+        if ($prefix !== '') {
+            $this->closeAfter($first, ' }', ';');
+        }
+    }
+
+    /**
+     * A body of declarations alone (a conditional function or class, a `declare`) has no line, but
+     * running it is an outcome: its probe has no line, as that of an empty body. It goes right after
+     * the `{` or `:` that opens the body; an unbraced body, a `declare`, gets braces around it.
+     *
+     * @param array<Node> $statements
+     */
+    private function declarationsBody(array $statements, Token $opening, string $prefix, bool $isOutcome): void
+    {
+        if (! $isOutcome) {
+            return;
+        }
+
+        $first = $statements[0];
+        $last = $statements[count($statements) - 1];
+        $id = $this->probe(new Probe(null, true, $this->currentFunction(), $first->getStartLine(), $last->getEndLine()));
+
+        if ($prefix === '') {
+            $this->edits[] = Edit::opening($opening->pos + 1, $this->probeCode($id) . ';');
+
+            return;
+        }
+
+        $this->edits[] = Edit::opening($first->getStartFilePos(), $prefix . $this->probeCode($id) . ';');
         $this->closeAfter($first, ' }', ';');
+    }
+
+    /**
+     * Whether a body holds no statement, only comments at most.
+     *
+     * @param array<Node> $statements
+     */
+    private function isEmpty(array $statements): bool
+    {
+        return array_all($statements, static fn (Node $statement): bool => $statement instanceof Nop);
     }
 
     /**
@@ -811,10 +915,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $code = $prefix . $this->probeCode($id) . ';';
 
-        // Inline HTML runs as an echo: its probe opens PHP mode for itself. The closing tag eats
-        // one newline, so a newline the HTML starts with (at the top of the file) is given back.
+        // Inline HTML runs as an echo: its probe opens PHP mode for itself. The closing tag of the
+        // probe eats a newline the HTML starts with: the probe prints it, and no line is added.
         if ($statement instanceof InlineHTML) {
-            $code = '<?php ' . $code . ' ?>' . $this->leadingNewline($this->tokens[$statement->getStartTokenPos()]->text);
+            $code = '<?php ' . $code . $this->leadingNewlineEcho($this->tokens[$statement->getStartTokenPos()]->text) . ' ?>';
         }
 
         $this->edits[] = Edit::opening($statement->getStartFilePos(), $code);
@@ -850,13 +954,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->close($expression->getEndFilePos() + 1, ') : null)');
     }
 
-    private function leadingNewline(string $text): string
+    /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
+    private function leadingNewlineEcho(string $text): string
     {
-        if (str_starts_with($text, "\r\n")) {
-            return "\r\n";
+        if (preg_match('/^\r?\n|^\r/', $text, $newline) !== 1) {
+            return '';
         }
 
-        return str_starts_with($text, "\n") ? "\n" : '';
+        return ' echo "' . addcslashes($newline[0], "\r\n") . '";';
     }
 
     /**
@@ -987,18 +1092,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * `__FILE__` and `__DIR__` inside a node left alone, a constant expression above all: the string
-     * of the original path is a constant expression too, and the copy may be loaded by its own path.
+     * `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded
+     * from. `__COMPILER_HALT_OFFSET__` is where the data after `__halt_compiler();` starts in the file
+     * PHP compiled, the instrumented code, which is longer than the file the code reads the data from:
+     * the offset in the original file takes its place. Other nodes stay. Inside a node left alone too,
+     * a constant expression above all: the string of the path and the offset are constant expressions.
      */
-    private function replacePathsIn(Node $node): void
-    {
-        foreach (new NodeFinder()->find($node, static fn (): bool => true) as $child) {
-            $this->replacePath($child);
-        }
-    }
-
-    /** `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded from; other nodes stay. */
-    private function replacePath(Node $node): void
+    private function replaceFileConstant(Node $node): void
     {
         if ($node instanceof File) {
             $this->replace($node, var_export($this->path, true));
@@ -1006,6 +1106,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         if ($node instanceof Dir) {
             $this->replace($node, var_export(dirname($this->path), true));
+        }
+
+        if ($this->haltOffset !== null && $node instanceof ConstFetch && $node->name->toString() === '__COMPILER_HALT_OFFSET__') {
+            $this->replace($node, (string) $this->haltOffset);
         }
     }
 

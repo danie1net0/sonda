@@ -106,6 +106,62 @@ it('keeps the behavior of the code in strict and fast modes', function (): void 
     expect(Hits::$current['file'])->not->toBeEmpty();
 });
 
+it('records in fast mode the hits of a declare block that opens a function', function (): void {
+    $instrumented = instrumentedClosure("<?php\nreturn static function (): int {\n    declare(ticks=1) {\n        \$value = 1;\n    }\n\n    return \$value;\n};\n", new Instrumenter(fast: true));
+    Hits::$current['file'] = [];
+
+    expect($instrumented())->toBe(1)
+        ->and(Hits::$current['file'])->toBe([2 => 1, 1 => 1]);
+});
+
+it('records the hits of a closure in a constant expression', function (): void {
+    $instrumented = instrumentedClosure(<<<'PHP'
+    <?php
+    final class ClosureConstant
+    {
+        const SIGN = static function (int $number): int {
+            if ($number > 0) {
+                return 1;
+            }
+
+            return -1;
+        };
+    }
+    return static fn (int $number): int => (ClosureConstant::SIGN)($number);
+    PHP, new Instrumenter());
+    Hits::$current['file'] = [];
+
+    expect($instrumented(5))->toBe(1)
+        ->and(array_keys(Hits::$current['file']))->toEqualCanonicalizing([1, 3, 4]);
+})->skip(PHP_VERSION_ID < 80500, 'PHP allows closures in constant expressions from 8.5 on');
+
+it('creates a by-reference arrow function without a warning for a variable missing from its scope', function (): void {
+    $code = "<?php\nreturn static function (): array {\n    \$present = 1;\n    \$pick = static fn&() => \$missing;\n\n    return [\$pick(), (fn&() => \$present)()];\n};\n";
+    $reported = static function (Closure $closure): array {
+        $warnings = [];
+        $reporting = error_reporting(E_ALL);
+        set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            if ((error_reporting() & $level) !== 0) {
+                $warnings[] = $message;
+            }
+
+            return true;
+        });
+
+        try {
+            $outcome = [$closure(), $warnings];
+        } finally {
+            restore_error_handler();
+            error_reporting($reporting);
+        }
+
+        return $outcome;
+    };
+
+    expect($reported(instrumentedClosure($code, new Instrumenter())))->toBe($reported(require writeSource($code)))
+        ->and($reported(require writeSource($code)))->toBe([[null, 1], []]);
+});
+
 it('fingerprints the code of its sources and its mode', function (): void {
     $contents = implode('', array_map(file_get_contents(...), Instrumenter::sources()));
 
@@ -160,14 +216,38 @@ it('renders an instrumented template exactly as the original', function (): void
     };
     $original = writeSource($template);
     $instrumented = TemporaryDirectory::create() . '/template.php';
-    file_put_contents($instrumented, new Instrumenter(strict: true)->instrument($original, 'file')->code);
+    $code = new Instrumenter(strict: true)->instrument($original, 'file')->code;
+    file_put_contents($instrumented, $code);
 
     foreach ([[['a', 'b'], true], [[], false]] as [$items, $footer]) {
         expect($render($instrumented, $items, $footer))->toBe($render($original, $items, $footer));
     }
 
-    expect(Hits::$current['file'])->not->toBeEmpty();
+    expect(Hits::$current['file'])->not->toBeEmpty()
+        ->and(substr_count($code, "\n"))->toBe(substr_count($template, "\n"));
 });
+
+it('reads the data after __halt_compiler through constant expressions as the original does', function (): void {
+    $code = "<?php\nclass HaltReader { const OFFSET = __COMPILER_HALT_OFFSET__; public function read(int \$offset = __COMPILER_HALT_OFFSET__): string { return substr(file_get_contents(__FILE__), \$offset) . '|' . substr(file_get_contents(__FILE__), self::OFFSET); } }\nreturn static fn (): string => new HaltReader()->read();\n__halt_compiler();DATA";
+
+    expect(instrumentedClosure($code, new Instrumenter())())->toBe('DATA|DATA');
+});
+
+it('keeps the output and the lines of a template whose inline HTML starts with a newline', function (string $newline): void {
+    $template = "{$newline}<p>x</p>{$newline}<?php echo __LINE__; ?>{$newline}{$newline}<p>y</p><?php echo __LINE__;";
+    $render = static function (string $path): string {
+        ob_start();
+        require $path;
+
+        return (string) ob_get_clean();
+    };
+    $original = writeSource($template);
+    $instrumented = TemporaryDirectory::create() . '/template.php';
+    file_put_contents($instrumented, new Instrumenter()->instrument($original, 'file')->code);
+
+    expect($render($original))->toBe("{$newline}<p>x</p>{$newline}3{$newline}<p>y</p>5")
+        ->and($render($instrumented))->toBe($render($original));
+})->with(["\n", "\r\n", "\r"]);
 
 it('keeps the behavior of ?-> chains, also with undefined values in silent contexts', function (): void {
     $code = <<<'PHP'

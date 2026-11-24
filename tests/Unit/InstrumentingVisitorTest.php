@@ -80,13 +80,17 @@ it('probes inline HTML in a PHP tag of its own, as the echo it is', function ():
         ]);
 });
 
-it('gives back the newline the closing tag of the probe eats at the top of a template', function (): void {
+it('prints the newline the closing tag of the probe eats before inline HTML, so no line moves', function (): void {
     [$unix] = instrumentCode("\n<p>x</p>\n<?php echo 1;\n");
     [$windows] = instrumentCode("\r\n<p>x</p>\r\n<?php echo 1;\r\n");
+    [$classicMac] = instrumentCode("\r<p>x</p>\n<?php echo 1;\n");
+    [$middle] = instrumentCode("<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 1;\n");
     [$plain] = instrumentCode("<p>x</p>\n<?php echo 1;\n");
 
-    expect($unix)->toBe(expected("<?php {p0} ?>\n\n<p>x</p>\n<?php {p1}echo 1;\n"))
-        ->and($windows)->toBe(expected("<?php {p0} ?>\r\n\r\n<p>x</p>\r\n<?php {p1}echo 1;\r\n"))
+    expect($unix)->toBe(expected("<?php {p0} echo \"\\n\"; ?>\n<p>x</p>\n<?php {p1}echo 1;\n"))
+        ->and($windows)->toBe(expected("<?php {p0} echo \"\\r\\n\"; ?>\r\n<p>x</p>\r\n<?php {p1}echo 1;\r\n"))
+        ->and($classicMac)->toBe(expected("<?php {p0} echo \"\\r\"; ?>\r<p>x</p>\n<?php {p1}echo 1;\n"))
+        ->and($middle)->toBe(expected("<?php {p0}\$a = 1; ?>\n<?php {p1} echo \"\\n\"; ?>\n<p>x</p>\n<?php {p2}echo 1;\n"))
         ->and($plain)->toBe(expected("<?php {p0} ?><p>x</p>\n<?php {p1}echo 1;\n"));
 });
 
@@ -130,6 +134,77 @@ it('gives __COMPILER_HALT_OFFSET__ the offset of the data in the original file',
         ->and($closed)->toBe(expected("<?php\n{p0}echo 58;\n__halt_compiler() ?>\nraw\n"));
 });
 
+it('gives __COMPILER_HALT_OFFSET__ the offset in the original file inside constant expressions too', function (): void {
+    $source = <<<'PHP'
+    <?php
+    const AT = __COMPILER_HALT_OFFSET__;
+    #[Offset(__COMPILER_HALT_OFFSET__)]
+    class Reader
+    {
+        const OFFSET = __COMPILER_HALT_OFFSET__;
+        public int $offset = __COMPILER_HALT_OFFSET__;
+        public function read(int $offset = __COMPILER_HALT_OFFSET__): int
+        {
+            return $offset;
+        }
+    }
+    enum Place: int
+    {
+        case Data = __COMPILER_HALT_OFFSET__;
+    }
+    __halt_compiler();raw data
+    PHP;
+    $offset = (string) (strlen($source) - strlen('raw data'));
+
+    [$code] = instrumentCode($source);
+
+    expect($code)->toBe(expected(str_replace(['__COMPILER_HALT_OFFSET__', 'return'], [$offset, '{p0}return'], $source)))
+        ->and(substr_count($code, $offset))->toBe(6);
+});
+
+it('probes the bodies of the closures that constant expressions hold, as code of their own', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    const GREET = static function (string $name): string {
+        return $name;
+    };
+    #[Retry(static function (int $attempt): bool { return $attempt < 3; })]
+    class Shape
+    {
+        const AREAS = [static function (int $side): int {
+            if ($side > 0) {
+                return $side * $side;
+            }
+
+            return 0;
+        }];
+        public $path = static function (): string { return __FILE__; };
+        public function draw($callback = static function () { return static fn () => 1; }) {}
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    const GREET = static function (string $name): string {
+        {p0}return $name;
+    };
+    #[Retry(static function (int $attempt): bool { {p1}return $attempt < 3; })]
+    class Shape
+    {
+        const AREAS = [static function (int $side): int {
+            {p2}if ($side > 0) {
+                {p4}return $side * $side;
+            }
+
+            {p3}return 0;
+        }];
+        public $path = static function (): string { {p5}return '/project/src/File.php'; };
+        public function draw($callback = static function () { {p7}return static fn () => {o8}1{c}; }) {{p6}}
+    }
+    PHP . "\n"))
+        ->and(branchLinesOf($probes))->toBe([3, 5, 9, 10, 15, 16]);
+});
+
 it('leaves __COMPILER_HALT_OFFSET__ alone in a file without __halt_compiler', function (): void {
     [$code] = instrumentCode("<?php\n\$offset = __COMPILER_HALT_OFFSET__;\n");
 
@@ -152,12 +227,32 @@ it('takes its own reference out of the variables a function asks for', function 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     function scope(int $first): array
-    {
-        {ref}{l0}$names = array_keys(\Sonda\Hits::definedVariables(\get_defined_vars()));
-        {l1}$again = \Sonda\Hits::definedVariables(\get_defined_vars());
+    {{ref}
+        {l0}$names = array_keys(\Sonda\Hits::definedVariables(get_defined_vars()));
+        {l1}$again = \Sonda\Hits::definedVariables(\Get_Defined_Vars());
         {l2}$others = \App\get_defined_vars() + $callable() + compact('first');
 
         {l3}return $names;
+    }
+    PHP . "\n"));
+});
+
+it('keeps the lines of a call to get_defined_vars that spans several', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    function scope(): array
+    {
+        return get_defined_vars(
+        );
+    }
+    PHP . "\n", fast: true);
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    function scope(): array
+    {{ref}
+        {l0}return \Sonda\Hits::definedVariables(get_defined_vars(
+        ));
     }
     PHP . "\n"));
 });
@@ -546,7 +641,7 @@ it('probes a static variable that starts from code, which runs once, and leaves 
         {p0}static $called = load() ?: {o5}fallback(){c};
         {p1}static $read = $seed ?: {o6}1{c};
         {p2}static $built = function (): int { {p7}return 1; };
-        {p3}static $object = new Box(1 ?: 2);
+        {p3}static $object = new Box(1 ?: {o8}2{c});
         {p4}static $empty;
     }
     PHP . "\n"))
@@ -559,7 +654,51 @@ it('probes a static variable that starts from code, which runs once, and leaves 
             5 => new Probe(4, true, 'cache', 4, 4),
             6 => new Probe(5, true, 'cache', 5, 5),
             7 => new Probe(6, true, '{closure}', 6, 6),
+            8 => new Probe(7, true, 'cache', 7, 7),
         ]);
+});
+
+it('leaves alone a static variable that PHP evaluates ahead, made of literals, constants, operators, casts and arrays', function (string $initializer): void {
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer};\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer};\n}\n"));
+})->with([
+    'ternary' => '1 ? 2 : 3',
+    'operator' => "'a' . 'b' ?: 2",
+    'coalesce' => 'null ?? 2',
+    'not' => '!0 ?: 2',
+    'bitwise not' => '~0 ?: 2',
+    'minus' => '-1 ?: 2',
+    'plus' => '+1 ?: 2',
+    'cast' => "(int) '1' ?: 2",
+    'array' => '[1 ?: 2]',
+    'element' => 'ITEMS[0] ?: 2',
+    'constant' => 'PHP_EOL ?: 2',
+    'class constant' => 'Box::LIMIT ?: 2',
+]);
+
+it('probes a static variable that starts from what PHP runs with the statement', function (string $initializer): void {
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer} ?: 2;\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer} ?: {o1}2{c};\n}\n"));
+})->with([
+    'new' => 'new Box()',
+    'isset' => 'isset(ITEMS[0])',
+    'empty' => 'empty(ITEMS)',
+    'print' => "(print 'a')",
+    'include' => "(include 'x.php')",
+    'instanceof' => '(ITEMS instanceof Countable)',
+    'clone' => '(clone ITEMS)',
+    'enum property' => 'Suit::Hearts->value',
+    'first-class callable' => 'strlen(...)',
+    'static property' => 'Box::$limit',
+    'interpolation' => "\"{\$name}\"",
+]);
+
+it('probes a static variable that matches, throws or exits as it starts', function (): void {
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$name = match (PHP_OS_FAMILY) {\n        'Darwin' => 'mac',\n        default => 'other',\n    };\n    static \$limit = LIMIT ?: throw new Error();\n    static \$exit = LIMIT ?: exit(1);\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$name = match ({o3}PHP_OS_FAMILY{c}) {\n        'Darwin' => {o4}'mac'{c},\n        default => {o5}'other'{c},\n    };\n    {p1}static \$limit = LIMIT ?: {o6}throw new Error(){c};\n    {p2}static \$exit = LIMIT ?: {o7}exit(1){c};\n}\n"));
 });
 
 it('runs the initializer of a static variable once, probes included, and keeps a constant one known before the call', function (): void {
@@ -793,6 +932,59 @@ it('probes bodies holding only comments as the empty bodies they are', function 
     PHP . "\n"))
         ->and(branchLinesOf($probes))->toBe([3, 6, 7, 8, 9, 11]);
 });
+
+it('probes the outcome of a body that only declares, which has no line of its own', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a) {
+        function legacy(): int { return 1; }
+    } else { class Legacy {} }
+    while ($a): interface Old {}
+        enum Older {} endwhile;
+    do declare(ticks=1); while ($a);
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a) {{p3}
+        function legacy(): int { {p4}return 1; }
+    } else {{p5} class Legacy {} }
+    {p1}while ($a):{p6} interface Old {}
+        enum Older {} endwhile;
+    {p2}do { {p8}declare(ticks=1); } while ({o7}$a{c});
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(5, false, '{main}', 0, 0),
+            2 => new Probe(7, false, '{main}', 0, 0),
+            3 => new Probe(null, true, '{main}', 3, 3),
+            4 => new Probe(3, true, 'legacy', 3, 3),
+            5 => new Probe(null, true, '{main}', 4, 4),
+            6 => new Probe(null, true, '{main}', 5, 6),
+            7 => new Probe(7, false, '{main}', 7, 7),
+            8 => new Probe(null, true, '{main}', 7, 7),
+        ]);
+});
+
+it('gives no outcome to a body of declarations that Blade wrote around the template', function (): void {
+    [$code, $probes] = instrumentCode("<?php\nif (isset(\$component)) { function helper() {} }\nif (isset(\$attributes)) declare(ticks=1);\n", mainScope: 'view');
+
+    expect($code)->toBe(expected("<?php\n{p0}if (isset(\$component)) { function helper() {{p2}} }\n{p1}if (isset(\$attributes)) declare(ticks=1);\n"))
+        ->and(branchLinesOf(array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === 'view')))->toBe([]);
+});
+
+it('keeps valid an if whose last body only declares before the closing tag that ends it, in strict mode', function (string $source): void {
+    [$code] = instrumentCode($source, strict: true);
+    $path = TemporaryDirectory::create() . '/declarations.php';
+    file_put_contents($path, $code);
+    exec(sprintf('%s -l %s 2>&1', escapeshellarg(PHP_BINARY), escapeshellarg($path)), $lint, $status);
+
+    expect($status)->toBe(0, implode("\n", $lint) . "\n" . $code);
+})->with([
+    "<?php if (\$a) declare(ticks=1) ?>x",
+    "<?php if (\$a) echo 1; elseif (\$b) declare(ticks=1) ?>x",
+    "<?php if (\$a) ?>x",
+]);
 
 it('gives an if whose body holds only a comment both outcomes in strict mode', function (): void {
     [$code, $probes] = instrumentCode("<?php\nif (\$a) { // todo\n}\n", strict: true);
@@ -1462,8 +1654,8 @@ it('binds a local reference in fast mode, except in arrow functions and declarat
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     function total(array $items): int
-    {
-        {ref}{l1}$sum = 0;
+    {{ref}
+        {l1}$sum = 0;
         {l2}foreach ($items as $item) {
             {l5}$sum += $item ?: {L6}0{c};
         }
@@ -1474,8 +1666,8 @@ it('binds a local reference in fast mode, except in arrow functions and declarat
     function onlyDeclarations(): void
     {
         function inner(): void
-        {
-            {ref}{l9}echo 1;
+        {{ref}
+            {l9}echo 1;
         }
     {p8}}
     {p0}$top = 1;
@@ -1589,8 +1781,8 @@ it('keeps using the local reference after a nested arrow function', function ():
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     function pick(array $items): int
-    {
-        {ref}{l0}$first = fn (array $list): int => {o2}$list[0]{c};
+    {{ref}
+        {l0}$first = fn (array $list): int => {o2}$list[0]{c};
 
         {l1}return $first($items) ?: {L3}0{c};
     }
@@ -1784,7 +1976,7 @@ it('adds an else to an unbraced if whose last elseif holds an alternative-syntax
             6 => new Probe(null, true, '{main}', 3, 3),
         ]);
 });
-it('leaves an unbraced body that cannot be probed unbraced', function (): void {
+it('gives braces to an unbraced declare body, to hold the probe of its outcome', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     if ($a) declare(ticks=1);
@@ -1793,14 +1985,16 @@ it('leaves an unbraced body that cannot be probed unbraced', function (): void {
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if ($a) declare(ticks=1);
+    {p0}if ($a) { {p2}declare(ticks=1); }
     {p1}echo 2;
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(3, false, '{main}', 0, 0),
+            2 => new Probe(null, true, '{main}', 2, 2),
         ]);
 });
+
 it('keeps probes inside PHP mode in templates', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <ul>
@@ -1843,7 +2037,19 @@ it('keeps probes inside PHP mode in templates', function (): void {
         ]);
 });
 
-it('binds the local reference inside the tag of inline HTML that opens a function', function (): void {
+it('binds the local reference before a declare block that opens a function, whose probes use it', function (): void {
+    [$code] = instrumentCode("<?php\nfunction f(): void\n{\n    declare(ticks=1) {\n        echo 1;\n    }\n    echo 2;\n}\n", fast: true);
+
+    expect($code)->toBe(expected("<?php\nfunction f(): void\n{{ref}\n    declare(ticks=1) {\n        {l1}echo 1;\n    }\n    {l0}echo 2;\n}\n"));
+});
+
+it('binds the local reference in a function that opens with a short echo', function (): void {
+    [$code] = instrumentCode("<?php function cell(string \$name): void { ?><?= \$name ?><?php }\n", fast: true);
+
+    expect($code)->toBe(expected("<?php function cell(string \$name): void {{ref} ?><?= {L0}\$name{c} ?><?php }\n"));
+});
+
+it('binds the local reference after the brace of a function that opens with inline HTML', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php function row(string $name): void { ?>
         <td><?= $name ?></td>
@@ -1852,8 +2058,8 @@ it('binds the local reference inside the tag of inline HTML that opens a functio
     PHP . "\n", fast: true);
 
     expect($code)->toBe(expected(<<<'PHP'
-    <?php function row(string $name): void { ?>
-    <?php {ref}{l0} ?>    <td><?= {L1}$name{c} ?><?php {l2} ?></td>
+    <?php function row(string $name): void {{ref} ?>
+    <?php {l0} ?>    <td><?= {L1}$name{c} ?><?php {l2} ?></td>
         <?php {l3}echo 1; ?>
     <?php }
     PHP . "\n"))
@@ -2020,10 +2226,10 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
         ]);
 });
 
-it('gives back the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
+it('prints the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
     [$code] = instrumentCode("\r\n<p>x</p><?php echo 1;\r\n");
 
-    expect($code)->toBe(expected("<?php {p0} ?>\r\n\r\n<p>x</p><?php {p1}echo 1;\r\n"));
+    expect($code)->toBe(expected("<?php {p0} echo \"\\r\\n\"; ?>\r\n<p>x</p><?php {p1}echo 1;\r\n"));
 });
 
 it('leaves a hook declared without a body alone, by reference or not', function (): void {
@@ -2044,10 +2250,10 @@ it('turns an arrow function returning by reference into the closure it stands fo
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$f = function&(int $x, $y = A::B) use ($a): int { {p4} return  $a[$x]; };
-    {p1}$g = static function&() use ($b) { {p5} return  $b; };
-    {p2}$h = function&($x) use ($z, $list, $w) { {p6} return  $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
-    {p3}$i = #[Pure] function&() use ($items): array { {p10} return  $items; };
+    {p0}$f = @function&(int $x, $y = A::B) use ($a): int { {p4} return  $a[$x]; };
+    {p1}$g = @static function&() use ($b) { {p5} return  $b; };
+    {p2}$h = @function&($x) use ($z, $list, $w) { {p6} return  $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
+    {p3}$i = @#[Pure] function&() use ($items): array { {p10} return  $items; };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
@@ -2062,6 +2268,21 @@ it('turns an arrow function returning by reference into the closure it stands fo
             9 => new Probe(4, false, '{closure}', 0, 0),
             10 => new Probe(5, true, '{closure}', 5, 5, [5]),
         ]);
+});
+
+it('captures for a by-reference arrow function no variable of the anonymous classes its expression creates', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $first = fn&(array &$items) => $items[new class($offset) { public function key(): int { $index = 0; return $index; } }->key()];
+    $own = fn&(array &$items) => $items[new class { public function key(): int { return $this->index; } }->key()];
+    PHP . "\n");
+
+    // Only a closure that captures needs the `@`: `use` warns when a captured variable is missing.
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$first = @function&(array &$items) use ($offset) { {p2} return  $items[new class($offset) { public function key(): int { {p3}$index = 0; {p4}return $index; } }->key()]; };
+    {p1}$own = function&(array &$items) { {p5} return  $items[new class { public function key(): int { {p6}return $this->index; } }->key()]; };
+    PHP . "\n"));
 });
 
 it('rewrites a by-reference body by its own arrow, keeping parentheses, line breaks and the arrows before it', function (): void {
@@ -2083,8 +2304,8 @@ it('rewrites a by-reference body by its own arrow, keeping parentheses, line bre
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$wrapped = function&() use ($x) { {p2} return  ($x); };
-    {p1}$split = function&(
+    {p0}$wrapped = @function&() use ($x) { {p2} return  ($x); };
+    {p1}$split = @function&(
         array $options = [1 => (2)],
     ) use ($key)
         { {p3} return  $options[$key]; };
@@ -2115,9 +2336,9 @@ it('puts the use clause of a by-reference arrow function after a last default th
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$array = function&($a = array()) use ($b) { {p3} return  $b; };
-    {p1}$object = function&($a = new ArrayObject()) use ($b) { {p4} return  $b; };
-    {p2}$grouped = function&($a = (1 + 2)) use ($b) { {p5} return  $b; };
+    {p0}$array = @function&($a = array()) use ($b) { {p3} return  $b; };
+    {p1}$object = @function&($a = new ArrayObject()) use ($b) { {p4} return  $b; };
+    {p2}$grouped = @function&($a = (1 + 2)) use ($b) { {p5} return  $b; };
     PHP . "\n"));
 });
 
@@ -2326,24 +2547,24 @@ it('does not count generated Livewire slot cleanup as a template decision', func
         ->and(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === 2))->not->toBeEmpty();
 });
 
-it('keeps decisions that only resemble generated Livewire slot cleanup', function (string $source, string $scope): void {
+it('keeps decisions that only resemble generated Livewire slot cleanup', function (string $source, string $scope, int $branches): void {
     [, $probes] = instrumentCode('<?php ' . $source, strict: true, mainScope: $scope);
 
-    expect(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))->not->toBeEmpty();
+    expect(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))->toHaveCount($branches);
 })->with([
-    ['if (isset($__slots)) unset($__slots);', '{main}'],
-    ['if (isset($__slots)) unset($__slots); elseif ($other) echo "other";', 'view'],
-    ['if (isset($__slots)) unset($__slots); else echo "empty";', 'view'],
-    ['if ($__slots) unset($__slots);', 'view'],
-    ['if (isset($__slots, $other)) unset($__slots);', 'view'],
-    ['if (isset($__slots[0])) unset($__slots);', 'view'],
-    ['if (isset($slots)) unset($__slots);', 'view'],
-    ['if (isset($__slots)) {}', 'view'],
-    ['if (isset($__slots)) { unset($__slots); echo "side effect"; }', 'view'],
-    ['if (isset($__slots)) echo "side effect";', 'view'],
-    ['if (isset($__slots)) unset($__slots, $other);', 'view'],
-    ['if (isset($__slots)) unset($__slots[0]);', 'view'],
-    ['if (isset($__slots)) unset($slots);', 'view'],
+    ['if (isset($__slots)) unset($__slots);', '{main}', 2],
+    ['if (isset($__slots)) unset($__slots); elseif ($other) echo "other";', 'view', 3],
+    ['if (isset($__slots)) unset($__slots); else echo "empty";', 'view', 2],
+    ['if ($__slots) unset($__slots);', 'view', 2],
+    ['if (isset($__slots, $other)) unset($__slots);', 'view', 2],
+    ['if (isset($__slots[0])) unset($__slots);', 'view', 2],
+    ['if (isset($slots)) unset($__slots);', 'view', 2],
+    ['if (isset($__slots)) {}', 'view', 2],
+    ['if (isset($__slots)) { unset($__slots); echo "side effect"; }', 'view', 2],
+    ['if (isset($__slots)) echo "side effect";', 'view', 2],
+    ['if (isset($__slots)) unset($__slots, $other);', 'view', 2],
+    ['if (isset($__slots)) unset($__slots[0]);', 'view', 2],
+    ['if (isset($__slots)) unset($slots);', 'view', 2],
 ]);
 
 it('preserves the behavior of compiled Livewire slot cleanup', function (bool $hasSlots): void {
