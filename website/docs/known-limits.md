@@ -62,6 +62,12 @@ The limits found so far; an issue is welcome for any other.
   that Sonda places no probe on, such as the `})($value);` of a closure called where it is
   written. Such a line shows as uncovered even when it ran; it is rare, a handful of lines in
   hundreds of files. PHPUnit 11 and 12 do not count it.
+- **Dead code under PHPUnit 13.** php-code-coverage 14 marks dead code not executable (after a
+  `return`, `throw` or `exit`, the body of an `if (false)`), but a branch in it still counts, never
+  covered: the file stays below 100% of its branches with no uncovered line to show for it. It does
+  the same with Xdebug for the branches PHP compiles, such as the body of an `if (false)`; Sonda also
+  counts the branches of a decision after a `return`, which Xdebug does not see. Under PHPUnit 11 and
+  12 the lines of dead code show as uncovered too. Either way, the way out is to remove the dead code.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of

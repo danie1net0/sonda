@@ -294,8 +294,28 @@ it('names the tests of a file with unreachable code, which php-code-coverage 14 
 
     // The line after the return is null on php-code-coverage 14, and never executed before it.
     expect($lines[5])->toBe(['A::a'])
-        ->and($lines[7] ?? [])->toBe([])
+        ->and($lines[7])->toBe(onCoverage14() ? null : [])
         ->and($lines[12])->toBe(['A::a']);
+});
+
+it('counts a branch of unreachable code as never covered, as php-code-coverage 14 does with Xdebug, though its lines are not executable there', function (): void {
+    $root = TemporaryDirectory::create();
+    $order = $root . '/Order.php';
+    file_put_contents($order, "<?php\n\nfunction total(int \$x): int\n{\n    if (false) {\n        return 0;\n    }\n\n    return \$x;\n}\n");
+    new InstrumentationCache($root . '/cache')->store('key', new InstrumentationResult('<?php', [
+        0 => new Probe(5, true, 'total', 3, 10),
+        1 => new Probe(6, true, 'total', 6, 6),
+        2 => new Probe(9, false, 'total', 0, 0),
+    ]));
+    $run = new Run($root . '/cache', ['o' => [$order, 'key']], ['o' => [0 => 1, 2 => 1]]);
+
+    $coverage = CoverageBuilder::build($run, [$order]);
+    $report = $coverage->getReport();
+
+    expect(lineTestsOf($coverage->getData())[$order][6])->toBe(onCoverage14() ? null : [])
+        ->and($report->numberOfExecutableBranches())->toBe(2)
+        ->and($report->numberOfExecutedBranches())->toBe(1)
+        ->and(Uncovered::of($coverage))->toBe([$order => ['lines' => onCoverage14() ? [] : [6], 'branches' => [[6, 6]]]]);
 });
 
 it('maps the unreachable lines of a view, a template line staying null only when all its compiled lines are', function (): void {

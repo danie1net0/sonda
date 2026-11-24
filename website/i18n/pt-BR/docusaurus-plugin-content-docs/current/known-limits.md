@@ -63,6 +63,13 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   linhas de fechamento em que o Sonda não põe sonda, como o `})($valor);` de uma closure chamada
   onde é escrita. Essa linha aparece como descoberta mesmo quando rodou; é raro, um punhado de
   linhas em centenas de arquivos. O PHPUnit 11 e o 12 não a contam.
+- **Código morto no PHPUnit 13.** O php-code-coverage 14 marca o código morto como não executável
+  (depois de um `return`, `throw` ou `exit`, o corpo de um `if (false)`), mas um branch dentro dele
+  ainda conta, nunca coberto: o arquivo fica abaixo de 100% dos branches sem linha descoberta que o
+  mostre. Com o Xdebug ele faz o mesmo para os branches que o PHP compila, como o corpo de um
+  `if (false)`; o Sonda conta também os branches de uma decisão depois de um `return`, que o Xdebug
+  não vê. No PHPUnit 11 e no 12 as linhas do código morto também aparecem descobertas. Nos dois
+  casos, a saída é remover o código morto.
 - **Memória do relatório.** Depois da suíte, o processo do `sonda` junta as execuções de todos os
   workers e monta o relatório, e uma suíte grande precisa de memória ali também. Ele usa o
   `memory_limit` do `<php><ini>` do `phpunit.xml` quando esse é maior que o dele. Sem um, uma
