@@ -164,13 +164,14 @@ it('chains the bootstrap given to the runner in place of the configuration one, 
     file_put_contents($root . '/tests/ci.php', '<?php');
     $runner = new FakeRunner();
 
-    runTestCommand($runner, $root, TestOptions::parse([...$arguments, '--no-parallel']), TemporaryDirectory::create());
+    runTestCommand($runner, $root, TestOptions::parse(['--no-parallel', ...$arguments]), TemporaryDirectory::create());
 
     expect($runner->environment)->toHaveKey('SONDA_CHAIN', $root . '/tests/ci.php')
         ->and($runner->command)->toBe([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', '--filter=Order']);
 })->with([
     'apart' => [['--bootstrap', 'tests/ci.php', '--filter=Order']],
     'after =' => [['--filter=Order', '--bootstrap=tests/ci.php']],
+    'after the separator' => [['--', '--filter=Order', '--bootstrap', 'tests/ci.php']],
 ]);
 
 it('chains no bootstrap given to the runner that is the autoload', function (): void {
