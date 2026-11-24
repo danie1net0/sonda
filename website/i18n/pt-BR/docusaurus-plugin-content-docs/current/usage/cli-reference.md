@@ -19,7 +19,7 @@ linhas e de branches do `<source>` do `phpunit.xml`. Nada é instalado no projet
 |---|---|
 | `--changed=<ref>` | mede só os arquivos do `<source>` alterados desde o merge-base com a referência (commitados, modificados e novos) e reprova se as linhas alteradas ou os métodos tocados tiverem algo descoberto. Veja [Só o que mudou](only-what-changed.md) |
 | `--files=a,b` | mede só esses arquivos e reprova se sobrar algo descoberto neles, inteiros |
-| `--affected` | com `--changed` ou `--files`, roda só os testes que executam o que mudou, pelo mapa que cada rodada grava; sem mapa, ou com mudança que ele não explica (config, rotas, arquivo novo), roda a suíte inteira. Veja [Só os testes afetados](affected-tests.md) |
+| `--affected` | com `--changed` ou `--files`, roda só os testes que executam o que mudou, pelo mapa que o Sonda mantém; sem mapa, ou com mudança que ele não explica (config, rotas, arquivo novo), roda a suíte inteira. Veja [Só os testes afetados](affected-tests.md) |
 | `--map=<arquivo>` | onde guardar o mapa de testes do `--affected`, para o cache do CI |
 | `--min-lines=<n>` | reprova se a cobertura de linhas do projeto inteiro ficar abaixo de n% (piso global, além dos 100% do que mudou). Com piso, o Sonda instrumenta e mede o `<source>` inteiro mesmo com `--changed` ou `--files`, cujo veredito continua olhando só os arquivos deles; o total impresso é o do projeto |
 | `--min-branches=<n>` | o mesmo para branches |

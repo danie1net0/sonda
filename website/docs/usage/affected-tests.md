@@ -1,7 +1,7 @@
 ---
 title: Only the affected tests
 sidebar_position: 4
-description: Run only the tests that execute what changed, by the test map each run writes.
+description: Run only the tests that execute what changed, by the test map Sonda keeps.
 ---
 
 `--affected` turns the verdict of `--changed` or `--files` into a run of seconds: only the test
@@ -13,8 +13,11 @@ files that execute the changed code run.
 sonda test --changed=origin/master --affected
 ```
 
-Every run writes, outside the project, a map of which files of the `<source>` the tests of each
-test file executed. With `--affected`, together with `--changed` or `--files`, Sonda runs only the
+Every run that instruments the whole `<source>` writes, outside the project, a map of which files
+of it the tests of each test file executed: a run of the whole project, and every run with
+`--affected`, which instruments the whole `<source>` even for the few tests it runs and reports only
+on what changed. A run narrowed by `--changed` or `--files` alone instruments only their files, and
+teaches the map nothing: a test seen first there would be mapped to those files alone. With `--affected`, together with `--changed` or `--files`, Sonda runs only the
 test files that execute what changed, plus the test files that changed. The tests covering the
 changed code are all of those, so the verdict stays the same, in seconds instead of the whole
 suite. The command says what it is running:
@@ -43,6 +46,7 @@ The reasons:
 |---|---|
 | `this project has no test map yet; this run creates it` | the first run, or the map file is missing |
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
+| `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
 | `<path> changed and is neither a <source> file nor a test` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it |
 
 Two other cases set `--affected` aside without a map lookup:
@@ -55,7 +59,7 @@ Two other cases set `--affected` aside without a map lookup:
 A stale map never leaves an affected test out: every run adds what the test files that ran
 execute, and never takes anything away, since a run with `--filter`, `--group` or a stop at the
 first failure runs only some tests of a file. A file of the `<source>` the map does not know makes
-the whole suite run, and so does one whose known tests were all renamed or deleted since. What it
+the whole suite run, and so does one any of whose known tests was renamed or deleted since. What it
 can do is run extra tests.
 
 ## `--map=<file>`

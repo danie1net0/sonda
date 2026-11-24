@@ -34,7 +34,7 @@ final readonly class Application
       --views=a,b       measures the Blade views of these directories too
       --text            lists the coverage of each file
       --affected        with --changed or --files, runs only the tests that execute what changed,
-                        by the map each run writes; without a map, or with a change it does not
+                        by the map Sonda keeps; without a map, or with a change it does not
                         explain (config, routes, a new file), runs the whole suite
       --includes        measures the files loaded by a direct include/require too (default: only
                         when the source has files without a class, such as migrations)

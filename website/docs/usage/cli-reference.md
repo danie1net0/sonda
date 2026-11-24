@@ -19,7 +19,7 @@ line and branch coverage of the `<source>` of `phpunit.xml`. Nothing is installe
 |---|---|
 | `--changed=<ref>` | measures only the `<source>` files changed since the merge-base with the reference (committed, modified and new) and fails if the changed lines or the touched methods have anything uncovered. See [Only what changed](only-what-changed.md) |
 | `--files=a,b` | measures only those files and fails if anything is left uncovered in them, whole |
-| `--affected` | with `--changed` or `--files`, runs only the tests that execute what changed, by the map each run writes; without a map, or with a change it does not explain (config, routes, a new file), runs the whole suite. See [Only the affected tests](affected-tests.md) |
+| `--affected` | with `--changed` or `--files`, runs only the tests that execute what changed, by the map Sonda keeps; without a map, or with a change it does not explain (config, routes, a new file), runs the whole suite. See [Only the affected tests](affected-tests.md) |
 | `--map=<file>` | where to keep the test map of `--affected`, for the CI cache |
 | `--min-lines=<n>` | fails if the line coverage of the whole project is below n% (global floor, on top of the 100% of what changed). With a floor, Sonda instruments and measures the whole `<source>` even with `--changed` or `--files`, whose verdict keeps looking only at their files; the printed total is the project's |
 | `--min-branches=<n>` | the same for branches |

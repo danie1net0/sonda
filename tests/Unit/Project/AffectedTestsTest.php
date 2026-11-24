@@ -94,11 +94,13 @@ it('runs the whole suite when a file that is neither source nor test changes', f
     'a file beside a test directory with its name as prefix' => 'tests/UnitTest.php',
 ]);
 
-it('leaves out the test files the map knows that are gone, renamed since', function (): void {
+it('runs the whole suite when a test file the map knows runs a changed source and is gone, renamed since', function (): void {
     ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
     rename($root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/BasketTest.php');
 
-    expect(AffectedTests::of([$root . '/app/Money.php'], $map, $sources, $testPaths)->tests)->toBe([$root . '/tests/Unit/OrderTest.php'])
+    expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, $testPaths)->tests)->toBe([$root . '/tests/Unit/OrderTest.php'])
+        ->and(AffectedTests::of([$root . '/app/Money.php'], $map, $sources, $testPaths))
+        ->toEqual(new AffectedTests(null, "{$root}/tests/Unit/CartTest.php, which ran {$root}/app/Money.php, is gone"))
         ->and(AffectedTests::of([$root . '/app/Cart.php', $root . '/tests/Unit/BasketTest.php'], $map, $sources, $testPaths))
-        ->toEqual(new AffectedTests(null, "no known test runs {$root}/app/Cart.php"));
+        ->toEqual(new AffectedTests(null, "{$root}/tests/Unit/CartTest.php, which ran {$root}/app/Cart.php, is gone"));
 });

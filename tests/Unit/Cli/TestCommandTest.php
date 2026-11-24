@@ -767,8 +767,40 @@ it('runs only the test files the map says run what changed', function (): void {
 
     expect($status)->toBe(0, $output)
         ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n\nCoverage: ")
-        ->and(array_slice($runner->command, -1))->toBe([$root . '/tests/OrderTest.php'])
-        ->and($runner->environment['SONDA_ONLY'])->toBe($root . '/app/Order.php');
+        ->and(array_slice($runner->command, -1))->toBe([$root . '/tests/OrderTest.php']);
+});
+
+it('instruments the whole project for the affected tests, for the map to learn all they run, and reports only what changed', function (): void {
+    $root = affectedFakeProject();
+    file_put_contents($root . '/app/Invoice.php', "<?php\n\nfinal class Invoice\n{\n    public function total(): int\n    {\n        return 1;\n    }\n}\n");
+    Git::run($root, ['add', 'app/Invoice.php']);
+    Git::run($root, ['commit', '-q', '-m', 'invoice']);
+    touch($root . '/tests/NewTest.php');
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save($mapPath, $root);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'NewTest::test' => [$root . '/tests/NewTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--text']), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("Running only the affected tests: tests/NewTest.php, tests/OrderTest.php\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n")
+        ->and($runner->environment['SONDA_ONLY'])->toBe('')
+        ->and($output)->not->toContain('Invoice.php')
+        ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/NewTest.php' => [$root . '/app/Order.php'], $root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
+});
+
+it('teaches the map nothing from a run that instruments only some files', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--no-parallel']), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($runner->environment['SONDA_ONLY'])->toBe($root . '/app/Order.php')
+        ->and(is_file($mapPath))->toBeFalse();
 });
 
 it('recognizes explicit test paths after Pest flags when deciding whether to use affected tests', function (): void {
@@ -952,10 +984,10 @@ it('warns and still reports the coverage and the verdict when the test map canno
     $root = fakeProject();
     file_put_contents($root . '/blocker', '');
 
-    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--map=blocker/tests.map', '--files=app/Order.php']), TemporaryDirectory::create());
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--map=blocker/tests.map', '--files=app/Order.php', '--affected']), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($output)->toBe("Warning: Sonda could not save the test map, so the next --affected may run the whole suite: The directory {$root}/blocker could not be created.\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nThe changed files are 100% covered.\n");
+        ->and($output)->toBe("Running the whole suite and measuring the whole project: this project has no test map yet; this run creates it.\nWarning: Sonda could not save the test map, so the next --affected may run the whole suite: The directory {$root}/blocker could not be created.\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nThe changed files are 100% covered.\n");
 });
 
 it('leaves the map out of what changed even when --map reaches it through another path', function (): void {

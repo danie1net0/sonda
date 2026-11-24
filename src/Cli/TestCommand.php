@@ -110,21 +110,27 @@ final readonly class TestCommand
         $affectedTests = $options->affected ? $this->affectedTests($options, $configuration, $selection, $mapPath, $projectRoot, $output) : [];
         // A floor is a promise about the whole project: with one, the whole project is measured, and
         // the verdict of --changed and --files still looks only at their files.
-        $scope = $options->hasFloor() || $affectedTests === null ? $selection->wholeProject : $selection->narrowed;
-        $sourceFiles = $selection->filesOf($scope);
+        $reported = $options->hasFloor() || $affectedTests === null ? $selection->wholeProject : $selection->narrowed;
+        // The map learns only from a run that instruments the whole project: one that instruments some
+        // files would map a test it sees first to those alone, and a change elsewhere would leave it
+        // out. So --affected instruments the whole project, for the few tests it runs.
+        $instrumented = $options->affected ? $selection->wholeProject : $reported;
+        $sourceFiles = $selection->filesOf($instrumented);
 
-        $this->refuseDoubleDeclarations($sourceFiles, $scope, $projectRoot);
-        $status = $this->runTests($options, $configuration, $projectRoot, $scope, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
+        $this->refuseDoubleDeclarations($sourceFiles, $instrumented, $projectRoot);
+        $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
 
         try {
-            [$run, $coverage] = $this->measure($options, $configuration, $sourceFiles, $runsDirectory);
+            [$run, $coverage] = $this->measure($options, $configuration, $selection->filesOf($reported), $runsDirectory);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
 
             return $status === 0 ? 1 : $status;
         }
 
-        $this->updateTestMap($mapPath, $projectRoot, $run, $output);
+        if (! $instrumented->narrowsToFiles()) {
+            $this->updateTestMap($mapPath, $projectRoot, $run, $output);
+        }
         $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
 
         return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $status, $projectRoot, $output);

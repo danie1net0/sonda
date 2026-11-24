@@ -74,7 +74,7 @@ app/Models/ScheduleResource.php: branches 272
 
 ## Faster: only the affected tests
 
-`--affected` runs only the test files that execute what changed, by a map each run writes. Keep the
+`--affected` runs only the test files that execute what changed, by a map Sonda keeps. Keep the
 map in the CI cache with `--map` so it carries from one job to the next:
 
 ```yaml
