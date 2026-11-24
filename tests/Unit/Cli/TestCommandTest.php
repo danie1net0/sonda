@@ -655,7 +655,7 @@ it('runs only the test files the map says run what changed', function (): void {
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
     expect($status)->toBe(0, $output)
-        ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n")
+        ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n\nCoverage: ")
         ->and(array_slice($runner->command, -1))->toBe([$root . '/tests/OrderTest.php'])
         ->and($runner->environment['SONDA_ONLY'])->toBe($root . '/app/Order.php');
 });
