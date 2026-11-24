@@ -20,17 +20,19 @@ use PHPUnit\Event\{DirectDispatcher, Emitter, EventFacadeIsSealedException, Faca
 final class CollectionWindow
 {
     /**
-     * @param bool $inIsolation whether this process is the child that PHPUnit starts to run one
-     *                          test in a process of its own (`processIsolation`, `#[RunInSeparateProcess]`)
+     * @param bool    $inIsolation    whether this process is the child that PHPUnit starts to run one
+     *                                test in a process of its own (`processIsolation`, `#[RunInSeparateProcess]`)
+     * @param Closure $whenTestBegins what the child of an isolated test does once PHPUnit is about
+     *                                to run the test, after what it loads before it
      *
      * @return bool whether this process runs tests: the parallel orchestrator does not
      */
-    public static function open(bool $inIsolation): bool
+    public static function open(bool $inIsolation, Closure $whenTestBegins): bool
     {
         Hits::$perTest = true;
 
         if ($inIsolation) {
-            self::openInIsolation(Facade::emitter());
+            self::openInIsolation(Facade::emitter(), $whenTestBegins);
 
             return true;
         }
@@ -51,12 +53,14 @@ final class CollectionWindow
      * with a dispatcher that knows none of the subscribers registered before, and the events of
      * the test reach the parent only after the child is gone. The subscribers join the new
      * dispatcher at the first class the child loads once it exists, which comes before the test
-     * starts: PHPUnit loads its test runner, at the latest, to run the test.
+     * starts: PHPUnit loads its test runner, at the latest, to run the test. By then the child
+     * has loaded what it loads before the test: the files the parent had included, with
+     * `#[PreserveGlobalState(true)]`.
      */
-    private static function openInIsolation(Emitter $emitterOfTheBootstrap): void
+    private static function openInIsolation(Emitter $emitterOfTheBootstrap, Closure $whenTestBegins): void
     {
         $watch = null;
-        $watch = static function () use ($emitterOfTheBootstrap, &$watch): void {
+        $watch = static function () use ($emitterOfTheBootstrap, $whenTestBegins, &$watch): void {
             $emitter = Facade::emitter();
 
             if ($emitter === $emitterOfTheBootstrap) {
@@ -66,6 +70,7 @@ final class CollectionWindow
             /** @var Closure(string): void $watch */
             spl_autoload_unregister($watch);
             self::subscribeTo($emitter);
+            $whenTestBegins();
         };
 
         spl_autoload_register($watch, prepend: true);

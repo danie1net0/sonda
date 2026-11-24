@@ -32,7 +32,9 @@ os arquivos originais mantêm os números de linha, e o relatório sai do php-co
    essa troca; toda outra operação de arquivo segue para o wrapper do próprio PHP. Ele só entra
    quando o diretório alvo tem arquivos que o autoloader não carrega (os que não declaram classe,
    interface, trait ou enum com nome, fora a chave `files` do Composer). `--includes` e
-   `--no-includes` forçam a escolha.
+   `--no-includes` forçam a escolha. O processo de um teste isolado o tem até o teste começar, em
+   todo caso: com `#[PreserveGlobalState(true)]`, o PHPUnit faz ali o `require`, pelo caminho, dos
+   arquivos que o pai tinha incluído, as classes do alvo entre eles.
 5. **O que cada teste executou.** No fim de cada teste, o Sonda registra quais sondas ele executou,
    com o arquivo, o tamanho (`#[Small]`, `#[Medium]`, `#[Large]`), a duração e se falhou. Conjuntos
    iguais de sondas são guardados uma vez, porque os testes de uma suíte quase todos passam pelo

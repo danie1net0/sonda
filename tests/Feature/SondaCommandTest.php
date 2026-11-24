@@ -449,6 +449,62 @@ it('warns after the suite of what the process of an isolated test could not meas
         ->toContain("Warning: Sonda, in the process of an isolated test: loaded before the instrumentation, in a process that cannot be started again, and not measured in it:\n  {$root}/src/helpers.php\n");
 });
 
+it('measures the isolated test that keeps the global state, whose process requires the classes the parent loaded by their paths', function (): void {
+    $isolated = sondaProject();
+    file_put_contents($isolated . '/src/Preserved.php', <<<'PRESERVED'
+    <?php
+
+    declare(strict_types=1);
+
+    namespace Fixture\Project;
+
+    final class Preserved
+    {
+        public static function double(int $value): int
+        {
+            return $value * 2;
+        }
+    }
+    PRESERVED);
+    file_put_contents($isolated . '/tests/PreservedTest.php', <<<'PRESERVED'
+    <?php
+
+    declare(strict_types=1);
+
+    namespace Fixture\Project\Tests;
+
+    use Fixture\Project\Preserved;
+    use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunInSeparateProcess};
+    use PHPUnit\Framework\TestCase;
+
+    final class PreservedTest extends TestCase
+    {
+        public function testLoadsTheClass(): void
+        {
+            self::assertTrue(class_exists(Preserved::class));
+        }
+
+        #[RunInSeparateProcess]
+        #[PreserveGlobalState(true)]
+        public function testDoubles(): void
+        {
+            self::assertSame(6, Preserved::double(3));
+        }
+    }
+    PRESERVED);
+    $inOneProcess = sondaProject();
+    copy($isolated . '/src/Preserved.php', $inOneProcess . '/src/Preserved.php');
+    file_put_contents($inOneProcess . '/tests/PreservedTest.php', str_replace(['#[RunInSeparateProcess]', '#[PreserveGlobalState(true)]'], '', (string) file_get_contents($isolated . '/tests/PreservedTest.php')));
+
+    [$status, $output] = sonda($isolated, 'test', '--no-parallel', '--no-includes');
+    [, $expected] = sonda($inOneProcess, 'test', '--no-parallel', '--no-includes');
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('OK (4 tests, 5 assertions)')
+        ->and($expected)->toContain("\nCoverage: lines 4/6 (66.67%), branches 5/8 (62.50%)")
+        ->and(strstr($output, "\nCoverage:"))->toBe(strstr($expected, "\nCoverage:"));
+});
+
 it('shows the classes of the source under their own files, to reflection and to the code that reads their variables', function (): void {
     $root = sondaProject();
     file_put_contents($root . '/src/Located.php', <<<'LOCATED'
