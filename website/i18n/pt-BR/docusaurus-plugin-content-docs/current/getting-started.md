@@ -79,7 +79,8 @@ Quando não sobra nada:
 
 ```
 Coverage: lines 121/121 (100.00%), branches 78/78 (100.00%)
-The changed files are 100% covered.
+Of what changed: lines 42/42 (100.00%), branches 20/20 (100.00%)
+What changed is 100% covered.
 ```
 
 `--text` lista a cobertura de cada arquivo depois do total, e `--html=<dir>` grava o relatório HTML

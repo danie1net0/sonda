@@ -31,7 +31,7 @@ vendor/bin/sonda test --html=coverage/html --cobertura=coverage/cobertura.xml
 ```
 Coverage: lines 12118/12118 (100.00%), branches 4857/4857 (100.00%)
 Of what changed: lines 86/86 (100.00%), branches 31/31 (100.00%)
-The changed files are 100% covered.
+What changed is 100% covered.
 ```
 
 Os branches são contados em modo estrito por padrão: um `if` sem `else` precisa dos dois desfechos
