@@ -65,7 +65,7 @@ final readonly class TestCommand
     {
         $path = Filesystem::absolute($this->testSelection($options->runnerArguments, $options, $projectRoot)->configuration ?? $projectRoot, $projectRoot);
 
-        return TestConfiguration::load(is_dir($path) ? TestConfiguration::find(rtrim($path, '/')) : $path);
+        return TestConfiguration::load(is_dir($path) ? TestConfiguration::find($path) : $path);
     }
 
     private function sourceSelection(TestOptions $options, TestConfiguration $configuration, string $projectRoot): SourceSelection
