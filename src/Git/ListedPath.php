@@ -23,7 +23,7 @@ final class ListedPath
         set_error_handler(static fn (): bool => true);
 
         try {
-            return self::listed($path);
+            return self::spelled($path, static fn (string $directory): array => scandir($directory) ?: [], fileinode(...));
         } finally {
             restore_error_handler();
         }
@@ -45,14 +45,21 @@ final class ListedPath
         return [...$sameFile, $name][0];
     }
 
-    private static function listed(string $path): string
+    /**
+     * The path spelled directory by directory, each name as the entry of its directory that is the
+     * same file.
+     *
+     * @param string                       $path      a real path
+     * @param Closure(string): list<string> $entriesOf the entries of a directory, none when it cannot be listed
+     * @param Closure(string): (int|false)  $inodeOf   the inode of a path
+     */
+    public static function spelled(string $path, Closure $entriesOf, Closure $inodeOf): string
     {
         $listed = '';
 
         foreach (array_slice(explode('/', $path), 1) as $name) {
             $directory = $listed . '/';
-            $entries = scandir($directory) ?: [];
-            $listed = $directory . self::nameAmong($name, $entries, static fn (string $entry): int|false => fileinode($directory . $entry));
+            $listed = $directory . self::nameAmong($name, $entriesOf($directory), static fn (string $entry): int|false => $inodeOf($directory . $entry));
         }
 
         return $listed;

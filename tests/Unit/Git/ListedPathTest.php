@@ -21,6 +21,16 @@ it('keeps a name the directory lists, before a hard link beside it, and one it c
         ->and(ListedPath::nameAmong('b.php', [], $inodeOf))->toBe('b.php');
 });
 
+it('spells each name of a path by the entries of its own directory', function (): void {
+    $precomposed = "A\u{00e7}\u{00e3}o.php";
+    $decomposed = "Ac\u{0327}a\u{0303}o.php";
+    $entries = ['/' => ['app'], '/app/' => ['.', 'Other.php', $decomposed]];
+    $inodes = ['/app' => 2, '/app/.' => 2, '/app/' . $precomposed => 7, '/app/' . $decomposed => 7, '/app/Other.php' => 8];
+
+    expect(ListedPath::spelled('/app/' . $precomposed, static fn (string $directory): array => $entries[$directory], static fn (string $path): int|false => $inodes[$path] ?? false))
+        ->toBe('/app/' . $decomposed);
+});
+
 it('spells each directory of a path and its file as listed, a hard link and an ASCII name kept', function (): void {
     $root = realpath(TemporaryDirectory::create());
     mkdir($root . '/relatórios');
