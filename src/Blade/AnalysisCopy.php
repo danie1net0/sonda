@@ -72,14 +72,22 @@ final class AnalysisCopy
     /**
      * `function () use ($x)` is a closure capturing variables, not a statement.
      *
+     * The walk back skips whitespace and comments only. It stops at the opening tag, which
+     * `isIgnorable()` would skip too, and which always comes before a `use`, since that is PHP
+     * code: a `use` first in its PHP block is a statement, whatever the HTML before the tag holds,
+     * a lone `)` included.
+     *
      * @param array<PhpToken> $tokens
      */
     private static function closesOver(array $tokens, int $index): bool
     {
-        $before = array_filter(array_slice($tokens, 0, $index), static fn (PhpToken $token): bool => ! $token->isIgnorable());
+        $previous = $index - 1;
 
-        // The opening tag always comes before a `use`: what precedes it is never nothing.
-        return (string) end($before) === ')';
+        while ($tokens[$previous]->is([T_WHITESPACE, T_COMMENT, T_DOC_COMMENT])) {
+            $previous--;
+        }
+
+        return $tokens[$previous]->is(')');
     }
 
     /**
