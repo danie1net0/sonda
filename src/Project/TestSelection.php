@@ -104,8 +104,9 @@ final readonly class TestSelection
     /** Whether the runner reads the argument after an option as the option's value. */
     private static function takesValue(string $option, string $next, bool $pest, bool $parallel): bool
     {
-        // ParaTest gives these an optional value of their own, which may come apart.
-        if ($parallel && in_array($option, ['--colors', '--colors=', '--coverage-text', '--coverage-text='], true)) {
+        // ParaTest gives these an optional value of their own, which may come apart. Written with an
+        // empty `=`, the value is the empty one and the next argument stays apart, as Symfony Console reads it.
+        if ($parallel && in_array($option, ['--colors', '--coverage-text'], true)) {
             return ! str_starts_with($next, '-');
         }
 

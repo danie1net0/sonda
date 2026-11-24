@@ -74,7 +74,12 @@ it('keeps separate optional values accepted by the parallel runner', function (s
         ->toEqual(new TestSelection([$option, ''], ['tests/Unit']))
         ->and(TestSelection::of([$option, 'value'], parallel: true))
         ->toEqual(new TestSelection([$option, 'value'], []));
-})->with(['--colors', '--colors=', '--coverage-text', '--coverage-text=']);
+})->with(['--colors', '--coverage-text']);
+
+it('takes no next argument as the value of an optional option written with an empty value', function (string $option): void {
+    expect(TestSelection::of([$option, 'tests/Unit', 'tests/Feature'], parallel: true))
+        ->toEqual(new TestSelection([$option], ['tests/Unit', 'tests/Feature']));
+})->with(['--colors=', '--coverage-text=']);
 
 it('does not consume another option or the separator as an optional value', function (): void {
     expect(TestSelection::of(['--colors', '--coverage-text'], parallel: true))
