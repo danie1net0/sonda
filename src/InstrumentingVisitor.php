@@ -134,6 +134,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
 
+        $this->replacePath($node);
+
         match (true) {
             $node instanceof Namespace_ => $this->enterNamespace($node),
             $node instanceof Declare_ => $this->statementList($node->stmts ?? [], false),
@@ -170,8 +172,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
-            $node instanceof File,
-            $node instanceof Dir => $this->replacePath($node),
             default => null,
         };
 
@@ -997,7 +997,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
     }
 
-    /** `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded from. */
+    /** `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded from; other nodes stay. */
     private function replacePath(Node $node): void
     {
         if ($node instanceof File) {
