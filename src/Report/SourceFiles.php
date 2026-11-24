@@ -16,20 +16,20 @@ final class SourceFiles
     /**
      * PHP files under a directory, minus the excluded directories and files, as sorted real paths.
      *
-     * @param list<string> $excludedDirectories
+     * @param list<string> $excludedPaths
      *
      * @return list<string>
      */
-    public static function find(string $directory, array $excludedDirectories = []): array
+    public static function find(string $directory, array $excludedPaths = []): array
     {
         $excluded = [];
 
-        foreach ($excludedDirectories as $excludedDirectory) {
-            $realExcludedDirectory = realpath($excludedDirectory);
+        foreach ($excludedPaths as $excludedPath) {
+            $realExcludedPath = realpath($excludedPath);
 
-            // A missing directory excludes nothing (an empty path would exclude everything).
-            if ($realExcludedDirectory !== false) {
-                $excluded[] = $realExcludedDirectory;
+            // A missing path excludes nothing (an empty one would exclude everything).
+            if ($realExcludedPath !== false) {
+                $excluded[] = $realExcludedPath;
             }
         }
 
@@ -59,16 +59,16 @@ final class SourceFiles
      * The files of several directories together, each file once.
      *
      * @param list<string> $directories
-     * @param list<string> $excludedDirectories
+     * @param list<string> $excludedPaths
      *
      * @return list<string>
      */
-    public static function findAll(array $directories, array $excludedDirectories = []): array
+    public static function findAll(array $directories, array $excludedPaths = []): array
     {
         $files = [];
 
         foreach ($directories as $directory) {
-            $files = [...$files, ...self::find($directory, $excludedDirectories)];
+            $files = [...$files, ...self::find($directory, $excludedPaths)];
         }
 
         $files = array_unique($files);
@@ -80,6 +80,6 @@ final class SourceFiles
     /** @param list<string> $excluded */
     private static function isExcluded(string $path, array $excluded): bool
     {
-        return array_any($excluded, static fn (string $directory): bool => $path === $directory || str_starts_with($path, $directory . '/'));
+        return array_any($excluded, static fn (string $excludedPath): bool => $path === $excludedPath || str_starts_with($path, $excludedPath . '/'));
     }
 }

@@ -13,15 +13,15 @@ final class ReportWriter
 {
     /**
      * @param list<string> $sourceDirectories
-     * @param list<string> $excludedDirectories
+     * @param list<string> $excludedPaths
      */
-    public static function write(Run $run, array $sourceDirectories, array $excludedDirectories, string $outputFile): void
+    public static function write(Run $run, array $sourceDirectories, array $excludedPaths, string $outputFile): void
     {
         if ($outputFile === '') {
             throw new InvalidArgumentException('The report path cannot be empty.');
         }
 
-        $sourceFiles = SourceFiles::findAll($sourceDirectories, $excludedDirectories);
+        $sourceFiles = SourceFiles::findAll($sourceDirectories, $excludedPaths);
 
         CoverageApis::current()->writeCov(CoverageBuilder::build($run, $sourceFiles), $outputFile);
     }

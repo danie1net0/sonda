@@ -416,8 +416,8 @@ final readonly class TestCommand
         $listed = array_flip(ComposerFiles::listed($projectRoot . '/vendor/autoload.php'));
 
         foreach (DirectRequires::in($sourceFiles, $scope) as $require) {
-            $where = TextSummary::relative($require->file, $projectRoot) . ':' . $require->line;
-            $target = TextSummary::relative($require->target, $projectRoot);
+            $where = Filesystem::relative($require->file, $projectRoot) . ':' . $require->line;
+            $target = Filesystem::relative($require->target, $projectRoot);
 
             // A file required by its path is measured too; one Composer also loads from its `files`
             // comes from the instrumented copy there and from its own path here: declared twice.
@@ -560,7 +560,7 @@ final readonly class TestCommand
             return count($tests) . ' of ' . count($testMap->sources) . ' test files';
         }
 
-        return implode(', ', array_map(static fn (string $test): string => TextSummary::relative($test, $projectRoot), $tests));
+        return implode(', ', array_map(static fn (string $test): string => Filesystem::relative($test, $projectRoot), $tests));
     }
 
     private function summary(CodeCoverage $coverage): string

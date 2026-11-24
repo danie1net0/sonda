@@ -28,6 +28,7 @@ phpstan.neon
 /.php
 /key.*
 /gl.json
+/*.phpunit.xml
 /.cache/
 /[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/
 /[0-9]*/

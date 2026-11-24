@@ -37,14 +37,14 @@ final readonly class InstrumentationCache
     {
         Filesystem::privateDirectory($this->directory);
 
-        $this->writeAtomically($this->mapPath($key), serialize($result->probes));
+        Filesystem::writeAtomically($this->mapPath($key), serialize($result->probes));
 
         if ($result->lineMap !== null) {
-            $this->writeAtomically($this->linesPath($key), serialize($result->lineMap));
-            $this->writeAtomically($this->analysisPath($key), $result->analysisCode ?? '');
+            Filesystem::writeAtomically($this->linesPath($key), serialize($result->lineMap));
+            Filesystem::writeAtomically($this->analysisPath($key), $result->analysisCode ?? '');
         }
 
-        $this->writeAtomically($this->codePath($key), $result->code);
+        Filesystem::writeAtomically($this->codePath($key), $result->code);
     }
 
     /**
@@ -97,14 +97,5 @@ final readonly class InstrumentationCache
     private function linesPath(string $key): string
     {
         return $this->directory . '/' . $key . '.lines';
-    }
-
-    /** Parallel test workers may write the same file: each writes its own temporary file. */
-    private function writeAtomically(string $path, string $contents): void
-    {
-        $temporary = tempnam($this->directory, 'sonda');
-
-        file_put_contents($temporary, $contents);
-        rename($temporary, $path);
     }
 }

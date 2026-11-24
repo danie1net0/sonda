@@ -8,7 +8,7 @@ use Closure;
 use TypeError;
 use Sonda\{Filesystem, Run};
 
-use function dirname, in_array, str_starts_with, substr;
+use function dirname, in_array;
 
 /**
  * Which source files the tests of each test file ran, kept between runs: what tells the tests
@@ -53,10 +53,7 @@ final readonly class TestMap
     public function save(string $path, string $projectRoot): void
     {
         Filesystem::ensureDirectory(dirname($path));
-        $temporary = tempnam(dirname($path), basename($path));
-        $root = rtrim($projectRoot, '/') . '/';
-        file_put_contents($temporary, serialize($this->mapped(static fn (string $path): string => str_starts_with($path, $root) ? substr($path, strlen($root)) : $path)));
-        rename($temporary, $path);
+        Filesystem::writeAtomically($path, serialize($this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))));
     }
 
     /**

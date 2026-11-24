@@ -10,7 +10,7 @@ use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
 
-use function str_starts_with, substr;
+use function dirname, str_starts_with, substr;
 
 final class Filesystem
 {
@@ -112,6 +112,35 @@ final class Filesystem
         }
 
         return $base . '/' . $path;
+    }
+
+    /** The path relative to the root, or as given when it lies elsewhere. */
+    public static function relative(string $path, string $root): string
+    {
+        $prefix = rtrim($root, '/') . '/';
+
+        return str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+    }
+
+    /**
+     * Writes a file whole and then moves it into place: a reader, a parallel worker included, never
+     * sees half of it.
+     *
+     * @throws RuntimeException when the directory of the file cannot be written
+     */
+    public static function writeAtomically(string $path, string $contents): void
+    {
+        $directory = dirname($path);
+
+        // Where it cannot write, tempnam() puts the file in the system's temporary directory instead, and
+        // the move into place fails with nothing but a warning.
+        if (! is_writable($directory)) {
+            throw new RuntimeException("The directory {$directory} is not writable.");
+        }
+
+        $temporary = tempnam($directory, basename($path));
+        file_put_contents($temporary, $contents);
+        rename($temporary, $path);
     }
 
     /**

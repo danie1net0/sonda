@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Report;
 
+use Sonda\Filesystem;
 use Sonda\Report\Compat\{CoverageApi, CoverageApis};
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Node\File;
@@ -78,7 +79,7 @@ final class Uncovered
                 $parts[] = 'branches ' . self::list($gaps['branches']);
             }
 
-            $lines[] = TextSummary::relative($file, $root) . ': ' . implode('; ', $parts);
+            $lines[] = Filesystem::relative($file, $root) . ': ' . implode('; ', $parts);
         }
 
         return implode("\n", $lines);

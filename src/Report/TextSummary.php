@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Sonda\Report;
 
+use Sonda\Filesystem;
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Node\File;
 
-use function implode, str_starts_with, substr;
+use function implode;
 
 /** The coverage of each file of a report, one line each, as the summary counts it. */
 final class TextSummary
@@ -23,7 +24,7 @@ final class TextSummary
 
             $lines[] = sprintf(
                 '%s: lines %d/%d (%s), branches %d/%d (%s)',
-                self::relative($node->pathAsString(), $root),
+                Filesystem::relative($node->pathAsString(), $root),
                 $node->numberOfExecutedLines(),
                 $node->numberOfExecutableLines(),
                 self::percentage($node->numberOfExecutedLines(), $node->numberOfExecutableLines()),
@@ -35,14 +36,6 @@ final class TextSummary
 
         // php-code-coverage keeps its files in path order: the lines come out sorted.
         return implode("\n", $lines);
-    }
-
-    /** The path relative to the root, or as given when it lies elsewhere. */
-    public static function relative(string $path, string $root): string
-    {
-        $prefix = rtrim($root, '/') . '/';
-
-        return str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
     }
 
     /** `97.50%`; nothing to cover counts as all covered. */

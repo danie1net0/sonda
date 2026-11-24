@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Sonda\Report;
 
+use Sonda\Filesystem;
+
 use function implode;
 
 /**
@@ -23,7 +25,7 @@ final class CodeQuality
         $issues = [];
 
         foreach ($uncovered as $file => $gaps) {
-            $path = TextSummary::relative($file, $root);
+            $path = Filesystem::relative($file, $root);
 
             foreach (Uncovered::runs($gaps['lines']) as [$begin, $end]) {
                 $what = $begin === $end ? "Line {$begin} uncovered" : "Lines {$begin}-{$end} uncovered";

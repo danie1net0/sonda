@@ -108,3 +108,34 @@ it('makes a path absolute under a base, leaving an absolute one as it is', funct
     'hidden' => ['.cache/tests.map', '/project/.cache/tests.map'],
     'up from the base' => ['../shared', '/project/../shared'],
 ]);
+
+it('gives a path relative to the root, and keeps one outside the root as it is', function (): void {
+    expect(Filesystem::relative('/project/app/A.php', '/project'))->toBe('app/A.php')
+        ->and(Filesystem::relative('/project/app/A.php', '/project/'))->toBe('app/A.php')
+        ->and(Filesystem::relative('/projects/A.php', '/project'))->toBe('/projects/A.php')
+        ->and(Filesystem::relative('/elsewhere/A.php', '/project'))->toBe('/elsewhere/A.php');
+});
+
+it('writes a file whole, replacing the one in place, and leaves nothing else behind', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/map.ser', 'old');
+
+    Filesystem::writeAtomically($directory . '/map.ser', 'new');
+
+    expect(file_get_contents($directory . '/map.ser'))->toBe('new')
+        ->and(scandir($directory))->toBe(['.', '..', 'map.ser']);
+});
+
+it('refuses to write where the directory cannot be written, instead of falling back to the temporary one', function (): void {
+    $directory = TemporaryDirectory::create();
+    chmod($directory, 0o500);
+
+    try {
+        expect(static fn () => Filesystem::writeAtomically($directory . '/map.ser', 'new'))
+            ->toThrow(RuntimeException::class, "The directory {$directory} is not writable.");
+    } finally {
+        chmod($directory, 0o700);
+    }
+
+    expect(scandir($directory))->toBe(['.', '..']);
+});
