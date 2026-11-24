@@ -48,40 +48,22 @@ final readonly class TestSelection
     {
         $options = [];
         $paths = [];
-        $skipNext = false;
-        $keepNext = false;
-        $pathsOnly = false;
         $configuration = null;
+        $count = count($runnerArguments);
 
-        foreach ($runnerArguments as $index => $argument) {
-            if ($skipNext) {
-                $configuration = $argument;
-                $skipNext = false;
-
-                continue;
-            }
-
-            if ($keepNext) {
-                $options[] = $argument;
-                $keepNext = false;
-
-                continue;
-            }
-
-            if ($pathsOnly) {
-                $paths[] = $argument;
-
-                continue;
-            }
+        for ($index = 0; $index < $count; $index++) {
+            $argument = $runnerArguments[$index];
+            $next = $runnerArguments[$index + 1] ?? null;
 
             if ($argument === '--') {
-                $pathsOnly = true;
+                array_push($paths, ...array_slice($runnerArguments, $index + 1));
 
-                continue;
+                break;
             }
 
             if ($argument === '-c' || $argument === '--configuration') {
-                $skipNext = true;
+                $configuration = $next ?? throw new InvalidArgumentException('The option --configuration needs a file.');
+                $index++;
 
                 continue;
             }
@@ -98,29 +80,37 @@ final readonly class TestSelection
                 continue;
             }
 
-            if ($parallel && in_array($argument, ['--colors', '--colors=', '--coverage-text', '--coverage-text='], true)) {
-                $options[] = $argument;
-                $keepNext = isset($runnerArguments[$index + 1]) && ! str_starts_with($runnerArguments[$index + 1], '-');
+            if (! str_starts_with($argument, '-')) {
+                $paths[] = $argument;
 
                 continue;
             }
 
-            if (str_starts_with($argument, '-')) {
-                $options[] = $argument;
-                // Pest uses -p and --retry as flags, unlike ParaTest and PHPUnit 13.
-                $keepNext = in_array($argument, self::VALUE_OPTIONS, true)
-                    && (! $pest || ! in_array($argument, ['-p', '--retry'], true));
+            $options[] = $argument;
 
-                continue;
+            if ($next !== null && self::takesValue($argument, $next, $pest, $parallel)) {
+                $options[] = $next;
+                $index++;
             }
-
-            $paths[] = $argument;
         }
 
-        if ($skipNext || $configuration === '') {
+        if ($configuration === '') {
             throw new InvalidArgumentException('The option --configuration needs a file.');
         }
 
         return new self($options, $paths, $configuration);
+    }
+
+    /** Whether the runner reads the argument after an option as the option's value. */
+    private static function takesValue(string $option, string $next, bool $pest, bool $parallel): bool
+    {
+        // ParaTest gives these an optional value of their own, which may come apart.
+        if ($parallel && in_array($option, ['--colors', '--colors=', '--coverage-text', '--coverage-text='], true)) {
+            return ! str_starts_with($next, '-');
+        }
+
+        // Pest uses -p and --retry as flags, unlike ParaTest and PHPUnit 13.
+        return in_array($option, self::VALUE_OPTIONS, true)
+            && (! $pest || ! in_array($option, ['-p', '--retry'], true));
     }
 }
