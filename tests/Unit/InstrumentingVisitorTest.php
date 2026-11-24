@@ -107,7 +107,7 @@ it('counts inline HTML on the line its text starts, as php-code-coverage does', 
     'text first' => ["<p>x</p>\n", [1]],
 ]);
 
-it('stops at __halt_compiler', function (): void {
+it('probes __halt_compiler, which the file returns on, and stops there', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     echo 1;
@@ -118,13 +118,26 @@ it('stops at __halt_compiler', function (): void {
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}echo 1;
-    __halt_compiler();
+    {p1}__halt_compiler();
     raw
     PHP))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(3, false, '{main}', 0, 0),
         ]);
 });
+
+it('probes __halt_compiler only when the file returns on its lines', function (string $source, string $instrumented): void {
+    [$code] = instrumentCode($source);
+
+    expect($code)->toBe(expected($instrumented));
+})->with([
+    'on the semicolon of the next line' => ["<?php\n__halt_compiler()\n;raw", "<?php\n{p0}__halt_compiler()\n;raw"],
+    'on a closing tag with no newline' => ["<?php\n__halt_compiler() ?>raw", "<?php\n{p0}__halt_compiler() ?>raw"],
+    'after a closing tag that eats \\n' => ["<?php\n__halt_compiler() ?>\nraw", "<?php\n__halt_compiler() ?>\nraw"],
+    'after a closing tag that eats \\r\\n' => ["<?php\n__halt_compiler() ?>\r\nraw", "<?php\n__halt_compiler() ?>\r\nraw"],
+    'after a closing tag that eats \\r' => ["<?php\n__halt_compiler() ?>\rraw", "<?php\n__halt_compiler() ?>\rraw"],
+]);
 
 it('gives __COMPILER_HALT_OFFSET__ the offset of the data in the original file', function (): void {
     $source = <<<'PHP'
@@ -141,7 +154,7 @@ it('gives __COMPILER_HALT_OFFSET__ the offset of the data in the original file',
     <?php
     {p0}$data = substr(file_get_contents('/project/src/File.php'), 120);
     {p1}$other = OTHER_CONSTANT;
-    __halt_compiler();raw data
+    {p2}__halt_compiler();raw data
     PHP))
         ->and(substr($source, 120))->toBe('raw data')
         ->and($closed)->toBe(expected("<?php\n{p0}echo 58;\n__halt_compiler() ?>\nraw\n"));
@@ -171,7 +184,7 @@ it('gives __COMPILER_HALT_OFFSET__ the offset in the original file inside consta
 
     [$code] = instrumentCode($source);
 
-    expect($code)->toBe(expected(str_replace(['__COMPILER_HALT_OFFSET__', 'return'], [$offset, '{p0}return'], $source)))
+    expect($code)->toBe(expected(str_replace(['__COMPILER_HALT_OFFSET__', 'return', '__halt_compiler'], [$offset, '{p1}return', '{p0}__halt_compiler'], $source)))
         ->and(substr_count($code, $offset))->toBe(6);
 });
 

@@ -233,6 +233,26 @@ it('reads the data after __halt_compiler through constant expressions as the ori
     expect(instrumentedClosure($code, new Instrumenter())())->toBe('DATA|DATA');
 });
 
+it('runs up to __halt_compiler, probing its line, and reads the data after it as the original does', function (bool $strict, bool $fast): void {
+    $code = "<?php\necho substr(file_get_contents(__FILE__), __COMPILER_HALT_OFFSET__);\n__halt_compiler();DATA";
+    $result = new Instrumenter($strict, $fast)->instrument(writeSource($code), 'file');
+    $path = TemporaryDirectory::create() . '/Instrumented.php';
+    file_put_contents($path, $result->code);
+
+    ob_start();
+    require $path;
+    $output = ob_get_clean();
+
+    expect($output)->toBe('DATA')
+        ->and($result->probes[1]->lines())->toBe([3])
+        ->and(array_keys(Hits::$current['file']))->toBe([0, 1]);
+})->with([
+    'plain' => [false, false],
+    'strict' => [true, false],
+    'fast' => [false, true],
+    'strict and fast' => [true, true],
+]);
+
 it('keeps the output and the lines of a template whose inline HTML starts with a newline', function (string $newline): void {
     $template = "{$newline}<p>x</p>{$newline}<?php echo __LINE__; ?>{$newline}{$newline}<p>y</p><?php echo __LINE__;";
     $render = static function (string $path): string {

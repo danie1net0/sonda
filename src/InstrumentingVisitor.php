@@ -1206,7 +1206,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Statements that can have a probe before them: declarations, `use`, `declare` and comments
-     * cannot.
+     * cannot, nor a `__halt_compiler()` the file does not return on.
      *
      * @param array<Node> $statements
      *
@@ -1218,8 +1218,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($statements as $statement) {
             if ($statement instanceof Nop || $statement instanceof Namespace_ || $statement instanceof Declare_
-                || $statement instanceof HaltCompiler || $statement instanceof Use_ || $statement instanceof GroupUse
+                || $statement instanceof Use_ || $statement instanceof GroupUse
                 || $statement instanceof ClassLike || $statement instanceof Function_ || $statement instanceof Const_) {
+                continue;
+            }
+
+            if ($statement instanceof HaltCompiler && $this->returnsAfter($statement)) {
                 continue;
             }
 
@@ -1233,6 +1237,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $instrumentable;
+    }
+
+    /**
+     * The file returns where PHP stops reading it: on the `;` or `?>` that ends `__halt_compiler()`,
+     * or on the next line when the `?>` eats the newline after it. php-code-coverage counts the lines
+     * of the statement, which run only in the first case; in the second, no line of it runs.
+     */
+    private function returnsAfter(HaltCompiler $halt): bool
+    {
+        return preg_match('/[\r\n]$/', $this->tokens[$halt->getEndTokenPos()]->text) === 1;
     }
 
     /**
