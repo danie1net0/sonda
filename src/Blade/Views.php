@@ -162,9 +162,9 @@ final class Views
      */
     private function leaveOutIfRecompiled(BladeCompiler $compiler): void
     {
-        $first = array_key_first($this->files);
+        $expired = array_filter($this->files, static fn (array $file): bool => $compiler->isExpired($file[0]));
 
-        if ($first === null || ! $compiler->isExpired($this->files[$first][0])) {
+        if ($expired === []) {
             return;
         }
 
