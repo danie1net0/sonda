@@ -686,10 +686,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->close($node->var->getEndFilePos() + 1, $silentValue . ')');
     }
 
-    /** A call to a function of PHP by its name, with or without the leading backslash. */
+    /**
+     * A call to a function of PHP by its name, with or without the leading backslash. The callable
+     * `name(...)` is no call: it runs nothing.
+     */
     private function isCallTo(Node $node, string $function): bool
     {
-        return $node instanceof FuncCall && $node->name instanceof Name && $node->name->toLowerString() === $function;
+        return $node instanceof FuncCall && ! $node->isFirstClassCallable()
+            && $node->name instanceof Name && $node->name->toLowerString() === $function;
     }
 
     /**

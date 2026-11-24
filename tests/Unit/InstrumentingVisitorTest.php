@@ -237,7 +237,7 @@ it('leaves __COMPILER_HALT_OFFSET__ alone in a file without __halt_compiler', fu
     expect($code)->toBe(expected("<?php\n{p0}\$offset = __COMPILER_HALT_OFFSET__;\n"));
 });
 
-it('takes its own reference out of the variables a function asks for', function (): void {
+it('takes its own reference out of the variables a function asks for, not out of a callable that asks for them', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php
     function scope(int $first): array
@@ -245,6 +245,7 @@ it('takes its own reference out of the variables a function asks for', function 
         $names = array_keys(get_defined_vars());
         $again = \Get_Defined_Vars();
         $others = \App\get_defined_vars() + $callable() + compact('first');
+        $callback = get_defined_vars(...);
 
         return $names;
     }
@@ -257,8 +258,9 @@ it('takes its own reference out of the variables a function asks for', function 
         {l0}$names = array_keys(\Sonda\Hits::definedVariables(get_defined_vars()));
         {l1}$again = \Sonda\Hits::definedVariables(\Get_Defined_Vars());
         {l2}$others = \App\get_defined_vars() + $callable() + compact('first');
+        {l3}$callback = get_defined_vars(...);
 
-        {l3}return $names;
+        {l4}return $names;
     }
     PHP . "\n"));
 });
