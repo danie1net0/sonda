@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Sonda;
 
-use PhpParser\Node\{Arg, Const_ as NodeConstant};
+use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, ArrowFunction, BinaryOp, CallLike, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, Variable};
+use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, UnaryMinus, UnaryPlus, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -36,6 +36,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private const string LIVEWIRE_EXTEND_BLADE = 'Livewire\\Mechanisms\\ExtendBlade\\ExtendBlade';
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
+
+    /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
+    private const array EVALUATED_AHEAD = [
+        Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
+        Cast::class, Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
+    ];
 
     /** @var list<Edit> */
     private array $edits = [];
@@ -493,12 +499,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->leaveAlone($node->default);
     }
 
-    /** Whether an expression holds a variable, a call or a function, which no constant expression has. */
+    /**
+     * Whether an expression holds anything but what PHP evaluates ahead in a static variable: literals,
+     * constants, operators, casts and arrays. `new`, `match`, `isset()`, a call or a closure, among
+     * others, wait for the statement.
+     */
     private function runsCode(Expr $expression): bool
     {
         $found = new NodeFinder()->findFirst(
             $expression,
-            static fn (Node $node): bool => $node instanceof Variable || ($node instanceof CallLike && ! $node instanceof New_) || $node instanceof FunctionLike,
+            static fn (Node $node): bool => ! array_any(self::EVALUATED_AHEAD, static fn (string $kind): bool => $node instanceof $kind),
         );
 
         return $found instanceof Node;

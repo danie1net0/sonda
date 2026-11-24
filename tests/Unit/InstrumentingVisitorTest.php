@@ -627,7 +627,7 @@ it('probes a static variable that starts from code, which runs once, and leaves 
         {p0}static $called = load() ?: {o5}fallback(){c};
         {p1}static $read = $seed ?: {o6}1{c};
         {p2}static $built = function (): int { {p7}return 1; };
-        {p3}static $object = new Box(1 ?: 2);
+        {p3}static $object = new Box(1 ?: {o8}2{c});
         {p4}static $empty;
     }
     PHP . "\n"))
@@ -640,7 +640,51 @@ it('probes a static variable that starts from code, which runs once, and leaves 
             5 => new Probe(4, true, 'cache', 4, 4),
             6 => new Probe(5, true, 'cache', 5, 5),
             7 => new Probe(6, true, '{closure}', 6, 6),
+            8 => new Probe(7, true, 'cache', 7, 7),
         ]);
+});
+
+it('leaves alone a static variable that PHP evaluates ahead, made of literals, constants, operators, casts and arrays', function (string $initializer): void {
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer};\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer};\n}\n"));
+})->with([
+    'ternary' => '1 ? 2 : 3',
+    'operator' => "'a' . 'b' ?: 2",
+    'coalesce' => 'null ?? 2',
+    'not' => '!0 ?: 2',
+    'bitwise not' => '~0 ?: 2',
+    'minus' => '-1 ?: 2',
+    'plus' => '+1 ?: 2',
+    'cast' => "(int) '1' ?: 2",
+    'array' => '[1 ?: 2]',
+    'element' => 'ITEMS[0] ?: 2',
+    'constant' => 'PHP_EOL ?: 2',
+    'class constant' => 'Box::LIMIT ?: 2',
+]);
+
+it('probes a static variable that starts from what PHP runs with the statement', function (string $initializer): void {
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer} ?: 2;\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer} ?: {o1}2{c};\n}\n"));
+})->with([
+    'new' => 'new Box()',
+    'isset' => 'isset(ITEMS[0])',
+    'empty' => 'empty(ITEMS)',
+    'print' => "(print 'a')",
+    'include' => "(include 'x.php')",
+    'instanceof' => '(ITEMS instanceof Countable)',
+    'clone' => '(clone ITEMS)',
+    'enum property' => 'Suit::Hearts->value',
+    'first-class callable' => 'strlen(...)',
+    'static property' => 'Box::$limit',
+    'interpolation' => "\"{\$name}\"",
+]);
+
+it('probes a static variable that matches, throws or exits as it starts', function (): void {
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$name = match (PHP_OS_FAMILY) {\n        'Darwin' => 'mac',\n        default => 'other',\n    };\n    static \$limit = LIMIT ?: throw new Error();\n    static \$exit = LIMIT ?: exit(1);\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$name = match ({o3}PHP_OS_FAMILY{c}) {\n        'Darwin' => {o4}'mac'{c},\n        default => {o5}'other'{c},\n    };\n    {p1}static \$limit = LIMIT ?: {o6}throw new Error(){c};\n    {p2}static \$exit = LIMIT ?: {o7}exit(1){c};\n}\n"));
 });
 
 it('runs the initializer of a static variable once, probes included, and keeps a constant one known before the call', function (): void {
