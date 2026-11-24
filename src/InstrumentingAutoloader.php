@@ -6,6 +6,7 @@ namespace Sonda;
 
 use Closure;
 use Composer\Autoload\ClassLoader;
+use PhpParser\Error;
 
 use function substr;
 
@@ -85,14 +86,21 @@ final class InstrumentingAutoloader
     /**
      * Loads a file of the scope with its instrumented code: a class file, or one of Composer's
      * `files`. PHP reads the code of the copy under the name of the original file; where another
-     * stream wrapper stands in the way, the copy is included by its own path.
+     * stream wrapper stands in the way, the copy is included by its own path. A file that does not
+     * parse is included as it is, for PHP to give its own ParseError.
      */
     public function loadFile(string $path): void
     {
-        $copy = $this->instrumented($path);
+        $copy = $this->copyOf($path);
         $include = Closure::bind(static function (string $file): void {
             include $file;
         }, null, null);
+
+        if ($copy === null) {
+            $include($path);
+
+            return;
+        }
 
         if (IncludeWrapper::includeWithCodeOf($copy, $path, $include)) {
             return;
@@ -103,8 +111,9 @@ final class InstrumentingAutoloader
 
     /**
      * The instrumented copy of a PHP file of the scope that code includes by its path, outside
-     * the autoloader; null for any other file, which is included as it is. Blade templates are
-     * never included: their compiled code is, and the views are instrumented apart.
+     * the autoloader; null for any other file, or one that does not parse, which is included as it
+     * is. Blade templates are never included: their compiled code is, and the views are
+     * instrumented apart.
      */
     public function copyFor(string $path): ?string
     {
@@ -114,7 +123,7 @@ final class InstrumentingAutoloader
             return null;
         }
 
-        return $this->instrumented($sourcePath);
+        return $this->copyOf($sourcePath);
     }
 
     /**
@@ -175,6 +184,19 @@ final class InstrumentingAutoloader
         $this->loadedFiles[$fileId] = [$path, $key];
 
         return $this->cache->codePath($key);
+    }
+
+    /**
+     * The instrumented copy of a file of the scope, or null when it does not parse: PHP, given the
+     * file itself, then raises its own ParseError, which the parser's error would stand in for.
+     */
+    private function copyOf(string $path): ?string
+    {
+        try {
+            return $this->instrumented($path);
+        } catch (Error) {
+            return null;
+        }
     }
 
     /** The real path of a PHP file of the scope that is not a Blade template; null for any other path. */

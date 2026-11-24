@@ -264,6 +264,18 @@ it('instruments a file again when its code changes and its modification time doe
         ->and(include (string) $before)->toBe('before');
 });
 
+it('leaves a file of the scope that does not parse to PHP, which gives its own ParseError, as without sonda', function (): void {
+    ['directory' => $directory, 'loader' => $loader] = fixtureProject();
+    $path = $directory . '/app/broken.php';
+    file_put_contents($path, "<?php\n\nreturn [1, 2;\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $autoloader->register($loader);
+
+    expect(fn () => $autoloader->loadFile($path))->toThrow(ParseError::class, 'syntax error, unexpected token ";", expecting "]"')
+        ->and($autoloader->copyFor($path))->toBeNull()
+        ->and($autoloader->run()->files)->toBe([]);
+});
+
 it('leaves a Blade template of the scope to the views, which instrument its compiled code', function (): void {
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
     file_put_contents($directory . '/app/home.blade.php', '<?php echo 1;');
