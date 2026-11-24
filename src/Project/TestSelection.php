@@ -44,6 +44,14 @@ final readonly class TestSelection
     private const array SUITE_FILTERS = ['--testsuite', '--exclude-testsuite'];
 
     /**
+     * The suffixes of the test files PHPUnit looks for in a directory of its command line when
+     * `--test-suffix` names none.
+     *
+     * @var list<non-empty-string>
+     */
+    private const array TEST_SUFFIXES = ['Test.php', '.phpt'];
+
+    /**
      * @param list<string> $options the arguments that are not paths, minus `-c`/`--configuration` and its file
      *                              and minus the suite filters, `--testsuite` and `--exclude-testsuite`, with their values
      * @param list<string> $paths   test files and directories, as given
@@ -104,6 +112,28 @@ final readonly class TestSelection
         }
 
         return new self($options, $paths, $configuration);
+    }
+
+    /**
+     * The suffixes of the test files in the directories given, as the runner takes them: those of
+     * every `--test-suffix`, which older versions of PHPUnit separate by commas, or its own.
+     *
+     * @return list<non-empty-string>
+     */
+    public function testSuffixes(): array
+    {
+        $suffixes = [];
+
+        foreach ($this->options as $index => $option) {
+            $value = match (true) {
+                $option === '--test-suffix' => $this->options[$index + 1] ?? '',
+                str_starts_with($option, '--test-suffix=') => substr($option, strlen('--test-suffix=')),
+                default => '',
+            };
+            $suffixes = [...$suffixes, ...array_filter(explode(',', $value), static fn (string $suffix): bool => $suffix !== '')];
+        }
+
+        return $suffixes !== [] ? $suffixes : self::TEST_SUFFIXES;
     }
 
     /**

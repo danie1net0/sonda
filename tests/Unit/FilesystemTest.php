@@ -239,6 +239,34 @@ it('leaves no cut file in place when the disk takes only part of it', function (
         ->and(file_exists($log))->toBeFalse();
 });
 
+it('refuses to write over a directory, leaving no temporary file behind and no warning', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/report.json');
+    $warnings = [];
+    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+        $warnings[] = $message;
+
+        return true;
+    });
+
+    $displayed = (string) ini_get('display_errors');
+    ini_set('display_errors', '0');
+    error_clear_last();
+
+    try {
+        expect(static fn () => Filesystem::writeAtomically($directory . '/report.json', '{}'))
+            ->toThrow(RuntimeException::class, "The file {$directory}/report.json could not be put in place: is it a directory?");
+    } finally {
+        restore_error_handler();
+        ini_set('display_errors', $displayed);
+    }
+
+    expect($warnings)->toBe([])
+        ->and(error_get_last())->toBeNull()
+        ->and(scandir($directory))->toBe(['.', '..', 'report.json'])
+        ->and(is_dir($directory . '/report.json'))->toBeTrue();
+});
+
 it('refuses to write where the directory cannot be written, instead of falling back to the temporary one', function (): void {
     $directory = TemporaryDirectory::create();
     chmod($directory, 0o500);

@@ -6,14 +6,13 @@ namespace Sonda\Project;
 
 use Closure;
 use RuntimeException;
-use TypeError;
 use Sonda\{Filesystem, Run};
 
-use function dirname, in_array;
+use function dirname;
 
 /**
  * Which source files the tests of each test file ran, kept between runs: what tells the tests
- * a change affects. Each run updates the test files it ran, for the source files it measured.
+ * a change affects. Each run adds what the test files it ran ran.
  */
 final readonly class TestMap
 {
@@ -31,36 +30,31 @@ final readonly class TestMap
     {
         $root = rtrim($projectRoot, '/');
 
-        // A missing or unreadable file fails the read. Typed properties are checked while the file is
-        // unserialized: a map whose sources are not an array of path lists fails there or while its
-        // paths move, and is no map this command wrote.
+        // A missing or unreadable file fails the read.
         try {
-            $map = unserialize(Filesystem::read($path), ['allowed_classes' => [self::class]]);
-
-            if (! $map instanceof self) {
-                return new self();
-            }
-
-            return $map->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
-        } catch (TypeError|RuntimeException) {
+            $sources = self::unserialized(Filesystem::read($path));
+        } catch (RuntimeException) {
             return new self();
         }
+
+        return new self(self::validated($sources))->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
     }
 
     /** Written whole and then moved into place: a parallel run never reads half a map. */
     public function save(string $path, string $projectRoot): void
     {
         Filesystem::ensureDirectory(dirname($path));
-        Filesystem::writeAtomically($path, serialize($this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))));
+        Filesystem::writeAtomically($path, serialize($this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))->sources));
     }
 
     /**
-     * The map after a run: each test file it ran now maps to what its tests ran among the measured
-     * source files, and keeps the rest it mapped before; a test file gone from disk leaves the map.
-     *
-     * @param list<string> $measured the source files the run measured
+     * The map after a run: each test file it ran maps to what it mapped before and what its tests
+     * ran now; a test file gone from disk leaves the map. A run tells only what it ran, which may be
+     * some of the tests of a file (a filter, a group, a stop at the first failure, a crash): that a
+     * test file no longer runs a source file never comes from a run, or the map would leave out a
+     * test the change of that file affects.
      */
-    public function updatedWith(Run $run, array $measured): self
+    public function updatedWith(Run $run): self
     {
         $ran = [];
 
@@ -72,12 +66,10 @@ final readonly class TestMap
             }
         }
 
-        $isMeasured = array_flip($measured);
         $sources = $this->sources;
 
         foreach ($ran as $testFile => $hit) {
-            $kept = array_filter($sources[$testFile] ?? [], static fn (string $source): bool => ! isset($isMeasured[$source]));
-            $merged = array_unique([...$kept, ...$hit]);
+            $merged = array_unique([...$sources[$testFile] ?? [], ...$hit]);
             sort($merged);
             $sources[$testFile] = $merged;
         }
@@ -86,12 +78,6 @@ final readonly class TestMap
         ksort($sources);
 
         return new self($sources);
-    }
-
-    /** Whether some test is known to run the source file. */
-    public function knows(string $source): bool
-    {
-        return array_any($this->sources, static fn (array $sources): bool => in_array($source, $sources, true));
     }
 
     /**
@@ -106,6 +92,47 @@ final readonly class TestMap
         $wanted = array_flip($sources);
 
         return array_keys(array_filter($this->sources, static fn (array $ran): bool => array_any($ran, static fn (string $source): bool => isset($wanted[$source]))));
+    }
+
+    /**
+     * What a file holds, revived as plain values only: an object comes back incomplete, a value
+     * that is no serialization as false, without the warning it raises.
+     */
+    private static function unserialized(string $contents): mixed
+    {
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            return unserialize($contents, ['allowed_classes' => false]);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * The sources of a map read: test files, each with the list of the source files its tests ran.
+     * Anything else is no map this command wrote, and reads as an empty one.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function validated(mixed $read): array
+    {
+        $sources = [];
+
+        // A scalar turns into a list, and an object, revived incomplete, into its properties with the
+        // name of its class: neither has paths for keys.
+        foreach ((array) $read as $testFile => $ran) {
+            // Only a list of paths is the same list once its paths are kept and renumbered.
+            $paths = array_values(array_filter((array) $ran, is_string(...)));
+
+            if (! is_string($testFile) || $paths !== $ran) {
+                return [];
+            }
+
+            $sources[$testFile] = $paths;
+        }
+
+        return $sources;
     }
 
     /** @param Closure(string): string $move what becomes of each path */

@@ -129,7 +129,7 @@ final class Filesystem
      *
      * @param int $permissions the mode of the file, set before it is in place
      *
-     * @throws RuntimeException when the directory of the file cannot be written, or the file not whole
+     * @throws RuntimeException when the directory of the file cannot be written, the file not whole, or not put in place
      */
     public static function writeAtomically(string $path, string $contents, int $permissions = 0o600): void
     {
@@ -152,7 +152,25 @@ final class Filesystem
         }
 
         chmod($temporary, $permissions);
-        rename($temporary, $path);
+
+        // A directory in the way of the file stops the move, with nothing but a warning.
+        if (! self::moved($temporary, $path)) {
+            unlink($temporary);
+
+            throw new RuntimeException("The file {$path} could not be put in place: is it a directory?");
+        }
+    }
+
+    /** Whether rename() moved the file, without the warning of a move it could not make: the exception tells. */
+    private static function moved(string $from, string $to): bool
+    {
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            return rename($from, $to);
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /** What file_put_contents() wrote, without the warnings of a write it could not finish: the exception tells. */

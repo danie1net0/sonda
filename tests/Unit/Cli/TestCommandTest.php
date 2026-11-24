@@ -156,6 +156,31 @@ it('chains the project bootstrap when it is not the autoload, and honours the fl
         ->toHaveKey('SONDA_EXCLUDE', '');
 });
 
+it('chains the bootstrap given to the runner in place of the configuration one, and keeps it off the command', function (array $arguments): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    mkdir($root . '/tests');
+    file_put_contents($root . '/tests/bootstrap.php', '<?php');
+    file_put_contents($root . '/tests/ci.php', '<?php');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse([...$arguments, '--no-parallel']), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', $root . '/tests/ci.php')
+        ->and($runner->command)->toBe([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', '--filter=Order']);
+})->with([
+    'apart' => [['--bootstrap', 'tests/ci.php', '--filter=Order']],
+    'after =' => [['--filter=Order', '--bootstrap=tests/ci.php']],
+]);
+
+it('chains no bootstrap given to the runner that is the autoload', function (): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--bootstrap=' . $root . '/vendor/autoload.php', '--no-parallel']), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', '');
+});
+
 it('uses the configuration file given, relative to the project', function (array $arguments, array $forRunner): void {
     $root = fakeProject();
     file_put_contents($root . '/phpunit.ci.xml', '<phpunit><source><include><directory>app/Providers</directory></include></source></phpunit>');
@@ -171,6 +196,20 @@ it('uses the configuration file given, relative to the project', function (array
     'long' => [['--configuration', 'phpunit.ci.xml'], ['--configuration', 'phpunit.ci.xml']],
     'inline long' => [['--configuration=phpunit.ci.xml'], ['--configuration=phpunit.ci.xml']],
     'attached short' => [['-cphpunit.ci.xml'], ['-cphpunit.ci.xml']],
+]);
+
+it('reads the configuration file of a directory given as the configuration, as the runner does', function (array $arguments): void {
+    $root = fakeProject();
+    mkdir($root . '/conf');
+    file_put_contents($root . '/conf/phpunit.xml.dist', '<phpunit><source><include><directory>../app/Providers</directory></include></source></phpunit>');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse($arguments), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_TARGET', $root . '/conf/../app/Providers');
+})->with([
+    'short' => [['-c', 'conf']],
+    'long, with a slash' => [['--configuration', 'conf/']],
 ]);
 
 it('reads the configuration as the runner does when -c is the value of another option', function (): void {
@@ -223,6 +262,8 @@ it('passes when the given files are fully covered', function (): void {
 
 it('runs nothing when none of the given files is in the source', function (): void {
     $root = fakeProject();
+    mkdir($root . '/lib');
+    file_put_contents($root . '/lib/Other.php', '<?php');
     $runner = new FakeRunner();
 
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--files=app/Providers/AppProvider.php,lib/Other.php']), TemporaryDirectory::create());
@@ -230,6 +271,25 @@ it('runs nothing when none of the given files is in the source', function (): vo
     expect($status)->toBe(0)
         ->and($runner->calls)->toBe(0)
         ->and($output)->toBe("No changed file inside <source>: nothing to measure.\n");
+});
+
+it('refuses a file given that does not exist or is a directory, which would check nothing', function (string $file): void {
+    $root = fakeProject();
+    $runner = new FakeRunner();
+
+    expect(fn (): array => runTestCommand($runner, $root, TestOptions::parse(['--files=app/Order.php,' . $file]), TemporaryDirectory::create()))
+        ->toThrow(InvalidArgumentException::class, "The option --files takes files that exist, and {$file} is not one.")
+        ->and($runner->calls)->toBe(0);
+})->with(['app/Missing.php', 'app', 'app/Providers/']);
+
+it('fails when the Code Quality report cannot be written, instead of saying it was', function (): void {
+    $root = fakeProject();
+    mkdir($root . '/gl.json');
+    $output = memoryStream();
+
+    expect(fn (): int => new TestCommand(new FakeRunner(hits: [0 => 1, 2 => 1]), '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['--code-quality=gl.json']), $root, $output))
+        ->toThrow(RuntimeException::class, "The file {$root}/gl.json could not be put in place: is it a directory?")
+        ->and(streamContents($output))->not->toContain('Code Quality report in');
 });
 
 it('still writes the reports asked for, empty, when there is nothing to measure', function (): void {
@@ -398,12 +458,25 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and($two->command[1])->toBe('vendor/bin/paratest')
         ->and(array_slice($two->command, -2))->toEqual(['--filter=x', $generated[0] ?? ''])
         ->and($generated[0] ?? '')->toMatch('#^--configuration=' . preg_quote($root, '#') . '/\\.sonda-[0-9a-f]{8}\\.phpunit\\.xml$#')
-        ->and($two->generatedConfiguration)->toContain('<directory suffix="Test.php">' . $root . '/tests/Unit</directory>')
+        ->and($two->generatedConfiguration)->toContain('<directory suffix="Test.php">' . $root . '/tests/Unit</directory><directory suffix=".phpt">' . $root . '/tests/Unit</directory>')
         ->and(glob($root . '/.sonda-*'))->toBe([])
         ->and($configured->command[1])->toBe('vendor/bin/paratest')
         ->and(array_slice($configured->command, -1)[0])->toStartWith('--configuration=' . $root . '/.sonda-')
         ->and($series->command[1])->toBe('vendor/bin/phpunit')
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
+});
+
+it('looks in the directories given in parallel for the test files of the suffixes given to the runner, as it would', function (): void {
+    $root = fakeProject('<phpunit><testsuites><testsuite name="Unit"><directory suffix=".php">tests/Unit</directory></testsuite></testsuites><source><include><directory>app</directory></include></source></phpunit>');
+    touch($root . '/vendor/bin/paratest');
+    mkdir($root . '/tests/Unit', 0777, true);
+    mkdir($root . '/tests/Feature');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--test-suffix', 'Spec.php', 'tests/Unit', 'tests/Feature']), TemporaryDirectory::create());
+
+    expect($runner->generatedConfiguration)->toContain('<directory suffix="Spec.php">' . $root . '/tests/Unit</directory><directory suffix="Spec.php">' . $root . '/tests/Feature</directory></testsuite>')
+        ->not->toContain('suffix=".php"');
 });
 
 it('runs every path given in parallel despite the default suite and the suite filters of the project', function (): void {
@@ -646,7 +719,8 @@ it('fails the floor on the whole project even when the files given are all cover
  * The fake project committed, with a test suite of tests/OrderTest.php and tests/OtherTest.php,
  * and Order.php changed since master.
  */
-function affectedFakeProject(): string
+/** @param int $orderTests how many test files tests/Order{n}Test.php it has, beside OrderTest.php and OtherTest.php */
+function affectedFakeProject(int $orderTests = 0): string
 {
     $root = fakeProject(<<<'XML'
     <phpunit bootstrap="vendor/autoload.php">
@@ -660,6 +734,11 @@ function affectedFakeProject(): string
     mkdir($root . '/tests');
     touch($root . '/tests/OrderTest.php');
     touch($root . '/tests/OtherTest.php');
+
+    for ($number = 1; $number <= $orderTests; $number++) {
+        touch($root . "/tests/Order{$number}Test.php");
+    }
+
     gitRepository($root);
     commitAll($root);
     file_put_contents($root . '/app/Order.php', str_replace('return $quantity;', 'return $quantity; // changed', (string) file_get_contents($root . '/app/Order.php')));
@@ -780,7 +859,7 @@ it('takes the files given as what changed when there is no reference', function 
 });
 
 it('counts the affected test files instead of naming them when they are more than ten', function (): void {
-    $root = affectedFakeProject();
+    $root = affectedFakeProject(12);
     $temporaryRoot = TemporaryDirectory::create();
     $sources = [];
 
@@ -795,8 +874,26 @@ it('counts the affected test files instead of naming them when they are more tha
     expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
 });
 
+it('counts the new test files among those the affected ones are counted against', function (): void {
+    $root = affectedFakeProject(11);
+    $temporaryRoot = TemporaryDirectory::create();
+    $sources = [];
+
+    foreach (range(1, 10) as $number) {
+        $sources[$root . "/tests/Order{$number}Test.php"] = [$root . '/app/Order.php'];
+    }
+
+    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root);
+    file_put_contents($root . '/tests/Order12Test.php', '<?php');
+    file_put_contents($root . '/tests/Order13Test.php', '<?php');
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
+
+    expect($output)->toStartWith("Running only the affected tests: 12 of 12 test files\n");
+});
+
 it('names the affected test files when they are ten', function (): void {
-    $root = affectedFakeProject();
+    $root = affectedFakeProject(10);
     $temporaryRoot = TemporaryDirectory::create();
     $sources = [];
 
@@ -819,7 +916,8 @@ it('reports the gaps of the whole project for GitLab Code Quality when nothing n
 
     expect($output)->toEndWith("Code Quality report in {$root}/gl.json\n")
         ->and(array_column($issues, 'description'))->toBe(['Line 8 uncovered: no test runs it.', 'Branch at line 8 uncovered: some outcome of this decision was never tested.'])
-        ->and($issues[0]['location']['path'])->toBe('app/Order.php');
+        ->and($issues[0]['location']['path'])->toBe('app/Order.php')
+        ->and(fileperms($root . '/gl.json') & 0o777)->toBe(0o644);
 });
 
 it('reports only the gaps of what changed, with paths from the root of the repository the project sits in', function (): void {

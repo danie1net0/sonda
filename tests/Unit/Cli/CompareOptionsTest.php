@@ -28,3 +28,8 @@ it('requires a whole number from 1 for the counts', function (string $argument, 
     ['--batch=', '--batch'],
     ['--batch=-1', '--batch'],
 ]);
+
+it('refuses an option of its own whose value comes apart, which would pass for the output', function (string $option): void {
+    expect(fn (): CompareOptions => CompareOptions::parse([$option, '3', 'out']))
+        ->toThrow(InvalidArgumentException::class, "The option {$option} takes its value after =: {$option}=<value>.");
+})->with(['--processes', '--batch', '--xdebug']);

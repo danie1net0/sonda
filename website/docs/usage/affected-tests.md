@@ -52,9 +52,11 @@ Two other cases set `--affected` aside without a map lookup:
 - With the tests to run already given to the runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
 
-A stale map never leaves an affected test out: every run rewrites what the test files that ran
-execute, and a file of the `<source>` the map does not know makes the whole suite run. What it can
-do is run extra tests.
+A stale map never leaves an affected test out: every run adds what the test files that ran
+execute, and never takes anything away, since a run with `--filter`, `--group` or a stop at the
+first failure runs only some tests of a file. A file of the `<source>` the map does not know makes
+the whole suite run, and so does one whose known tests were all renamed or deleted since. What it
+can do is run extra tests.
 
 ## `--map=<file>`
 

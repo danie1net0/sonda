@@ -66,11 +66,10 @@ it('ignores empty entries in the file and view lists', function (): void {
         ->and(TestOptions::parse(['--views=,a,']))->views->toBe(['a']);
 });
 
-it('passes an option it knows only with a value to the runner when it comes bare', function (): void {
-    expect(TestOptions::parse(['--changed', '--html']))
-        ->changed->toBeNull()
-        ->runnerArguments->toBe(['--changed', '--html']);
-});
+it('refuses an option of its own whose value comes apart, which the runner would take for its own', function (string $option): void {
+    expect(fn (): TestOptions => TestOptions::parse([$option, 'value']))
+        ->toThrow(InvalidArgumentException::class, "The option {$option} takes its value after =: {$option}=<value>.");
+})->with(['--changed', '--html', '--files', '--views', '--min-lines', '--min-branches']);
 
 it('requires a value for the options that take one', function (string $argument, string $message): void {
     expect(fn (): TestOptions => TestOptions::parse([$argument]))
@@ -106,4 +105,19 @@ it('has a floor when either percentage is asked for', function (array $arguments
     'none' => [[], false],
     'lines' => [['--min-lines=90'], true],
     'branches' => [['--min-branches=80'], true],
+]);
+
+it('takes the bootstrap given to the runner, with its value apart or after =', function (array $arguments): void {
+    expect(TestOptions::parse($arguments))->toEqual(new TestOptions(bootstrap: 'tests/bootstrap.php', runnerArguments: ['--filter=x']));
+})->with([
+    'apart' => [['--bootstrap', 'tests/bootstrap.php', '--filter=x']],
+    'after =' => [['--filter=x', '--bootstrap=tests/bootstrap.php']],
+]);
+
+it('requires a file for the bootstrap given to the runner', function (array $arguments): void {
+    expect(fn (): TestOptions => TestOptions::parse($arguments))
+        ->toThrow(InvalidArgumentException::class, 'The option --bootstrap needs a value.');
+})->with([
+    'apart' => [['--bootstrap']],
+    'after =' => [['--bootstrap=']],
 ]);

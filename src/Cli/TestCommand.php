@@ -57,12 +57,15 @@ final readonly class TestCommand
         return $this->measureAndJudge($options, $configuration, $selection, $checkedFiles, $projectRoot, $output);
     }
 
-    /** The configuration the runner reads: the one its arguments name, or the project's own. */
+    /**
+     * The configuration the runner reads: the one its arguments name, or the project's own. A
+     * directory named stands, as for the runner, for the configuration file found in it.
+     */
     private function configuration(TestOptions $options, string $projectRoot): TestConfiguration
     {
-        $path = $this->testSelection($options->runnerArguments, $options, $projectRoot)->configuration ?? TestConfiguration::find($projectRoot);
+        $path = Filesystem::absolute($this->testSelection($options->runnerArguments, $options, $projectRoot)->configuration ?? $projectRoot, $projectRoot);
 
-        return TestConfiguration::load(Filesystem::absolute($path, $projectRoot));
+        return TestConfiguration::load(is_dir($path) ? TestConfiguration::find($path) : $path);
     }
 
     private function sourceSelection(TestOptions $options, TestConfiguration $configuration, string $projectRoot): SourceSelection
@@ -121,7 +124,7 @@ final readonly class TestCommand
             return $status === 0 ? 1 : $status;
         }
 
-        $this->updateTestMap($mapPath, $projectRoot, $run, $sourceFiles, $output);
+        $this->updateTestMap($mapPath, $projectRoot, $run, $output);
         $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
 
         return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $status, $projectRoot, $output);
@@ -195,13 +198,12 @@ final readonly class TestCommand
      * only the speed of the next `--affected`, which then runs the whole suite: the coverage of
      * this run still holds, so it is a warning and the command goes on.
      *
-     * @param list<string> $sourceFiles
-     * @param resource     $output
+     * @param resource $output
      */
-    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, array $sourceFiles, $output): void
+    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, $output): void
     {
         try {
-            TestMap::load($mapPath, $projectRoot)->updatedWith($run, $sourceFiles)->save($mapPath, $projectRoot);
+            TestMap::load($mapPath, $projectRoot)->updatedWith($run)->save($mapPath, $projectRoot);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
@@ -292,7 +294,9 @@ final readonly class TestCommand
     }
 
     /**
-     * The files of `--files=`, as the real paths the report uses when they exist.
+     * The files of `--files=`, as the real paths the report uses. One that is missing or a directory
+     * stops the command: it would narrow the check to nothing, and the verdict would be a green
+     * with nothing checked.
      *
      * @return list<string>
      */
@@ -302,7 +306,12 @@ final readonly class TestCommand
 
         foreach ($options->files as $file) {
             $absolute = Filesystem::absolute($file, $projectRoot);
-            $files[] = realpath($absolute) ?: $absolute;
+
+            if (! is_file($absolute)) {
+                throw new InvalidArgumentException("The option --files takes files that exist, and {$file} is not one.");
+            }
+
+            $files[] = Filesystem::realPath($absolute);
         }
 
         return $files;
@@ -346,7 +355,9 @@ final readonly class TestCommand
     private function environment(TestConfiguration $configuration, string $projectRoot, array $onlyFiles, array $viewDirectories, string $cacheDirectory, string $runsDirectory, TestOptions $options, bool $includes): array
     {
         $autoload = $projectRoot . '/vendor/autoload.php';
-        $chained = $configuration->bootstrap !== null && realpath($configuration->bootstrap) !== realpath($autoload) ? $configuration->bootstrap : '';
+        // The bootstrap given to the runner wins over the configuration's, as in the runner.
+        $bootstrap = $options->bootstrap !== null ? Filesystem::absolute($options->bootstrap, $projectRoot) : $configuration->bootstrap;
+        $chained = $bootstrap !== null && realpath($bootstrap) !== realpath($autoload) ? $bootstrap : '';
 
         $environment = [];
         $environment['SONDA_AUTOLOAD'] = $autoload;
@@ -419,7 +430,7 @@ final readonly class TestCommand
 
         $file = Filesystem::absolute($options->codeQuality, $projectRoot);
         Filesystem::ensureDirectory(dirname($file));
-        file_put_contents($file, CodeQuality::of($uncovered, $root));
+        Filesystem::writeAtomically($file, CodeQuality::of($uncovered, $root), 0o644);
         fwrite($output, "Code Quality report in {$file}\n");
     }
 
@@ -462,7 +473,7 @@ final readonly class TestCommand
             return new RunnerInvocation($arguments);
         }
 
-        $generated = SuiteConfiguration::write($configuration->path, $selection->paths, $projectRoot);
+        $generated = SuiteConfiguration::write($configuration->path, $selection->paths, $projectRoot, $selection->testSuffixes());
 
         return new RunnerInvocation([...$selection->options, '--configuration=' . $generated], $generated);
     }
@@ -569,14 +580,15 @@ final readonly class TestCommand
     }
 
     /**
-     * Up to ten test files are named; more only counted, against the test files the map knows.
+     * Up to ten test files are named; more only counted, against the test files the map knows and
+     * those new to it that run too.
      *
      * @param list<string> $tests
      */
     private function describeTests(array $tests, TestMap $testMap, string $projectRoot): string
     {
         if (count($tests) > 10) {
-            return count($tests) . ' of ' . count($testMap->sources) . ' test files';
+            return count($tests) . ' of ' . count(array_unique([...array_keys($testMap->sources), ...$tests])) . ' test files';
         }
 
         return implode(', ', array_map(static fn (string $test): string => Filesystem::relative($test, $projectRoot), $tests));
