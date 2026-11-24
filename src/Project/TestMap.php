@@ -29,14 +29,11 @@ final readonly class TestMap
      */
     public static function load(string $path, string $projectRoot): self
     {
-        if (! is_file($path)) {
-            return new self();
-        }
-
         $root = rtrim($projectRoot, '/');
 
-        // Typed properties are checked while the file is unserialized: a map whose sources are not
-        // an array of path lists fails there or while its paths move, and is no map this command wrote.
+        // A missing or unreadable file fails the read. Typed properties are checked while the file is
+        // unserialized: a map whose sources are not an array of path lists fails there or while its
+        // paths move, and is no map this command wrote.
         try {
             $map = unserialize(Filesystem::read($path), ['allowed_classes' => [self::class]]);
 
