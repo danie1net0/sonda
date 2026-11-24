@@ -114,6 +114,27 @@ it('records in fast mode the hits of a declare block that opens a function', fun
         ->and(Hits::$current['file'])->toBe([2 => 1, 1 => 1]);
 });
 
+it('records the hits of a closure in a constant expression', function (): void {
+    $instrumented = instrumentedClosure(<<<'PHP'
+    <?php
+    final class ClosureConstant
+    {
+        const SIGN = static function (int $number): int {
+            if ($number > 0) {
+                return 1;
+            }
+
+            return -1;
+        };
+    }
+    return static fn (int $number): int => (ClosureConstant::SIGN)($number);
+    PHP, new Instrumenter());
+    Hits::$current['file'] = [];
+
+    expect($instrumented(5))->toBe(1)
+        ->and(array_keys(Hits::$current['file']))->toEqualCanonicalizing([1, 3, 4]);
+})->skip(PHP_VERSION_ID < 80500, 'PHP allows closures in constant expressions from 8.5 on');
+
 it('fingerprints the code of its sources and its mode', function (): void {
     $contents = implode('', array_map(file_get_contents(...), Instrumenter::sources()));
 

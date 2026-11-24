@@ -162,6 +162,49 @@ it('gives __COMPILER_HALT_OFFSET__ the offset in the original file inside consta
         ->and(substr_count($code, $offset))->toBe(6);
 });
 
+it('probes the bodies of the closures that constant expressions hold, as code of their own', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    const GREET = static function (string $name): string {
+        return $name;
+    };
+    #[Retry(static function (int $attempt): bool { return $attempt < 3; })]
+    class Shape
+    {
+        const AREAS = [static function (int $side): int {
+            if ($side > 0) {
+                return $side * $side;
+            }
+
+            return 0;
+        }];
+        public $path = static function (): string { return __FILE__; };
+        public function draw($callback = static function () { return static fn () => 1; }) {}
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    const GREET = static function (string $name): string {
+        {p0}return $name;
+    };
+    #[Retry(static function (int $attempt): bool { {p1}return $attempt < 3; })]
+    class Shape
+    {
+        const AREAS = [static function (int $side): int {
+            {p2}if ($side > 0) {
+                {p4}return $side * $side;
+            }
+
+            {p3}return 0;
+        }];
+        public $path = static function (): string { {p5}return '/project/src/File.php'; };
+        public function draw($callback = static function () { {p7}return static fn () => {o8}1{c}; }) {{p6}}
+    }
+    PHP . "\n"))
+        ->and(branchLinesOf($probes))->toBe([3, 5, 9, 10, 15, 16]);
+});
+
 it('leaves __COMPILER_HALT_OFFSET__ alone in a file without __halt_compiler', function (): void {
     [$code] = instrumentCode("<?php\n\$offset = __COMPILER_HALT_OFFSET__;\n");
 

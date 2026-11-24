@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Sonda;
 
 use PhpParser\Node\{Arg, Const_ as NodeConstant};
-use PhpParser\{Node, NodeFinder, NodeVisitor, NodeVisitorAbstract, Token};
+use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
 use PhpParser\Node\Expr\{ArrayDimFetch, ArrowFunction, BinaryOp, CallLike, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, Variable};
@@ -76,6 +76,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
     private SplObjectStorage $constantExpressions;
 
+    /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
+    private ?Node $leftAlone = null;
+
+    /** @var SplObjectStorage<Node, Node> the node left alone in force before each closure inside one */
+    private SplObjectStorage $enclosingLeftAlone;
+
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
 
@@ -100,6 +106,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->constantExpressions = new SplObjectStorage();
         $this->enclosingClassNames = new SplObjectStorage();
         $this->enclosingScopes = new SplObjectStorage();
+        $this->enclosingLeftAlone = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -127,14 +134,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     public function enterNode(Node $node): ?int
     {
         $this->visitIndex++;
+        $this->replaceFileConstant($node);
 
-        if ($this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node)) {
-            $this->replaceFileConstantsIn($node);
+        if ($node instanceof Closure) {
+            $this->enterClosure($node);
 
-            return NodeVisitor::DONT_TRAVERSE_CHILDREN;
+            return null;
         }
 
-        $this->replaceFileConstant($node);
+        if ($this->leftAlone instanceof Node) {
+            return null;
+        }
+
+        if ($this->isLeftAlone($node)) {
+            $this->leftAlone = $node;
+
+            return null;
+        }
 
         match (true) {
             $node instanceof Namespace_ => $this->enterNamespace($node),
@@ -142,7 +158,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof ClassLike => $this->enterClass($node),
             $node instanceof ClassMethod => $this->enterFunction($node, $this->className . '->' . $node->name->toString(), $node->stmts),
             $node instanceof Function_ => $this->enterFunction($node, $this->namespace . $node->name->toString(), $node->stmts),
-            $node instanceof Closure => $this->enterFunction($node, '{closure}', $node->stmts),
             $node instanceof ArrowFunction => $this->enterArrowFunction($node),
             $node instanceof PropertyHook => $this->enterPropertyHook($node),
             $node instanceof Param => $this->leaveAlone($node->default),
@@ -179,6 +194,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     public function leaveNode(Node $node): null
     {
+        if ($node === $this->leftAlone) {
+            $this->leftAlone = null;
+        }
+
+        if (isset($this->enclosingLeftAlone[$node])) {
+            $this->leftAlone = $this->enclosingLeftAlone[$node];
+            unset($this->enclosingLeftAlone[$node]);
+        }
+
         if (isset($this->enclosingClassNames[$node])) {
             $this->className = $this->enclosingClassNames[$node];
             unset($this->enclosingClassNames[$node]);
@@ -190,6 +214,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return null;
+    }
+
+    /**
+     * A node left alone keeps its code as it is: a constant expression, where a probe is not valid,
+     * or code Blade and Livewire write around a template, whose outcomes the template does not decide.
+     */
+    private function isLeftAlone(Node $node): bool
+    {
+        return $this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node);
+    }
+
+    /**
+     * A closure is code of its own, even inside a node left alone: since PHP 8.5 a constant expression
+     * may hold a static closure, whose body runs when it is called, like any other.
+     */
+    private function enterClosure(Closure $node): void
+    {
+        if ($this->leftAlone instanceof Node) {
+            $this->enclosingLeftAlone[$node] = $this->leftAlone;
+            $this->leftAlone = null;
+        }
+
+        $this->enterFunction($node, '{closure}', $node->stmts);
     }
 
     private function enterNamespace(Namespace_ $node): void
@@ -1025,21 +1072,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The constants of the file inside a node left alone, a constant expression above all: the
-     * string of the original path and the offset in the original file are constant expressions too.
-     */
-    private function replaceFileConstantsIn(Node $node): void
-    {
-        foreach (new NodeFinder()->find($node, static fn (): bool => true) as $child) {
-            $this->replaceFileConstant($child);
-        }
-    }
-
-    /**
      * `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded
      * from. `__COMPILER_HALT_OFFSET__` is where the data after `__halt_compiler();` starts in the file
      * PHP compiled, the instrumented code, which is longer than the file the code reads the data from:
-     * the offset in the original file takes its place. Other nodes stay.
+     * the offset in the original file takes its place. Other nodes stay. Inside a node left alone too,
+     * a constant expression above all: the string of the path and the offset are constant expressions.
      */
     private function replaceFileConstant(Node $node): void
     {
