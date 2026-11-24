@@ -36,8 +36,10 @@ final readonly class Instrumenter
         return $this->instrumentCode(Filesystem::read($path), $path, $fileId);
     }
 
-    /** @param string $path what `__FILE__` and `__DIR__` in the code stand for */
-    /** @param string $mainScope the function name of the file-level code (see InstrumentingVisitor) */
+    /**
+     * @param string $path      what `__FILE__` and `__DIR__` in the code stand for
+     * @param string $mainScope the function name of the file-level code (see InstrumentingVisitor)
+     */
     public function instrumentCode(string $code, string $path, string $fileId, string $mainScope = '{main}'): InstrumentationResult
     {
         $ast = $this->parser->parse($code);

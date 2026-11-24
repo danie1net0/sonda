@@ -273,3 +273,10 @@ it('names the file-level code as asked, so its branches can count toward a decla
     expect(array_map(static fn (Probe $probe): string => $probe->functionName, $result->probes))->toBe(['view', 'view', 'view'])
         ->and(array_filter($result->probes, static fn (Probe $probe): bool => $probe->countsAsBranch()))->toHaveCount(2);
 });
+
+it('documents every parameter of instrumentCode in the one doc comment PHP attaches to it', function (): void {
+    $documentation = (string) new ReflectionMethod(Instrumenter::class, 'instrumentCode')->getDocComment();
+
+    expect($documentation)->toContain('@param string $path ')
+        ->and($documentation)->toContain('@param string $mainScope ');
+});
