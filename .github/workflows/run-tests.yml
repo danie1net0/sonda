@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - '**.php'
+      - 'bin/sonda'
+      - 'scripts/**'
+      - 'tools/**'
+      - 'tests/Fixtures/**'
       - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
       - 'composer.json'
@@ -11,6 +15,10 @@ on:
     branches: [master]
     paths:
       - '**.php'
+      - 'bin/sonda'
+      - 'scripts/**'
+      - 'tools/**'
+      - 'tests/Fixtures/**'
       - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
       - 'composer.json'
