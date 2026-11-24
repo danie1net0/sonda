@@ -9,7 +9,7 @@ use Closure;
 use Composer\Autoload\ClassLoader;
 use ReflectionFunction;
 
-use function dirname;
+use function dirname, in_array;
 
 /**
  * Stands in for the list where Composer keeps which files of its `files` autoload (helpers,

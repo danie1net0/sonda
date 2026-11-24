@@ -6,6 +6,8 @@ namespace Sonda;
 
 use RuntimeException;
 
+use function preg_replace;
+
 /** The regular expressions of PHP, with their failure as an exception instead of a null. */
 final class Pattern
 {
