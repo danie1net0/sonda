@@ -316,3 +316,20 @@ it('groups sorted numbers into runs of consecutive ones', function (): void {
         ->and(Uncovered::runs([7]))->toBe([[7, 7]])
         ->and(Uncovered::runs([]))->toBe([]);
 });
+
+it('tells the checked files the report has no node for, a view no test rendered, apart from the gaps', function (): void {
+    ['order' => $order, 'paid' => $paid, 'run' => $run] = partlyCoveredProject();
+    $view = dirname($order) . '/new.blade.php';
+    file_put_contents($view, "@if (\$a)\n    {{ \$a }}\n@endif\n");
+    $coverage = CoverageBuilder::build($run, [$order, $paid, $view]);
+
+    $checked = Uncovered::ofChanges($coverage, [$view => null], [$view, $paid]);
+    $whole = Uncovered::ofChanges($coverage, [$view => null]);
+
+    expect($checked)
+        ->uncovered->toBe([])
+        ->unmeasured->toBe([$view])
+        ->executableLines->toBe(1)
+        ->and($whole->unmeasured)->toBe([])
+        ->and($whole->uncovered)->toHaveKey($order);
+});

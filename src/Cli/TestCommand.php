@@ -261,15 +261,34 @@ final readonly class TestCommand
             fwrite($output, $this->changeSummary($change) . "\n");
         }
 
-        if ($change->uncovered === []) {
+        if ($change->uncovered === [] && $change->unmeasured === []) {
             fwrite($output, ($options->changed !== null ? 'What changed is 100% covered.' : 'The changed files are 100% covered.') . "\n");
 
             return $status;
         }
 
-        fwrite($output, "Uncovered:\n" . Uncovered::describe($change->uncovered, $projectRoot) . "\n");
+        $this->describeGaps($change, $projectRoot, $output);
 
         return $status === 0 ? 1 : $status;
+    }
+
+    /**
+     * What the files checked leave uncovered, and those of them the report could not measure.
+     *
+     * @param resource $output
+     */
+    private function describeGaps(ChangeCoverage $change, string $projectRoot, $output): void
+    {
+        if ($change->uncovered !== []) {
+            fwrite($output, "Uncovered:\n" . Uncovered::describe($change->uncovered, $projectRoot) . "\n");
+        }
+
+        if ($change->unmeasured === []) {
+            return;
+        }
+
+        $files = array_map(static fn (string $file): string => Filesystem::relative($file, $projectRoot), $change->unmeasured);
+        fwrite($output, "Not measured, as no test rendered them:\n" . implode("\n", $files) . "\n");
     }
 
     /**
