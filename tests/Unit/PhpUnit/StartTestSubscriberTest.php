@@ -11,5 +11,5 @@ it('opens an empty collection window when a test starts', function (): void {
 
     new StartTestSubscriber()->notify(new ReflectionClass(PreparationStarted::class)->newInstanceWithoutConstructor());
 
-    expect(Hits::$current)->toBe([]);
+    expect(Hits::$current)->toBe(['abc' => []]);
 });

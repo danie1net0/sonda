@@ -16,7 +16,7 @@ pest()
         Hits::$failed = [];
         Hits::$problems = [];
         new ReflectionProperty(Hits::class, 'tests')->setValue(null, null);
-        new ReflectionProperty(Hits::class, 'startedAt')->setValue(null, 0);
+        new ReflectionProperty(Hits::class, 'startedAt')->setValue(null, null);
     })
     ->afterEach(function (): void {
         IsolatedGit::end();

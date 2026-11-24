@@ -23,7 +23,9 @@ function subscribersRegisteredByOpeningTheWindow(): array
     $instance->setValue(null, $fresh);
 
     try {
-        expect(CollectionWindow::open(false))->toBeTrue();
+        expect(CollectionWindow::open(false, static function (): void {
+            throw new LogicException('Only the child of an isolated test begins a test of its own.');
+        }))->toBeTrue();
     } finally {
         $instance->setValue(null, $running);
     }
@@ -40,7 +42,7 @@ function subscribersRegisteredByOpeningTheWindow(): array
  * registered after the first, the subscribers of the dispatcher the child sends its events to after
  * the second, and whether the watch is still registered then.
  *
- * @return array{0: bool, 1: array<class-string, list<object>>, 2: bool, 3: array<class-string, list<object>>} whether the watch waits through a class loaded before, the subscribers after, whether the watch is still registered, the subscribers of the facade the child replaces
+ * @return array{0: bool, 1: array<class-string, list<object>>, 2: bool, 3: array<class-string, list<object>>, 4: array{0: int, 1: int}} whether the watch waits through a class loaded before, the subscribers after, whether the watch is still registered, the subscribers of the facade the child replaces, how many times the test began before and after
  */
 function subscribersOfAnIsolatedChild(): array
 {
@@ -51,17 +53,22 @@ function subscribersOfAnIsolatedChild(): array
     $fresh = new Facade();
     $instance->setValue(null, $fresh);
     $autoloaders = spl_autoload_functions();
+    $began = 0;
 
     try {
-        expect(CollectionWindow::open(true))->toBeTrue();
+        expect(CollectionWindow::open(true, static function () use (&$began): void {
+            $began++;
+        }))->toBeTrue();
         // The watch goes ahead of every other autoloader.
         $watch = spl_autoload_functions()[0];
 
         class_exists('Sonda\\Missing\\BeforeIsolation');
         $waitingBefore = in_array($watch, spl_autoload_functions(), true);
         $collecting = $fresh->initForIsolation(HRTime::fromSecondsAndNanoseconds(0, 0));
+        $beganBefore = $began;
 
         class_exists('Sonda\\Missing\\AfterIsolation');
+        class_exists('Sonda\\Missing\\LaterStill');
         $after = isolatedSubscribers($collecting);
         $stillWatching = in_array($watch, spl_autoload_functions(), true);
         $deferring = new ReflectionProperty(Facade::class, 'deferringDispatcher')->getValue($fresh);
@@ -84,6 +91,7 @@ function subscribersOfAnIsolatedChild(): array
     $result[] = $after;
     $result[] = $stillWatching;
     $result[] = $onTheFacade;
+    $result[] = [$beganBefore, $began];
 
     return $result;
 }
@@ -114,7 +122,7 @@ it('collects per test and subscribes to the start, the preparation, the failure 
 });
 
 it('subscribes, in the child of an isolated test, to the events PHPUnit sets up there, at the first class loaded after them', function (): void {
-    [$waitingBefore, $after, $stillWatching, $onTheFacade] = subscribersOfAnIsolatedChild();
+    [$waitingBefore, $after, $stillWatching, $onTheFacade, $began] = subscribersOfAnIsolatedChild();
 
     // A class loaded before PHPUnit sets up the events of the child leaves the watch waiting.
     expect(Hits::$perTest)->toBeTrue()
@@ -127,14 +135,15 @@ it('subscribes, in the child of an isolated test, to the events PHPUnit sets up 
         ->and($after[Finished::class])->toHaveCount(1)
         ->and($after[Finished::class][0])->toBeInstanceOf(FinishTestSubscriber::class)
         ->and($stillWatching)->toBeFalse()
-        ->and($onTheFacade)->not->toHaveKeys([PreparationStarted::class, Finished::class]);
+        ->and($onTheFacade)->not->toHaveKeys([PreparationStarted::class, Finished::class])
+        ->and($began)->toBe([0, 1]);
 });
 
 it('counts nothing in a process whose events are already sealed, which runs no tests', function (): void {
     // Hit before the window: outside a test, it must not count.
     Hits::$current['f'] = [0 => 1];
 
-    expect(CollectionWindow::open(false))->toBeFalse()
+    expect(CollectionWindow::open(false, static fn (): null => null))->toBeFalse()
         ->and(Hits::$perTest)->toBeTrue()
         ->and(Hits::collected())->toBe([]);
 });

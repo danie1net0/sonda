@@ -8,7 +8,7 @@ declare(strict_types=1);
 // extension loaded with -d extension= or -d zend_extension=.
 
 use Composer\Autoload\ClassLoader;
-use Sonda\{ComposerFiles, IncludeWrapper, InstrumentingAutoloader, Restart, Run, Settings};
+use Sonda\{BootstrapWarning, ComposerFiles, IncludeWrapper, InstrumentingAutoloader, Restart, Run, Settings};
 use Sonda\Blade\Views;
 use Sonda\PhpUnit\CollectionWindow;
 
@@ -21,6 +21,9 @@ require_once __DIR__ . '/autoload.php';
 ini_set('opcache.enable', '0');
 
 $settings = Settings::fromEnvironment(getenv());
+// The child that PHPUnit starts to run one test in a process of its own defines this function
+// before it runs the bootstrap.
+$inIsolation = function_exists('__phpunit_run_isolated_test');
 // Where this bootstrap is the first to require Composer's autoloader, the files of the scope in
 // its `files` load instrumented as Composer reaches them.
 ComposerFiles::intercept($settings);
@@ -55,8 +58,10 @@ if ($restart !== null) {
     Restart::native(function_exists('pcntl_exec'))->run($restart);
 }
 
+// PHPUnit 11 starts the child of an isolated test without the prepend file, which then loads the
+// helpers of Composer's `files` before this bootstrap (see Sonda\BootstrapWarning).
 if ($uninstrumented !== []) {
-    fwrite(STDERR, "Sonda: loaded before the instrumentation, in a process that cannot be started again, and not measured in it:\n  " . implode("\n  ", $uninstrumented) . "\n");
+    BootstrapWarning::give("loaded before the instrumentation, in a process that cannot be started again, and not measured in it:\n  " . implode("\n  ", $uninstrumented), $inIsolation, STDERR);
 }
 
 $autoloader->register($composer);
@@ -66,12 +71,17 @@ $views = Views::configure($settings, $autoloader->instrumenter());
 // What the autoloader never sees, a file of the scope included by its path, comes instrumented
 // too, when the scope has such files, in the processes that run tests. The parallel orchestrator
 // follows the output files of its workers as they grow, which a stream wrapper would see end at
-// the first end of file.
-$runsTests = CollectionWindow::open(function_exists('__phpunit_run_isolated_test'));
+// the first end of file. The child of an isolated test with #[PreserveGlobalState(true)] requires,
+// by their paths and before the test, the files the parent had included, the classes of the scope
+// among them: the wrapper hands them instrumented there whatever the scope has, and leaves as the
+// test begins when the scope does not need it.
+$whenTestBegins = $settings->includes ? static fn (): null => null : IncludeWrapper::unregister(...);
+$runsTests = CollectionWindow::open($inIsolation, $whenTestBegins);
+$wrapsIncludes = $runsTests && ($settings->includes || $inIsolation);
 
 // Another stream wrapper for files keeps its place (see Sonda\IncludeWrapper::register).
-if ($runsTests && $settings->includes && ! IncludeWrapper::register($autoloader->copyFor(...))) {
-    fwrite(STDERR, "Sonda: another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.\n");
+if ($wrapsIncludes && ! IncludeWrapper::register($autoloader->copyFor(...)) && $settings->includes) {
+    BootstrapWarning::give('another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.', $inIsolation, STDERR);
 }
 
 if ($settings->chainedBootstrap !== null) {

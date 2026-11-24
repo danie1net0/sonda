@@ -2,14 +2,17 @@
 
 declare(strict_types=1);
 
-use Sonda\{Hits, TestRecords};
+use Sonda\{Hits, Instrumenter, TestRecords};
 
-it('starts a test with an empty window', function (): void {
+it('starts a test with an empty window, emptying the probes of each file in place', function (): void {
     Hits::$current['a'][1] = 1;
+    // What a function of the fast mode binds once per call, and keeps writing to after the window changes.
+    $reference = &Hits::$current['a'];
 
     Hits::startTest();
+    $reference[2] = 1;
 
-    expect(Hits::$current)->toBe([]);
+    expect(Hits::$current)->toBe(['a' => [2 => 1]]);
 });
 
 it('keeps the same test records from the first test to the last', function (): void {
@@ -20,6 +23,7 @@ it('keeps the same test records from the first test to the last', function (): v
 });
 
 it('adds the probes of a finished test to the accumulated ones', function (): void {
+    Hits::startTest();
     Hits::$accumulated['a'] = [1 => 1];
     Hits::$current['a'] = [2 => 1];
     Hits::$current['b'] = [0 => 1];
@@ -27,7 +31,7 @@ it('adds the probes of a finished test to the accumulated ones', function (): vo
     Hits::finishTest('T::t', '/tests/T.php', 'unknown');
 
     expect(Hits::$accumulated)->toBe(['a' => [1 => 1, 2 => 1], 'b' => [0 => 1]])
-        ->and(Hits::$current)->toBe([]);
+        ->and(Hits::$current)->toBe(['a' => [], 'b' => []]);
 });
 
 it('collects only the accumulated probes when collecting per test', function (): void {
@@ -54,7 +58,7 @@ it('starts empty and collecting every probe', function (): void {
         ->and($default('tests'))->toBeNull()
         ->and($default('failed'))->toBe([])
         ->and($default('problems'))->toBe([])
-        ->and($default('startedAt'))->toBe(0);
+        ->and($default('startedAt'))->toBeNull();
 });
 
 it('keeps the probes each test hit, with its file, size, outcome and duration', function (): void {
@@ -109,13 +113,71 @@ it('measures the duration of a test in seconds', function (): void {
 });
 
 it('keeps once the probes of a file that several tests hit', function (): void {
+    Hits::startTest();
     Hits::$current['a'] = [1 => 1, 2 => 1];
     Hits::finishTest('first', '/tests/A.php', 'unknown');
+    Hits::startTest();
     Hits::$current['a'] = [1 => 1, 2 => 1];
     Hits::finishTest('second', '/tests/A.php', 'unknown');
 
     expect(Hits::tests()->pairs)->toBe([['a', pack('V*', 1, 2)]])
         ->and(Hits::tests()->records['first'][4])->toBe(Hits::tests()->records['second'][4]);
+});
+
+it('gives a test that finishes without having started, as a crashed isolated test does, no probes and no time', function (): void {
+    Hits::startTest();
+    Hits::$current['a'] = [1 => 1];
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+    // setUpBeforeClass() of the next class, then a child of an isolated test that crashed.
+    Hits::$current['b'] = [0 => 1];
+    Hits::failTest('Tests\\CrashTest::test_it');
+
+    Hits::finishTest('Tests\\CrashTest::test_it', '/tests/CrashTest.php', 'unknown');
+
+    [$file, , $passed, $seconds, $hits] = recordsOf(Hits::tests())['Tests\\CrashTest::test_it'];
+
+    expect($file)->toBe('/tests/CrashTest.php')
+        ->and($passed)->toBeFalse()
+        ->and($seconds)->toBe(0.0)
+        ->and($hits)->toBe([])
+        ->and(Hits::$accumulated)->toBe(['a' => [1 => 1]])
+        ->and(Hits::$current)->toBe(['a' => [], 'b' => [0 => 1]])
+        ->and(Hits::$failed)->toBe([]);
+});
+
+it('counts for the test that resumes it a generator of the fast mode started in an earlier test', function (): void {
+    $source = TemporaryDirectory::create() . '/rows.php';
+    $code = "<?php\nreturn static function (): Generator {\n    yield 1;\n    yield 2;\n};\n";
+    $instrumented = TemporaryDirectory::create() . '/rows.php';
+    file_put_contents($instrumented, new Instrumenter(fast: true)->instrumentCode($code, $source, 'rows')->code);
+    $rows = require $instrumented;
+
+    Hits::startTest();
+    $generator = $rows();
+    $generator->current();
+    Hits::finishTest('Tests\\A::test_it', '/tests/A.php', 'unknown');
+    Hits::startTest();
+    $generator->next();
+    $resumed = Hits::$current['rows'];
+    Hits::finishTest('Tests\\B::test_it', '/tests/B.php', 'unknown');
+
+    // Probe 0 is the return of the file, which ran before the tests; 1 the first yield, 2 the second.
+    expect($resumed)->toBe([2 => 1])
+        ->and(recordsOf(Hits::tests())['Tests\\A::test_it'][4])->toBe(['rows' => pack('V', 1)])
+        ->and(recordsOf(Hits::tests())['Tests\\B::test_it'][4])->toBe(['rows' => pack('V', 2)])
+        ->and(Hits::$accumulated)->toBe(['rows' => [1 => 1, 2 => 1]]);
+});
+
+it('keeps no probes for a file that the test did not hit, though an earlier one did', function (): void {
+    Hits::startTest();
+    Hits::$current['a'] = [1 => 1];
+    Hits::finishTest('Tests\\A::test_it', '/tests/A.php', 'unknown');
+    Hits::startTest();
+    Hits::$current['b'] = [2 => 1];
+    Hits::finishTest('Tests\\B::test_it', '/tests/B.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\B::test_it'][4])->toBe(['b' => pack('V', 2)])
+        ->and(Hits::tests()->pairs)->toBe([['a', pack('V', 1)], ['b', pack('V', 2)]]);
 });
 
 it('records the non-null outcome of ?-> and passes the value through', function (): void {

@@ -276,6 +276,25 @@ it('leaves a file of the scope that does not parse to PHP, which gives its own P
         ->and($autoloader->run()->files)->toBe([]);
 });
 
+it('says that a file of the scope php-parser does not parse is not measured, for PHP may still run it', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    $path = $directory . '/app/broken.php';
+    // A php-parser older than PHP fails the same way on code that PHP runs, as on code that never parses.
+    file_put_contents($path, "<?php\n\nreturn [1, 2;\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+
+    $copy = $autoloader->copyFor($path);
+
+    $problems = $autoloader->run()->problems;
+
+    // What the parser expects in its place varies between versions of php-parser.
+    expect($copy)->toBeNull()
+        ->and($problems)->toHaveCount(1)
+        ->and(array_values(Hits::$problems))->toBe([true])
+        ->and($problems[0])->toStartWith("Sonda could not instrument {$path}, so it is not measured: Syntax error, unexpected ';'")
+        ->toEndWith(' on line 3');
+});
+
 it('leaves a Blade template of the scope to the views, which instrument its compiled code', function (): void {
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
     file_put_contents($directory . '/app/home.blade.php', '<?php echo 1;');
@@ -396,3 +415,126 @@ it('gives the instrumenter it was made with, for the views to share', function (
 
     expect($autoloader->instrumenter())->toBe($instrumenter);
 });
+
+it('instruments the very code it hashed, though the file changes between the two', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    $path = $directory . '/app/routes.php';
+    $read = "<?php\n\nreturn 'read';\n";
+    file_put_contents($path, $read);
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    EditedOnReadFileWrapper::install($path, "<?php\n\nreturn 'edited';\n");
+
+    try {
+        $copy = (string) $autoloader->copyFor($path);
+    } finally {
+        EditedOnReadFileWrapper::remove();
+    }
+
+    expect(basename($copy, '.php'))->toBe(sha1($path . hash('xxh128', $read) . new Instrumenter()->fingerprint()))
+        ->and(include $copy)->toBe('read')
+        ->and(file_get_contents($path))->toBe("<?php\n\nreturn 'edited';\n");
+});
+
+/**
+ * PHP's own `file://` wrapper, but the first read of one file gives its code and leaves another in
+ * its place, as an edit saved right after it does; every operation after that goes to PHP's own.
+ */
+final class EditedOnReadFileWrapper
+{
+    /** @var resource|null */
+    public mixed $context = null;
+
+    private static string $path = '';
+
+    private static string $edited = '';
+
+    /** @var resource */
+    private mixed $handle;
+
+    public static function install(string $path, string $edited): void
+    {
+        self::$path = $path;
+        self::$edited = $edited;
+
+        // Once the file is edited, PHP's own wrapper stays.
+        if ($path === '') {
+            return;
+        }
+
+        stream_wrapper_unregister('file');
+        stream_wrapper_register('file', self::class);
+    }
+
+    public static function remove(): void
+    {
+        self::$path = '';
+        stream_wrapper_unregister('file');
+        stream_wrapper_restore('file');
+    }
+
+    public function stream_open(string $path, string $mode): bool
+    {
+        $watched = $path === self::$path;
+        stream_wrapper_unregister('file');
+        stream_wrapper_restore('file');
+
+        if (! $watched) {
+            $this->handle = fopen($path, $mode);
+            self::install(self::$path, self::$edited);
+
+            return true;
+        }
+
+        // From the edit on, PHP's own wrapper answers alone.
+        self::$path = '';
+        $this->handle = fopen('php://memory', 'r+');
+        fwrite($this->handle, (string) file_get_contents($path));
+        rewind($this->handle);
+        file_put_contents($path, self::$edited);
+
+        return true;
+    }
+
+    /** @param int<1, max> $count */
+    public function stream_read(int $count): string|false
+    {
+        return fread($this->handle, $count);
+    }
+
+    public function stream_write(string $data): int|false
+    {
+        return fwrite($this->handle, $data);
+    }
+
+    public function stream_eof(): bool
+    {
+        return feof($this->handle);
+    }
+
+    /** @return array<int|string, int>|false */
+    public function stream_stat(): array|false
+    {
+        return fstat($this->handle);
+    }
+
+    public function stream_set_option(): bool
+    {
+        return false;
+    }
+
+    public function stream_close(): void
+    {
+        fclose($this->handle);
+    }
+
+    /** @return array<int|string, int>|false */
+    public function url_stat(string $path): array|false
+    {
+        stream_wrapper_unregister('file');
+        stream_wrapper_restore('file');
+        $stat = file_exists($path) ? stat($path) : false;
+        self::install(self::$path, self::$edited);
+
+        return $stat;
+    }
+}

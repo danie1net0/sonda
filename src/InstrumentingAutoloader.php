@@ -165,14 +165,17 @@ final class InstrumentingAutoloader
      * The copy is the one of the code the file has now: its modification time would let an edit in
      * the same second, or a copy that keeps the time (cp -p, rsync -a), find the copy of the code
      * before it. xxh128 is the fastest of PHP's hashes: tens of microseconds a file, mostly the read.
+     * The file is read once, for the key and for the copy: read twice, an edit saved between the
+     * two reads would keep the copy of the new code under the key of the old one.
      */
     private function instrumented(string $path): string
     {
         $fileId = substr(sha1($path), 0, 12);
-        $key = sha1($path . hash_file('xxh128', $path) . $this->instrumenter->fingerprint());
+        $code = Filesystem::read($path);
+        $key = sha1($path . hash('xxh128', $code) . $this->instrumenter->fingerprint());
 
         if (! $this->cache->has($key)) {
-            $this->cache->store($key, $this->instrumenter->instrument($path, $fileId));
+            $this->cache->store($key, $this->instrumenter->instrumentCode($code, $path, $fileId));
         }
 
         $this->loadedFiles[$fileId] = [$path, $key];
@@ -182,13 +185,18 @@ final class InstrumentingAutoloader
 
     /**
      * The instrumented copy of a file of the scope, or null when it does not parse: PHP, given the
-     * file itself, then raises its own ParseError, which the parser's error would stand in for.
+     * file itself, then raises its own ParseError, which the parser's error would stand in for. A
+     * php-parser older than the PHP that runs the tests does not parse some code that PHP does
+     * (the pipe operator of PHP 8.5 needs php-parser 5.5): the file then runs without probes, and
+     * the run says that it is not measured, which its 0% alone would not.
      */
     private function copyOf(string $path): ?string
     {
         try {
             return $this->instrumented($path);
-        } catch (Error) {
+        } catch (Error $error) {
+            Hits::$problems["Sonda could not instrument {$path}, so it is not measured: {$error->getMessage()}"] = true;
+
             return null;
         }
     }

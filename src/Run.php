@@ -17,7 +17,7 @@ final readonly class Run
      * @param array<string, array{0: string, 1: string}> $files file id => [source path, cache key]
      * @param array<string, array<int, int>>             $hits  file id => probe id => 1
      * @param TestRecords                                $tests    what each test hit
-     * @param list<string>                               $problems what kept the details of some test from being read
+     * @param list<string>                               $problems what the run could not measure or read, each in a sentence
      */
     public function __construct(
         public string $cacheDirectory,

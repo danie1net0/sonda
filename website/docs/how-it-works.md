@@ -31,7 +31,9 @@ original files keep their line numbers, and the report comes from php-code-cover
    every other file operation goes on to PHP's own wrapper. It only steps in when the target
    directory has files the autoloader does not load (those that declare no named class, interface,
    trait or enum, apart from Composer's `files` key). `--includes` and `--no-includes` force the
-   choice.
+   choice. The process of an isolated test has it until its test begins in any case: with
+   `#[PreserveGlobalState(true)]`, PHPUnit requires there, by their paths, the files the parent had
+   included, the classes of the target among them.
 5. **What each test hit.** At the end of each test, Sonda records which probes it executed, with
    the file, the size (`#[Small]`, `#[Medium]`, `#[Large]`), the duration and whether it failed.
    Equal sets of probes are stored once, because the tests of a suite nearly all go through the

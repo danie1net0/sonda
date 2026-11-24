@@ -32,8 +32,9 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   wrapper responde por `file://` (o do `dg/bypass-finals`, por exemplo), a cópia instrumentada é
   incluída pelo próprio caminho: o `ReflectionClass::getFileName()` e os stack traces mostram a
   cópia no cache. O Sonda deixa esse wrapper no lugar dele, então um arquivo do alvo que o código
-  inclui pelo caminho fica sem medição; quando o wrapper já está lá antes do bootstrap, o Sonda
-  avisa.
+  inclui pelo caminho fica sem medição, como fica uma classe do alvo que o processo de um teste
+  isolado com `#[PreserveGlobalState(true)]` carrega pelo caminho antes do teste; quando o wrapper
+  já está lá antes do bootstrap, o Sonda avisa.
 - **Verificação de acesso sob o stream wrapper.** Enquanto o wrapper do Sonda responde por
   `file://` (nos processos dos testes, quando o alvo tem arquivos que o código inclui pelo
   caminho), o PHP responde `is_writable()`, `is_readable()` e `is_executable()` pelos bits de
@@ -41,7 +42,10 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   escrito em PHP, e não pelo sistema: onde uma ACL, ou o root, pode escrever o que os bits proíbem,
   a resposta difere da que se tem sem o Sonda. Abrir o arquivo continua com a resposta do sistema.
   E o include de um arquivo que não existe dá os dois avisos do PHP, o primeiro com o `stream_open`
-  do wrapper no lugar do motivo do sistema. O `--no-includes` deixa o wrapper fora dos testes.
+  do wrapper no lugar do motivo do sistema. Um arquivo aberto ali mantém o buffer de leitura, que
+  o PHP nunca tira de um stream wrapper escrito em PHP: o `stream_set_read_buffer($arquivo, 0)` dá
+  -1, e o arquivo segue com buffer. O `--no-includes` deixa o wrapper fora dos testes, mas o
+  processo de um teste isolado o tem até o teste começar.
 - **OPcache nos processos dos testes.** O OPcache guarda o código compilado pelo caminho do
   arquivo, e o código instrumentado é lido com o caminho do original: um tomaria o lugar do outro,
   na execução e nos processos seguintes que dividem o cache em arquivo dela. O Sonda desliga o
@@ -50,11 +54,18 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 - **`get_defined_vars()` chamado por outro nome.** No modo rápido (o padrão), cada função tem uma
   referência local chamada `$__sonda`. A chamada direta a `get_defined_vars()` não a vê; a que
   chega a ela por outro caminho (`compact('__sonda')`, variável variável) vê.
+- **Um php-parser mais antigo que o PHP.** O Sonda lê o código com o php-parser, que aprende a
+  sintaxe de cada PHP depois dele (o operador pipe `|>` do PHP 8.5 pede o php-parser 5.5). Um
+  arquivo do alvo que o PHP roda e o php-parser não lê roda sem sondas: o comando avisa que ele
+  fica sem medição, com o erro do parser. Atualizar o `nikic/php-parser` resolve.
 - **Carregado antes da instrumentação, num processo que não pode recomeçar.** Um arquivo do alvo
   que já está carregado quando o bootstrap roda faz o processo começar de novo (veja como
   funciona). Um teste que o PHPUnit roda em processo separado, e um worker do paralelo iniciado sem
   o `PhpExecutableFinder` do Symfony, não podem: o Sonda diz quais arquivos ficam sem medição
-  naquele processo.
+  naquele processo. O PHPUnit 11 inicia o processo de um teste isolado sem o arquivo de prepend,
+  então um helper da chave `files` do Composer fica sem medição ali. O PHPUnit toma qualquer coisa
+  que esse processo escreva na saída de erro por um erro do teste, então o Sonda não escreve nada
+  ali: o comando dá o aviso depois da suíte.
 - **Extensões da linha de comando, num processo que recomeça.** O processo que começa de novo
   mantém as configurações dadas ao PHP (`-d`, o arquivo do `-c`, `-n`), mas não uma extensão
   carregada com `-d extension=` ou `-d zend_extension=`, nem um valor com `${`, que o leitor de ini
