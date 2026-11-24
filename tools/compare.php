@@ -217,13 +217,6 @@ foreach ($xdebugFunctions as $function => [, , $xdebugMissed, $file]) {
         [$lineStart, $lineEnd] = [min($lineStart, $lineEnd), max($lineStart, $lineEnd)];
         $found = false;
 
-        foreach ($sondaFunctions[$function][2] ?? [] as [$sondaLineStart, $sondaLineEnd]) {
-            if ($sondaLineStart <= $lineEnd && $sondaLineEnd >= $lineStart) {
-                $found = true;
-                break;
-            }
-        }
-
         for ($line = $lineStart; ! $found && $line <= $lineEnd; $line++) {
             if (isset($sondaLines[$file][$line]) && $sondaLines[$file][$line] === false) {
                 $found = true;
