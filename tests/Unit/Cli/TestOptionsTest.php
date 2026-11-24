@@ -38,18 +38,14 @@ it('reads its own options and passes the rest to the runner', function (): void 
     ));
 });
 
-it('keeps the configuration file for itself and for the runner', function (): void {
-    expect(TestOptions::parse(['-c', 'phpunit.ci.xml', '--filter=x']))
-        ->configuration->toBe('phpunit.ci.xml')
-        ->runnerArguments->toBe(['-c', 'phpunit.ci.xml', '--filter=x'])
-        ->and(TestOptions::parse(['--configuration', 'a.xml']))
-        ->configuration->toBe('a.xml')
-        ->runnerArguments->toBe(['--configuration', 'a.xml'])
-        ->and(TestOptions::parse(['--configuration=b.xml', '--text', '--filter=y']))
-        ->configuration->toBe('b.xml')
-        ->text->toBeTrue()
-        ->runnerArguments->toBe(['--configuration=b.xml', '--filter=y']);
-});
+it('leaves the configuration file to the runner, which sonda reads its choice from', function (array $arguments): void {
+    expect(TestOptions::parse($arguments))->toEqual(new TestOptions(runnerArguments: $arguments));
+})->with([
+    'short' => [['-c', 'phpunit.ci.xml', '--filter=x']],
+    'long' => [['--configuration', 'a.xml']],
+    'inline long' => [['--configuration=b.xml', '--filter=y']],
+    'short without a file' => [['-c']],
+]);
 
 it('passes everything after -- to the runner untouched', function (): void {
     expect(TestOptions::parse(['--no-fast', '--filter=x', '--', '--no-strict', '--changed=x']))
@@ -82,7 +78,6 @@ it('requires a value for the options that take one', function (string $argument,
 })->with([
     ['--changed=', 'The option --changed needs a value.'],
     ['--html=', 'The option --html needs a value.'],
-    ['-c', 'The option -c needs a file.'],
 ]);
 
 it('accepts the ends of the range for the floors', function (): void {

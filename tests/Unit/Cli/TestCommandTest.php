@@ -162,7 +162,7 @@ it('chains the project bootstrap when it is not the autoload, and honours the fl
         ->toHaveKey('SONDA_EXCLUDE', '');
 });
 
-it('uses the configuration file given, relative to the project', function (array $arguments): void {
+it('uses the configuration file given, relative to the project', function (array $arguments, array $forRunner): void {
     $root = fakeProject();
     file_put_contents($root . '/phpunit.ci.xml', '<phpunit><source><include><directory>app/Providers</directory></include></source></phpunit>');
     $runner = new FakeRunner();
@@ -170,20 +170,25 @@ it('uses the configuration file given, relative to the project', function (array
     runTestCommand($runner, $root, TestOptions::parse($arguments), TemporaryDirectory::create());
 
     expect($runner->environment)->toHaveKey('SONDA_TARGET', $root . '/app/Providers')
-        ->and($runner->command)->toContain('-c', 'phpunit.ci.xml');
+        ->and(array_slice($runner->command, -count($forRunner)))->toBe($forRunner);
 })->with([
-    'before the separator' => [['-c', 'phpunit.ci.xml']],
-    'after the separator' => [['--', '-c', 'phpunit.ci.xml']],
+    'before the separator' => [['-c', 'phpunit.ci.xml'], ['-c', 'phpunit.ci.xml']],
+    'after the separator' => [['--', '-c', 'phpunit.ci.xml'], ['-c', 'phpunit.ci.xml']],
+    'long' => [['--configuration', 'phpunit.ci.xml'], ['--configuration', 'phpunit.ci.xml']],
+    'inline long' => [['--configuration=phpunit.ci.xml'], ['--configuration=phpunit.ci.xml']],
+    'attached short' => [['-cphpunit.ci.xml'], ['-cphpunit.ci.xml']],
 ]);
 
-it('uses a configuration supplied directly in the options', function (): void {
+it('reads the configuration as the runner does when -c is the value of another option', function (): void {
     $root = fakeProject();
-    file_put_contents($root . '/custom.xml', '<phpunit><source><include><directory>app/Providers</directory></include></source></phpunit>');
+    file_put_contents($root . '/phpunit.ci.xml', '<phpunit><source><include><directory>app/Providers</directory></include></source></phpunit>');
     $runner = new FakeRunner();
 
-    runTestCommand($runner, $root, new TestOptions(configuration: 'custom.xml'), TemporaryDirectory::create());
+    // PHPUnit takes -c as the filter and phpunit.ci.xml as a test path, keeping its own phpunit.xml.
+    runTestCommand($runner, $root, TestOptions::parse(['--filter', '-c', 'phpunit.ci.xml']), TemporaryDirectory::create());
 
-    expect($runner->environment)->toHaveKey('SONDA_TARGET', $root . '/app/Providers');
+    expect($runner->environment)->toHaveKey('SONDA_TARGET', $root . '/app')
+        ->and(array_slice($runner->command, -3))->toBe(['--filter', '-c', 'phpunit.ci.xml']);
 });
 
 it('measures only the given files and fails on what they leave uncovered', function (): void {

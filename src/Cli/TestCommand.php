@@ -42,7 +42,7 @@ final readonly class TestCommand
     public function run(TestOptions $options, string $projectRoot, $output): int
     {
         $selection = $this->testSelection($options->runnerArguments, $options, $projectRoot);
-        $configurationPath = $selection->configuration ?? $options->configuration ?? TestConfiguration::find($projectRoot);
+        $configurationPath = $selection->configuration ?? TestConfiguration::find($projectRoot);
         $configuration = TestConfiguration::load(
             $this->absolute($configurationPath, $projectRoot),
         );
