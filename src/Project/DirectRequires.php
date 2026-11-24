@@ -12,7 +12,7 @@ use PhpParser\{NodeFinder, ParserFactory};
 use PhpParser\ErrorHandler\Collecting;
 use Sonda\{Filesystem, Scope};
 
-use function dirname, str_contains, str_starts_with;
+use function dirname, str_contains;
 
 /**
  * The files of the scope that other files of the scope `require` or `include` directly. Only the
@@ -60,7 +60,7 @@ final class DirectRequires
             return null;
         }
 
-        $real = realpath(str_starts_with($path, '/') ? $path : dirname($file) . '/' . $path);
+        $real = realpath(Filesystem::absolute($path, dirname($file)));
 
         return $real === false || ! is_file($real) ? null : $real;
     }

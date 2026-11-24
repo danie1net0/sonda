@@ -33,7 +33,7 @@ it('leaves out the excluded directories', function (): void {
 
     expect($scope->includes($directory . '/app/Models/Order.php'))->toBeTrue()
         ->and($scope->includes($directory . '/app/Providers/AppProvider.php'))->toBeFalse()
-        ->and($scope->excludedDirectories())->toBe([$directory . '/app/Providers/']);
+        ->and($scope->excludedPaths())->toBe([$directory . '/app/Providers/']);
 });
 
 it('excludes an individual file without excluding files that share its prefix', function (): void {
@@ -44,7 +44,7 @@ it('excludes an individual file without excluding files that share its prefix', 
     expect($scope->includes($file))->toBeFalse()
         ->and($scope->includes($file . '.php'))->toBeTrue()
         ->and($scope->includes($directory . '/app/Providers/AppProvider.php'))->toBeTrue()
-        ->and($scope->excludedDirectories())->toBe([$file]);
+        ->and($scope->excludedPaths())->toBe([$file]);
 });
 
 it('narrows to the given files when there are any', function (): void {

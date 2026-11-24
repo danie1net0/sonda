@@ -10,6 +10,8 @@ use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
 
+use function str_starts_with, substr;
+
 final class Filesystem
 {
     public static function read(string $path): string
@@ -91,6 +93,25 @@ final class Filesystem
         }
 
         return $realPath;
+    }
+
+    /**
+     * A path made absolute: an absolute one as it is, a relative one under the base, without its
+     * leading `./`.
+     *
+     * @return non-empty-string
+     */
+    public static function absolute(string $path, string $base): string
+    {
+        if (str_starts_with($path, '/')) {
+            return $path;
+        }
+
+        if (str_starts_with($path, './')) {
+            return $base . '/' . substr($path, 2);
+        }
+
+        return $base . '/' . $path;
     }
 
     /**

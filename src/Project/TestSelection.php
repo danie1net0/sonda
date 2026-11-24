@@ -61,21 +61,11 @@ final readonly class TestSelection
                 break;
             }
 
-            if ($argument === '-c' || $argument === '--configuration') {
-                $configuration = $next ?? throw new InvalidArgumentException('The option --configuration needs a file.');
-                $index++;
+            $found = self::configurationAt($argument, $next);
 
-                continue;
-            }
-
-            if (str_starts_with($argument, '--configuration=')) {
-                $configuration = substr($argument, strlen('--configuration='));
-
-                continue;
-            }
-
-            if (str_starts_with($argument, '-c')) {
-                $configuration = substr($argument, 2);
+            if ($found !== null) {
+                [$configuration, $taken] = $found;
+                $index += $taken - 1;
 
                 continue;
             }
@@ -94,18 +84,53 @@ final readonly class TestSelection
             }
         }
 
-        if ($configuration === '') {
+        return new self($options, $paths, $configuration);
+    }
+
+    /**
+     * The configuration file an argument names, with how many arguments that takes: two for
+     * `-c file` and `--configuration file`, one for `--configuration=file` and `-cfile`. Null when
+     * the argument names none.
+     *
+     * @return array{non-empty-string, int}|null
+     */
+    private static function configurationAt(string $argument, ?string $next): ?array
+    {
+        if ($argument === '-c' || $argument === '--configuration') {
+            return self::configurationFile($next ?? '', 2);
+        }
+
+        if (str_starts_with($argument, '--configuration=')) {
+            return self::configurationFile(substr($argument, strlen('--configuration=')), 1);
+        }
+
+        if (str_starts_with($argument, '-c')) {
+            return self::configurationFile(substr($argument, 2), 1);
+        }
+
+        return null;
+    }
+
+    /** @return array{non-empty-string, int} */
+    private static function configurationFile(string $file, int $taken): array
+    {
+        if ($file === '') {
             throw new InvalidArgumentException('The option --configuration needs a file.');
         }
 
-        return new self($options, $paths, $configuration);
+        $found = [];
+        $found[] = $file;
+        $found[] = $taken;
+
+        return $found;
     }
 
     /** Whether the runner reads the argument after an option as the option's value. */
     private static function takesValue(string $option, string $next, bool $pest, bool $parallel): bool
     {
-        // ParaTest gives these an optional value of their own, which may come apart.
-        if ($parallel && in_array($option, ['--colors', '--colors=', '--coverage-text', '--coverage-text='], true)) {
+        // ParaTest gives these an optional value of their own, which may come apart. Written with an
+        // empty `=`, the value is the empty one and the next argument stays apart, as Symfony Console reads it.
+        if ($parallel && in_array($option, ['--colors', '--coverage-text'], true)) {
             return ! str_starts_with($next, '-');
         }
 

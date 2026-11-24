@@ -98,3 +98,13 @@ it('fails when a directory cannot be ensured, without letting the warning throug
         ->toThrow(RuntimeException::class, 'The directory /usr/sonda-cannot-ensure could not be created.')
         ->and(error_get_last())->toBeNull();
 })->skip(getmyuid() === 0, 'root creates anywhere');
+
+it('makes a path absolute under a base, leaving an absolute one as it is', function (string $path, string $absolute): void {
+    expect(Filesystem::absolute($path, '/project'))->toBe($absolute);
+})->with([
+    'absolute' => ['/elsewhere/file.php', '/elsewhere/file.php'],
+    'relative' => ['tests/Unit', '/project/tests/Unit'],
+    'from the base' => ['./tests/Unit', '/project/tests/Unit'],
+    'hidden' => ['.cache/tests.map', '/project/.cache/tests.map'],
+    'up from the base' => ['../shared', '/project/../shared'],
+]);

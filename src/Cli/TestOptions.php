@@ -11,7 +11,7 @@ use function is_numeric, preg_match, str_replace;
 /**
  * The options of `sonda test`; whatever it does not know goes to the test runner.
  *
- * @phpstan-type Settings array{changed?: non-empty-string, files?: list<string>, strict?: bool, fast?: bool, parallel?: bool, blade?: bool, views?: list<string>, text?: bool, coveredBy?: bool, affected?: bool, includes?: bool, minLines?: float, minBranches?: float, configuration?: string, html?: non-empty-string, clover?: non-empty-string, phpReport?: non-empty-string, cobertura?: non-empty-string, codeQuality?: non-empty-string, map?: non-empty-string, runnerArguments: list<string>}
+ * @phpstan-type Settings array{changed?: non-empty-string, files?: list<string>, strict?: bool, fast?: bool, parallel?: bool, blade?: bool, views?: list<string>, text?: bool, coveredBy?: bool, affected?: bool, includes?: bool, minLines?: float, minBranches?: float, html?: non-empty-string, clover?: non-empty-string, phpReport?: non-empty-string, cobertura?: non-empty-string, codeQuality?: non-empty-string, map?: non-empty-string, runnerArguments: list<string>}
  */
 final readonly class TestOptions
 {
@@ -71,7 +71,6 @@ final readonly class TestOptions
         public ?bool $includes = null,
         public ?float $minLines = null,
         public ?float $minBranches = null,
-        public ?string $configuration = null,
         public ?string $html = null,
         public ?string $clover = null,
         public ?string $phpReport = null,
@@ -98,15 +97,6 @@ final readonly class TestOptions
                 break;
             }
 
-            if ($argument === '-c' || $argument === '--configuration') {
-                $settings['configuration'] = $arguments[$index + 1] ?? throw new InvalidArgumentException("The option {$argument} needs a file.");
-                $settings['runnerArguments'][] = $argument;
-                $settings['runnerArguments'][] = $settings['configuration'];
-                $index++;
-
-                continue;
-            }
-
             $settings = self::read($argument, $settings);
         }
 
@@ -115,6 +105,12 @@ final readonly class TestOptions
         }
 
         return new self(...$settings);
+    }
+
+    /** Whether a coverage floor was asked for: a promise about the whole project. */
+    public function hasFloor(): bool
+    {
+        return $this->minLines !== null || $this->minBranches !== null;
     }
 
     /**
@@ -161,12 +157,8 @@ final readonly class TestOptions
             return $settings;
         }
 
-        // The runner reads its configuration file too.
+        // An option with a value that sonda does not know is the runner's, its configuration file among them.
         $settings['runnerArguments'][] = $argument;
-
-        if ($option === '--configuration') {
-            $settings['configuration'] = self::valueOf($option, $value);
-        }
 
         return $settings;
     }
