@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda;
 
-use PhpParser\{NodeTraverser, Parser, ParserFactory};
-use RuntimeException;
+use PhpParser\{Node, NodeTraverser, Parser, ParserFactory};
 
 /**
  * Source-level instrumenter: inserts probe text at byte offsets of the original source,
@@ -25,9 +24,8 @@ final readonly class Instrumenter
     public function __construct(
         private bool $strict = false,
         private bool $fast = false,
-        ?Parser $parser = null,
     ) {
-        $this->parser = $parser ?? new ParserFactory()->createForHostVersion();
+        $this->parser = new ParserFactory()->createForHostVersion();
         $this->fingerprint = $this->hashSources();
     }
 
@@ -42,11 +40,9 @@ final readonly class Instrumenter
      */
     public function instrumentCode(string $code, string $path, string $fileId, string $mainScope = '{main}'): InstrumentationResult
     {
+        // The parser of the factory throws on code that does not parse: it never gives null.
+        /** @var array<Node> $ast */
         $ast = $this->parser->parse($code);
-
-        if ($ast === null) {
-            throw new RuntimeException("The file {$path} could not be parsed.");
-        }
 
         $visitor = new InstrumentingVisitor($this->parser->getTokens(), $code, $fileId, $path, $this->strict, $this->fast, $mainScope);
         $visitor->instrumentTopLevel($ast);

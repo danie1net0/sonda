@@ -374,6 +374,29 @@ it('gives a multi-line arrow function every line but those of nested functions',
         ]);
 });
 
+it('keeps in a multi-line arrow function the line of a nested one that fits on it, and the line after', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $f = fn () => array_map(
+        fn ($x) => $x,
+        $items,
+    );
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$f = fn () => {o1}array_map(
+        fn ($x) => {o2}$x{c},
+        $items,
+    ){c};
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(2, true, '{closure}', 2, 5, [2, 3, 4, 5]),
+            2 => new Probe(3, true, '{closure}', 3, 3, [3]),
+        ]);
+});
+
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -740,6 +763,48 @@ it('probes empty bodies as outcomes without a line, in braces, in the alternativ
         ]);
 });
 
+it('probes bodies holding only comments as the empty bodies they are', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a) { // todo
+    }
+    if ($b) {
+        // one
+    } elseif ($c) { /* two */ } else { # three
+    }
+    while ($a) { /* wait */ }
+    do { /* wait */ } while ($a);
+    foreach ($a as $b): // each
+    endforeach;
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}if ($a) { // todo
+    {p5}}
+    {p1}if ($b) {
+        // one
+    {p6}} elseif ({o7}$c{c}) { /* two */ {p8}} else { # three
+    {p9}}
+    {p2}while ($a) { /* wait */ {p10}}
+    {p3}do {{p12} /* wait */ } while ({o11}$a{c});
+    {p4}foreach ($a as $b): // each
+    {p13}endforeach;
+    PHP . "\n"))
+        ->and(branchLinesOf($probes))->toBe([3, 6, 7, 8, 9, 11]);
+});
+
+it('gives an if whose body holds only a comment both outcomes in strict mode', function (): void {
+    [$code, $probes] = instrumentCode("<?php\nif (\$a) { // todo\n}\n", strict: true);
+
+    expect($code)->toBe(expected("<?php\n{p0}if (\$a) { // todo\n{p1}} else { {p2} }\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(null, true, '{main}', 3, 3),
+            2 => new Probe(null, true, '{main}', 3, 3),
+        ]);
+});
+
 it('probes a lone ; body of the alternative syntax after its colon, inside it, before an elseif or else too', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -960,12 +1025,12 @@ it('probes catch lines, empty catches and finally', function (): void {
     <?php
     {p0}try {
         {p1}run();
-    } catch (RuntimeException $exception) {
-        {p2}{p3}report($exception);
-    } catch (LogicException) {
+    } catch (RuntimeException $exception) {{p3}
+        {p2}report($exception);
+    } catch (LogicException) {{p4}
         // ignored
-    {p4}} catch (Error) {
-    {p5}} finally {
+    } catch (Error) {{p5}
+    } finally {
         {p6}cleanup();
     }
     PHP . "\n"))
@@ -979,6 +1044,23 @@ it('probes catch lines, empty catches and finally', function (): void {
             6 => new Probe(10, true, '{main}', 10, 10),
         ]);
 });
+
+it('keeps the probe of a catch line in PHP mode when its first statement is a <?= echo', function (bool $strict, bool $fast): void {
+    $source = <<<'PHP'
+    <?php try { throw new Exception("boom"); } catch (Exception $e) { ?>
+    <?= $e->getMessage() ?>
+    <?php } ?>
+    PHP;
+    [$code] = instrumentCode($source, $strict, $fast);
+
+    ob_start();
+    eval('?>' . str_replace("'f'", "'t'", $code));
+
+    expect(ob_get_clean())->toBe('boom');
+})->with([
+    'plain' => [false, false],
+    'strict and fast' => [true, true],
+]);
 
 it('probes the statements of a standalone block', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
@@ -1278,6 +1360,82 @@ it('replaces __FILE__ and __DIR__ with the original paths', function (): void {
         ]);
 });
 
+it('replaces __FILE__ and __DIR__ in constant expressions too, without probing them', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    const ROOT = __DIR__ . '/root';
+    #[Attribute(__FILE__)]
+    class Settings
+    {
+        private const string CONFIG = __DIR__ . '/config';
+
+        public string $file = __FILE__;
+
+        public function __construct(public string $base = __DIR__)
+        {
+        }
+    }
+    enum Source: string
+    {
+        case Here = __FILE__;
+    }
+    function load(string $path = __DIR__ . '/load')
+    {
+        static $base = __DIR__;
+        static $computed = strtolower(__FILE__);
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    const ROOT = '/project/src' . '/root';
+    #[Attribute('/project/src/File.php')]
+    class Settings
+    {
+        private const string CONFIG = '/project/src' . '/config';
+
+        public string $file = '/project/src/File.php';
+
+        public function __construct(public string $base = '/project/src')
+        {
+        {p0}}
+    }
+    enum Source: string
+    {
+        case Here = '/project/src/File.php';
+    }
+    function load(string $path = '/project/src' . '/load')
+    {
+        {p1}static $base = '/project/src';
+        {p2}static $computed = strtolower('/project/src/File.php');
+    }
+    PHP . "\n"))
+        ->and($probes)->toHaveCount(3);
+});
+
+it('gives __FILE__ and __DIR__ the original paths in a constant expression when the copy runs elsewhere', function (): void {
+    $source = <<<'PHP'
+    <?php
+    return new class {
+        private const string CONFIG = __DIR__ . '/config';
+
+        public string $file = __FILE__;
+
+        public function paths(string $directory = __DIR__): array
+        {
+            static $base = __DIR__;
+
+            return [self::CONFIG, $this->file, $directory, $base];
+        }
+    };
+    PHP . "\n";
+    [$code] = instrumentCode($source, path: '/original/src/Paths.php');
+    $copy = TemporaryDirectory::create() . '/Paths.php';
+    file_put_contents($copy, str_replace("'f'", "'t'", $code));
+
+    expect((require $copy)->paths())->toBe(['/original/src/config', '/original/src/Paths.php', '/original/src', '/original/src']);
+});
+
 it('binds a local reference in fast mode, except in arrow functions and declaration-only bodies', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -1507,6 +1665,34 @@ it('closes inner wrappers before outer ones at the same offset', function (): vo
             1 => new Probe(2, true, '{main}', 2, 2),
             2 => new Probe(2, true, '{main}', 2, 2),
         ]);
+});
+
+it('closes the braces and the else of an unbraced body that a closing tag ends before that tag', function (string $source, string $output): void {
+    foreach ([false, true] as $strict) {
+        [$code] = instrumentCode($source, $strict);
+
+        ob_start();
+        eval('?>' . str_replace("'f'", "'t'", $code));
+
+        expect(ob_get_clean())->toBe($output);
+    }
+})->with([
+    'if' => ['<?php $a = true; if ($a) echo 1 ?>' . "\n<p>x</p>", '1<p>x</p>'],
+    'if not taken' => ['<?php $a = false; if ($a) echo 1 ?>' . "\n<p>x</p>", '<p>x</p>'],
+    'elseif' => ['<?php $a = false; if ($a) echo 1; elseif (! $a) echo 2 ?>' . "\n<p>x</p>", '2<p>x</p>'],
+    'else' => ['<?php $a = false; if ($a) echo 1; else echo 2 ?>' . "\n<p>x</p>", '2<p>x</p>'],
+    'nested if' => ['<?php $a = true; if ($a) if (! $a) echo 1 ?>' . "\n<p>x</p>", '<p>x</p>'],
+    'empty if' => ['<?php $a = true; if ($a) ?>' . "\n<p>x</p>", '<p>x</p>'],
+    'while' => ['<?php $index = 0; while ($index < 2) echo $index++ ?>' . "\n<p>x</p>", '01<p>x</p>'],
+    'for' => ['<?php for ($index = 0; $index < 2; $index++) echo $index ?>' . "\n<p>x</p>", '01<p>x</p>'],
+    'foreach' => ['<?php foreach ([1, 2] as $item) echo $item ?>' . "\n<p>x</p>", '12<p>x</p>'],
+]);
+
+it('writes the ; that a closing tag stood for before the braces and the else it closes', function (): void {
+    [$code, $probes] = instrumentCode("<?php if (\$a) echo 1 ?>\n<?php if (\$b) ?>\n", strict: true);
+
+    expect($code)->toBe(expected("<?php {p0}if (\$a) { {p2}echo 1 ; } else { {p3} }?>\n<?php {p1}if (\$b) ; else { {p4} }?>\n"))
+        ->and(branchLinesOf($probes))->toBe([1, 2]);
 });
 
 it('closes an unbraced body before the probe of the next statement', function (): void {
@@ -1870,7 +2056,7 @@ it('turns an arrow function returning by reference into the closure it stands fo
             3 => new Probe(5, false, '{main}', 0, 0),
             4 => new Probe(2, true, '{closure}', 2, 2, [2]),
             5 => new Probe(3, true, '{closure}', 3, 3, [3]),
-            6 => new Probe(4, true, '{closure}', 4, 4, []),
+            6 => new Probe(4, true, '{closure}', 4, 4, [4]),
             7 => new Probe(4, true, '{closure}', 4, 4, [4]),
             8 => new Probe(4, true, '{closure}', 4, 4),
             9 => new Probe(4, false, '{closure}', 0, 0),
@@ -1917,6 +2103,22 @@ it('rewrites a by-reference body by its own arrow, keeping parentheses, line bre
             3 => new Probe(6, true, '{closure}', 6, 6, [6]),
             4 => new Probe(11, true, '{hook}', 11, 11, [11]),
         ]);
+});
+
+it('puts the use clause of a by-reference arrow function after a last default that ends with a parenthesis', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $array = fn&($a = array()) => $b;
+    $object = fn&($a = new ArrayObject()) => $b;
+    $grouped = fn&($a = (1 + 2)) => $b;
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$array = function&($a = array()) use ($b) { {p3} return  $b; };
+    {p1}$object = function&($a = new ArrayObject()) use ($b) { {p4} return  $b; };
+    {p2}$grouped = function&($a = (1 + 2)) use ($b) { {p5} return  $b; };
+    PHP . "\n"));
 });
 
 it('keeps the reference an arrow function returns, probe included', function (): void {

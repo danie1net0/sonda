@@ -129,8 +129,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->visitIndex++;
 
         if ($this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node)) {
+            $this->replacePathsIn($node);
+
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
+
+        $this->replacePath($node);
 
         match (true) {
             $node instanceof Namespace_ => $this->enterNamespace($node),
@@ -168,8 +172,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
-            $node instanceof File => $this->replace($node, var_export($this->path, true)),
-            $node instanceof Dir => $this->replace($node, var_export(dirname($this->path), true)),
             default => null,
         };
 
@@ -258,7 +260,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->close($node->getEndFilePos() + 1, '; }');
     }
 
-    /** The `)` that closes the parameters of an arrow function: the first one past the last parameter. */
+    /**
+     * The `)` that closes the parameters of an arrow function: the first one after the last parameter,
+     * whose default value may itself end with a `)`.
+     */
     private function parametersEnd(ArrowFunction $node, int $arrowKeyword): Token
     {
         $position = $arrowKeyword;
@@ -267,7 +272,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $position = $parameter->getEndTokenPos();
         }
 
-        return $this->tokens[$this->nextTokenOfKind($position, ')')];
+        return $this->tokens[$this->nextTokenOfKind($position + 1, ')')];
     }
 
     /**
@@ -481,10 +486,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $line = $node->getEndLine();
+        // The line of the last token, which a closing tag that eats a newline ends past.
+        $line = $this->tokens[$node->getEndTokenPos()]->line;
         $id = $this->probe(new Probe(null, true, $this->currentFunction(), $line, $line));
+        // Before the closing tag that may end the if, a last body left without braces still needs its `;`.
+        $semicolon = $this->instrumentable($this->lastBody($node)) === [] ? ';' : '';
 
-        $this->close($node->getEndFilePos() + 1, ' else { ' . $this->probeCode($id) . '; }');
+        $this->closeAfter($node, ' else { ' . $this->probeCode($id) . '; }', $semicolon);
     }
 
     /**
@@ -525,18 +533,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->statementList($node->stmts, true);
 
-        // The catch line itself runs when the exception is caught.
-        $instrumentable = $this->instrumentable($node->stmts);
+        // The catch line itself runs when the exception is caught. Its probe goes right after the
+        // `{`, which leaves PHP mode only after it: a first statement may start with `<?=`, in HTML.
         $id = $this->probe(new Probe(
             $node->getStartLine(),
-            $instrumentable === [],
+            $this->instrumentable($node->stmts) === [],
             $this->currentFunction(),
             $node->getStartLine(),
             $node->getEndLine(),
         ));
-        $position = $instrumentable !== [] ? $instrumentable[0]->getStartFilePos() : $node->getEndFilePos();
+        $brace = $this->tokens[$this->nextTokenOfKind($node->getStartTokenPos(), '{')];
 
-        $this->edits[] = Edit::opening($position, $this->probeCode($id) . ';');
+        $this->edits[] = Edit::opening($brace->pos + 1, $this->probeCode($id) . ';');
     }
 
     private function enterCoalesce(Coalesce $node): void
@@ -704,19 +712,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Body of if/elseif/else/loops. An unbraced body (always a single statement) gets
-     * braces, so its probe can go before it. An empty body gets a probe of its own, with
-     * no line: running it is an outcome, even though no line runs. A body Blade wrote around the
-     * template is not an outcome: its lines are probed, the decision is not.
+     * braces, so its probe can go before it. An empty body, or one holding only comments, gets a
+     * probe of its own, with no line: running it is an outcome, even though no line runs. A body
+     * Blade wrote around the template is not an outcome: its lines are probed, the decision is not.
      *
      * @param array<Node> $statements
      */
     private function body(Node $owner, array $statements, bool $isOutcome = true): void
     {
-        if ($statements === [] && $isOutcome) {
+        $isEmpty = array_all($statements, static fn (Node $statement): bool => $statement instanceof Nop);
+
+        if ($isEmpty && $isOutcome) {
             $this->emptyBody($owner);
         }
 
-        if ($statements === []) {
+        if ($isEmpty) {
             return;
         }
 
@@ -734,7 +744,24 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->statementList($statements, $isOutcome, '{ ');
-        $this->close($first->getEndFilePos() + 1, ' }');
+        $this->closeAfter($first, ' }', ';');
+    }
+
+    /**
+     * Code that goes right after a statement. A `?>` that ends the statement in place of a `;` leaves
+     * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one.
+     */
+    private function closeAfter(Node $statement, string $text, string $semicolon): void
+    {
+        $last = $this->tokens[$statement->getEndTokenPos()];
+
+        if ($last->id !== T_CLOSE_TAG) {
+            $this->close($statement->getEndFilePos() + 1, $text);
+
+            return;
+        }
+
+        $this->close($last->pos, $semicolon . $text);
     }
 
     /**
@@ -924,10 +951,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Whether the last statement before the `endif` is an if left without an else, braced or not. */
     private function endsWithIfWithoutElse(If_ $node): bool
     {
-        $body = $node->elseifs === [] ? $node->stmts : $node->elseifs[array_key_last($node->elseifs)]->stmts;
+        $body = $this->lastBody($node);
         $last = $body === [] ? null : $body[array_key_last($body)];
 
         return $last instanceof If_ && ! $last->else instanceof Else_;
+    }
+
+    /**
+     * The statements of the last body of an if without else: its own, or those of its last elseif.
+     *
+     * @return array<Node>
+     */
+    private function lastBody(If_ $node): array
+    {
+        return $node->elseifs === [] ? $node->stmts : $node->elseifs[array_key_last($node->elseifs)]->stmts;
     }
 
     /**
@@ -949,6 +986,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $token->id === T_ENDIF ? $token : null;
     }
 
+    /**
+     * `__FILE__` and `__DIR__` inside a node left alone, a constant expression above all: the string
+     * of the original path is a constant expression too, and the copy may be loaded by its own path.
+     */
+    private function replacePathsIn(Node $node): void
+    {
+        foreach (new NodeFinder()->find($node, static fn (): bool => true) as $child) {
+            $this->replacePath($child);
+        }
+    }
+
+    /** `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded from; other nodes stay. */
+    private function replacePath(Node $node): void
+    {
+        if ($node instanceof File) {
+            $this->replace($node, var_export($this->path, true));
+        }
+
+        if ($node instanceof Dir) {
+            $this->replace($node, var_export(dirname($this->path), true));
+        }
+    }
+
     private function replace(Node $node, string $text): void
     {
         $start = $node->getStartFilePos();
@@ -956,7 +1016,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->edits[] = Edit::opening($start, $text, $node->getEndFilePos() + 1 - $start);
     }
 
-    /** @return list<int> lines of an expression, minus the lines of nested functions */
+    /**
+     * The lines of an expression, minus those of nested functions: all but the first, which the
+     * function shares with the code around it. A function on a single line takes none away.
+     *
+     * @return list<int>
+     */
     private function ownLines(Expr $expression): array
     {
         $lines = range($expression->getStartLine(), $expression->getEndLine());
@@ -966,7 +1031,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         );
 
         foreach ($functions as $function) {
-            $lines = array_diff($lines, range($function->getStartLine() + 1, $function->getEndLine()));
+            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1));
         }
 
         return array_values($lines);
