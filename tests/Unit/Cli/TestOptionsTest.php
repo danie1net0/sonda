@@ -107,3 +107,18 @@ it('has a floor when either percentage is asked for', function (array $arguments
     'lines' => [['--min-lines=90'], true],
     'branches' => [['--min-branches=80'], true],
 ]);
+
+it('takes the bootstrap given to the runner, with its value apart or after =', function (array $arguments): void {
+    expect(TestOptions::parse($arguments))->toEqual(new TestOptions(bootstrap: 'tests/bootstrap.php', runnerArguments: ['--filter=x']));
+})->with([
+    'apart' => [['--bootstrap', 'tests/bootstrap.php', '--filter=x']],
+    'after =' => [['--filter=x', '--bootstrap=tests/bootstrap.php']],
+]);
+
+it('requires a file for the bootstrap given to the runner', function (array $arguments): void {
+    expect(fn (): TestOptions => TestOptions::parse($arguments))
+        ->toThrow(InvalidArgumentException::class, 'The option --bootstrap needs a value.');
+})->with([
+    'apart' => [['--bootstrap']],
+    'after =' => [['--bootstrap=']],
+]);

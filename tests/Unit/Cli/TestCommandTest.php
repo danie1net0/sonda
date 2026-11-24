@@ -156,6 +156,31 @@ it('chains the project bootstrap when it is not the autoload, and honours the fl
         ->toHaveKey('SONDA_EXCLUDE', '');
 });
 
+it('chains the bootstrap given to the runner in place of the configuration one, and keeps it off the command', function (array $arguments): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    mkdir($root . '/tests');
+    file_put_contents($root . '/tests/bootstrap.php', '<?php');
+    file_put_contents($root . '/tests/ci.php', '<?php');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse([...$arguments, '--no-parallel']), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', $root . '/tests/ci.php')
+        ->and($runner->command)->toBe([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', '--filter=Order']);
+})->with([
+    'apart' => [['--bootstrap', 'tests/ci.php', '--filter=Order']],
+    'after =' => [['--filter=Order', '--bootstrap=tests/ci.php']],
+]);
+
+it('chains no bootstrap given to the runner that is the autoload', function (): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--bootstrap=' . $root . '/vendor/autoload.php', '--no-parallel']), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', '');
+});
+
 it('uses the configuration file given, relative to the project', function (array $arguments, array $forRunner): void {
     $root = fakeProject();
     file_put_contents($root . '/phpunit.ci.xml', '<phpunit><source><include><directory>app/Providers</directory></include></source></phpunit>');

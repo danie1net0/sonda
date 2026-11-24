@@ -326,7 +326,9 @@ final readonly class TestCommand
     private function environment(TestConfiguration $configuration, string $projectRoot, array $onlyFiles, array $viewDirectories, string $cacheDirectory, string $runsDirectory, TestOptions $options, bool $includes): array
     {
         $autoload = $projectRoot . '/vendor/autoload.php';
-        $chained = $configuration->bootstrap !== null && realpath($configuration->bootstrap) !== realpath($autoload) ? $configuration->bootstrap : '';
+        // The bootstrap given to the runner wins over the configuration's, as in the runner.
+        $bootstrap = $options->bootstrap !== null ? Filesystem::absolute($options->bootstrap, $projectRoot) : $configuration->bootstrap;
+        $chained = $bootstrap !== null && realpath($bootstrap) !== realpath($autoload) ? $bootstrap : '';
 
         $environment = [];
         $environment['SONDA_AUTOLOAD'] = $autoload;

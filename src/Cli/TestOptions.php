@@ -9,9 +9,10 @@ use InvalidArgumentException;
 use function is_numeric, preg_match, str_replace;
 
 /**
- * The options of `sonda test`; whatever it does not know goes to the test runner.
+ * The options of `sonda test`; whatever it does not know goes to the test runner, but its
+ * `--bootstrap`, which sonda's own bootstrap takes the place of and runs after itself.
  *
- * @phpstan-type Settings array{changed?: non-empty-string, files?: list<string>, strict?: bool, fast?: bool, parallel?: bool, blade?: bool, views?: list<string>, text?: bool, coveredBy?: bool, affected?: bool, includes?: bool, minLines?: float, minBranches?: float, html?: non-empty-string, clover?: non-empty-string, phpReport?: non-empty-string, cobertura?: non-empty-string, codeQuality?: non-empty-string, map?: non-empty-string, runnerArguments: list<string>}
+ * @phpstan-type Settings array{changed?: non-empty-string, files?: list<string>, strict?: bool, fast?: bool, parallel?: bool, blade?: bool, views?: list<string>, text?: bool, coveredBy?: bool, affected?: bool, includes?: bool, minLines?: float, minBranches?: float, html?: non-empty-string, clover?: non-empty-string, phpReport?: non-empty-string, cobertura?: non-empty-string, codeQuality?: non-empty-string, map?: non-empty-string, bootstrap?: non-empty-string, runnerArguments: list<string>}
  */
 final readonly class TestOptions
 {
@@ -37,6 +38,7 @@ final readonly class TestOptions
         '--cobertura' => 'cobertura',
         '--code-quality' => 'codeQuality',
         '--map' => 'map',
+        '--bootstrap' => 'bootstrap',
     ];
 
     /** The options that take a list separated by commas, which add up when they repeat. */
@@ -55,6 +57,7 @@ final readonly class TestOptions
      * @param non-empty-string|null $cobertura
      * @param non-empty-string|null $codeQuality
      * @param non-empty-string|null $map
+     * @param non-empty-string|null $bootstrap       the bootstrap given to the runner, as `--bootstrap <file>` or `--bootstrap=<file>`
      * @param list<string>          $runnerArguments
      */
     public function __construct(
@@ -77,6 +80,7 @@ final readonly class TestOptions
         public ?string $cobertura = null,
         public ?string $codeQuality = null,
         public ?string $map = null,
+        public ?string $bootstrap = null,
         public array $runnerArguments = [],
     ) {
     }
@@ -95,6 +99,15 @@ final readonly class TestOptions
                 array_push($settings['runnerArguments'], ...array_slice($arguments, $index + 1));
 
                 break;
+            }
+
+            // The runner keeps the last --bootstrap it is given, which must be sonda's own: the one given
+            // runs after it. As for the runner, its value may come as the next argument.
+            if ($argument === '--bootstrap') {
+                $index++;
+                $settings['bootstrap'] = self::valueOf($argument, $arguments[$index] ?? '');
+
+                continue;
             }
 
             $settings = self::read($argument, $settings);
