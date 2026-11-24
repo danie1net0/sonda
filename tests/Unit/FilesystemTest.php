@@ -126,6 +126,42 @@ it('writes a file whole, replacing the one in place, and leaves nothing else beh
         ->and(scandir($directory))->toBe(['.', '..', 'map.ser']);
 });
 
+/** A limit of posix_getrlimit() as posix_setrlimit() takes it. */
+function fileSizeLimit(int|string $limit): int
+{
+    return $limit === 'unlimited' ? POSIX_RLIMIT_INFINITY : (int) $limit;
+}
+
+it('leaves no cut file in place when the disk takes only part of it', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/map.ser', 'old');
+    [$soft, $hard] = array_map(fileSizeLimit(...), posix_getrlimit(POSIX_RLIMIT_FSIZE));
+    // A limit on the size of the files this process writes stands for a full disk; ignored, the
+    // signal of the limit leaves the write short instead of ending the process.
+    pcntl_signal(SIGXFSZ, SIG_IGN);
+    // The warnings of the short write would reach PHP's own log: the exception alone tells.
+    $log = TemporaryDirectory::create() . '/errors.log';
+    $logging = ini_set('log_errors', '1');
+    $logFile = ini_set('error_log', $log);
+    $reporting = error_reporting(E_ALL);
+    posix_setrlimit(POSIX_RLIMIT_FSIZE, 16, $hard);
+
+    try {
+        expect(static fn () => Filesystem::writeAtomically($directory . '/map.ser', str_repeat('new', 100)))
+            ->toThrow(RuntimeException::class, "The file {$directory}/map.ser could not be written whole: the disk may be full.");
+    } finally {
+        posix_setrlimit(POSIX_RLIMIT_FSIZE, $soft, $hard);
+        error_reporting($reporting);
+        ini_set('error_log', (string) $logFile);
+        ini_set('log_errors', (string) $logging);
+        pcntl_signal(SIGXFSZ, SIG_DFL);
+    }
+
+    expect(file_get_contents($directory . '/map.ser'))->toBe('old')
+        ->and(scandir($directory))->toBe(['.', '..', 'map.ser'])
+        ->and(file_exists($log))->toBeFalse();
+})->skip(! function_exists('posix_setrlimit') || ! function_exists('pcntl_signal'), 'posix and pcntl are not installed.');
+
 it('refuses to write where the directory cannot be written, instead of falling back to the temporary one', function (): void {
     $directory = TemporaryDirectory::create();
     chmod($directory, 0o500);
