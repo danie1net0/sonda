@@ -20,6 +20,8 @@ use function max, substr;
  *   part of the HTML statement: an `@endif` line stays non-executable instead of never covered.
  * - The copy has at least as many lines as the template, so the function spans every template line.
  * - The function opening adds no line: its `?>` takes a newline after it, which still counts.
+ * - A view that ends in PHP mode closes the function in a PHP block of its own, past a trailing
+ *   `//` comment or a statement with no `;`.
  * - An empty view gets an empty copy.
  */
 final class AnalysisCopy
@@ -37,7 +39,7 @@ final class AnalysisCopy
         $code = self::padded(SourceEditor::apply($compiled, self::edits($compiled, $tokens)), $template);
         $inHtml = $tokens[count($tokens) - 1]->is([T_INLINE_HTML, T_CLOSE_TAG]);
 
-        return self::OPENING . self::closed($code, $inHtml ? '<?php } ?>' : ' }');
+        return self::OPENING . self::closed($code, $inHtml ? '<?php } ?>' : '?><?php }');
     }
 
     /**
