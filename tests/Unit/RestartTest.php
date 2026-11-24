@@ -4,28 +4,130 @@ declare(strict_types=1);
 
 use Sonda\Restart;
 
-it('starts the process again with the prepend file, keeping its arguments', function (): void {
+it('starts the process again with the prepend file, keeping its arguments and the options of the interpreter', function (): void {
     $script = TemporaryDirectory::create() . '/runner.php';
     file_put_contents($script, '<?php');
 
-    expect(Restart::command('/usr/bin/php', '/sonda/prepend.php', [$script, '--filter', 'Order'], ''))
+    expect(Restart::command(['/usr/bin/php'], '/sonda/prepend.php', [$script, '--filter', 'Order'], ''))
         ->toBe(['/usr/bin/php', '-d', 'auto_prepend_file=/sonda/prepend.php', $script, '--filter', 'Order'])
-        ->and(Restart::command('/usr/bin/php', '/sonda/prepend.php', [$script], '/user/prepend.php'))
-        ->toBe(['/usr/bin/php', '-d', 'auto_prepend_file=/sonda/prepend.php', $script]);
+        ->and(Restart::command(['/usr/bin/php', '-n', '-d', 'precision=11'], '/sonda/prepend.php', [$script], '/user/prepend.php'))
+        ->toBe(['/usr/bin/php', '-n', '-d', 'precision=11', '-d', 'auto_prepend_file=/sonda/prepend.php', $script]);
 });
 
 it('does not start again a process that already runs with the prepend file', function (): void {
     $script = TemporaryDirectory::create() . '/runner.php';
     file_put_contents($script, '<?php');
 
-    expect(Restart::command('/usr/bin/php', '/sonda/prepend.php', [$script], '/sonda/prepend.php'))->toBeNull();
+    expect(Restart::command(['/usr/bin/php'], '/sonda/prepend.php', [$script], '/sonda/prepend.php'))->toBeNull();
 });
 
 it('does not start again a process whose code is not in a file', function (): void {
-    expect(Restart::command('/usr/bin/php', '/sonda/prepend.php', ['Standard input code'], ''))->toBeNull()
-        ->and(Restart::command('/usr/bin/php', '/sonda/prepend.php', [TemporaryDirectory::create()], ''))->toBeNull()
-        ->and(Restart::command('/usr/bin/php', '/sonda/prepend.php', [], ''))->toBeNull();
+    expect(Restart::command(['/usr/bin/php'], '/sonda/prepend.php', ['Standard input code'], ''))->toBeNull()
+        ->and(Restart::command(['/usr/bin/php'], '/sonda/prepend.php', [TemporaryDirectory::create()], ''))->toBeNull()
+        ->and(Restart::command(['/usr/bin/php'], '/sonda/prepend.php', [], ''))->toBeNull();
 });
+
+it('gives without ini files every setting of the configuration, and no ini file to the PHP started again', function (): void {
+    expect(Restart::optionsFor(false, false, ['precision' => '11', 'html_errors' => '0']))
+        ->toBe(['-n', '-d', 'precision=11', '-d', 'html_errors=0']);
+});
+
+it('gives the settings of the configuration that the scanned files do not give, the later files over the earlier', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/10-first.ini', "precision = 9\nmemory_limit = 1G\n");
+    file_put_contents($directory . '/20-second.ini', "[Date]\nprecision = 10\n");
+    $configuration = [];
+    $configuration['precision'] = '10';
+    $configuration['memory_limit'] = '2G';
+    $configuration['html_errors'] = '0';
+
+    expect(Restart::optionsFor(false, "{$directory}/10-first.ini,\n{$directory}/20-second.ini\n", $configuration))
+        ->toBe(['-d', 'memory_limit=2G', '-d', 'html_errors=0']);
+});
+
+it('gives the loaded ini file, which the scanned files override, and the settings that neither gives', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/php.ini', "precision = 9\nmemory_limit = 1G\n");
+    file_put_contents($directory . '/scanned.ini', "precision = 10\n");
+    $configuration = [];
+    $configuration['precision'] = '9';
+    $configuration['memory_limit'] = '1G';
+    $configuration['date.timezone'] = 'UTC';
+
+    expect(Restart::optionsFor($directory . '/php.ini', false, ['memory_limit' => '1G', 'date.timezone' => 'UTC']))
+        ->toBe(['-c', $directory . '/php.ini', '-d', 'date.timezone=UTC'])
+        ->and(Restart::optionsFor($directory . '/php.ini', $directory . '/scanned.ini', $configuration))
+        ->toBe(['-c', $directory . '/php.ini', '-d', 'precision=9', '-d', 'date.timezone=UTC']);
+});
+
+it('gives as options the settings of an ini file it cannot read, without a warning, and reads the ones after it', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/php.ini', "precision = \"9\n");
+    file_put_contents($directory . '/scanned.ini', "memory_limit = 1G\n");
+    $configuration = [];
+    $configuration['precision'] = '9';
+    $configuration['memory_limit'] = '1G';
+    // A warning would reach PHP's own log: the suite reports only some errors.
+    $log = $directory . '/errors.log';
+    $logging = ini_set('log_errors', '1');
+    $logFile = ini_set('error_log', $log);
+    $reporting = error_reporting(E_ALL);
+
+    try {
+        $options = Restart::optionsFor($directory . '/php.ini', "{$directory}/missing.ini,{$directory}/scanned.ini", $configuration);
+    } finally {
+        error_reporting($reporting);
+        ini_set('error_log', (string) $logFile);
+        ini_set('log_errors', (string) $logging);
+    }
+
+    expect($options)->toBe(['-c', $directory . '/php.ini', '-d', 'precision=9'])
+        ->and(file_exists($log))->toBeFalse();
+});
+
+it('reads the options from the configuration of this process', function (): void {
+    $configuration = [];
+
+    foreach (array_keys(ini_get_all(null, false)) as $name) {
+        $value = get_cfg_var($name);
+
+        if (is_string($value)) {
+            $configuration[$name] = $value;
+        }
+    }
+
+    expect(Restart::interpreterOptions())->toBe(Restart::optionsFor(php_ini_loaded_file(), php_ini_scanned_files(), $configuration));
+});
+
+it('starts the process again with the settings its interpreter was given', function (array $options): void {
+    $directory = TemporaryDirectory::create();
+    $sonda = dirname(__DIR__, 2);
+    file_put_contents($directory . '/prepend.php', '<?php');
+    $report = 'echo ini_get("precision"), " ", ini_get("memory_limit"), " ", var_export(php_ini_loaded_file(), true);';
+    file_put_contents($directory . '/script.php', <<<PHP
+    <?php
+    require '{$sonda}/autoload.php';
+
+    if (ini_get('auto_prepend_file') === __DIR__ . '/prepend.php') {
+        {$report}
+        exit(4);
+    }
+
+    \$command = Sonda\Restart::command([PHP_BINARY, ...Sonda\Restart::interpreterOptions()], __DIR__ . '/prepend.php', \$argv, (string) ini_get('auto_prepend_file'));
+    Sonda\Restart::native(false)->run(\$command);
+    PHP);
+    $environment = [...getenv(), 'XDEBUG_MODE' => 'off'];
+
+    [$status, $output] = commandStatusAndOutput([PHP_BINARY, ...$options, $directory . '/script.php'], $directory, $environment);
+    [, $expected] = commandStatusAndOutput([PHP_BINARY, ...$options, '-r', $report], $directory, $environment);
+
+    expect($output)->toBe($expected)
+        ->and($output)->toStartWith('11 ')
+        ->and($status)->toBe(4);
+})->with([
+    'with -d' => [['-d', 'precision=11', '-d', 'memory_limit=345M']],
+    'without ini files' => [['-n', '-d', 'precision=11']],
+]);
 
 it('writes a PHP that always runs with the prepend file, whatever the characters of its paths', function (): void {
     $directory = TemporaryDirectory::create() . "/it's a cache";
