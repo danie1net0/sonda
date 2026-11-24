@@ -78,14 +78,15 @@ it('reports the branches of a view on the lines of its template, as the function
 
     $coverage = CoverageBuilder::build(new Run($root . '/cache', ['v' => [$view, 'view']], ['v' => $hits]), [$view]);
     $report = $coverage->getReport();
-    $file = array_values(array_filter(iterator_to_array($report, false), static fn (AbstractNode $node): bool => $node instanceof File))[0];
+    $files = array_values(array_filter(iterator_to_array($report, false), static fn (AbstractNode $node): bool => $node instanceof File));
+    $file = $files[0];
     $branches = branchesOf($coverage->getData()->functionCoverage()[$view][ViewInstrumenter::FUNCTION], $coverage->getData());
 
     expect(array_keys($coverage->getData()->functionCoverage()[$view]))->toBe([ViewInstrumenter::FUNCTION])
         ->and(array_column($branches, 'line_start'))->toBe([3, 4])
         ->and(array_column($branches, 'line_end'))->toBe([3, 4])
         ->and(array_map(static fn (array $branch): bool => $branch['hit'] !== [], $branches))->toBe([false, true])
-        ->and($file)->toBeInstanceOf(File::class)
+        ->and($files)->toHaveCount(1)
         ->and(array_keys($file->functions()))->toBe([ViewInstrumenter::FUNCTION])
         ->and(CoverageApis::current()->functionSpans($file)[ViewInstrumenter::FUNCTION][0])->toBe(1)
         ->and($report->numberOfExecutableBranches())->toBe(2)

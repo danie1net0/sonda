@@ -11,9 +11,9 @@ it('lists its extra lines and its own line', function (): void {
 });
 
 it('has only the extra lines when it has no line of its own', function (): void {
-    $probe = new Probe(null, true, 'f', 3, 3);
+    $probe = new Probe(null, true, 'f', 3, 5, [4, 5]);
 
-    expect($probe->lines())->toBe([]);
+    expect($probe->lines())->toBe([4, 5]);
 });
 
 it('counts as a branch of a named function', function (): void {

@@ -551,7 +551,7 @@ it('runs quietly when a file of the source requires another by its path, which i
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse([]), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($output)->not->toContain('Aviso')
+        ->and($output)->toBe("\nCoverage: lines 3/5 (60.00%), branches 2/2 (100.00%)\n")
         ->and($runner->calls)->toBe(1);
 });
 

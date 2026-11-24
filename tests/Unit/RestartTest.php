@@ -113,18 +113,28 @@ it('runs the command as a child where PHP cannot replace the process', function 
     expect($calls)->toBe([['spawn', ['/usr/bin/php', 'runner.php']], ['terminate', 0]]);
 });
 
-it('uses the functions of PHP, replacing the process only where it can', function (): void {
-    $functions = static function (Restart $restart): array {
-        $names = [];
+/**
+ * The names of the functions a restart replaces the process with, spawns a child with and exits
+ * with, null for one it lacks.
+ *
+ * @return list<string|null>
+ */
+function restartFunctions(Restart $restart): array
+{
+    $names = [];
 
-        foreach (['replace', 'spawn', 'terminate'] as $property) {
-            $function = new ReflectionProperty($restart, $property)->getValue($restart);
-            $names[] = $function instanceof Closure ? new ReflectionFunction($function)->getName() : null;
-        }
+    foreach (['replace', 'spawn', 'terminate'] as $property) {
+        $function = new ReflectionProperty($restart, $property)->getValue($restart);
+        $names[] = $function instanceof Closure ? new ReflectionFunction($function)->getName() : null;
+    }
 
-        return $names;
-    };
+    return $names;
+}
 
-    expect($functions(Restart::native(false)))->toBe([null, 'spawn', 'exit'])
-        ->and(function_exists('pcntl_exec') ? $functions(Restart::native(true)) : ['pcntl_exec', 'spawn', 'exit'])->toBe(['pcntl_exec', 'spawn', 'exit']);
+it('uses the functions of PHP, without replacing the process where it cannot', function (): void {
+    expect(restartFunctions(Restart::native(false)))->toBe([null, 'spawn', 'exit']);
 });
+
+it('replaces the process with pcntl_exec where PHP has it', function (): void {
+    expect(restartFunctions(Restart::native(true)))->toBe(['pcntl_exec', 'spawn', 'exit']);
+})->skip(! function_exists('pcntl_exec'), 'pcntl is not installed.');

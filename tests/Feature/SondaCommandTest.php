@@ -525,7 +525,7 @@ it('checks the files named explicitly whole, without a change summary', function
 
     expect($status)->toBe(1)
         ->and($output)->toContain("Coverage: lines 1/1 (100.00%), branches 2/3 (66.67%)\nUncovered:\nsrc/Shipping.php: branches 11\n")
-        ->not->toContain('Do que mudou');
+        ->not->toContain('Of what changed');
 });
 
 it('measures the whole project, views included, when nothing changed in the source but a floor was asked for', function (): void {
