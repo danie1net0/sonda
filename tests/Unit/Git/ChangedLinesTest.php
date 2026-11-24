@@ -6,7 +6,7 @@ use Sonda\Git\{ChangedLines, Git};
 
 /**
  * A repository with master and a branch whose changes replace one line, add two, drop one, create
- * files committed and untracked, delete and rename others, and leave one alone.
+ * files committed, staged and untracked, delete and rename others, and leave one alone.
  */
 function repositoryWithLineChanges(): string
 {
@@ -40,6 +40,8 @@ function repositoryWithLineChanges(): string
     file_put_contents($repository . '/app/Modified.php', "<?php\n// line 1\n// line 2\n// line 3\n// line 4\n// modified 5\n// line 6\n// line 7\n// line 8\n// line 9\n// line 10\n");
     file_put_contents($repository . '/app/Shrunk.php', "<?php\n// line 1\n// line 2\n// line 4\n// line 5\n// line 6\n// line 7\n// line 8\n// line 9\n// line 10\n");
     file_put_contents($repository . '/app/Brand.php', "<?php\n// untracked\n");
+    file_put_contents($repository . '/app/Staged.php', "<?php\n// staged, not committed\n");
+    $git('add', 'app/Staged.php');
     file_put_contents($repository . '/app/Ignored.php', "<?php\n// untracked and ignored\n");
     file_put_contents($repository . '/notes.txt', 'changed text');
     unlink($repository . '/app/Deleted.php');
@@ -48,7 +50,7 @@ function repositoryWithLineChanges(): string
     return $repository;
 }
 
-it('maps each changed PHP file to the lines its change added or replaced, and a new file to null', function (): void {
+it('maps each changed PHP file to the lines its change added or replaced, and an untracked file to null', function (): void {
     $repository = repositoryWithLineChanges();
     $real = (string) realpath($repository);
 
@@ -59,6 +61,7 @@ it('maps each changed PHP file to the lines its change added or replaced, and a 
         $real . '/app/Moved.php' => [],
         $real . '/app/Service.php' => [3, 8, 9],
         $real . '/app/Shrunk.php' => [],
+        $real . '/app/Staged.php' => [1, 2],
     ]);
 });
 

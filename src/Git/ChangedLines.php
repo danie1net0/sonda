@@ -8,8 +8,9 @@ use function preg_match, str_starts_with, substr, trim;
 
 /**
  * The PHP files changed since a reference and, in each, the lines the change added or replaced:
- * committed since the merge base, modified or new in the working tree. A new file maps to null,
- * which stands for every line of it.
+ * committed since the merge base, modified or new in the working tree. An untracked file maps to
+ * null, which stands for every line of it; a new file git already knows, staged or committed,
+ * comes through the diff with every line it has.
  */
 final class ChangedLines
 {
