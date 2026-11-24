@@ -268,6 +268,16 @@ it('refuses a file given that does not exist or is a directory, which would chec
         ->and($runner->calls)->toBe(0);
 })->with(['app/Missing.php', 'app', 'app/Providers/']);
 
+it('fails when the Code Quality report cannot be written, instead of saying it was', function (): void {
+    $root = fakeProject();
+    mkdir($root . '/gl.json');
+    $output = memoryStream();
+
+    expect(fn (): int => new TestCommand(new FakeRunner(hits: [0 => 1, 2 => 1]), '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['--code-quality=gl.json']), $root, $output))
+        ->toThrow(RuntimeException::class, "The file {$root}/gl.json could not be put in place: is it a directory?")
+        ->and(streamContents($output))->not->toContain('Code Quality report in');
+});
+
 it('still writes the reports asked for, empty, when there is nothing to measure', function (): void {
     $root = fakeProject();
     $runner = new FakeRunner();
@@ -862,7 +872,8 @@ it('reports the gaps of the whole project for GitLab Code Quality when nothing n
 
     expect($output)->toEndWith("Code Quality report in {$root}/gl.json\n")
         ->and(array_column($issues, 'description'))->toBe(['Line 8 uncovered: no test runs it.', 'Branch at line 8 uncovered: some outcome of this decision was never tested.'])
-        ->and($issues[0]['location']['path'])->toBe('app/Order.php');
+        ->and($issues[0]['location']['path'])->toBe('app/Order.php')
+        ->and(fileperms($root . '/gl.json') & 0o777)->toBe(0o644);
 });
 
 it('reports only the gaps of what changed, with paths from the root of the repository the project sits in', function (): void {

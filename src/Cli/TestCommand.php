@@ -408,7 +408,7 @@ final readonly class TestCommand
 
         $file = Filesystem::absolute($options->codeQuality, $projectRoot);
         Filesystem::ensureDirectory(dirname($file));
-        file_put_contents($file, CodeQuality::of($uncovered, $root));
+        Filesystem::writeAtomically($file, CodeQuality::of($uncovered, $root), 0o644);
         fwrite($output, "Code Quality report in {$file}\n");
     }
 
