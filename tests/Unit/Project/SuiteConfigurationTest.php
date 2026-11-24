@@ -100,3 +100,15 @@ it('takes the suffix only from a directory of a suite, not from the source', fun
     expect($xml)->toBeInstanceOf(SimpleXMLElement::class)
         ->and((string) $xml->testsuites->testsuite->directory['suffix'])->toBe('Test.php');
 });
+
+it('leaves out the default suite of the project, which would filter out the generated one', function (): void {
+    ['root' => $root, 'configuration' => $configuration] = configuredProject();
+    file_put_contents($configuration, str_replace('<phpunit ', '<phpunit defaultTestSuite="Unit" ', (string) file_get_contents($configuration)));
+
+    $xml = simplexml_load_file(SuiteConfiguration::write('phpunit.xml', ['tests/Unit', 'tests/Feature'], $root));
+
+    expect($xml)->toBeInstanceOf(SimpleXMLElement::class)
+        ->and(isset($xml['defaultTestSuite']))->toBeFalse()
+        ->and((string) $xml['colors'])->toBe('true')
+        ->and((string) $xml->testsuites->testsuite['name'])->toBe('sonda');
+});

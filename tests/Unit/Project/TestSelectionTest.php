@@ -101,6 +101,23 @@ it('distinguishes Pest flags from PHPUnit and ParaTest options with values', fun
         ->toEqual(new TestSelection([$option, '2'], ['tests/Unit']));
 })->with(['-p', '--retry']);
 
+it('drops the suite filters with their values, separate or inline, keeping the paths around them', function (): void {
+    $selection = TestSelection::of(['--testsuite', 'Unit', 'tests/Unit', '--exclude-testsuite=Feature', 'tests/Feature', '--testsuite=Unit', '--exclude-testsuite', 'Slow', '--no-progress', '--testsuite']);
+
+    expect($selection->options)->toBe(['--no-progress'])
+        ->and($selection->paths)->toBe(['tests/Unit', 'tests/Feature']);
+});
+
+it('keeps an option that only starts like a suite filter', function (): void {
+    expect(TestSelection::of(['--testsuites', 'tests/Unit']))
+        ->toEqual(new TestSelection(['--testsuites'], ['tests/Unit']));
+});
+
+it('keeps a suite filter given as the value of another option', function (): void {
+    expect(TestSelection::of(['--filter', '--testsuite', 'tests/Unit']))
+        ->toEqual(new TestSelection(['--filter', '--testsuite'], ['tests/Unit']));
+});
+
 it('treats every token after the runner separator as a path', function (): void {
     expect(TestSelection::of(['--filter', 'orders edits', '--', '-c', '--filter', '--', 'tests/Unit']))
         ->toEqual(new TestSelection(['--filter', 'orders edits'], ['-c', '--filter', '--', 'tests/Unit']));
@@ -112,7 +129,7 @@ function runnerValueOptions(): Generator
     // Check the contract against every installed PHPUnit version in CI, so new options cannot
     // silently become paths. Production code does not depend on PHPUnit's internal constants.
     foreach (new ReflectionClass(Builder::class)->getConstant('LONG_OPTIONS') as $option) {
-        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || $option === 'configuration=') {
+        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || in_array($option, ['configuration=', 'testsuite=', 'exclude-testsuite='], true)) {
             continue;
         }
 

@@ -73,11 +73,15 @@ final class SuiteConfiguration
         return $element;
     }
 
-    /** The suite in place of the test suites of the project. */
+    /**
+     * The suite in place of the test suites of the project. The project's default suite goes too:
+     * PHPUnit would run only a suite of that name, and the generated one has another.
+     */
     private static function replaceSuites(DOMDocument $document, DOMElement $suite): void
     {
         /** @var DOMElement $root a loaded document has one */
         $root = $document->documentElement;
+        $root->removeAttribute('defaultTestSuite');
 
         foreach (iterator_to_array($root->getElementsByTagName('testsuites')) as $testsuites) {
             $root->removeChild($testsuites);

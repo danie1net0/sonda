@@ -390,6 +390,24 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
 });
 
+it('runs every path given in parallel despite the default suite and the suite filters of the project', function (): void {
+    $root = fakeProject('<phpunit defaultTestSuite="Unit"><testsuites><testsuite name="Unit"><directory>tests/Unit</directory></testsuite></testsuites><source><include><directory>app</directory></include></source></phpunit>');
+    touch($root . '/vendor/bin/paratest');
+    mkdir($root . '/tests/Unit', 0777, true);
+    mkdir($root . '/tests/Feature');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--testsuite=Unit', 'tests/Unit', '--exclude-testsuite', 'Feature', 'tests/Feature', '--filter=x']), TemporaryDirectory::create());
+
+    expect($runner->command[1])->toBe('vendor/bin/paratest')
+        ->and(array_slice($runner->command, -2, 1))->toBe(['--filter=x'])
+        ->and($runner->command)->not->toContain('--testsuite=Unit')
+        ->not->toContain('--exclude-testsuite')
+        ->not->toContain('Feature')
+        ->and($runner->generatedConfiguration)->not->toContain('defaultTestSuite')
+        ->toContain('<testsuite name="sonda">');
+});
+
 it('recognizes Pest flags while building a suite for several paths', function (): void {
     $root = fakeProject();
     touch($root . '/vendor/bin/pest');

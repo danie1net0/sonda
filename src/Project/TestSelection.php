@@ -26,7 +26,7 @@ final readonly class TestSelection
         '--generate-baseline', '--use-baseline', '--group', '--covers', '--uses',
         '--requires-php-extension', '--include-path', '--list-tests-xml', '--log-junit',
         '--log-otr', '--log-teamcity', '--order-by', '--random-order-seed', '--testdox-html',
-        '--testdox-text', '--test-suffix', '--testsuite', '--exclude-testsuite',
+        '--testdox-text', '--test-suffix',
         '--log-events-text', '--log-events-verbose-text', '--extension', '-d',
         '--diff-context', '--repeat', '--retry', '--run-test-id', '--test-files-file',
         '--test-id-filter-file', '--timeout',
@@ -36,7 +36,16 @@ final readonly class TestSelection
     ];
 
     /**
+     * Options that choose among the suites of the configuration: beside a generated one, whose only
+     * suite is the paths given, they would leave it out. PHPUnit ignores them when paths are given.
+     *
+     * @var list<string>
+     */
+    private const array SUITE_FILTERS = ['--testsuite', '--exclude-testsuite'];
+
+    /**
      * @param list<string> $options the arguments that are not paths, minus `-c`/`--configuration` and its file
+     *                              and minus the suite filters, `--testsuite` and `--exclude-testsuite`, with their values
      * @param list<string> $paths   test files and directories, as given
      */
     public function __construct(public array $options, public array $paths, public ?string $configuration = null)
@@ -67,6 +76,16 @@ final readonly class TestSelection
                 [$configuration, $taken] = $found;
                 $index += $taken - 1;
 
+                continue;
+            }
+
+            if (in_array($argument, self::SUITE_FILTERS, true)) {
+                $index++;
+
+                continue;
+            }
+
+            if (self::isInlineSuiteFilter($argument)) {
                 continue;
             }
 
@@ -109,6 +128,12 @@ final readonly class TestSelection
         }
 
         return null;
+    }
+
+    /** Whether the argument is a suite filter with its value inline, as `--testsuite=Unit`. */
+    private static function isInlineSuiteFilter(string $argument): bool
+    {
+        return array_any(self::SUITE_FILTERS, static fn (string $filter): bool => str_starts_with($argument, $filter . '='));
     }
 
     /** @return array{non-empty-string, int} */
