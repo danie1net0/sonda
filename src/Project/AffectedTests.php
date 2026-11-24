@@ -103,9 +103,14 @@ final readonly class AffectedTests
     /** @param list<string> $excluded */
     private static function isTestOf(string $path, string $directory, string $prefix, string $suffix, array $excluded): bool
     {
-        return str_starts_with($path, $directory . '/')
-            && str_starts_with(basename($path), $prefix)
-            && str_ends_with($path, $suffix)
-            && ! array_any($excluded, static fn (string $exclusion): bool => $path === $exclusion || str_starts_with($path, $exclusion . '/'));
+        $isNamedAsTest = str_starts_with(basename($path), $prefix) && str_ends_with($path, $suffix);
+
+        return str_starts_with($path, $directory . '/') && $isNamedAsTest && ! self::isExcluded($path, $excluded);
+    }
+
+    /** @param list<string> $excluded */
+    private static function isExcluded(string $path, array $excluded): bool
+    {
+        return array_any($excluded, static fn (string $exclusion): bool => $path === $exclusion || str_starts_with($path, $exclusion . '/'));
     }
 }

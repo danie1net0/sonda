@@ -127,12 +127,12 @@ it('reads the prefix of the test directories and what their suite excludes, as P
         <testsuites>
             <testsuite name="Unit">
                 <directory prefix="Money">tests/Unit</directory>
-                <file>tests/Smoke.php</file>
+                <file> tests/Smoke.php </file>
+                <exclude></exclude>
+                <exclude>tests/Unit/Missing</exclude>
                 <exclude>tests/Unit/Fixtures</exclude>
                 <exclude> ./tests/Unit/LegacyTest.php </exclude>
                 <exclude>modules/*/tests/Fixtures</exclude>
-                <exclude>tests/Unit/Missing</exclude>
-                <exclude></exclude>
             </testsuite>
             <testsuite name="Feature">
                 <directory>tests/Feature</directory>

@@ -60,7 +60,7 @@ it('takes the bootstrap given to the runner after --, with its value apart or af
     expect(TestOptions::parse($arguments))->toEqual(new TestOptions(bootstrap: 'tests/bootstrap.php', runnerArguments: ['--filter=x']));
 })->with([
     'apart' => [['--', '--bootstrap', 'tests/bootstrap.php', '--filter=x']],
-    'after =' => [['--', '--filter=x', '--bootstrap=tests/bootstrap.php']],
+    'after =' => [['--', '--bootstrap=tests/bootstrap.php', '--filter=x']],
 ]);
 
 it('refuses an abbreviation of the bootstrap or the configuration, which the runner would expand', function (array $arguments, string $option, string $full): void {

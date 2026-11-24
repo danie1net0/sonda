@@ -69,16 +69,17 @@ it('tells the test files of a directory by the suffix its suite gives it', funct
 
 it('tells the test files of a directory by the prefix its suite gives it, and none its suite excludes', function (string $file): void {
     ['root' => $root, 'map' => $map, 'sources' => $sources] = affectedProject();
-    $testPaths = [[$root . '/tests/Unit', 'Order', 'Test.php', [$root . '/tests/Unit/Fixtures', $root . '/tests/Unit/LegacyTest.php']]];
+    touch($root . '/tests/Unit/OrderEditTest.php');
+    touch($root . '/tests/Unit/OrderingTest.php');
+    $testPaths = [[$root . '/tests/Unit', 'Order', 'Test.php', [$root . '/tests/Unit/Order', $root . '/tests/Unit/OrderLegacyTest.php']]];
 
-    expect(AffectedTests::of([$root . '/tests/Unit/OrderTest.php'], $map, $sources, $testPaths)->tests)->toBe([$root . '/tests/Unit/OrderTest.php'])
+    expect(AffectedTests::of([$root . '/tests/Unit/OrderEditTest.php', $root . '/tests/Unit/OrderingTest.php'], $map, $sources, $testPaths)->tests)->toBe([$root . '/tests/Unit/OrderEditTest.php', $root . '/tests/Unit/OrderingTest.php'])
         ->and(AffectedTests::of([$root . '/' . $file], $map, $sources, $testPaths))
         ->toEqual(new AffectedTests(null, "{$root}/{$file} changed and is neither a <source> file nor a test"));
 })->with([
     'without the prefix' => 'tests/Unit/NewTest.php',
-    'under an excluded directory' => 'tests/Unit/Fixtures/OrderFailingTest.php',
-    'excluded by its path' => 'tests/Unit/LegacyTest.php',
-    'beside an excluded directory with its name as prefix' => 'tests/Unit/FixturesOrderTest.php',
+    'under an excluded directory' => 'tests/Unit/Order/OrderFailingTest.php',
+    'excluded by its path' => 'tests/Unit/OrderLegacyTest.php',
 ]);
 
 it('runs the whole suite without a map', function (): void {
