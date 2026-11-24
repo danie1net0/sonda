@@ -148,6 +148,7 @@ final readonly class TestCommand
         if (! $instrumented->narrowsToFiles()) {
             $this->updateTestMap($mapPath, $projectRoot, $run, $output);
         }
+
         $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
 
         return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $status, $projectRoot, $output);
