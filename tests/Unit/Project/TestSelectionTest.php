@@ -76,6 +76,15 @@ it('keeps separate optional values accepted by the parallel runner', function (s
         ->toEqual(new TestSelection([$option, 'value'], []));
 })->with(['--colors', '--coverage-text']);
 
+it("keeps --shard's value apart as optional in ParaTest, and as required in Pest, which reads it first", function (): void {
+    expect(TestSelection::of(['--shard', '1/2', 'tests/Unit'], parallel: true))
+        ->toEqual(new TestSelection(['--shard', '1/2'], ['tests/Unit']))
+        ->and(TestSelection::of(['--shard', '--filter', 'x', 'tests/Unit'], parallel: true))
+        ->toEqual(new TestSelection(['--shard', '--filter', 'x'], ['tests/Unit']))
+        ->and(TestSelection::of(['--shard', '--filter', 'x', 'tests/Unit'], pest: true, parallel: true))
+        ->toEqual(new TestSelection(['--shard', '--filter'], ['x', 'tests/Unit']));
+});
+
 it('takes no next argument as the value of an optional option written with an empty value', function (string $option): void {
     expect(TestSelection::of([$option, 'tests/Unit', 'tests/Feature'], parallel: true))
         ->toEqual(new TestSelection([$option], ['tests/Unit', 'tests/Feature']));
@@ -139,7 +148,7 @@ function runnerValueOptions(): Generator
         yield $option => $arguments;
     }
 
-    foreach (['-d', '--max-batch-size', '-m', '--passthru-php', '--processes', '--max-processes', '--runner', '--tmp-dir', '--shard', '--shard-test-distribution', '--min', '--exactly', '--id', '--class', '--ignore', '--issue', '--pr', '--pull-request'] as $option) {
+    foreach (['-d', '--max-batch-size', '-m', '--passthru-php', '--processes', '--max-processes', '--runner', '--tmp-dir', '--shard', '--shard-test-distribution', '--shard-test-distribution-seed', '--min', '--exactly', '--id', '--class', '--ignore', '--issue', '--pr', '--pull-request', '--test-directory', '--assignee', '--ticket'] as $option) {
         $arguments = [];
         $arguments[] = $option;
 
