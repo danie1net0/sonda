@@ -1883,9 +1883,9 @@ it('rewrites a by-reference body by its own arrow, keeping parentheses, line bre
     <?php
     $wrapped = fn&() => ($x);
     $split = fn&(
-        array $options = [1 => 2],
+        array $options = [1 => (2)],
     )
-        => $options;
+        => $options[$key];
     class Box
     {
         public array $items {
@@ -1899,9 +1899,9 @@ it('rewrites a by-reference body by its own arrow, keeping parentheses, line bre
     <?php
     {p0}$wrapped = function&() use ($x) { {p2} return  ($x); };
     {p1}$split = function&(
-        array $options = [1 => 2],
-    )
-        { {p3} return  $options; };
+        array $options = [1 => (2)],
+    ) use ($key)
+        { {p3} return  $options[$key]; };
     class Box
     {
         public array $items {
