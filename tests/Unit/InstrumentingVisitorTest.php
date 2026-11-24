@@ -374,6 +374,29 @@ it('gives a multi-line arrow function every line but those of nested functions',
         ]);
 });
 
+it('keeps in a multi-line arrow function the line of a nested one that fits on it, and the line after', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $f = fn () => array_map(
+        fn ($x) => $x,
+        $items,
+    );
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$f = fn () => {o1}array_map(
+        fn ($x) => {o2}$x{c},
+        $items,
+    ){c};
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(2, true, '{closure}', 2, 5, [2, 3, 4, 5]),
+            2 => new Probe(3, true, '{closure}', 3, 3, [3]),
+        ]);
+});
+
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -1870,7 +1893,7 @@ it('turns an arrow function returning by reference into the closure it stands fo
             3 => new Probe(5, false, '{main}', 0, 0),
             4 => new Probe(2, true, '{closure}', 2, 2, [2]),
             5 => new Probe(3, true, '{closure}', 3, 3, [3]),
-            6 => new Probe(4, true, '{closure}', 4, 4, []),
+            6 => new Probe(4, true, '{closure}', 4, 4, [4]),
             7 => new Probe(4, true, '{closure}', 4, 4, [4]),
             8 => new Probe(4, true, '{closure}', 4, 4),
             9 => new Probe(4, false, '{closure}', 0, 0),

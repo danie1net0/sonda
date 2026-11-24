@@ -959,7 +959,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->edits[] = Edit::opening($start, $text, $node->getEndFilePos() + 1 - $start);
     }
 
-    /** @return list<int> lines of an expression, minus the lines of nested functions */
+    /**
+     * The lines of an expression, minus those of nested functions: all but the first, which the
+     * function shares with the code around it. A function on a single line takes none away.
+     *
+     * @return list<int>
+     */
     private function ownLines(Expr $expression): array
     {
         $lines = range($expression->getStartLine(), $expression->getEndLine());
@@ -969,7 +974,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         );
 
         foreach ($functions as $function) {
-            $lines = array_diff($lines, range($function->getStartLine() + 1, $function->getEndLine()));
+            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1));
         }
 
         return array_values($lines);
