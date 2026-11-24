@@ -14,6 +14,16 @@ beforeEach(function (): void {
     if (! onCoverage14()) {
         $this->markTestSkipped('php-code-coverage 14 only');
     }
+
+    $this->analysersBefore = new ReflectionProperty(Registry::class, 'analysers')->getValue();
+});
+
+afterEach(function (): void {
+    if (! onCoverage14()) {
+        return;
+    }
+
+    new ReflectionProperty(Registry::class, 'analysers')->setValue(null, $this->analysersBefore);
 });
 
 it('speaks to php-code-coverage 14 through its objects', function (): void {

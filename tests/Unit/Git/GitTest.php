@@ -17,16 +17,12 @@ function repositoryWithBranch(bool $orphan): string
 {
     $repository = TemporaryDirectory::create();
     $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
-    $git('init', '-q', '-b', 'master');
-    $git('config', 'user.email', 'tests@example.com');
-    $git('config', 'user.name', 'Tests');
+    gitRepository($repository);
     file_put_contents($repository . '/a.txt', 'one');
-    $git('add', '-A');
-    $git('commit', '-q', '-m', 'base');
+    commitAll($repository);
     $git('checkout', '-q', ...($orphan ? ['--orphan', 'island'] : ['-b', 'feature']));
     file_put_contents($repository . '/a.txt', 'two');
-    $git('add', '-A');
-    $git('commit', '-q', '-m', 'change');
+    commitAll($repository, 'change');
 
     return $repository;
 }
@@ -37,8 +33,7 @@ it('takes the merge base of a reference and HEAD as the base', function (): void
     // master moves on after the branch left it: the base stays where the branch began.
     Git::run($repository, ['checkout', '-q', 'master']);
     file_put_contents($repository . '/b.txt', 'later');
-    Git::run($repository, ['add', '-A']);
-    Git::run($repository, ['commit', '-q', '-m', 'later']);
+    commitAll($repository, 'later');
     Git::run($repository, ['checkout', '-q', 'feature']);
 
     expect(Git::base($repository, 'master'))->toBe($forkPoint)

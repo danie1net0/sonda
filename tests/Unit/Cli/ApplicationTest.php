@@ -2,24 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\Cli\{Application, CompareCommand, ProcessRunner, TestCommand};
-
-final class RecordingRunner implements ProcessRunner
-{
-    /** @var list<string> */
-    public array $command = [];
-
-    /** @var array<string, string> */
-    public array $environment = [];
-
-    public function run(array $command, array $environment, string $directory): int
-    {
-        $this->command = $command;
-        $this->environment = $environment;
-
-        return 0;
-    }
-}
+use Sonda\Cli\{Application, CompareCommand, TestCommand};
 
 /** @return array{0: Application, 1: resource, 2: resource, 3: RecordingRunner} */
 function application(): array

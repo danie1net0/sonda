@@ -8,7 +8,7 @@ use SebastianBergmann\CodeCoverage\Node\File;
 
 /**
  * The report node of a file with a function, a class method and a trait method, of which the
- * branch on line 7 ran and the one on line 13 did not.
+ * branch on line 5 (helper) ran and the one on line 12 (Order->total) did not.
  */
 function compatFileNode(): File
 {

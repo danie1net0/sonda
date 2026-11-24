@@ -8,14 +8,7 @@ declare(strict_types=1);
  */
 function runCommand(array $command, array $environment = []): string
 {
-    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 2), [...getenv(), ...$environment]);
-
-    if (! is_resource($process)) {
-        throw new RuntimeException('Could not start the process.');
-    }
-
-    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-    $status = proc_close($process);
+    [$status, $output] = commandStatusAndOutput($command, dirname(__DIR__, 2), [...getenv(), ...$environment]);
 
     expect($status)->toBe(0, $output);
 
@@ -113,14 +106,8 @@ it('measures a parallel run, merging the run of each worker', function (): void 
 });
 
 it('refuses to build a report without the required arguments', function (): void {
-    $process = proc_open([PHP_BINARY, 'report.php', '/runs'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 2));
+    [$status, $output] = commandStatusAndOutput([PHP_BINARY, 'report.php', '/runs'], dirname(__DIR__, 2));
 
-    if (! is_resource($process)) {
-        throw new RuntimeException('Could not start the process.');
-    }
-
-    $error = stream_get_contents($pipes[2]);
-
-    expect(proc_close($process))->toBe(1)
-        ->and($error)->toContain('usage: report.php');
+    expect($status)->toBe(1)
+        ->and($output)->toContain('usage: report.php');
 });

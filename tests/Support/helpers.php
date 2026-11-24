@@ -6,6 +6,8 @@ use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Data\ProcessedCodeCoverageData;
 use SebastianBergmann\CodeCoverage\Serialization\Unserializer;
 use SebastianBergmann\CodeCoverage\StaticAnalysis\{Registry, SourceAnalyser};
+use Sonda\Cli\ProcessRunner;
+use Sonda\Git\Git;
 use Sonda\Report\Compat\CoverageApis;
 use Sonda\{Filesystem, Hits, InstrumentingVisitor, Probe, SourceEditor, TestRecords};
 use PhpParser\{NodeTraverser, ParserFactory};
@@ -132,6 +134,58 @@ final class ForeignFileWrapper
     }
 }
 
+/**
+ * Runs a command and gives its exit code and everything it printed, its error output merged into
+ * its output: reading one pipe to the end before the other would hang once the command filled the
+ * second one.
+ *
+ * @param list<string>               $command
+ * @param array<string, string>|null $environment the whole environment of the command, or null for the one of the suite
+ *
+ * @return array{0: int, 1: string}
+ */
+function commandStatusAndOutput(array $command, ?string $directory = null, ?array $environment = null): array
+{
+    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $directory, $environment);
+
+    if (! is_resource($process)) {
+        throw new RuntimeException('Could not start ' . implode(' ', $command) . '.');
+    }
+
+    $output = (string) stream_get_contents($pipes[1]);
+
+    $result = [];
+    $result[] = proc_close($process);
+    $result[] = $output;
+
+    return $result;
+}
+
+/** Stands in for a process runner: records the last command it was given and ends it with a status. */
+final class RecordingRunner implements ProcessRunner
+{
+    /** @var list<string> */
+    public array $command = [];
+
+    /** @var array<string, string> */
+    public array $environment = [];
+
+    public string $directory = '';
+
+    public function __construct(private readonly int $status = 0)
+    {
+    }
+
+    public function run(array $command, array $environment, string $directory): int
+    {
+        $this->command = $command;
+        $this->environment = $environment;
+        $this->directory = $directory;
+
+        return $this->status;
+    }
+}
+
 final class TemporaryDirectory
 {
     /** @var list<string> */
@@ -153,6 +207,21 @@ final class TemporaryDirectory
     }
 }
 
+/** Makes a directory a git repository on master, with an author for its commits. */
+function gitRepository(string $directory): void
+{
+    Git::run($directory, ['init', '-q', '-b', 'master']);
+    Git::run($directory, ['config', 'user.email', 'tests@example.com']);
+    Git::run($directory, ['config', 'user.name', 'Tests']);
+}
+
+/** Commits everything in the working tree of a repository, new files included. */
+function commitAll(string $directory, string $message = 'base'): void
+{
+    Git::run($directory, ['add', '-A']);
+    Git::run($directory, ['commit', '-q', '-m', $message]);
+}
+
 /**
  * Runs the visitor over a piece of code and applies its edits.
  *
@@ -172,6 +241,28 @@ function instrumentCode(string $code, bool $strict = false, bool $fast = false, 
     $result[] = $visitor->probes();
 
     return $result;
+}
+
+/**
+ * The lines the branch probes start on, each once, in order.
+ *
+ * @param array<int, Probe> $probes
+ *
+ * @return list<int>
+ */
+function branchLinesOf(array $probes): array
+{
+    $lines = [];
+
+    foreach ($probes as $probe) {
+        if ($probe->isBranch) {
+            $lines[$probe->lineStart] = $probe->lineStart;
+        }
+    }
+
+    ksort($lines);
+
+    return array_values($lines);
 }
 
 /**

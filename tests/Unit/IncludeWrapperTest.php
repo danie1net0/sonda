@@ -10,6 +10,29 @@ function wrapping(Closure $copyFor): void
     IncludeWrapper::register($copyFor);
 }
 
+/**
+ * The warnings PHP gives while an operation runs, kept out of the output of the test.
+ *
+ * @return list<string>
+ */
+function warningsDuring(Closure $operation): array
+{
+    $warnings = [];
+    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+        $warnings[] = $message;
+
+        return true;
+    });
+
+    try {
+        $operation();
+    } finally {
+        restore_error_handler();
+    }
+
+    return $warnings;
+}
+
 afterEach(function (): void {
     IncludeWrapper::unregister();
 });
@@ -169,18 +192,9 @@ it('touches, changes the mode, the owner and the group of a file, and refuses va
 it('fails to change the mode of a missing file, with the warning PHP gives', function (): void {
     $path = TemporaryDirectory::create() . '/missing.txt';
     wrapping(static fn (): ?string => null);
-    $warnings = [];
-    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
-        $warnings[] = $message;
-
-        return true;
-    });
-
-    try {
+    $warnings = warningsDuring(static function () use ($path, &$changed): void {
         $changed = chmod($path, 0o600);
-    } finally {
-        restore_error_handler();
-    }
+    });
 
     expect($changed)->toBeFalse()
         ->and(implode("\n", $warnings))->toContain('No such file or directory');
@@ -205,37 +219,28 @@ it('stats files and links, and answers false without a warning for a missing one
     symlink($directory . '/file.txt', $directory . '/link.txt');
     symlink($directory . '/gone.txt', $directory . '/dangling.txt');
     wrapping(static fn (): ?string => null);
-    $warnings = [];
-    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
-        $warnings[] = $message;
-
-        return true;
+    $stats = [];
+    $warnings = warningsDuring(static function () use ($directory, &$stats): void {
+        $stats['isFile'] = is_file($directory . '/file.txt');
+        $stats['isLink'] = is_link($directory . '/link.txt');
+        $stats['linkTargetIsFile'] = is_file($directory . '/link.txt');
+        $stats['linkSize'] = lstat($directory . '/link.txt')['size'];
+        $stats['targetSize'] = stat($directory . '/link.txt')['size'];
+        $stats['dangling'] = is_link($directory . '/dangling.txt');
+        $stats['missing'] = file_exists($directory . '/missing.txt');
+        $stats['missingLink'] = is_link($directory . '/missing.txt');
+        $stats['quietMissing'] = new IncludeWrapper()->url_stat($directory . '/missing.txt', 0);
     });
 
-    try {
-        $isFile = is_file($directory . '/file.txt');
-        $isLink = is_link($directory . '/link.txt');
-        $linkTargetIsFile = is_file($directory . '/link.txt');
-        $linkSize = lstat($directory . '/link.txt')['size'];
-        $targetSize = stat($directory . '/link.txt')['size'];
-        $dangling = is_link($directory . '/dangling.txt');
-        $missing = file_exists($directory . '/missing.txt');
-        $missingLink = is_link($directory . '/missing.txt');
-        $wrapper = new IncludeWrapper();
-        $quietMissing = $wrapper->url_stat($directory . '/missing.txt', 0);
-    } finally {
-        restore_error_handler();
-    }
-
-    expect($isFile)->toBeTrue()
-        ->and($isLink)->toBeTrue()
-        ->and($linkTargetIsFile)->toBeTrue()
-        ->and($targetSize)->toBe(1)
-        ->and($linkSize)->not->toBe(1)
-        ->and($dangling)->toBeTrue()
-        ->and($missing)->toBeFalse()
-        ->and($missingLink)->toBeFalse()
-        ->and($quietMissing)->toBeFalse()
+    expect($stats['isFile'])->toBeTrue()
+        ->and($stats['isLink'])->toBeTrue()
+        ->and($stats['linkTargetIsFile'])->toBeTrue()
+        ->and($stats['targetSize'])->toBe(1)
+        ->and($stats['linkSize'])->not->toBe(1)
+        ->and($stats['dangling'])->toBeTrue()
+        ->and($stats['missing'])->toBeFalse()
+        ->and($stats['missingLink'])->toBeFalse()
+        ->and($stats['quietMissing'])->toBeFalse()
         ->and($warnings)->toBe([]);
 });
 
@@ -276,19 +281,10 @@ it('creates, renames, lists and removes files and directories', function (): voi
 
 it('fails to open what does not exist with the warnings PHP gives', function (): void {
     wrapping(static fn (): ?string => null);
-    $warnings = [];
-    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
-        $warnings[] = $message;
-
-        return true;
-    });
-
-    try {
+    $warnings = warningsDuring(static function () use (&$file, &$directory): void {
         $file = fopen('/nowhere/file.txt', 'r');
         $directory = opendir('/nowhere');
-    } finally {
-        restore_error_handler();
-    }
+    });
 
     expect($file)->toBeFalse()
         ->and($directory)->toBeFalse()
@@ -333,17 +329,12 @@ it('opens a relative path from the working directory, not through the include pa
     $includePath = (string) get_include_path();
     set_include_path($directory);
     wrapping(static fn (): ?string => null);
-    $warnings = [];
-    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
-        $warnings[] = $message;
-
-        return true;
-    });
 
     try {
-        $handle = fopen($name, 'r');
+        $warnings = warningsDuring(static function () use ($name, &$handle): void {
+            $handle = fopen($name, 'r');
+        });
     } finally {
-        restore_error_handler();
         set_include_path($includePath);
     }
 
@@ -389,19 +380,10 @@ it('tells a missing owner from a missing group by the name each one is given', f
     $path = TemporaryDirectory::create() . '/file.txt';
     file_put_contents($path, 'x');
     wrapping(static fn (): ?string => null);
-    $warnings = [];
-    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
-        $warnings[] = $message;
-
-        return true;
-    });
-
-    try {
+    $warnings = warningsDuring(static function () use ($path, &$owned, &$grouped): void {
         $owned = chown($path, 'sonda-missing-user');
         $grouped = chgrp($path, 'sonda-missing-group');
-    } finally {
-        restore_error_handler();
-    }
+    });
 
     expect($owned)->toBeFalse()
         ->and($grouped)->toBeFalse()

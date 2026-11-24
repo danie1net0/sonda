@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Fixture\Project\Tests\{DiscountTest, ShippingTest};
-use Sonda\Git\Git;
 
 /**
  * A project in its own directory, built from the fixture: the sonda vendor stands in for its
@@ -104,7 +103,7 @@ function laravelLikeProject(): string
         protected function setUp(): void
         {
             $token = getenv('TEST_TOKEN');
-            $compiled = (getenv('VIEW_COMPILED_PATH') ?: sys_get_temp_dir() . '/greeting-' . getmypid()) . ($token === false ? '' : '/test_' . $token);
+            $compiled = (getenv('VIEW_COMPILED_PATH') ?: dirname(__DIR__) . '/storage/views') . ($token === false ? '' : '/test_' . $token);
             $container = new Container();
             $container->instance('blade.compiler', new BladeCompiler(new Filesystem(), $compiled));
             Container::setInstance($container);
@@ -199,34 +198,17 @@ function sondaIn(string $root, array $environment, string ...$arguments): array
     $inherited = getenv();
     unset($inherited['TEST_TOKEN']);
 
-    $process = proc_open(
+    return commandStatusAndOutput(
         [PHP_BINARY, dirname(__DIR__, 2) . '/bin/sonda', ...$arguments],
-        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-        $pipes,
         $root,
         [...$inherited, 'XDG_CACHE_HOME' => $root . '/.cache', ...$environment],
     );
-
-    if (! is_resource($process)) {
-        throw new RuntimeException('Could not start o sonda.');
-    }
-
-    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-
-    $result = [];
-    $result[] = proc_close($process);
-    $result[] = $output;
-
-    return $result;
 }
 
 function commitEverything(string $root): void
 {
-    Git::run($root, ['init', '-q', '-b', 'master']);
-    Git::run($root, ['config', 'user.email', 'tests@example.com']);
-    Git::run($root, ['config', 'user.name', 'Tests']);
-    Git::run($root, ['add', '-A']);
-    Git::run($root, ['commit', '-q', '-m', 'base']);
+    gitRepository($root);
+    commitAll($root);
 }
 
 it('measures a project in parallel with nothing installed in it', function (): void {
@@ -543,7 +525,7 @@ it('checks the files named explicitly whole, without a change summary', function
 
     expect($status)->toBe(1)
         ->and($output)->toContain("Coverage: lines 1/1 (100.00%), branches 2/3 (66.67%)\nUncovered:\nsrc/Shipping.php: branches 11\n")
-        ->not->toContain('Do que mudou');
+        ->not->toContain('Of what changed');
 });
 
 it('measures the whole project, views included, when nothing changed in the source but a floor was asked for', function (): void {

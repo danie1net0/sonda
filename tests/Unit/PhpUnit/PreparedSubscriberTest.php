@@ -38,10 +38,21 @@ it('prepares the views with the application a test has booted', function (): voi
 });
 
 it('does nothing when no views were configured', function (): void {
+    $root = TemporaryDirectory::create();
+    mkdir($root . '/views');
+    Views::configure(new Settings($root . '/vendor/autoload.php', [$root . '/views'], [], [], $root . '/cache', $root . '/runs', true, true, null, [$root . '/views']), new Instrumenter());
     Views::configure(new Settings('a', ['a'], [], [], 'c', 'o', true, true, null), new Instrumenter());
-    Container::setInstance();
+    $resolved = 0;
+    $application = new Container();
+    $application->bind('blade.compiler', static function () use (&$resolved, $root): BladeCompiler {
+        $resolved++;
+
+        return new BladeCompiler(new Filesystem(), $root . '/compiled');
+    });
+    Container::setInstance($application);
 
     new PreparedSubscriber()->notify(preparedEvent());
 
-    expect(Container::getInstance()->bound('blade.compiler'))->toBeFalse();
+    expect(Views::instance())->toBeNull()
+        ->and($resolved)->toBe(0);
 });

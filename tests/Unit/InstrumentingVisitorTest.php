@@ -1804,8 +1804,7 @@ it('probes an if that only looks like a Livewire guard: another method, an else,
 
     [, $probes] = instrumentCode($source, strict: true);
 
-    $branchLines = array_values(array_unique(array_map(static fn (Probe $probe): int => $probe->lineStart, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))));
-    sort($branchLines);
+    $branchLines = branchLinesOf($probes);
 
     expect($branchLines)->toBe([2, 3, 4, 5, 6]);
 });
@@ -1856,8 +1855,7 @@ function bladeBookkeeping(): string
 it('leaves alone the decisions Blade writes around the template of a view, and keeps those of the template', function (): void {
     [$code, $probes] = instrumentCode(bladeBookkeeping(), strict: true, mainScope: 'view');
 
-    $branchLines = array_values(array_unique(array_map(static fn (Probe $probe): int => $probe->lineStart, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))));
-    sort($branchLines);
+    $branchLines = branchLinesOf($probes);
 
     // Only the template's decisions remain: @error's "has the field an error?", its body (line 32) and
     // synthetic else (line 35), and @forelse's loop and emptiness (line 36).
@@ -1909,8 +1907,7 @@ it('keeps as decisions the view conditions that only resemble what Blade writes'
 
     [, $probes] = instrumentCode($source, strict: true, mainScope: 'view');
 
-    $branchLines = array_values(array_unique(array_map(static fn (Probe $probe): int => $probe->lineStart, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))));
-    sort($branchLines);
+    $branchLines = branchLinesOf($probes);
 
     expect($branchLines)->toBe([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
 });
@@ -1918,7 +1915,7 @@ it('keeps as decisions the view conditions that only resemble what Blade writes'
 it('probes as decisions outside a view the defaults Blade fills in', function (): void {
     [, $probes] = instrumentCode("<?php\n\$x = \$__data ?? 'default';\n\$__key ??= 1;\n\$attributes ??= new Bag();\n", strict: true);
 
-    $branchLines = array_values(array_unique(array_map(static fn (Probe $probe): int => $probe->lineStart, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))));
+    $branchLines = branchLinesOf($probes);
 
     expect($branchLines)->toBe([2, 3, 4]);
 });
@@ -1950,7 +1947,7 @@ it('does not count generated Livewire slot cleanup as a template decision', func
     $branches = array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch);
 
     expect($branches)->toHaveCount(2)
-        ->and(array_values(array_unique(array_map(static fn (Probe $probe): int => $probe->lineStart, $branches))))->toBe([3])
+        ->and(branchLinesOf($branches))->toBe([3])
         ->and($code)->toContain('unset($__slots)')
         ->and(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === 2))->not->toBeEmpty();
 });

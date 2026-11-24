@@ -4,19 +4,6 @@ declare(strict_types=1);
 
 use Sonda\Restart;
 
-/** @return array{0: int, 1: string} the exit code and what the command printed */
-function commandStatusAndOutput(string ...$command): array
-{
-    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-
-    $result = [];
-    $result[] = proc_close($process);
-    $result[] = $output;
-
-    return $result;
-}
-
 it('starts the process again with the prepend file, keeping its arguments', function (): void {
     $script = TemporaryDirectory::create() . '/runner.php';
     file_put_contents($script, '<?php');
@@ -49,7 +36,7 @@ it('writes a PHP that always runs with the prepend file, whatever the characters
     file_put_contents($script, '<?php echo ini_get("auto_prepend_file"), ":", $argv[1], ":", PHP_BINARY; exit(7);');
 
     $launcher = Restart::launcher($directory, PHP_BINARY, $prepend);
-    [$status, $output] = commandStatusAndOutput($launcher, $script, 'two words');
+    [$status, $output] = commandStatusAndOutput([$launcher, $script, 'two words']);
 
     expect($launcher)->toBe($directory . '/php-with-prepend')
         ->and(fileperms($launcher) & 0o777)->toBe(0o700)
@@ -126,18 +113,28 @@ it('runs the command as a child where PHP cannot replace the process', function 
     expect($calls)->toBe([['spawn', ['/usr/bin/php', 'runner.php']], ['terminate', 0]]);
 });
 
-it('uses the functions of PHP, replacing the process only where it can', function (): void {
-    $functions = static function (Restart $restart): array {
-        $names = [];
+/**
+ * The names of the functions a restart replaces the process with, spawns a child with and exits
+ * with, null for one it lacks.
+ *
+ * @return list<string|null>
+ */
+function restartFunctions(Restart $restart): array
+{
+    $names = [];
 
-        foreach (['replace', 'spawn', 'terminate'] as $property) {
-            $function = new ReflectionProperty($restart, $property)->getValue($restart);
-            $names[] = $function instanceof Closure ? new ReflectionFunction($function)->getName() : null;
-        }
+    foreach (['replace', 'spawn', 'terminate'] as $property) {
+        $function = new ReflectionProperty($restart, $property)->getValue($restart);
+        $names[] = $function instanceof Closure ? new ReflectionFunction($function)->getName() : null;
+    }
 
-        return $names;
-    };
+    return $names;
+}
 
-    expect($functions(Restart::native(false)))->toBe([null, 'spawn', 'exit'])
-        ->and(function_exists('pcntl_exec') ? $functions(Restart::native(true)) : ['pcntl_exec', 'spawn', 'exit'])->toBe(['pcntl_exec', 'spawn', 'exit']);
+it('uses the functions of PHP, without replacing the process where it cannot', function (): void {
+    expect(restartFunctions(Restart::native(false)))->toBe([null, 'spawn', 'exit']);
 });
+
+it('replaces the process with pcntl_exec where PHP has it', function (): void {
+    expect(restartFunctions(Restart::native(true)))->toBe(['pcntl_exec', 'spawn', 'exit']);
+})->skip(! function_exists('pcntl_exec'), 'pcntl is not installed.');
