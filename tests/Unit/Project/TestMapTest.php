@@ -104,15 +104,37 @@ it('reads a map holding objects as an empty one, without reviving them', functio
         ->and(RevivalWitness::$revived)->toBeFalse();
 });
 
-it('reads a map whose properties are not of their types as an empty one', function (string $contents): void {
+it('reads anything but test files mapped to lists of source files as an empty map, without a warning', function (string $contents): void {
     $path = TemporaryDirectory::create() . '/tests.map';
     file_put_contents($path, $contents);
+    $warnings = [];
+    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+        $warnings[] = $message;
 
-    expect(TestMap::load($path, '/project')->sources)->toBe([]);
+        return true;
+    });
+
+    try {
+        $sources = TestMap::load($path, '/project')->sources;
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($sources)->toBe([])
+        ->and($warnings)->toBe([]);
 })->with([
-    'sources that are no array' => ['O:21:"Sonda\\Project\\TestMap":1:{s:7:"sources";s:1:"x";}'],
-    'a test file that is no string' => ['O:21:"Sonda\\Project\\TestMap":1:{s:7:"sources";a:1:{i:7;a:0:{}}}'],
-    'a source file that is no string' => ['O:21:"Sonda\\Project\\TestMap":1:{s:7:"sources";a:1:{s:15:"tests/ATest.php";a:1:{i:0;a:0:{}}}}'],
+    'no serialization' => ['not serialized'],
+    'a cut file' => [substr(serialize(['tests/ATest.php' => ['app/A.php']]), 0, 20)],
+    'a scalar' => [serialize('tests/ATest.php')],
+    'a list of paths' => [serialize(['tests/ATest.php'])],
+    'a map object without its properties' => ['O:21:"Sonda\\Project\\TestMap":0:{}'],
+    'a map object with another property' => ['O:21:"Sonda\\Project\\TestMap":1:{s:5:"tests";a:0:{}}'],
+    'a map object with its sources' => [serialize(new TestMap(['tests/ATest.php' => ['app/A.php']]))],
+    'sources that are no array' => [serialize(['tests/ATest.php' => 'app/A.php'])],
+    'a test file that is no string' => [serialize([7 => []])],
+    'a source file that is no string' => [serialize(['tests/ATest.php' => [['app/A.php']]])],
+    'source files that are no list' => [serialize(['tests/ATest.php' => ['first' => 'app/A.php']])],
+    'a null source file' => [serialize(['tests/ATest.php' => [null]])],
 ]);
 
 it('maps each test file of a run to the source files its tests ran, sorted', function (): void {

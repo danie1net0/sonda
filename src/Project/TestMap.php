@@ -6,7 +6,6 @@ namespace Sonda\Project;
 
 use Closure;
 use RuntimeException;
-use TypeError;
 use Sonda\{Filesystem, Run};
 
 use function dirname;
@@ -31,27 +30,21 @@ final readonly class TestMap
     {
         $root = rtrim($projectRoot, '/');
 
-        // A missing or unreadable file fails the read. Typed properties are checked while the file is
-        // unserialized: a map whose sources are not an array of path lists fails there or while its
-        // paths move, and is no map this command wrote.
+        // A missing or unreadable file fails the read.
         try {
-            $map = unserialize(Filesystem::read($path), ['allowed_classes' => [self::class]]);
-
-            if (! $map instanceof self) {
-                return new self();
-            }
-
-            return $map->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
-        } catch (TypeError|RuntimeException) {
+            $sources = self::unserialized(Filesystem::read($path));
+        } catch (RuntimeException) {
             return new self();
         }
+
+        return new self(self::validated($sources))->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
     }
 
     /** Written whole and then moved into place: a parallel run never reads half a map. */
     public function save(string $path, string $projectRoot): void
     {
         Filesystem::ensureDirectory(dirname($path));
-        Filesystem::writeAtomically($path, serialize($this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))));
+        Filesystem::writeAtomically($path, serialize($this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))->sources));
     }
 
     /**
@@ -99,6 +92,47 @@ final readonly class TestMap
         $wanted = array_flip($sources);
 
         return array_keys(array_filter($this->sources, static fn (array $ran): bool => array_any($ran, static fn (string $source): bool => isset($wanted[$source]))));
+    }
+
+    /**
+     * What a file holds, revived as plain values only: an object comes back incomplete, a value
+     * that is no serialization as false, without the warning it raises.
+     */
+    private static function unserialized(string $contents): mixed
+    {
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            return unserialize($contents, ['allowed_classes' => false]);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * The sources of a map read: test files, each with the list of the source files its tests ran.
+     * Anything else is no map this command wrote, and reads as an empty one.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function validated(mixed $read): array
+    {
+        $sources = [];
+
+        // A scalar turns into a list, and an object, revived incomplete, into its properties with the
+        // name of its class: neither has paths for keys.
+        foreach ((array) $read as $testFile => $ran) {
+            // Only a list of paths is the same list once its paths are kept and renumbered.
+            $paths = array_values(array_filter((array) $ran, is_string(...)));
+
+            if (! is_string($testFile) || $paths !== $ran) {
+                return [];
+            }
+
+            $sources[$testFile] = $paths;
+        }
+
+        return $sources;
     }
 
     /** @param Closure(string): string $move what becomes of each path */
