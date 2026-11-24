@@ -2236,10 +2236,10 @@ it('turns an arrow function returning by reference into the closure it stands fo
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$f = function&(int $x, $y = A::B) use ($a): int { {p4} return  $a[$x]; };
-    {p1}$g = static function&() use ($b) { {p5} return  $b; };
-    {p2}$h = function&($x) use ($z, $list, $w) { {p6} return  $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
-    {p3}$i = #[Pure] function&() use ($items): array { {p10} return  $items; };
+    {p0}$f = @function&(int $x, $y = A::B) use ($a): int { {p4} return  $a[$x]; };
+    {p1}$g = @static function&() use ($b) { {p5} return  $b; };
+    {p2}$h = @function&($x) use ($z, $list, $w) { {p6} return  $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
+    {p3}$i = @#[Pure] function&() use ($items): array { {p10} return  $items; };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
@@ -2254,6 +2254,21 @@ it('turns an arrow function returning by reference into the closure it stands fo
             9 => new Probe(4, false, '{closure}', 0, 0),
             10 => new Probe(5, true, '{closure}', 5, 5, [5]),
         ]);
+});
+
+it('captures for a by-reference arrow function no variable of the anonymous classes its expression creates', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $first = fn&(array &$items) => $items[new class($offset) { public function key(): int { $index = 0; return $index; } }->key()];
+    $own = fn&(array &$items) => $items[new class { public function key(): int { return $this->index; } }->key()];
+    PHP . "\n");
+
+    // Only a closure that captures needs the `@`: `use` warns when a captured variable is missing.
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$first = @function&(array &$items) use ($offset) { {p2} return  $items[new class($offset) { public function key(): int { {p3}$index = 0; {p4}return $index; } }->key()]; };
+    {p1}$own = function&(array &$items) { {p5} return  $items[new class { public function key(): int { {p6}return $this->index; } }->key()]; };
+    PHP . "\n"));
 });
 
 it('rewrites a by-reference body by its own arrow, keeping parentheses, line breaks and the arrows before it', function (): void {
@@ -2275,8 +2290,8 @@ it('rewrites a by-reference body by its own arrow, keeping parentheses, line bre
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$wrapped = function&() use ($x) { {p2} return  ($x); };
-    {p1}$split = function&(
+    {p0}$wrapped = @function&() use ($x) { {p2} return  ($x); };
+    {p1}$split = @function&(
         array $options = [1 => (2)],
     ) use ($key)
         { {p3} return  $options[$key]; };
@@ -2307,9 +2322,9 @@ it('puts the use clause of a by-reference arrow function after a last default th
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$array = function&($a = array()) use ($b) { {p3} return  $b; };
-    {p1}$object = function&($a = new ArrayObject()) use ($b) { {p4} return  $b; };
-    {p2}$grouped = function&($a = (1 + 2)) use ($b) { {p5} return  $b; };
+    {p0}$array = @function&($a = array()) use ($b) { {p3} return  $b; };
+    {p1}$object = @function&($a = new ArrayObject()) use ($b) { {p4} return  $b; };
+    {p2}$grouped = @function&($a = (1 + 2)) use ($b) { {p5} return  $b; };
     PHP . "\n"));
 });
 

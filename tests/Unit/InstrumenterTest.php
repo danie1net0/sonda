@@ -135,6 +135,33 @@ it('records the hits of a closure in a constant expression', function (): void {
         ->and(array_keys(Hits::$current['file']))->toEqualCanonicalizing([1, 3, 4]);
 })->skip(PHP_VERSION_ID < 80500, 'PHP allows closures in constant expressions from 8.5 on');
 
+it('creates a by-reference arrow function without a warning for a variable missing from its scope', function (): void {
+    $code = "<?php\nreturn static function (): array {\n    \$present = 1;\n    \$pick = static fn&() => \$missing;\n\n    return [\$pick(), (fn&() => \$present)()];\n};\n";
+    $reported = static function (Closure $closure): array {
+        $warnings = [];
+        $reporting = error_reporting(E_ALL);
+        set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            if ((error_reporting() & $level) !== 0) {
+                $warnings[] = $message;
+            }
+
+            return true;
+        });
+
+        try {
+            $outcome = [$closure(), $warnings];
+        } finally {
+            restore_error_handler();
+            error_reporting($reporting);
+        }
+
+        return $outcome;
+    };
+
+    expect($reported(instrumentedClosure($code, new Instrumenter())))->toBe($reported(require writeSource($code)))
+        ->and($reported(require writeSource($code)))->toBe([[null, 1], []]);
+});
+
 it('fingerprints the code of its sources and its mode', function (): void {
     $contents = implode('', array_map(file_get_contents(...), Instrumenter::sources()));
 

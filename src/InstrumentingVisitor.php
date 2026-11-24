@@ -312,12 +312,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * becomes the closure it is sugar for, `function&(...) use (...) { probe; return expr; }`, with
      * the variables of the expression captured by value, as the arrow function captures them. Only
      * the keyword and the arrow are replaced, so the line breaks of the signature stay where they are.
+     *
+     * The arrow function skips a variable its scope lacks, where `use` warns: `@` keeps the creation
+     * of the closure silent. The body runs later, out of its reach.
      */
     private function rewriteByReferenceArrowFunction(ArrowFunction $node): void
     {
         $arrowKeyword = $this->nextTokenOfKind($node->getStartTokenPos(), T_FN);
         $captured = $this->capturedVariables($node);
         $use = $captured === [] ? '' : ' use ($' . implode(', $', $captured) . ')';
+
+        if ($captured !== []) {
+            $this->edits[] = Edit::opening($node->getStartFilePos(), '@');
+        }
 
         $this->edits[] = Edit::opening($this->tokens[$arrowKeyword]->pos, 'function', 2);
         $this->edits[] = Edit::opening($this->parametersEnd($node, $arrowKeyword)->pos + 1, $use);
@@ -366,8 +373,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The variables an arrow function takes from its scope: those its expression reads, minus its
-     * parameters; the parameters of nested arrow functions and the bodies of nested closures do not
-     * count, but what those closures `use` does.
+     * parameters; the parameters of nested arrow functions and the bodies of nested closures and
+     * anonymous classes do not count, but what those closures `use` and those classes get does.
      *
      * @return list<string>
      */
@@ -390,6 +397,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->collectVariables($use->var, $excluded, $found);
             }
 
+            return;
+        }
+
+        if ($node instanceof ClassLike) {
             return;
         }
 
