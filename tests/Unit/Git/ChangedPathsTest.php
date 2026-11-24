@@ -7,9 +7,7 @@ use Sonda\Git\{ChangedPaths, Git};
 it('lists every path changed since the merge base: committed, modified, deleted, renamed and new, of any kind', function (): void {
     $repository = TemporaryDirectory::create();
     $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
-    $git('init', '-q', '-b', 'master');
-    $git('config', 'user.email', 'tests@example.com');
-    $git('config', 'user.name', 'Tests');
+    gitRepository($repository);
     mkdir($repository . '/app');
     file_put_contents($repository . '/.gitignore', "ignored.txt\n");
 
@@ -17,8 +15,7 @@ it('lists every path changed since the merge base: committed, modified, deleted,
         file_put_contents($repository . '/' . $file, "content of {$file}\n");
     }
 
-    $git('add', '-A');
-    $git('commit', '-q', '-m', 'base');
+    commitAll($repository);
     $git('checkout', '-q', '-b', 'feature');
     file_put_contents($repository . '/app/Committed.php', 'changed');
     $git('commit', '-q', '-am', 'feature');
@@ -45,12 +42,9 @@ it('lists every path changed since the merge base: committed, modified, deleted,
 
 it('lists nothing when nothing changed', function (): void {
     $repository = TemporaryDirectory::create();
-    Git::run($repository, ['init', '-q', '-b', 'master']);
-    Git::run($repository, ['config', 'user.email', 'tests@example.com']);
-    Git::run($repository, ['config', 'user.name', 'Tests']);
+    gitRepository($repository);
     file_put_contents($repository . '/a.txt', 'a');
-    Git::run($repository, ['add', '-A']);
-    Git::run($repository, ['commit', '-q', '-m', 'base']);
+    commitAll($repository);
 
     expect(ChangedPaths::since($repository, 'master'))->toBe([]);
 });
@@ -58,12 +52,9 @@ it('lists nothing when nothing changed', function (): void {
 it('names the paths from the top level of the repository for a project in a subdirectory of it', function (): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
-    Git::run($repository, ['init', '-q', '-b', 'master']);
-    Git::run($repository, ['config', 'user.email', 'tests@example.com']);
-    Git::run($repository, ['config', 'user.name', 'Tests']);
+    gitRepository($repository);
     file_put_contents($repository . '/project/app/Order.php', 'one');
-    Git::run($repository, ['add', '-A']);
-    Git::run($repository, ['commit', '-q', '-m', 'base']);
+    commitAll($repository);
     file_put_contents($repository . '/project/app/Order.php', 'two');
     file_put_contents($repository . '/project/app/Fresh.php', 'new');
 

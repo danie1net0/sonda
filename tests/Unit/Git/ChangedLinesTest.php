@@ -12,9 +12,7 @@ function repositoryWithLineChanges(): string
 {
     $repository = TemporaryDirectory::create();
     $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
-    $git('init', '-q', '-b', 'master');
-    $git('config', 'user.email', 'tests@example.com');
-    $git('config', 'user.name', 'Tests');
+    gitRepository($repository);
     mkdir($repository . '/app');
     file_put_contents($repository . '/.gitignore', "app/Ignored.php\n");
     $tenLines = implode("\n", array_map(static fn (int $line): string => "// line {$line}", range(1, 10))) . "\n";
@@ -23,14 +21,12 @@ function repositoryWithLineChanges(): string
         file_put_contents($repository . '/' . $file, "<?php\n" . $tenLines);
     }
 
-    $git('add', '-A');
-    $git('commit', '-q', '-m', 'base');
+    commitAll($repository);
     $git('checkout', '-q', '-b', 'feature');
     // Service.php: line 3 replaced, two lines inserted after line 7 (so 8 and 9 are new).
     file_put_contents($repository . '/app/Service.php', "<?php\n// line 1\n// changed 2\n// line 3\n// line 4\n// line 5\n// line 6\n// new 7\n// new 8\n// line 7\n// line 8\n// line 9\n// line 10\n");
     file_put_contents($repository . '/app/Added.php', "<?php\n// one\n// two\n");
-    $git('add', '-A');
-    $git('commit', '-q', '-m', 'feature');
+    commitAll($repository, 'feature');
     $git('checkout', '-q', 'master');
     file_put_contents($repository . '/app/Untouched.php', "<?php\n// master moved on\n" . $tenLines);
     $git('commit', '-q', '-am', 'master moves on');
@@ -64,12 +60,9 @@ it('maps each changed PHP file to the lines its change added or replaced, and a 
 
 it('maps nothing when nothing changed', function (): void {
     $repository = TemporaryDirectory::create();
-    Git::run($repository, ['init', '-q', '-b', 'master']);
-    Git::run($repository, ['config', 'user.email', 'tests@example.com']);
-    Git::run($repository, ['config', 'user.name', 'Tests']);
+    gitRepository($repository);
     file_put_contents($repository . '/a.php', '<?php');
-    Git::run($repository, ['add', '-A']);
-    Git::run($repository, ['commit', '-q', '-m', 'base']);
+    commitAll($repository);
 
     expect(ChangedLines::since($repository, 'master'))->toBe([]);
 });
@@ -77,17 +70,13 @@ it('maps nothing when nothing changed', function (): void {
 it('takes the reference itself as the base when there is no merge base, as in a shallow clone', function (): void {
     $repository = TemporaryDirectory::create();
     $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
-    $git('init', '-q', '-b', 'master');
-    $git('config', 'user.email', 'tests@example.com');
-    $git('config', 'user.name', 'Tests');
+    gitRepository($repository);
     file_put_contents($repository . '/a.php', "<?php\n// one\n");
-    $git('add', '-A');
-    $git('commit', '-q', '-m', 'base');
+    commitAll($repository);
     // An orphan branch shares no history with master: merge-base fails, as it does between the shallow commits of CI.
     $git('checkout', '-q', '--orphan', 'island');
     file_put_contents($repository . '/a.php', "<?php\n// two\n");
-    $git('add', '-A');
-    $git('commit', '-q', '-m', 'island');
+    commitAll($repository, 'island');
     $real = (string) realpath($repository);
 
     expect(ChangedLines::since($repository, 'master'))->toBe([$real . '/a.php' => [2]])
@@ -97,12 +86,9 @@ it('takes the reference itself as the base when there is no merge base, as in a 
 it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
-    Git::run($repository, ['init', '-q', '-b', 'master']);
-    Git::run($repository, ['config', 'user.email', 'tests@example.com']);
-    Git::run($repository, ['config', 'user.name', 'Tests']);
+    gitRepository($repository);
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// two\n");
-    Git::run($repository, ['add', '-A']);
-    Git::run($repository, ['commit', '-q', '-m', 'base']);
+    commitAll($repository);
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// changed\n");
     file_put_contents($repository . '/project/app/Fresh.php', "<?php\n");
 

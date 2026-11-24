@@ -2,30 +2,10 @@
 
 declare(strict_types=1);
 
-use Sonda\Cli\{CompareCommand, CompareOptions, ProcessRunner};
-
-final class ComparingRunner implements ProcessRunner
-{
-    /** @var list<string> */
-    public array $command = [];
-
-    /** @var array<string, string> */
-    public array $environment = [];
-
-    public string $directory = '';
-
-    public function run(array $command, array $environment, string $directory): int
-    {
-        $this->command = $command;
-        $this->environment = $environment;
-        $this->directory = $directory;
-
-        return 3;
-    }
-}
+use Sonda\Cli\{CompareCommand, CompareOptions};
 
 it('runs the comparison script of the sonda root in the project, with the knobs in the environment', function (): void {
-    $processes = new ComparingRunner();
+    $processes = new RecordingRunner(3);
 
     $status = new CompareCommand($processes, '/sonda')->run(new CompareOptions('out', 6, 80, '/opt/xdebug.so', ['--filter=Order']), '/project');
 
@@ -36,7 +16,7 @@ it('runs the comparison script of the sonda root in the project, with the knobs 
 });
 
 it('adds nothing to the environment without knobs', function (): void {
-    $processes = new ComparingRunner();
+    $processes = new RecordingRunner();
 
     new CompareCommand($processes, '/sonda')->run(new CompareOptions('out'), '/project');
 
@@ -49,7 +29,7 @@ dataset('xdebug runners', [
 ]);
 
 it('passes --parallel to the Xdebug runner only when it is Pest', function (string $runner, string $arguments): void {
-    $project = sys_get_temp_dir() . '/sonda-compare-' . bin2hex(random_bytes(4));
+    $project = TemporaryDirectory::create();
     mkdir("{$project}/vendor/bin", recursive: true);
     file_put_contents("{$project}/phpunit.xml", '<phpunit><source><include><directory>src</directory></include></source></phpunit>');
     file_put_contents("{$project}/vendor/autoload.php", '<?php');
@@ -61,8 +41,6 @@ it('passes --parallel to the Xdebug runner only when it is Pest', function (stri
     shell_exec('cd ' . escapeshellarg($project) . " && XDEBUG_SO={$project}/xdebug.so PROCESSES=2 bash {$script} out tests > /dev/null 2>&1");
 
     expect((string) file_get_contents("{$project}/arguments.txt"))->toStartWith($arguments);
-
-    shell_exec('rm -rf ' . escapeshellarg($project));
 })->with('xdebug runners');
 
 it('runs scripts that ship in the Composer package', function (): void {

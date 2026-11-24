@@ -6,6 +6,8 @@ use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Data\ProcessedCodeCoverageData;
 use SebastianBergmann\CodeCoverage\Serialization\Unserializer;
 use SebastianBergmann\CodeCoverage\StaticAnalysis\{Registry, SourceAnalyser};
+use Sonda\Cli\ProcessRunner;
+use Sonda\Git\Git;
 use Sonda\Report\Compat\CoverageApis;
 use Sonda\{Filesystem, Hits, InstrumentingVisitor, Probe, SourceEditor, TestRecords};
 use PhpParser\{NodeTraverser, ParserFactory};
@@ -159,6 +161,31 @@ function commandStatusAndOutput(array $command, ?string $directory = null, ?arra
     return $result;
 }
 
+/** Stands in for a process runner: records the last command it was given and ends it with a status. */
+final class RecordingRunner implements ProcessRunner
+{
+    /** @var list<string> */
+    public array $command = [];
+
+    /** @var array<string, string> */
+    public array $environment = [];
+
+    public string $directory = '';
+
+    public function __construct(private readonly int $status = 0)
+    {
+    }
+
+    public function run(array $command, array $environment, string $directory): int
+    {
+        $this->command = $command;
+        $this->environment = $environment;
+        $this->directory = $directory;
+
+        return $this->status;
+    }
+}
+
 final class TemporaryDirectory
 {
     /** @var list<string> */
@@ -180,6 +207,21 @@ final class TemporaryDirectory
     }
 }
 
+/** Makes a directory a git repository on master, with an author for its commits. */
+function gitRepository(string $directory): void
+{
+    Git::run($directory, ['init', '-q', '-b', 'master']);
+    Git::run($directory, ['config', 'user.email', 'tests@example.com']);
+    Git::run($directory, ['config', 'user.name', 'Tests']);
+}
+
+/** Commits everything in the working tree of a repository, new files included. */
+function commitAll(string $directory, string $message = 'base'): void
+{
+    Git::run($directory, ['add', '-A']);
+    Git::run($directory, ['commit', '-q', '-m', $message]);
+}
+
 /**
  * Runs the visitor over a piece of code and applies its edits.
  *
@@ -199,6 +241,28 @@ function instrumentCode(string $code, bool $strict = false, bool $fast = false, 
     $result[] = $visitor->probes();
 
     return $result;
+}
+
+/**
+ * The lines the branch probes start on, each once, in order.
+ *
+ * @param array<int, Probe> $probes
+ *
+ * @return list<int>
+ */
+function branchLinesOf(array $probes): array
+{
+    $lines = [];
+
+    foreach ($probes as $probe) {
+        if ($probe->isBranch) {
+            $lines[$probe->lineStart] = $probe->lineStart;
+        }
+    }
+
+    ksort($lines);
+
+    return array_values($lines);
 }
 
 /**

@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Fixture\Project\Tests\{DiscountTest, ShippingTest};
-use Sonda\Git\Git;
 
 /**
  * A project in its own directory, built from the fixture: the sonda vendor stands in for its
@@ -208,11 +207,8 @@ function sondaIn(string $root, array $environment, string ...$arguments): array
 
 function commitEverything(string $root): void
 {
-    Git::run($root, ['init', '-q', '-b', 'master']);
-    Git::run($root, ['config', 'user.email', 'tests@example.com']);
-    Git::run($root, ['config', 'user.name', 'Tests']);
-    Git::run($root, ['add', '-A']);
-    Git::run($root, ['commit', '-q', '-m', 'base']);
+    gitRepository($root);
+    commitAll($root);
 }
 
 it('measures a project in parallel with nothing installed in it', function (): void {

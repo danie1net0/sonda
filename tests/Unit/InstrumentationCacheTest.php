@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe};
+use Tests\Fixtures\RevivalWitness;
 
 it('places the code of a key in its directory', function (): void {
     expect(new InstrumentationCache('/cache')->codePath('abc'))->toBe('/cache/abc.php');
@@ -73,23 +74,6 @@ it('revives nothing but probes from a map, so a foreign object cannot run code',
         ->toThrow(RuntimeException::class)
         ->and(RevivalWitness::$revived)->toBeFalse();
 });
-
-final class RevivalWitness
-{
-    public static bool $revived = false;
-
-    /** @param array<string, mixed> $data */
-    public function __unserialize(array $data): void
-    {
-        self::$revived = true;
-    }
-
-    /** @return array<string, mixed> */
-    public function __serialize(): array
-    {
-        return [];
-    }
-}
 
 it('stores the line map and the analysis copy of a view beside its code', function (): void {
     $directory = TemporaryDirectory::create();

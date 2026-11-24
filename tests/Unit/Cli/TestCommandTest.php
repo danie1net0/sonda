@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
-use Sonda\Git\Git;
 use Sonda\Project\TestMap;
 use Sonda\Cli\{ProcessRunner, TestCommand, TestOptions};
 
@@ -305,11 +304,8 @@ it('writes the reports asked for', function (): void {
 it('measures the files changed since a reference together with the ones given', function (): void {
     $root = fakeProject();
     file_put_contents($root . '/app/Kept.php', "<?php\n");
-    Git::run($root, ['init', '-q', '-b', 'master']);
-    Git::run($root, ['config', 'user.email', 'tests@example.com']);
-    Git::run($root, ['config', 'user.name', 'Tests']);
-    Git::run($root, ['add', '-A']);
-    Git::run($root, ['commit', '-q', '-m', 'base']);
+    gitRepository($root);
+    commitAll($root);
     file_put_contents($root . '/app/Order.php', "<?php\n\nfinal class Order\n{\n    public function total(int \$quantity): int\n    {\n        if (\$quantity > 10) {\n            return 10;\n        }\n\n        return \$quantity; // changed\n    }\n}\n");
     file_put_contents($root . '/app/Extra.php', "<?php\n");
     $runner = new FakeRunner(hits: [0 => 1, 2 => 1]);
@@ -324,11 +320,8 @@ it('measures the files changed since a reference together with the ones given', 
 function committedFakeProject(): string
 {
     $root = fakeProject();
-    Git::run($root, ['init', '-q', '-b', 'master']);
-    Git::run($root, ['config', 'user.email', 'tests@example.com']);
-    Git::run($root, ['config', 'user.name', 'Tests']);
-    Git::run($root, ['add', '-A']);
-    Git::run($root, ['commit', '-q', '-m', 'base']);
+    gitRepository($root);
+    commitAll($root);
 
     return $root;
 }
@@ -621,11 +614,8 @@ function affectedFakeProject(): string
     mkdir($root . '/tests');
     touch($root . '/tests/OrderTest.php');
     touch($root . '/tests/OtherTest.php');
-    Git::run($root, ['init', '-q', '-b', 'master']);
-    Git::run($root, ['config', 'user.email', 'tests@example.com']);
-    Git::run($root, ['config', 'user.name', 'Tests']);
-    Git::run($root, ['add', '-A']);
-    Git::run($root, ['commit', '-q', '-m', 'base']);
+    gitRepository($root);
+    commitAll($root);
     file_put_contents($root . '/app/Order.php', str_replace('return $quantity;', 'return $quantity; // changed', (string) file_get_contents($root . '/app/Order.php')));
 
     return $root;
@@ -776,11 +766,8 @@ it('reports only the gaps of what changed, with paths from the root of the repos
     $root = fakeProject();
     rename($root, $repository . '/project');
     $root = $repository . '/project';
-    Git::run($repository, ['init', '-q', '-b', 'master']);
-    Git::run($repository, ['config', 'user.email', 'tests@example.com']);
-    Git::run($repository, ['config', 'user.name', 'Tests']);
-    Git::run($repository, ['add', '-A']);
-    Git::run($repository, ['commit', '-q', '-m', 'base']);
+    gitRepository($repository);
+    commitAll($repository);
     file_put_contents($root . '/app/Order.php', str_replace('return $quantity;', 'return $quantity; // changed', (string) file_get_contents($root . '/app/Order.php')));
 
     [$status] = runTestCommand(new FakeRunner(hits: [0 => 1, 2 => 1]), $root, TestOptions::parse(['--changed=master', '--code-quality=gl.json']), TemporaryDirectory::create());
