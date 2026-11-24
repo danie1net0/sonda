@@ -70,6 +70,7 @@ it('lists nothing when nothing changed', function (): void {
 it('names the paths from the top level of the repository for a project in a subdirectory of it', function (bool $relative): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
+    mkdir($repository . '/shared');
     gitRepository($repository);
     // A user's diff.relative would name the paths from the subdirectory, and list only its own.
     Git::run($repository, ['config', 'diff.relative', $relative ? 'true' : 'false']);
@@ -79,10 +80,13 @@ it('names the paths from the top level of the repository for a project in a subd
     file_put_contents($repository . '/project/app/Fresh.php', 'new');
     file_put_contents($repository . '/outside.txt', 'new');
     Git::run($repository, ['add', 'outside.txt']);
+    // Untracked outside the project: git ls-files run in the project would list only what is below it.
+    file_put_contents($repository . '/shared/new.php', 'new');
 
     expect(ChangedPaths::since($repository . '/project', 'master'))->toBe([
         $repository . '/outside.txt',
         $repository . '/project/app/Fresh.php',
         $repository . '/project/app/Order.php',
+        $repository . '/shared/new.php',
     ]);
 })->with(['as git prints it by default' => [false], 'with diff.relative set' => [true]]);

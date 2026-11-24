@@ -166,6 +166,7 @@ it('takes the reference itself as the base when there is no merge base, as in a 
 it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (bool $configured): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
+    mkdir($repository . '/shared');
     gitRepository($repository);
 
     if ($configured) {
@@ -173,12 +174,18 @@ it('finds the files and lines from the top level of the repository for a project
     }
 
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// two\n");
+    file_put_contents($repository . '/shared/old.php', "<?php\n// one\n");
     commitAll($repository);
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// changed\n");
     file_put_contents($repository . '/project/app/Fresh.php', "<?php\n");
+    file_put_contents($repository . '/shared/old.php', "<?php\n// two\n");
+    // Untracked outside the project: git ls-files run in the project would list only what is below it.
+    file_put_contents($repository . '/shared/new.php', "<?php\n");
 
     expect(ChangedLines::since($repository . '/project', 'master'))->toBe([
         $repository . '/project/app/Fresh.php' => null,
         $repository . '/project/app/Order.php' => [3],
+        $repository . '/shared/new.php' => null,
+        $repository . '/shared/old.php' => [2],
     ]);
 })->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);

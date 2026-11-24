@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Git;
 
-use function preg_match, str_starts_with, substr, trim;
+use function preg_match, str_starts_with, substr;
 
 /**
  * The PHP files changed since a reference and, in each, the lines the change added or replaced:
@@ -16,48 +16,47 @@ final class ChangedLines
 {
     /**
      * The diff as addedLinesByFile() reads it, whatever the configuration of git says: no colour,
-     * no external diff nor text conversion, renames found, and the new path from the top level
-     * under `b/` (`diff.relative` is set by `-c`, as `--no-relative` only came with git 2.28).
+     * no external diff nor text conversion, renames found, and the new path under `b/`. It runs at
+     * the top level, as the listings do, so the path is from there whatever `diff.relative` says.
      */
-    private const array DIFF = ['-c', 'diff.relative=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--dst-prefix=b/', '--unified=0'];
+    private const array DIFF = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--dst-prefix=b/', '--unified=0'];
 
     /** @return array<string, list<int>|null> real path => changed lines, sorted by path */
     public static function since(string $repository, string $reference): array
     {
-        // The listings and the diff headers name paths from the top level, which a project in a subdirectory of the repository is not.
-        $root = trim(Git::run($repository, ['rev-parse', '--show-toplevel']));
-        $base = Git::base($repository, $reference);
-        $hunks = self::addedLinesByFile(Git::run($repository, [...self::DIFF, $base]));
-        $changes = [];
+        $changes = ChangedFiles::since($repository, $reference);
+        $hunks = self::addedLinesByFile(Git::run($changes->root, [...self::DIFF, $changes->base]));
+        $lines = [];
 
-        foreach (self::phpFiles($root, Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', '-z', $base])) as $relative => $path) {
-            $changes[$path] = $hunks['b/' . $relative] ?? [];
+        foreach (self::phpFiles($changes->root, $changes->changed) as $relative => $path) {
+            $lines[$path] = $hunks['b/' . $relative] ?? [];
         }
 
-        foreach (self::phpFiles($root, Git::run($repository, ['ls-files', '-z', '--others', '--exclude-standard', '--full-name'])) as $path) {
-            $changes[$path] = null;
+        foreach (self::phpFiles($changes->root, $changes->untracked) as $path) {
+            $lines[$path] = null;
         }
 
-        ksort($changes);
+        ksort($lines);
 
-        return $changes;
+        return $lines;
     }
 
     /**
      * The PHP files of a listing that still exist, by their path in the listing, which is relative
-     * to the top level. The listing ends each path with a NUL byte (`-z`), and names it as it is:
-     * without it, git quotes a path that holds a non-ASCII byte.
+     * to the top level.
+     *
+     * @param list<string> $listing
      *
      * @return array<string, string> relative path => real path
      */
-    private static function phpFiles(string $root, string $listing): array
+    private static function phpFiles(string $root, array $listing): array
     {
         $files = [];
 
-        foreach (explode("\0", $listing) as $relative) {
+        foreach ($listing as $relative) {
             $path = realpath($root . '/' . $relative);
 
-            // A deleted file has no real path; the empty last entry resolves to the top level itself.
+            // A deleted file has no real path.
             if ($path !== false && str_ends_with($path, '.php')) {
                 $files[$relative] = $path;
             }
