@@ -310,7 +310,10 @@ final readonly class TestConfiguration
             $testPaths = [...$testPaths, ...self::testPathsOf(self::matches(Filesystem::absolute(trim((string) $element), $base)), $suffix !== '' ? $suffix : 'Test.php')];
         }
 
-        return [...$testPaths, ...self::testPathsOf(self::existingFiles(array_keys(self::files($xml, '/phpunit/testsuites/testsuite/file', $base))), '')];
+        $files = self::existingFiles(array_keys(self::files($xml, '/phpunit/testsuites/testsuite/file', $base)));
+        $testPaths = [...$testPaths, ...self::testPathsOf($files, '')];
+
+        return $testPaths;
     }
 
     /**
