@@ -28,7 +28,7 @@ final readonly class AffectedTests
     /**
      * @param list<string>                $changed     every changed path, deleted ones included, as real paths
      * @param list<string>                $sourceFiles every source file of the project
-     * @param list<array{string, string}> $testPaths   the directories and files of the test suites, as real paths, each with the suffix of its test files
+     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites, as TestConfiguration reads them
      */
     public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths): self
     {
@@ -91,12 +91,21 @@ final readonly class AffectedTests
 
     /**
      * Whether a path is a test file of the suites: one they list, or one of their directories holds
-     * with the suffix of its test files.
+     * with the prefix and the suffix of its test files, outside what its suite excludes.
      *
-     * @param list<array{string, string}> $testPaths
+     * @param list<array{string, string, string, list<string>}> $testPaths
      */
     private static function isTest(string $path, array $testPaths): bool
     {
-        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || (str_starts_with($path, $testPath[0] . '/') && str_ends_with($path, $testPath[1])));
+        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || self::isTestOf($path, ...$testPath));
+    }
+
+    /** @param list<string> $excluded */
+    private static function isTestOf(string $path, string $directory, string $prefix, string $suffix, array $excluded): bool
+    {
+        return str_starts_with($path, $directory . '/')
+            && str_starts_with(basename($path), $prefix)
+            && str_ends_with($path, $suffix)
+            && ! array_any($excluded, static fn (string $exclusion): bool => $path === $exclusion || str_starts_with($path, $exclusion . '/'));
     }
 }
