@@ -109,6 +109,46 @@ it('runs git in the tests without the global and system configuration of the mac
         ->and(getenv('GIT_CONFIG_NOSYSTEM'))->toBe('1');
 });
 
+it('runs git in the tests on their own repositories, though the suite runs from a hook of another repository', function (): void {
+    // A throwaway repository stands for the one whose hook (or git rebase -x) runs the suite.
+    $outer = TemporaryDirectory::create();
+    gitRepository($outer);
+    Git::run($outer, ['config', 'user.name', 'Outer']);
+    file_put_contents($outer . '/a.txt', 'outer');
+    commitAll($outer);
+    $outerHead = Git::run($outer, ['rev-parse', 'HEAD']);
+    $repository = TemporaryDirectory::create();
+
+    // git exports these to the hooks it runs from a linked worktree, and to each command of git rebase -x.
+    IsolatedGit::end();
+    putenv('GIT_DIR=' . $outer . '/.git');
+    putenv('GIT_WORK_TREE=' . $outer);
+    putenv('GIT_INDEX_FILE=' . $outer . '/.git/index');
+    IsolatedGit::begin();
+
+    try {
+        gitRepository($repository);
+        file_put_contents($repository . '/b.txt', 'inner');
+        commitAll($repository, 'inner');
+        $isolated = getenv('GIT_DIR');
+    } finally {
+        IsolatedGit::end();
+        $restored = getenv('GIT_DIR');
+        putenv('GIT_DIR');
+        putenv('GIT_WORK_TREE');
+        putenv('GIT_INDEX_FILE');
+        IsolatedGit::begin();
+    }
+
+    expect(Git::run($outer, ['rev-parse', 'HEAD']))->toBe($outerHead)
+        ->and(Git::run($outer, ['config', 'user.name']))->toBe("Outer\n")
+        ->and(Git::run($outer, ['branch', '--format=%(refname:short)']))->toBe("master\n")
+        ->and(Git::run($outer, ['status', '--porcelain']))->toBe('')
+        ->and(Git::run($repository, ['log', '--format=%s']))->toBe("inner\n")
+        ->and($isolated)->toBeFalse()
+        ->and($restored)->toBe($outer . '/.git');
+});
+
 /**
  * The files that each entry of a git config --show-origin listing came from.
  *

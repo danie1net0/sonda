@@ -237,8 +237,12 @@ final class TemporaryDirectory
 /**
  * Keeps the git of the tests away from the configuration of the machine that runs them: a global
  * commit.gpgsign or core.hooksPath (a signing key, a commit-msg hook) would fail every commit the
- * suite makes. gitRepository() gives each repository the author its commits need. The environment
- * reaches the git processes the tests start, and goes back to what it was after each test.
+ * suite makes. gitRepository() gives each repository the author its commits need. It also keeps
+ * them away from the repository the suite runs from: git exports GIT_DIR, GIT_WORK_TREE and
+ * GIT_INDEX_FILE to the hooks of a linked worktree and to each command of git rebase -x, and with
+ * them every git of the suite would commit, branch and configure there. Every GIT_ variable goes
+ * away but the two below. The environment reaches the git processes the tests start, and goes
+ * back to what it was after each test.
  */
 final class IsolatedGit
 {
@@ -249,8 +253,12 @@ final class IsolatedGit
 
     public static function begin(): void
     {
-        foreach (self::ENVIRONMENT as $name => $value) {
+        foreach ([...self::gitVariables(), ...array_keys(self::ENVIRONMENT)] as $name) {
             self::$previous[$name] = getenv($name);
+            putenv($name);
+        }
+
+        foreach (self::ENVIRONMENT as $name => $value) {
             putenv($name . '=' . $value);
         }
     }
@@ -262,6 +270,16 @@ final class IsolatedGit
         }
 
         self::$previous = [];
+    }
+
+    /**
+     * The names of the GIT_ variables of the environment.
+     *
+     * @return list<string>
+     */
+    private static function gitVariables(): array
+    {
+        return array_values(array_filter(array_map(strval(...), array_keys(getenv())), static fn (string $name): bool => str_starts_with($name, 'GIT_')));
     }
 }
 
