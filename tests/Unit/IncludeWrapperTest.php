@@ -557,3 +557,32 @@ it('includes nothing where the stream wrapper of somebody else answers for files
         ->and($after)->toBe('user-space')
         ->and(new ReflectionProperty(IncludeWrapper::class, 'registered')->getValue())->toBeFalse();
 })->with([false, true]);
+
+it('gives way to the stream wrapper of somebody else that took its place after it was registered', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/original.php', '<?php return "original";');
+    file_put_contents($directory . '/copy.php', '<?php return "copy";');
+    $included = false;
+    wrapping(static fn (): ?string => null);
+    ForeignFileWrapper::install();
+
+    try {
+        $done = IncludeWrapper::includeWithCodeOf($directory . '/copy.php', $directory . '/original.php', static function () use (&$included): void {
+            $included = true;
+        });
+        $registered = new ReflectionProperty(IncludeWrapper::class, 'registered')->getValue();
+        $copyFor = new ReflectionProperty(IncludeWrapper::class, 'copyFor')->getValue();
+        IncludeWrapper::unregister();
+        $handle = fopen(__FILE__, 'r');
+        $after = stream_get_meta_data($handle)['wrapper_data'];
+        fclose($handle);
+    } finally {
+        ForeignFileWrapper::remove();
+    }
+
+    expect($done)->toBeFalse()
+        ->and($included)->toBeFalse()
+        ->and($registered)->toBeFalse()
+        ->and($copyFor)->toBeNull()
+        ->and($after)->toBeInstanceOf(ForeignFileWrapper::class);
+});

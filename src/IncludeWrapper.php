@@ -56,8 +56,7 @@ final class IncludeWrapper
             return;
         }
 
-        self::$registered = false;
-        self::$copyFor = null;
+        self::forget();
         stream_wrapper_unregister(self::PROTOCOL);
         stream_wrapper_restore(self::PROTOCOL);
     }
@@ -69,16 +68,20 @@ final class IncludeWrapper
      *
      * Gives false, including nothing, when another stream wrapper answers for `file://` (the one
      * of dg/bypass-finals, for example): taking its place would drop it for the rest of the run.
+     * That one may have taken the place of this one after it was registered: this one is then
+     * gone, and a later unregister() leaves the other one where it is.
      *
      * @param Closure(string): mixed $include includes the path it is given
      */
     public static function includeWithCodeOf(string $copy, string $path, Closure $include): bool
     {
-        $wasRegistered = self::$registered;
+        if (self::anotherAnswers()) {
+            self::forget();
 
-        if (! $wasRegistered && ! self::answersNatively()) {
             return false;
         }
+
+        $wasRegistered = self::$registered;
 
         self::$substitutes[$path] = $copy;
         self::$registered = true;
@@ -279,17 +282,33 @@ final class IncludeWrapper
         return (self::$copyFor)($path) ?? $path;
     }
 
-    /** Whether PHP's own wrapper is the one that opens files now. */
-    private static function answersNatively(): bool
+    /**
+     * Whether a stream wrapper other than PHP's own and this one opens files now, asked by opening
+     * one: that this one was registered says nothing of it, since another may have taken its place.
+     */
+    private static function anotherAnswers(): bool
     {
         $handle = fopen(__FILE__, 'r');
 
         if ($handle === false) {
-            return false;
+            return true;
         }
 
         // The file closes as the function returns, with the last reference to the handle.
-        return stream_get_meta_data($handle)['wrapper_type'] === 'plainfile';
+        $metadata = stream_get_meta_data($handle);
+
+        if ($metadata['wrapper_type'] === 'plainfile') {
+            return false;
+        }
+
+        return ! $metadata['wrapper_data'] instanceof self;
+    }
+
+    /** Lets go of the wrapper without touching the one that answers for files. */
+    private static function forget(): void
+    {
+        self::$registered = false;
+        self::$copyFor = null;
     }
 
     /** After an include with the code of another file: the wrapper stays only where it already was. */
