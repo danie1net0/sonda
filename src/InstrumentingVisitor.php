@@ -15,7 +15,7 @@ use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
-use function implode, in_array, preg_match, str_starts_with, dirname;
+use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
 
 /**
  * Walks the AST and records the edits (probe insertions) and the probe metadata of a file.
@@ -892,7 +892,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         foreach ($instrumentable as $index => $statement) {
             $isFirst = $index === 0;
             $id = $this->probe(new Probe(
-                $statement->getStartLine(),
+                $this->lineOf($statement),
                 $isOutcome && $isFirst,
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
@@ -901,6 +901,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
         }
+    }
+
+    /**
+     * The line php-code-coverage counts a statement on. Inline HTML spans lines that hold only
+     * whitespace before its text, which it leaves out: the HTML counts on the line its text starts.
+     */
+    private function lineOf(Node $statement): int
+    {
+        if (! $statement instanceof InlineHTML || trim($statement->value) === '') {
+            return $statement->getStartLine();
+        }
+
+        $blank = substr($statement->value, 0, strlen($statement->value) - strlen(ltrim($statement->value)));
+
+        return $statement->getStartLine() + preg_match_all('/\r\n|\r|\n/', $blank);
     }
 
     /** @param string $prefix code placed before the probe */

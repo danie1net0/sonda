@@ -94,6 +94,19 @@ it('prints the newline the closing tag of the probe eats before inline HTML, so 
         ->and($plain)->toBe(expected("<?php {p0} ?><p>x</p>\n<?php {p1}echo 1;\n"));
 });
 
+it('counts inline HTML on the line its text starts, as php-code-coverage does', function (string $code, array $lines): void {
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'a newline first' => ["\n<p>x</p>\n<?php echo 1;\n", [2, 3]],
+    'blank lines first' => ["\n\n  \n<p>x</p>\n", [4]],
+    'a Windows newline first' => ["\r\n<p>x</p>\r\n", [2]],
+    'after a closing tag' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n", [1, 3]],
+    'whitespace only' => ["\n \n<?php echo 1;\n", [1, 3]],
+    'text first' => ["<p>x</p>\n", [1]],
+]);
+
 it('stops at __halt_compiler', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
