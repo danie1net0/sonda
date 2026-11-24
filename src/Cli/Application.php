@@ -44,9 +44,13 @@ final readonly class Application
                         in a large project the HTML passes 1 GB)
       --min-lines=<n>   fails if the line coverage of the project is below n%
       --min-branches=<n> the same for branches
-      -c <file>         the phpunit.xml to use, also passed on to the runner
+      -c <file|dir>     the phpunit.xml to use, or the directory that holds it, also passed on to
+                        the runner
+      --bootstrap <file> the runner's bootstrap: taken off its command and run after Sonda's own
 
-    Any other argument goes to the runner (php artisan test, pest or phpunit).
+    The options of Sonda take their value after = (--changed=<ref>). Any other argument goes to
+    the runner (php artisan test, pest or phpunit), and so does everything after --, but
+    --bootstrap. Write --bootstrap and --configuration in full: an abbreviation is refused.
 
     sonda --version prints the version of this sonda.
 

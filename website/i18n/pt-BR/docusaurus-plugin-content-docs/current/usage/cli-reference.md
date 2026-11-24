@@ -47,13 +47,19 @@ linhas e de branches do `<source>` do `phpunit.xml`. Nada é instalado no projet
 | `--views=a,b` | mede também as views do Blade dessas pastas. Veja [Views do Blade](../blade-views.md) |
 | `--includes` | mede também os arquivos do diretório alvo carregados por `include` ou `require` direto (padrão: só quando o source tem arquivos sem classe, como migrations) |
 | `--no-includes` | não mede esses arquivos |
-| `-c <arquivo>` | o `phpunit.xml` a usar, também repassado ao runner |
+| `-c <arquivo>` | o `phpunit.xml` a usar, também repassado ao runner. Uma pasta vale, como para o runner, pelo `phpunit.xml`, `phpunit.dist.xml` ou `phpunit.xml.dist` dentro dela |
+| `--bootstrap <arquivo>` | o bootstrap do runner, à parte ou depois do `=`: o Sonda o tira do comando do runner, onde vai o bootstrap dele, e o roda depois do seu, no lugar do bootstrap do `phpunit.xml` |
 
 ### Argumentos do runner
 
-Qualquer outro argumento vai para o runner (`php artisan test`, `pest`, `paratest` ou `phpunit`, o
-que o projeto tiver): `sonda test --filter=Order`, `sonda test tests/Feature/Actions`,
-`sonda test --processes=3`. Vários caminhos (`sonda test tests/Unit tests/Feature/Actions`) rodam em
+As opções do Sonda levam o valor depois do `=` (`--changed=origin/master`, `--files=a.php`): à
+parte, o valor iria para o runner, então o Sonda recusa. Qualquer outro argumento vai para o runner
+(`php artisan test`, `pest`, `paratest` ou `phpunit`, o que o projeto tiver):
+`sonda test --filter=Order`, `sonda test tests/Feature/Actions`, `sonda test --processes=3`.
+Tudo depois do `--` também vai para o runner, mesmo o que parece opção do Sonda, menos o
+`--bootstrap`, que continua cedendo ao do Sonda; depois de um segundo `--`, tudo vai intocado. O
+PHPUnit aceita abreviação das suas opções (`--boot=x` por `--bootstrap=x`), que o Sonda não veria:
+escreva `--bootstrap` e `--configuration` por extenso, ou o Sonda recusa a abreviação. Vários caminhos (`sonda test tests/Unit tests/Feature/Actions`) rodam em
 paralelo do mesmo jeito: o ParaTest só aceita um na linha de comando, então o Sonda os põe num
 `phpunit.xml` gerado ao lado do do projeto, apagado no fim.
 
