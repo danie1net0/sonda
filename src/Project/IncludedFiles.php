@@ -17,6 +17,9 @@ final class IncludedFiles
 {
     private const array DECLARATIONS = [T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM];
 
+    /** What tells nothing of the `class` that follows: `readonly` may stand between `new` and an anonymous class. */
+    private const array IGNORED = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_READONLY];
+
     /**
      * @param list<string> $files
      *
@@ -38,9 +41,13 @@ final class IncludedFiles
     private static function declaresANamedType(string $file): bool
     {
         $previous = null;
+        $bracketDepth = 0;
 
         foreach (token_get_all(Filesystem::read($file)) as $token) {
-            if (! is_array($token) || in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+            $bracketDepth += self::bracketChange($token);
+
+            // Nothing in square brackets declares a type: an attribute group, as in `new #[Attribute] class`, is one.
+            if ($bracketDepth > 0 || ! is_array($token) || in_array($token[0], self::IGNORED, true)) {
                 continue;
             }
 
@@ -53,5 +60,23 @@ final class IncludedFiles
         }
 
         return false;
+    }
+
+    /**
+     * How a token moves the depth of square brackets: `#[` of an attribute group opens one too.
+     *
+     * @param array{int, string, int}|string $token
+     */
+    private static function bracketChange(array|string $token): int
+    {
+        if ($token === '[' || (is_array($token) && $token[0] === T_ATTRIBUTE)) {
+            return 1;
+        }
+
+        if ($token === ']') {
+            return -1;
+        }
+
+        return 0;
     }
 }
