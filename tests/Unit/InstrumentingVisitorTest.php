@@ -157,13 +157,19 @@ it('takes its own reference out of the variables a function asks for', function 
     <?php
     function scope(int $first): array
     {
-        {ref}{l0}$names = array_keys(\Sonda\Hits::definedVariables(\get_defined_vars()));
-        {l1}$again = \Sonda\Hits::definedVariables(\get_defined_vars());
+        {ref}{l0}$names = array_keys(\Sonda\Hits::definedVariables(get_defined_vars()));
+        {l1}$again = \Sonda\Hits::definedVariables(\Get_Defined_Vars());
         {l2}$others = \App\get_defined_vars() + $callable() + compact('first');
 
         {l3}return $names;
     }
     PHP . "\n"));
+});
+
+it('keeps the lines of a call to get_defined_vars that spans several', function (): void {
+    [$code] = instrumentCode("<?php\nfunction scope(): array\n{\n    return get_defined_vars(\n    );\n}\n", fast: true);
+
+    expect($code)->toBe(expected("<?php\nfunction scope(): array\n{\n    {ref}{l0}return \\Sonda\\Hits::definedVariables(get_defined_vars(\n    ));\n}\n"));
 });
 
 it('names methods after their namespaced class and marks the entry branch', function (): void {

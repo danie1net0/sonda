@@ -616,11 +616,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The fast mode keeps a reference named `$__sonda` in each function, which the function
-     * would see among its own variables: the call goes through a function that takes it out.
+     * would see among its own variables: the result goes through a function that takes it out.
+     * The call itself stays as written, with the line breaks between its parentheses.
      */
     private function enterDefinedVariables(Node $node): void
     {
-        $this->replace($node, self::HITS . '::definedVariables(\get_defined_vars())');
+        $this->edits[] = Edit::opening($node->getStartFilePos(), self::HITS . '::definedVariables(');
+        $this->close($node->getEndFilePos() + 1, ')');
     }
 
     /**
