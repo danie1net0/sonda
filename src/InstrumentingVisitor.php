@@ -258,7 +258,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->close($node->getEndFilePos() + 1, '; }');
     }
 
-    /** The `)` that closes the parameters of an arrow function: the first one past the last parameter. */
+    /**
+     * The `)` that closes the parameters of an arrow function: the first one after the last parameter,
+     * whose default value may itself end with a `)`.
+     */
     private function parametersEnd(ArrowFunction $node, int $arrowKeyword): Token
     {
         $position = $arrowKeyword;
@@ -267,7 +270,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $position = $parameter->getEndTokenPos();
         }
 
-        return $this->tokens[$this->nextTokenOfKind($position, ')')];
+        return $this->tokens[$this->nextTokenOfKind($position + 1, ')')];
     }
 
     /**

@@ -1919,6 +1919,22 @@ it('rewrites a by-reference body by its own arrow, keeping parentheses, line bre
         ]);
 });
 
+it('puts the use clause of a by-reference arrow function after a last default that ends with a parenthesis', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $array = fn&($a = array()) => $b;
+    $object = fn&($a = new ArrayObject()) => $b;
+    $grouped = fn&($a = (1 + 2)) => $b;
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$array = function&($a = array()) use ($b) { {p3} return  $b; };
+    {p1}$object = function&($a = new ArrayObject()) use ($b) { {p4} return  $b; };
+    {p2}$grouped = function&($a = (1 + 2)) use ($b) { {p5} return  $b; };
+    PHP . "\n"));
+});
+
 it('keeps the reference an arrow function returns, probe included', function (): void {
     $source = <<<'PHP'
     <?php
