@@ -117,6 +117,7 @@ it('runs the project tests instrumented and reports the coverage of its source',
             'SONDA_FAST' => '1',
             'SONDA_CHAIN' => '',
             'SONDA_INCLUDES' => '0',
+            'PHP_BINARY' => PHP_BINARY,
         ])
         ->and($runner->environment['SONDA_OUT'])->toMatch('#^' . preg_quote($work . '/runs-', '#') . '[0-9a-f]{8}$#')
         ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
