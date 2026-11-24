@@ -1360,6 +1360,82 @@ it('replaces __FILE__ and __DIR__ with the original paths', function (): void {
         ]);
 });
 
+it('replaces __FILE__ and __DIR__ in constant expressions too, without probing them', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    const ROOT = __DIR__ . '/root';
+    #[Attribute(__FILE__)]
+    class Settings
+    {
+        private const string CONFIG = __DIR__ . '/config';
+
+        public string $file = __FILE__;
+
+        public function __construct(public string $base = __DIR__)
+        {
+        }
+    }
+    enum Source: string
+    {
+        case Here = __FILE__;
+    }
+    function load(string $path = __DIR__ . '/load')
+    {
+        static $base = __DIR__;
+        static $computed = strtolower(__FILE__);
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    const ROOT = '/project/src' . '/root';
+    #[Attribute('/project/src/File.php')]
+    class Settings
+    {
+        private const string CONFIG = '/project/src' . '/config';
+
+        public string $file = '/project/src/File.php';
+
+        public function __construct(public string $base = '/project/src')
+        {
+        {p0}}
+    }
+    enum Source: string
+    {
+        case Here = '/project/src/File.php';
+    }
+    function load(string $path = '/project/src' . '/load')
+    {
+        {p1}static $base = '/project/src';
+        {p2}static $computed = strtolower('/project/src/File.php');
+    }
+    PHP . "\n"))
+        ->and($probes)->toHaveCount(3);
+});
+
+it('gives __FILE__ and __DIR__ the original paths in a constant expression when the copy runs elsewhere', function (): void {
+    $source = <<<'PHP'
+    <?php
+    return new class {
+        private const string CONFIG = __DIR__ . '/config';
+
+        public string $file = __FILE__;
+
+        public function paths(string $directory = __DIR__): array
+        {
+            static $base = __DIR__;
+
+            return [self::CONFIG, $this->file, $directory, $base];
+        }
+    };
+    PHP . "\n";
+    [$code] = instrumentCode($source, path: '/original/src/Paths.php');
+    $copy = TemporaryDirectory::create() . '/Paths.php';
+    file_put_contents($copy, str_replace("'f'", "'t'", $code));
+
+    expect((require $copy)->paths())->toBe(['/original/src/config', '/original/src/Paths.php', '/original/src', '/original/src']);
+});
+
 it('binds a local reference in fast mode, except in arrow functions and declaration-only bodies', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php

@@ -129,6 +129,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->visitIndex++;
 
         if ($this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node)) {
+            $this->replacePathsIn($node);
+
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
 
@@ -168,8 +170,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
-            $node instanceof File => $this->replace($node, var_export($this->path, true)),
-            $node instanceof Dir => $this->replace($node, var_export(dirname($this->path), true)),
+            $node instanceof File,
+            $node instanceof Dir => $this->replacePath($node),
             default => null,
         };
 
@@ -982,6 +984,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $token = $this->previousSignificantToken($end);
 
         return $token->id === T_ENDIF ? $token : null;
+    }
+
+    /**
+     * `__FILE__` and `__DIR__` inside a node left alone, a constant expression above all: the string
+     * of the original path is a constant expression too, and the copy may be loaded by its own path.
+     */
+    private function replacePathsIn(Node $node): void
+    {
+        foreach (new NodeFinder()->find($node, static fn (): bool => true) as $child) {
+            $this->replacePath($child);
+        }
+    }
+
+    /** `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded from. */
+    private function replacePath(Node $node): void
+    {
+        if ($node instanceof File) {
+            $this->replace($node, var_export($this->path, true));
+        }
+
+        if ($node instanceof Dir) {
+            $this->replace($node, var_export(dirname($this->path), true));
+        }
     }
 
     private function replace(Node $node, string $text): void
