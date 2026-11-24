@@ -91,7 +91,7 @@ it('reads a configuration without bootstrap or exclusions', function (): void {
 });
 
 it('reads the directories and files of every test suite, relative to the file', function (): void {
-    $directory = configurationProject('src/Money.php');
+    $directory = configurationProject('src/Money.php', 'tests/Unit/MoneyTest.php', 'tests/Smoke.php', 'tests/Feature/HomeTest.php', 'modules/Blog/tests/PostTest.php');
     $path = writeConfiguration($directory, <<<'XML'
     <phpunit>
         <testsuites>
@@ -100,19 +100,28 @@ it('reads the directories and files of every test suite, relative to the file', 
                 <file>tests/Smoke.php</file>
             </testsuite>
             <testsuite name="Feature">
-                <directory> tests/Feature </directory>
+                <directory suffix=""> tests/Feature/ </directory>
+                <directory suffix=".phpt">./tests/../tests/Feature</directory>
+                <directory>modules/*/tests</directory>
+                <directory>tests/Missing</directory>
+                <file>tests/Missing.php</file>
             </testsuite>
         </testsuites>
         <source><include><directory>src</directory></include></source>
     </phpunit>
     XML);
 
-    expect(TestConfiguration::load($path)->testPaths)
-        ->toBe([$directory . '/tests/Unit', $directory . '/tests/Smoke.php', $directory . '/tests/Feature']);
+    expect(TestConfiguration::load($path)->testPaths)->toBe([
+        [$directory . '/tests/Unit', 'Test.php'],
+        [$directory . '/tests/Feature', 'Test.php'],
+        [$directory . '/tests/Feature', '.phpt'],
+        [$directory . '/modules/Blog/tests', 'Test.php'],
+        [$directory . '/tests/Smoke.php', ''],
+    ]);
 });
 
 it('keeps the parent folders of a relative path, as PHPUnit does', function (): void {
-    $root = configurationProject('packages/acme/src/Money.php', 'packages/acme/src/Generated/Proxy.php', 'project/config/app/Order.php', 'project/config/.hidden/Secret.php');
+    $root = configurationProject('packages/acme/src/Money.php', 'packages/acme/src/Generated/Proxy.php', 'packages/acme/tests/MoneyTest.php', 'project/Smoke.php', 'project/config/app/Order.php', 'project/config/.hidden/Secret.php');
     $directory = $root . '/project/config';
     $path = writeConfiguration($directory, <<<'XML'
     <phpunit bootstrap="../../vendor/autoload.php">
@@ -140,7 +149,7 @@ it('keeps the parent folders of a relative path, as PHPUnit does', function (): 
         $directory . '/../../vendor/autoload.php',
         [$directory . '/app', $directory . '/../../packages/acme/src', $directory . '/.hidden'],
         [$directory . '/../../packages/acme/src/Generated'],
-        [$directory . '/../../packages/acme/tests', $directory . '/../Smoke.php'],
+        [[$root . '/packages/acme/tests', 'Test.php'], [$root . '/project/Smoke.php', '']],
         files: [$root . '/packages/acme/src/Money.php', $directory . '/.hidden/Secret.php', $directory . '/app/Order.php'],
     ));
 });

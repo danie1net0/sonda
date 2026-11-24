@@ -23,7 +23,7 @@ final readonly class TestConfiguration
     /**
      * @param list<string> $sourceDirectories the directories of `<source><include>` that count for the coverage, patterns expanded, those that exist
      * @param list<string> $excludedPaths     the directories and files `<source><exclude>` leaves out whole, whatever their names
-     * @param list<string> $testPaths         the directories and files of the test suites
+     * @param list<array{string, string}> $testPaths the directories and files of the test suites, as real paths, each with the suffix of its test files (none for a file)
      * @param string|null  $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
      * @param list<string> $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
      * @param list<string> $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
@@ -86,7 +86,7 @@ final readonly class TestConfiguration
             $bootstrap,
             $sources,
             [...self::wholeDirectories($excluded), ...$excludedFiles],
-            self::paths($xml, '/phpunit/testsuites/testsuite/directory | /phpunit/testsuites/testsuite/file', $base),
+            self::testPaths($xml, $base),
             self::memoryLimit($xml),
             $sourceFiles,
             self::coverageFiles($included, $includedFiles, $excluded, $excludedFiles),
@@ -294,26 +294,45 @@ final readonly class TestConfiguration
         return array_map(Filesystem::realPath(...), self::existingFiles($paths));
     }
 
+    /**
+     * The directories and files of the test suites as real paths, the patterns expanded and what
+     * does not exist left out, as PHPUnit finds them; a directory with the suffix of its test files,
+     * `Test.php` when it names none.
+     *
+     * @return list<array{string, string}>
+     */
+    private static function testPaths(SimpleXMLElement $xml, string $base): array
+    {
+        $testPaths = [];
+
+        foreach ($xml->xpath('/phpunit/testsuites/testsuite/directory') ?: [] as $element) {
+            $suffix = (string) $element['suffix'];
+            $testPaths = [...$testPaths, ...self::testPathsOf(self::matches(Filesystem::absolute(trim((string) $element), $base)), $suffix !== '' ? $suffix : 'Test.php')];
+        }
+
+        return [...$testPaths, ...self::testPathsOf(self::existingFiles(array_keys(self::files($xml, '/phpunit/testsuites/testsuite/file', $base))), '')];
+    }
+
+    /**
+     * @param list<string> $paths that exist
+     *
+     * @return list<array{string, string}> each real path with the suffix given
+     */
+    private static function testPathsOf(array $paths, string $suffix): array
+    {
+        $testPaths = [];
+
+        foreach ($paths as $path) {
+            $testPaths[] = [Filesystem::realPath($path), $suffix];
+        }
+
+        return $testPaths;
+    }
+
     private static function memoryLimit(SimpleXMLElement $xml): ?string
     {
         $values = $xml->xpath('/phpunit/php/ini[@name="memory_limit"]/@value') ?: [];
 
         return $values === [] ? null : trim((string) $values[0]);
-    }
-
-    /**
-     * The directories and files the query finds, as absolute paths.
-     *
-     * @return list<string>
-     */
-    private static function paths(SimpleXMLElement $xml, string $query, string $base): array
-    {
-        $paths = [];
-
-        foreach ($xml->xpath($query) ?: [] as $element) {
-            $paths[] = Filesystem::absolute(trim((string) $element), $base);
-        }
-
-        return $paths;
     }
 }

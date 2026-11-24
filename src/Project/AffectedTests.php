@@ -26,9 +26,9 @@ final readonly class AffectedTests
     }
 
     /**
-     * @param list<string> $changed     every changed path, deleted ones included
-     * @param list<string> $sourceFiles every source file of the project
-     * @param list<string> $testPaths   the directories and files of the test suites
+     * @param list<string>                $changed     every changed path, deleted ones included, as real paths
+     * @param list<string>                $sourceFiles every source file of the project
+     * @param list<array{string, string}> $testPaths   the directories and files of the test suites, as real paths, each with the suffix of its test files
      */
     public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths): self
     {
@@ -51,7 +51,7 @@ final readonly class AffectedTests
                 continue;
             }
 
-            if (! isset($map->sources[$path]) && (! self::isUnder($path, $testPaths) || ! str_ends_with($path, 'Test.php'))) {
+            if (! isset($map->sources[$path]) && ! self::isTest($path, $testPaths)) {
                 return new self(null, "{$path} changed and is neither a <source> file nor a test");
             }
 
@@ -70,9 +70,14 @@ final readonly class AffectedTests
         return new self(array_values($tests));
     }
 
-    /** @param list<string> $paths */
-    private static function isUnder(string $path, array $paths): bool
+    /**
+     * Whether a path is a test file of the suites: one they list, or one of their directories holds
+     * with the suffix of its test files.
+     *
+     * @param list<array{string, string}> $testPaths
+     */
+    private static function isTest(string $path, array $testPaths): bool
     {
-        return array_any($paths, static fn (string $testPath): bool => $path === $testPath || str_starts_with($path, $testPath . '/'));
+        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || (str_starts_with($path, $testPath[0] . '/') && str_ends_with($path, $testPath[1])));
     }
 }
