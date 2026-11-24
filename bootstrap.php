@@ -19,7 +19,7 @@ ComposerFiles::intercept($settings);
 $composer = require $settings->autoloadPath;
 
 if (! $composer instanceof ClassLoader) {
-    throw new RuntimeException("O autoload {$settings->autoloadPath} não devolveu o ClassLoader do Composer.");
+    throw new RuntimeException("The autoload {$settings->autoloadPath} did not return Composer's ClassLoader.");
 }
 
 // Composer registers itself ahead of every other autoloader: sonda's own classes keep coming from this copy.
