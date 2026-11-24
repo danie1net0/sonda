@@ -117,6 +117,38 @@ it('reads an added line that starts with ++ as a line, not as the header of anot
     ]);
 });
 
+it('finds the files whose names git quotes or pads: with a non-ASCII byte, a quote, a space or both', function (): void {
+    $repository = TemporaryDirectory::create();
+    $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
+    $git('init', '-q', '-b', 'master');
+    $git('config', 'user.email', 'tests@example.com');
+    $git('config', 'user.name', 'Tests');
+    // Quoted in the listings and in the diff header, a quote escaped within; a space makes the header end with a tab.
+    $git('config', 'core.quotePath', 'true');
+    mkdir($repository . '/relatórios');
+
+    foreach (['relatórios/Mensal.php', 'with space.php', 'relatório final.php', 'say "hi".php'] as $file) {
+        file_put_contents($repository . '/' . $file, "<?php\n// one\n");
+    }
+
+    $git('add', '-A');
+    $git('commit', '-q', '-m', 'base');
+
+    foreach (['relatórios/Mensal.php', 'with space.php', 'relatório final.php', 'say "hi".php'] as $file) {
+        file_put_contents($repository . '/' . $file, "<?php\n// two\n");
+    }
+
+    file_put_contents($repository . '/Ação.php', "<?php\n");
+
+    expect(ChangedLines::since($repository, 'master'))->toBe([
+        $repository . '/Ação.php' => null,
+        $repository . '/relatório final.php' => [2],
+        $repository . '/relatórios/Mensal.php' => [2],
+        $repository . '/say "hi".php' => [2],
+        $repository . '/with space.php' => [2],
+    ]);
+});
+
 it('maps nothing when nothing changed', function (): void {
     $repository = TemporaryDirectory::create();
     Git::run($repository, ['init', '-q', '-b', 'master']);

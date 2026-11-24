@@ -30,11 +30,11 @@ final class ChangedLines
         $hunks = self::addedLinesByFile(Git::run($repository, [...self::DIFF, $base]));
         $changes = [];
 
-        foreach (self::phpFiles($root, Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', $base])) as $relative => $path) {
+        foreach (self::phpFiles($root, Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', '-z', $base])) as $relative => $path) {
             $changes[$path] = $hunks['b/' . $relative] ?? [];
         }
 
-        foreach (self::phpFiles($root, Git::run($repository, ['ls-files', '--others', '--exclude-standard', '--full-name'])) as $path) {
+        foreach (self::phpFiles($root, Git::run($repository, ['ls-files', '-z', '--others', '--exclude-standard', '--full-name'])) as $path) {
             $changes[$path] = null;
         }
 
@@ -44,7 +44,9 @@ final class ChangedLines
     }
 
     /**
-     * The PHP files of a listing that still exist, by their path in the listing, which is relative to the top level.
+     * The PHP files of a listing that still exist, by their path in the listing, which is relative
+     * to the top level. The listing ends each path with a NUL byte (`-z`), and names it as it is:
+     * without it, git quotes a path that holds a non-ASCII byte.
      *
      * @return array<string, string> relative path => real path
      */
@@ -52,10 +54,10 @@ final class ChangedLines
     {
         $files = [];
 
-        foreach (explode("\n", $listing) as $relative) {
+        foreach (explode("\0", $listing) as $relative) {
             $path = realpath($root . '/' . $relative);
 
-            // A deleted file has no real path; the empty last line resolves to the top level itself.
+            // A deleted file has no real path; the empty last entry resolves to the top level itself.
             if ($path !== false && str_ends_with($path, '.php')) {
                 $files[$relative] = $path;
             }
@@ -87,7 +89,7 @@ final class ChangedLines
             }
 
             if ($file === null && str_starts_with($diffLine, '+++ ')) {
-                $file = substr($diffLine, 4);
+                $file = self::headerName(substr($diffLine, 4));
             }
 
             if (preg_match('/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/', $diffLine, $hunk) !== 1) {
@@ -101,6 +103,23 @@ final class ChangedLines
         }
 
         return $lines;
+    }
+
+    /**
+     * The name a `+++` header gives, as the listings give it: git quotes it, C style, when it holds a
+     * byte it escapes (a non-ASCII one, unless `core.quotePath` is off), and ends it with a tab when
+     * it holds a space.
+     */
+    private static function headerName(string $header): string
+    {
+        $name = rtrim($header, "\t");
+
+        // A quoted name is a string literal of C: `\"` and `\\` stand for themselves within it, `\303` for a byte.
+        if (preg_match('/^"(.*)"$/', $name, $quoted) !== 1) {
+            return $name;
+        }
+
+        return stripcslashes($quoted[1]);
     }
 
     /** @return list<int> the lines of a hunk, from its first one */

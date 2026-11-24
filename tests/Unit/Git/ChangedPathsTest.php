@@ -43,6 +43,27 @@ it('lists every path changed since the merge base: committed, modified, deleted,
     ]);
 });
 
+it('names the paths git would quote, with a non-ASCII byte or a space, as they are', function (): void {
+    $repository = TemporaryDirectory::create();
+    $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
+    $git('init', '-q', '-b', 'master');
+    $git('config', 'user.email', 'tests@example.com');
+    $git('config', 'user.name', 'Tests');
+    $git('config', 'core.quotePath', 'true');
+    file_put_contents($repository . '/relatório.md', 'one');
+    $git('add', '-A');
+    $git('commit', '-q', '-m', 'base');
+    file_put_contents($repository . '/relatório.md', 'two');
+    file_put_contents($repository . '/nova nota.txt', 'new');
+    file_put_contents($repository . '/Ação.php', 'new');
+
+    expect(ChangedPaths::since($repository, 'master'))->toBe([
+        $repository . '/Ação.php',
+        $repository . '/nova nota.txt',
+        $repository . '/relatório.md',
+    ]);
+});
+
 it('lists nothing when nothing changed', function (): void {
     $repository = TemporaryDirectory::create();
     Git::run($repository, ['init', '-q', '-b', 'master']);

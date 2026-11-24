@@ -19,11 +19,12 @@ final class ChangedPaths
         // Both listings name paths from the top level, which a project in a subdirectory of the
         // repository is not; `diff.relative` would name them from that subdirectory, and only its own.
         $root = trim(Git::run($repository, ['rev-parse', '--show-toplevel']));
-        $changed = Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', '--no-renames', Git::base($repository, $reference)]);
-        $untracked = Git::run($repository, ['ls-files', '--others', '--exclude-standard', '--full-name']);
+        $changed = Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', '--no-renames', '-z', Git::base($repository, $reference)]);
+        $untracked = Git::run($repository, ['ls-files', '-z', '--others', '--exclude-standard', '--full-name']);
         $paths = [];
 
-        foreach ([...explode("\n", $changed), ...explode("\n", $untracked)] as $relative) {
+        // Each path ends with a NUL byte and comes as it is: one per line, git would quote a path with a non-ASCII byte.
+        foreach ([...explode("\0", $changed), ...explode("\0", $untracked)] as $relative) {
             if ($relative !== '') {
                 $paths[$relative] = $root . '/' . $relative;
             }
