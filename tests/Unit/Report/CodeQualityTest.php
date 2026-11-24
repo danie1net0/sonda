@@ -17,7 +17,7 @@ it('reports each run of uncovered lines and each uncovered branch as an issue, w
             'description' => 'Lines 3-4 uncovered: no test runs it.',
             'categories' => ['Bug Risk'],
             'severity' => 'minor',
-            'fingerprint' => md5('sonda-line:app/Order.php:3:4'),
+            'fingerprint' => md5('sonda-line:app/Order.php:3:4:1'),
             'location' => ['path' => 'app/Order.php', 'lines' => ['begin' => 3, 'end' => 4]],
         ],
         [
@@ -26,7 +26,7 @@ it('reports each run of uncovered lines and each uncovered branch as an issue, w
             'description' => 'Line 9 uncovered: no test runs it.',
             'categories' => ['Bug Risk'],
             'severity' => 'minor',
-            'fingerprint' => md5('sonda-line:app/Order.php:9:9'),
+            'fingerprint' => md5('sonda-line:app/Order.php:9:9:1'),
             'location' => ['path' => 'app/Order.php', 'lines' => ['begin' => 9, 'end' => 9]],
         ],
         [
@@ -35,7 +35,7 @@ it('reports each run of uncovered lines and each uncovered branch as an issue, w
             'description' => 'Branch at line 20 uncovered: some outcome of this decision was never tested.',
             'categories' => ['Bug Risk'],
             'severity' => 'minor',
-            'fingerprint' => md5('sonda-branch:app/Order.php:20:23'),
+            'fingerprint' => md5('sonda-branch:app/Order.php:20:23:1'),
             'location' => ['path' => 'app/Order.php', 'lines' => ['begin' => 20, 'end' => 23]],
         ],
         [
@@ -44,7 +44,7 @@ it('reports each run of uncovered lines and each uncovered branch as an issue, w
             'description' => 'Branch at line 1 uncovered: some outcome of this decision was never tested.',
             'categories' => ['Bug Risk'],
             'severity' => 'minor',
-            'fingerprint' => md5('sonda-branch:/elsewhere/Thing.php:1:1'),
+            'fingerprint' => md5('sonda-branch:/elsewhere/Thing.php:1:1:1'),
             'location' => ['path' => '/elsewhere/Thing.php', 'lines' => ['begin' => 1, 'end' => 1]],
         ],
     ]);
@@ -55,4 +55,18 @@ it('writes readable JSON, ending in a newline, and an empty list without gaps', 
         ->toContain('"path": "a/ção.php"')
         ->toEndWith("]\n")
         ->and(CodeQuality::of([], '/repo'))->toBe("[]\n");
+});
+
+it('tells apart the branches of one span, the two arms of a one-line ternary, each numbered among those of its span', function (): void {
+    $issues = json_decode(CodeQuality::of([
+        '/repo/a.php' => ['lines' => [], 'branches' => [[5, 5], [5, 5], [7, 7]]],
+        '/repo/b.php' => ['lines' => [], 'branches' => [[5, 5]]],
+    ], '/repo'), true);
+
+    expect(array_column($issues, 'fingerprint'))->toBe([
+        md5('sonda-branch:a.php:5:5:1'),
+        md5('sonda-branch:a.php:5:5:2'),
+        md5('sonda-branch:a.php:7:7:1'),
+        md5('sonda-branch:b.php:5:5:1'),
+    ]);
 });
