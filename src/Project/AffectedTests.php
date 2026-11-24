@@ -37,12 +37,12 @@ final readonly class AffectedTests
         }
 
         $isSource = array_flip($sourceFiles);
-        $changedSources = array_values(array_filter($changed, static fn (string $path): bool => isset($isSource[$path])));
+        $changedSources = array_filter($changed, static fn (string $path): bool => isset($isSource[$path]));
         $tests = [];
 
         foreach ($changedSources as $source) {
             // A test file the map knows may be gone since, renamed: the runner would stop at it.
-            $runners = array_values(array_filter($map->testsOf([$source]), is_file(...)));
+            $runners = array_filter($map->testsOf([$source]), is_file(...));
 
             if ($runners === []) {
                 return new self(null, "no known test runs {$source}");

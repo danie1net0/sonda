@@ -36,6 +36,8 @@ it('writes a configuration beside the project one with the paths given as its on
         ->and((string) $xml->testsuites->testsuite['name'])->toBe('sonda')
         ->and((string) $xml->testsuites->testsuite->directory)->toBe($root . '/tests/Unit')
         ->and((string) $xml->testsuites->testsuite->directory['suffix'])->toBe('Spec.php')
+        ->and($xml->xpath('/phpunit/testsuites/testsuite/directory'))->toHaveCount(1)
+        ->and($xml->xpath('/phpunit/testsuites/testsuite/file'))->toHaveCount(1)
         ->and((string) $xml->testsuites->testsuite->file)->toBe($root . '/tests/Feature/ATest.php')
         ->and((string) $xml->source->include->directory)->toBe('src')
         ->and((string) $xml->php->env['name'])->toBe('APP_ENV')

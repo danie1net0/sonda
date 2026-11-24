@@ -90,3 +90,11 @@ it('measures only the files PHPUnit measures, not every file of the directories 
     expect($selection->filesOf($selection->wholeProject))->toBe([$root . '/app/Invoice.php', $root . '/app/Order.php', $root . '/app/Providers/AppProvider.php'])
         ->and($selection->checkedFiles())->toBe([]);
 });
+
+it('sorts the files of the source together with the views', function (): void {
+    $root = selectionProject();
+    $views = $root . '/resources/views';
+    $selection = SourceSelection::of(selectionConfiguration($root), [], [], [$views]);
+
+    expect($selection->filesOf($selection->wholeProject))->toBe([$root . '/app/Invoice.php', $root . '/app/Order.php', $views . '/home.blade.php']);
+});

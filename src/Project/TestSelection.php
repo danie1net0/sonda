@@ -130,7 +130,7 @@ final readonly class TestSelection
                 str_starts_with($option, '--test-suffix=') => substr($option, strlen('--test-suffix=')),
                 default => '',
             };
-            $suffixes = [...$suffixes, ...array_values(array_filter(explode(',', $value), static fn (string $suffix): bool => $suffix !== ''))];
+            $suffixes = [...$suffixes, ...array_filter(explode(',', $value), static fn (string $suffix): bool => $suffix !== '')];
         }
 
         return $suffixes !== [] ? $suffixes : self::TEST_SUFFIXES;

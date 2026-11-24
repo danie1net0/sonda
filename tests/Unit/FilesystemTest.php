@@ -249,14 +249,20 @@ it('refuses to write over a directory, leaving no temporary file behind and no w
         return true;
     });
 
+    $displayed = (string) ini_get('display_errors');
+    ini_set('display_errors', '0');
+    error_clear_last();
+
     try {
         expect(static fn () => Filesystem::writeAtomically($directory . '/report.json', '{}'))
             ->toThrow(RuntimeException::class, "The file {$directory}/report.json could not be put in place: is it a directory?");
     } finally {
         restore_error_handler();
+        ini_set('display_errors', $displayed);
     }
 
     expect($warnings)->toBe([])
+        ->and(error_get_last())->toBeNull()
         ->and(scandir($directory))->toBe(['.', '..', 'report.json'])
         ->and(is_dir($directory . '/report.json'))->toBeTrue();
 });

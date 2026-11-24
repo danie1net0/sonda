@@ -200,3 +200,20 @@ it('lists the test files whose tests ran any of the source files', function (): 
         ->and($map->testsOf(['/app/A.php', '/app/B.php']))->toBe(['/tests/ATest.php', '/tests/BTest.php'])
         ->and($map->testsOf([]))->toBe([]);
 });
+
+it('leaves no error behind for the error handlers that come after its own', function (): void {
+    $path = TemporaryDirectory::create() . '/tests.map';
+    file_put_contents($path, 'not serialized');
+    $displayed = (string) ini_get('display_errors');
+    ini_set('display_errors', '0');
+    error_clear_last();
+
+    try {
+        $sources = TestMap::load($path, '/project')->sources;
+    } finally {
+        ini_set('display_errors', $displayed);
+    }
+
+    expect($sources)->toBe([])
+        ->and(error_get_last())->toBeNull();
+});

@@ -33,8 +33,8 @@ final class SuiteConfiguration
         self::replaceSuites($document, self::suite($document, $paths, $projectRoot, $suffixes));
 
         $file = dirname($configurationPath) . '/.sonda-' . bin2hex(random_bytes(4)) . '.phpunit.xml';
-        // Saving a whole document that was loaded cannot fail.
-        Filesystem::writeAtomically($file, (string) $document->saveXML());
+        /** @phpstan-ignore argument.type (saving a whole document that was loaded cannot fail) */
+        Filesystem::writeAtomically($file, $document->saveXML());
 
         return $file;
     }
