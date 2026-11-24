@@ -20,7 +20,8 @@ composer test:coverage
 php tools/self-coverage.php --changed=origin/master --affected --html=build/coverage
 ```
 
-Mutation testing uses Pest's mutation plugin, with PCOV (or Xdebug) and `opcache.enable_cli=0`.
+Mutation testing uses Pest's mutation plugin, with PCOV and `opcache.enable_cli=0`. Without PCOV,
+the gate warns and falls back to Xdebug, which must have `coverage` in `xdebug.mode`.
 `composer test:mutation` runs `scripts/check-mutations.sh`, the gate of `composer check` and of the
 CI: it mutates the covered lines of the files of `src/` changed since the merge base with
 `origin/master`, and of every file of `src/` that a changed test covers (the changed tests run once

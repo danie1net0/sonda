@@ -12,12 +12,16 @@ clover=$(mktemp)
 trap 'rm -f "$clover"' EXIT
 
 require_coverage_driver() {
-    if php -r 'exit((extension_loaded("pcov") && ini_get("pcov.enabled")) || extension_loaded("xdebug") ? 0 : 1);'; then
+    if php -r 'exit(extension_loaded("pcov") && ini_get("pcov.enabled") ? 0 : 1);'; then
         return
     fi
 
-    echo "Mutation testing needs a coverage driver to map tests to lines: PCOV (pcov.enabled=1) or Xdebug."
-    exit 1
+    if ! php -r 'exit(function_exists("xdebug_info") && in_array("coverage", xdebug_info("mode"), true) ? 0 : 1);'; then
+        echo "Mutation testing needs a coverage driver to map tests to lines: PCOV (pcov.enabled=1), or else Xdebug with coverage in xdebug.mode."
+        exit 1
+    fi
+
+    echo "Warning: PCOV is not enabled; falling back to Xdebug, which is slow and heavy. Enable PCOV (pcov.enabled=1) to run the gate with it." >&2
 }
 
 refuse_cached_compilation() {
