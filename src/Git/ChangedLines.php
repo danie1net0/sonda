@@ -57,6 +57,7 @@ final class ChangedLines
     private static function phpFiles(string $root, array $listing): array
     {
         $files = [];
+        $listedPath = ListedPath::onDisk();
 
         foreach ($listing as $relative) {
             $entry = $root . '/' . $relative;
@@ -67,7 +68,7 @@ final class ChangedLines
                 continue;
             }
 
-            $files[$relative] = ListedPath::of($path);
+            $files[$relative] = $listedPath->of($path);
         }
 
         return $files;

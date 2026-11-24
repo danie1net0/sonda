@@ -4,31 +4,76 @@ declare(strict_types=1);
 
 use Sonda\Git\ListedPath;
 
-it('spells a name as the directory lists the file it opens, as macOS keeps a decomposed name it opens precomposed', function (): void {
+/**
+ * A filesystem of names in memory, counting what is asked of it.
+ *
+ * @param array<string, list<string>> $entries directory => its entries
+ * @param array<string, int>          $inodes  path => inode, none for a path that cannot be read
+ *
+ * @return array{0: ListedPath, 1: ArrayObject<string, int>} the paths, and the listings and inodes asked
+ */
+function fakeFilesystem(array $entries, array $inodes): array
+{
+    $asked = new ArrayObject(['listings' => 0, 'inodes' => 0]);
+    $entriesOf = static function (string $directory) use ($entries, $asked): array {
+        $asked['listings']++;
+
+        return $entries[$directory] ?? [];
+    };
+    $inodeOf = static function (string $path) use ($inodes, $asked): int|false {
+        $asked['inodes']++;
+
+        return $inodes[$path] ?? false;
+    };
+
+    $filesystem = [];
+    $filesystem[] = new ListedPath($entriesOf, $inodeOf, static fn (string $name): string => (string) Normalizer::normalize($name));
+    $filesystem[] = $asked;
+
+    return $filesystem;
+}
+
+it('spells each name of a path by the entry of its own directory equal to it under Unicode normalization', function (): void {
     $precomposed = "A\u{00e7}\u{00e3}o.php";
     $decomposed = "Ac\u{0327}a\u{0303}o.php";
-    $inodes = ['.' => 1, $precomposed => 7, $decomposed => 7, 'Other.php' => 8];
-    $inodeOf = static fn (string $name): int => $inodes[$name];
+    [$paths, $asked] = fakeFilesystem(['/' => ['app'], '/app/' => ['.', 'Other.php', $decomposed]], []);
 
-    expect(ListedPath::nameAmong($precomposed, ['.', 'Other.php', $decomposed], $inodeOf))->toBe($decomposed)
-        ->and(ListedPath::nameAmong($precomposed, ['Other.php', $precomposed], $inodeOf))->toBe($precomposed);
+    expect($paths->spelled('/app/' . $precomposed))->toBe('/app/' . $decomposed)
+        ->and($asked['inodes'])->toBe(0);
 });
 
-it('keeps a name the directory lists, before a hard link beside it, and one it cannot list', function (): void {
-    $inodeOf = static fn (string $name): int => 7;
-
-    expect(ListedPath::nameAmong('b.php', ['a.php', 'b.php'], $inodeOf))->toBe('b.php')
-        ->and(ListedPath::nameAmong('b.php', [], $inodeOf))->toBe('b.php');
-});
-
-it('spells each name of a path by the entries of its own directory', function (): void {
+it('keeps a name the directory lists without asking any inode, before an entry equal to it under normalization', function (): void {
     $precomposed = "A\u{00e7}\u{00e3}o.php";
     $decomposed = "Ac\u{0327}a\u{0303}o.php";
-    $entries = ['/' => ['app'], '/app/' => ['.', 'Other.php', $decomposed]];
-    $inodes = ['/app' => 2, '/app/.' => 2, '/app/' . $precomposed => 7, '/app/' . $decomposed => 7, '/app/Other.php' => 8];
+    // Linux keeps both spellings as two files.
+    [$paths, $asked] = fakeFilesystem(['/' => ['app'], '/app/' => [$decomposed, $precomposed, 'b.php']], ['/app/b.php' => 7]);
 
-    expect(ListedPath::spelled('/app/' . $precomposed, static fn (string $directory): array => $entries[$directory], static fn (string $path): int|false => $inodes[$path] ?? false))
-        ->toBe('/app/' . $decomposed);
+    expect($paths->spelled('/app/' . $precomposed))->toBe('/app/' . $precomposed)
+        ->and($paths->spelled('/app/b.php'))->toBe('/app/b.php')
+        ->and($asked['inodes'])->toBe(0);
+});
+
+it('lists each directory once for all the paths spelled through it', function (): void {
+    [$paths, $asked] = fakeFilesystem(['/' => ['app'], '/app/' => ['a.php', 'b.php']], []);
+
+    expect($paths->spelled('/app/a.php'))->toBe('/app/a.php')
+        ->and($paths->spelled('/app/b.php'))->toBe('/app/b.php')
+        ->and($asked['listings'])->toBe(2);
+});
+
+it('finds a name no entry equals by the first entry with its inode, a hard link included', function (): void {
+    [$paths] = fakeFilesystem(['/' => ['app'], '/app/' => ['.', 'Other.php', 'Link.php', 'Moved.php']], ['/app/.' => 2, '/app/Other.php' => 8, '/app/Link.php' => 7, '/app/Moved.php' => 7, '/app/Gone.php' => 7]);
+
+    expect($paths->spelled('/app/Gone.php'))->toBe('/app/Link.php');
+});
+
+it('keeps a name no entry is, by name or by inode, and one whose inode cannot be read', function (): void {
+    [$paths] = fakeFilesystem(['/' => ['app', 'locked'], '/app/' => ['Other.php'], '/locked/' => ['.', 'Other.php']], ['/app/Other.php' => 8, '/app/Gone.php' => 7]);
+
+    // A directory that can be listed but not searched gives no inode for any entry.
+    expect($paths->spelled('/app/Gone.php'))->toBe('/app/Gone.php')
+        ->and($paths->spelled('/locked/Gone.php'))->toBe('/locked/Gone.php')
+        ->and($paths->spelled('/nowhere/Gone.php'))->toBe('/nowhere/Gone.php');
 });
 
 it('spells each directory of a path and its file as listed, a hard link and an ASCII name kept', function (): void {
@@ -37,7 +82,7 @@ it('spells each directory of a path and its file as listed, a hard link and an A
     file_put_contents($root . '/relatórios/a.php', '<?php');
     link($root . '/relatórios/a.php', $root . '/relatórios/b.php');
 
-    expect(ListedPath::of($root . '/relatórios/b.php'))->toBe($root . '/relatórios/b.php');
+    expect(ListedPath::onDisk()->of($root . '/relatórios/b.php'))->toBe($root . '/relatórios/b.php');
 });
 
 it('keeps the name in a directory it cannot list, and keeps quiet about it', function (): void {
@@ -48,17 +93,37 @@ it('keeps the name in a directory it cannot list, and keeps quiet about it', fun
     error_clear_last();
 
     try {
-        expect(ListedPath::of($root . '/locked/a.php'))->toBe($root . '/locked/a.php')
+        expect(ListedPath::onDisk()->of($root . '/locked/a.php'))->toBe($root . '/locked/a.php')
             ->and(error_get_last())->toBeNull();
     } finally {
         chmod($root . '/locked', 0755);
     }
 })->skip(getmyuid() === 0, 'root lists anything');
 
+it('compares names under normalization with intl, and by inode alone without it', function (): void {
+    $root = realpath(TemporaryDirectory::create());
+    $decomposed = "cafe\u{0301}.php";
+    file_put_contents($root . '/' . $decomposed, '<?php');
+    // Sorted before the decomposed name: the first entry with the inode.
+    link($root . '/' . $decomposed, $root . '/a-link.php');
+    $precomposed = $root . "/caf\u{00e9}.php";
+
+    // Only macOS opens the precomposed name, by the inode of the decomposed one.
+    expect(ListedPath::onDiskNormalizing(true)->of($precomposed))->toBe($root . '/' . $decomposed)
+        ->and(ListedPath::onDiskNormalizing(false)->of($precomposed))->toBe(PHP_OS_FAMILY === 'Darwin' ? $root . '/a-link.php' : $precomposed);
+});
+
+it('keeps a name that is no UTF-8 as it is, which Normalizer refuses', function (): void {
+    $root = realpath(TemporaryDirectory::create());
+    file_put_contents($root . '/a.php', '<?php');
+
+    expect(ListedPath::onDiskNormalizing(true)->of($root . "/\xff.php"))->toBe($root . "/\xff.php");
+});
+
 it('takes the decomposed spelling a macOS directory keeps for the precomposed name git lists', function (): void {
     $root = realpath(TemporaryDirectory::create());
     $decomposed = "Ac\u{0327}a\u{0303}o.php";
     file_put_contents($root . '/' . $decomposed, '<?php');
 
-    expect(ListedPath::of($root . "/A\u{00e7}\u{00e3}o.php"))->toBe($root . '/' . $decomposed);
+    expect(ListedPath::onDisk()->of($root . "/A\u{00e7}\u{00e3}o.php"))->toBe($root . '/' . $decomposed);
 })->skip(PHP_OS_FAMILY !== 'Darwin', 'only macOS opens a decomposed name by its precomposed one');
