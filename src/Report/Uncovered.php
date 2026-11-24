@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Report;
 
-use Sonda\Report\Compat\CoverageApis;
+use Sonda\Report\Compat\{CoverageApi, CoverageApis};
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Node\File;
 
@@ -65,48 +65,12 @@ final class Uncovered
                 $checkedLines = self::checkedLines($changedLines, $functions);
             }
 
-            $lines = [];
-
-            foreach ($node->lineCoverageData() as $line => $tests) {
-                if ($tests === null || ($checkedLines !== null && ! isset($checkedLines[$line]))) {
-                    continue;
-                }
-
-                $executableLines++;
-
-                if ($tests === []) {
-                    $lines[] = $line;
-
-                    continue;
-                }
-
-                $executedLines++;
-            }
-
-            $branches = [];
-            $branchData = $node->functionCoverageData();
-
-            foreach (array_keys($functions) as $function) {
-                // A function never loaded in the run has no branch data: its lines already say so.
-                if (! isset($branchData[$function])) {
-                    continue;
-                }
-
-                foreach ($api->branches($branchData[$function]) as $branch) {
-                    $executableBranches++;
-
-                    if ($branch['hit'] === []) {
-                        $branches[] = [$branch['line_start'], $branch['line_end']];
-
-                        continue;
-                    }
-
-                    $executedBranches++;
-                }
-            }
-
-            sort($lines);
-            sort($branches);
+            [$lines, $executable, $executed] = self::lineGaps($node, $checkedLines);
+            $executableLines += $executable;
+            $executedLines += $executed;
+            [$branches, $executable, $executed] = self::branchGaps($api, $node, $functions);
+            $executableBranches += $executable;
+            $executedBranches += $executed;
 
             if ($lines !== [] || $branches !== []) {
                 $uncovered[$file] = ['lines' => $lines, 'branches' => $branches];
@@ -175,6 +139,88 @@ final class Uncovered
         }
 
         return $runs;
+    }
+
+    /**
+     * The lines of a file never executed, among those checked (all when null), with how many
+     * were executable and how many ran.
+     *
+     * @param array<int, int>|null $checkedLines
+     *
+     * @return array{list<int>, int, int}
+     */
+    private static function lineGaps(File $node, ?array $checkedLines): array
+    {
+        $lines = [];
+        $executable = 0;
+        $executed = 0;
+
+        foreach ($node->lineCoverageData() as $line => $tests) {
+            if ($tests === null || ($checkedLines !== null && ! isset($checkedLines[$line]))) {
+                continue;
+            }
+
+            $executable++;
+
+            if ($tests === []) {
+                $lines[] = $line;
+
+                continue;
+            }
+
+            $executed++;
+        }
+
+        sort($lines);
+        $gaps = [];
+        $gaps[] = $lines;
+        $gaps[] = $executable;
+        $gaps[] = $executed;
+
+        return $gaps;
+    }
+
+    /**
+     * The branches never taken in the given functions of a file, with how many there were and
+     * how many were taken.
+     *
+     * @param array<string, array{0: int, 1: int}> $functions
+     *
+     * @return array{list<array{0: int, 1: int}>, int, int}
+     */
+    private static function branchGaps(CoverageApi $api, File $node, array $functions): array
+    {
+        $branches = [];
+        $executable = 0;
+        $executed = 0;
+        $branchData = $node->functionCoverageData();
+
+        foreach (array_keys($functions) as $function) {
+            // A function never loaded in the run has no branch data: its lines already say so.
+            if (! isset($branchData[$function])) {
+                continue;
+            }
+
+            foreach ($api->branches($branchData[$function]) as $branch) {
+                $executable++;
+
+                if ($branch['hit'] === []) {
+                    $branches[] = [$branch['line_start'], $branch['line_end']];
+
+                    continue;
+                }
+
+                $executed++;
+            }
+        }
+
+        sort($branches);
+        $gaps = [];
+        $gaps[] = $branches;
+        $gaps[] = $executable;
+        $gaps[] = $executed;
+
+        return $gaps;
     }
 
     /**
