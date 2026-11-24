@@ -317,6 +317,7 @@ it('shares one autoloader in the process, made from the settings the first time,
     }
 
     expect($again)->toBe($autoloader)
+        ->and($autoloader->instrumenter()->fingerprint())->toBe(new Instrumenter(strict: true, fast: true)->fingerprint())
         ->and($permissions)->toBe(0o700)
         ->and(is_dir($directory . '/other-cache'))->toBeFalse()
         ->and(array_column($files, 0))->toBe([$directory . '/app/Order.php'])
@@ -331,4 +332,13 @@ it('refuses to share an autoloader over a cache directory open to other users', 
     expect(fn (): InstrumentingAutoloader => InstrumentingAutoloader::shared($settings))
         ->toThrow(RuntimeException::class, "The directory {$directory}/cache must belong to the current user and be private: chmod 700 on it fixes that.")
         ->and(new ReflectionProperty(InstrumentingAutoloader::class, 'shared')->getValue())->toBeNull();
+});
+
+it('gives the instrumenter it was made with, for the views to share', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    $instrumenter = new Instrumenter();
+
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', $instrumenter);
+
+    expect($autoloader->instrumenter())->toBe($instrumenter);
 });

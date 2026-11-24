@@ -143,6 +143,15 @@ final class InstrumentingAutoloader
         return $uninstrumented;
     }
 
+    /**
+     * The instrumenter of the classes, for the views to share: each one reads and hashes the
+     * sources of sonda as it is made, in every test process.
+     */
+    public function instrumenter(): Instrumenter
+    {
+        return $this->instrumenter;
+    }
+
     public function run(): Run
     {
         return new Run($this->cacheDirectory, $this->loadedFiles, Hits::collected(), Hits::tests(), array_keys(Hits::$problems));

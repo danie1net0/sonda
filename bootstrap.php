@@ -6,7 +6,7 @@ declare(strict_types=1);
 // Settings come from the environment (see Sonda\Settings::fromEnvironment).
 
 use Composer\Autoload\ClassLoader;
-use Sonda\{ComposerFiles, IncludeWrapper, Instrumenter, InstrumentingAutoloader, Restart, Run, Settings};
+use Sonda\{ComposerFiles, IncludeWrapper, InstrumentingAutoloader, Restart, Run, Settings};
 use Sonda\Blade\Views;
 use Sonda\PhpUnit\CollectionWindow;
 
@@ -52,7 +52,7 @@ if ($uninstrumented !== []) {
 
 $autoloader->register($composer);
 
-$views = Views::configure($settings, new Instrumenter($settings->strict, $settings->fast));
+$views = Views::configure($settings, $autoloader->instrumenter());
 
 // What the autoloader never sees, a file of the scope included by its path, comes instrumented
 // too, when the scope has such files, in the processes that run tests. The parallel orchestrator
