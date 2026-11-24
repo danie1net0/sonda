@@ -96,17 +96,11 @@ final class InstrumentingAutoloader
             include $file;
         }, null, null);
 
-        if ($copy === null) {
-            $include($path);
-
+        if ($copy !== null && IncludeWrapper::includeWithCodeOf($copy, $path, $include)) {
             return;
         }
 
-        if (IncludeWrapper::includeWithCodeOf($copy, $path, $include)) {
-            return;
-        }
-
-        $include($copy);
+        $include($copy ?? $path);
     }
 
     /**
