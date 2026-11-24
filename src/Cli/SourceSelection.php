@@ -42,14 +42,14 @@ final readonly class SourceSelection
             unset($changes[$file]);
         }
 
-        $sourceDirectories = [...$configuration->sourceDirectories, ...$viewDirectories];
+        $sources = [...$configuration->sourceDirectories, ...$configuration->sourceFiles, ...$viewDirectories];
 
         return new self(
             $changes,
             $explicitFiles,
             $viewDirectories,
-            new Scope($sourceDirectories, $configuration->excludedPaths, [...$explicitFiles, ...array_keys($changes)]),
-            new Scope($sourceDirectories, $configuration->excludedPaths),
+            new Scope($sources, $configuration->excludedPaths, [...$explicitFiles, ...array_keys($changes)]),
+            new Scope($sources, $configuration->excludedPaths),
         );
     }
 
@@ -65,16 +65,18 @@ final readonly class SourceSelection
     }
 
     /**
-     * The files of a scope: its PHP files, apart from those under the view directories, and the
-     * Blade views.
+     * The files of a scope: its PHP files, apart from those under the view directories, the Blade
+     * views, and the files it targets one by one, sorted, each once.
      *
      * @return list<string>
      */
     public function filesOf(Scope $scope): array
     {
         $files = [];
+        $candidates = array_unique([...SourceFiles::findAll($scope->targetDirectories(), $scope->excludedPaths()), ...$scope->targetFiles()]);
+        sort($candidates);
 
-        foreach (SourceFiles::findAll($scope->targetDirectories(), $scope->excludedPaths()) as $file) {
+        foreach ($candidates as $file) {
             if ($scope->includes($file) && (str_ends_with($file, '.blade.php') || ! $this->isUnderTheViews($file))) {
                 $files[] = $file;
             }

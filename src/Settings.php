@@ -10,7 +10,7 @@ use InvalidArgumentException;
 final readonly class Settings
 {
     /**
-     * @param list<string> $targetDirectories
+     * @param list<string> $targetDirectories directories and individual files to instrument
      * @param list<string> $excludedPaths     directories and individual files
      * @param list<string> $onlyFiles
      * @param list<string> $viewDirectories
@@ -32,7 +32,7 @@ final readonly class Settings
 
     /**
      * Required: SONDA_AUTOLOAD (autoload.php of the measured project), SONDA_TARGET (directories
-     * to instrument), SONDA_CACHE (instrumented files) and SONDA_OUT (directory of the run files,
+     * and files to instrument), SONDA_CACHE (instrumented files) and SONDA_OUT (directory of the run files,
      * one per process). Optional: SONDA_EXCLUDE (directories and files left out), SONDA_ONLY (the only files
      * measured), SONDA_STRICT=1, SONDA_FAST=1, SONDA_CHAIN (the project's own bootstrap),
      * SONDA_VIEWS (directories of Blade views to measure) and SONDA_INCLUDES=1 (instrument the

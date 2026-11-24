@@ -64,9 +64,39 @@ it('takes several target directories, resolved to real paths', function (): void
         ->and($scope->includes($directory . '/lib/Helper.php'))->toBeTrue();
 });
 
-it('rejects a target directory that does not exist', function (): void {
+it('rejects a target that does not exist', function (): void {
     expect(fn (): Scope => new Scope(['/missing/app']))
-        ->toThrow(InvalidArgumentException::class, 'The directory /missing/app does not exist.');
+        ->toThrow(InvalidArgumentException::class, 'The directory or file /missing/app does not exist.');
+});
+
+it('includes a file targeted one by one, and no file that only shares its prefix', function (): void {
+    $directory = scopeTree();
+    file_put_contents($directory . '/lib/Helper.php.bak', '<?php');
+    $scope = new Scope([$directory . '/lib/../lib/Helper.php']);
+
+    expect($scope->includes($directory . '/lib/Helper.php'))->toBeTrue()
+        ->and($scope->includes($directory . '/lib/Helper.php.bak'))->toBeFalse()
+        ->and($scope->includes($directory . '/app/Models/Order.php'))->toBeFalse()
+        ->and($scope->targetFiles())->toBe([$directory . '/lib/Helper.php'])
+        ->and($scope->targetDirectories())->toBe([]);
+});
+
+it('tells the target directories from the target files, in the order given', function (): void {
+    $directory = scopeTree();
+    $scope = new Scope([$directory . '/lib/Helper.php', $directory . '/app', $directory . '/application/Invoice.php', $directory . '/lib']);
+
+    expect($scope->targetDirectories())->toBe([$directory . '/app/', $directory . '/lib/'])
+        ->and($scope->targetFiles())->toBe([$directory . '/lib/Helper.php', $directory . '/application/Invoice.php']);
+});
+
+it('leaves out a targeted file that is excluded or outside the files it narrows to', function (): void {
+    $directory = scopeTree();
+    $helper = $directory . '/lib/Helper.php';
+    $invoice = $directory . '/application/Invoice.php';
+
+    expect(new Scope([$helper], [$helper])->includes($helper))->toBeFalse()
+        ->and(new Scope([$helper, $invoice], [], [$invoice])->includes($helper))->toBeFalse()
+        ->and(new Scope([$helper, $invoice], [], [$invoice])->includes($invoice))->toBeTrue();
 });
 
 it('is not narrowed when every given file is missing', function (): void {

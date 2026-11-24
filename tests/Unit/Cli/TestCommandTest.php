@@ -185,6 +185,22 @@ it('reads the configuration as the runner does when -c is the value of another o
         ->and(array_slice($runner->command, -3))->toBe(['--filter', '-c', 'phpunit.ci.xml']);
 });
 
+it('instruments, reports and judges a file the source includes one by one', function (): void {
+    $root = fakeProject('<phpunit><source><include><directory>app/Providers</directory><file>app/Order.php</file><file>app/Missing.php</file></include></source></phpunit>');
+    $whole = new FakeRunner();
+    $named = new FakeRunner(hits: [0 => 1, 2 => 1]);
+
+    [$wholeStatus, $wholeOutput] = runTestCommand($whole, $root, TestOptions::parse([]), TemporaryDirectory::create());
+    [$namedStatus, $namedOutput] = runTestCommand($named, $root, TestOptions::parse(['--files=app/Order.php']), TemporaryDirectory::create());
+
+    expect($wholeStatus)->toBe(0)
+        ->and($whole->environment)->toHaveKey('SONDA_TARGET', $root . '/app/Providers' . PATH_SEPARATOR . $root . '/app/Order.php')
+        ->and($wholeOutput)->toBe("\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n")
+        ->and($namedStatus)->toBe(1)
+        ->and($named->environment)->toHaveKey('SONDA_ONLY', $root . '/app/Order.php')
+        ->and($namedOutput)->toBe("\nCoverage: lines 2/3 (66.67%), branches 1/2 (50.00%)\nUncovered:\napp/Order.php: lines 8; branches 8\n");
+});
+
 it('measures only the given files and fails on what they leave uncovered', function (): void {
     $root = fakeProject();
     $runner = new FakeRunner(hits: [0 => 1, 2 => 1]);

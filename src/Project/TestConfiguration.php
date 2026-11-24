@@ -10,7 +10,7 @@ use Sonda\Filesystem;
 
 use function dirname, trim;
 
-/** What sonda needs from the project's phpunit.xml: the bootstrap and the `<source>` directories. */
+/** What sonda needs from the project's phpunit.xml: the bootstrap and the `<source>` directories and files. */
 final readonly class TestConfiguration
 {
     /**
@@ -18,6 +18,7 @@ final readonly class TestConfiguration
      * @param list<string> $excludedPaths       directories and individual files excluded from the source
      * @param list<string> $testPaths           the directories and files of the test suites
      * @param string|null  $memoryLimit         the memory_limit of `<php><ini>`, what the tests may use
+     * @param list<string> $sourceFiles         the files of `<source><include><file>`, those that exist
      */
     public function __construct(
         public string $path,
@@ -26,6 +27,7 @@ final readonly class TestConfiguration
         public array $excludedPaths,
         public array $testPaths = [],
         public ?string $memoryLimit = null,
+        public array $sourceFiles = [],
     ) {
     }
 
@@ -60,9 +62,10 @@ final readonly class TestConfiguration
         $base = dirname($path);
         $bootstrap = isset($xml['bootstrap']) ? Filesystem::absolute((string) $xml['bootstrap'], $base) : null;
         $sources = self::paths($xml, '/phpunit/source/include/directory', $base);
+        $sourceFiles = self::existingFiles(self::paths($xml, '/phpunit/source/include/file', $base));
 
-        if ($sources === []) {
-            throw new RuntimeException("The file {$path} has no <source><include><directory>: sonda needs it to know what to measure.");
+        if ($sources === [] && $sourceFiles === []) {
+            throw new RuntimeException("The file {$path} has no <source><include><directory> nor an existing <source><include><file>: sonda needs one to know what to measure.");
         }
 
         return new self(
@@ -72,7 +75,20 @@ final readonly class TestConfiguration
             self::paths($xml, '/phpunit/source/exclude/directory | /phpunit/source/exclude/file', $base),
             self::paths($xml, '/phpunit/testsuites/testsuite/directory | /phpunit/testsuites/testsuite/file', $base),
             self::memoryLimit($xml),
+            $sourceFiles,
         );
+    }
+
+    /**
+     * PHPUnit passes over a file of `<source><include>` that does not exist.
+     *
+     * @param list<string> $paths
+     *
+     * @return list<string>
+     */
+    private static function existingFiles(array $paths): array
+    {
+        return array_values(array_filter($paths, is_file(...)));
     }
 
     private static function memoryLimit(SimpleXMLElement $xml): ?string

@@ -134,12 +134,52 @@ it('reads the memory_limit the tests get, and none without it', function (): voi
         ->and(TestConfiguration::load($unlimited)->memoryLimit)->toBeNull();
 });
 
-it('fails without source directories', function (): void {
+it('fails without source directories or existing source files', function (string $include): void {
     $directory = TemporaryDirectory::create();
-    $path = writeConfiguration($directory, '<phpunit><source><include/></source></phpunit>');
+    $path = writeConfiguration($directory, "<phpunit><source>{$include}</source></phpunit>");
 
     expect(fn (): TestConfiguration => TestConfiguration::load($path))
-        ->toThrow(RuntimeException::class, "The file {$path} has no <source><include><directory>: sonda needs it to know what to measure.");
+        ->toThrow(RuntimeException::class, "The file {$path} has no <source><include><directory> nor an existing <source><include><file>: sonda needs one to know what to measure.");
+})->with([
+    'empty include' => ['<include/>'],
+    'missing file' => ['<include><file>src/Missing.php</file></include>'],
+]);
+
+it('reads the files of <source><include>, relative to the file, passing over those that do not exist as PHPUnit does', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/src');
+    file_put_contents($directory . '/src/helpers.php', '<?php');
+    file_put_contents($directory . '/bootstrap.php', '<?php');
+    $path = writeConfiguration($directory, <<<'XML'
+    <phpunit>
+        <source>
+            <include>
+                <directory>src</directory>
+                <file>src/Missing.php</file>
+                <file>
+                    src/helpers.php
+                </file>
+                <file>./bootstrap.php</file>
+            </include>
+            <exclude><file>src/Legacy.php</file></exclude>
+        </source>
+    </phpunit>
+    XML);
+
+    expect(TestConfiguration::load($path))
+        ->sourceDirectories->toBe([$directory . '/src'])
+        ->sourceFiles->toBe([$directory . '/src/helpers.php', $directory . '/bootstrap.php'])
+        ->excludedPaths->toBe([$directory . '/src/Legacy.php']);
+});
+
+it('measures a configuration whose source is only files', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/helpers.php', '<?php');
+    $path = writeConfiguration($directory, '<phpunit><source><include><file>helpers.php</file></include></source></phpunit>');
+
+    expect(TestConfiguration::load($path))
+        ->sourceDirectories->toBe([])
+        ->sourceFiles->toBe([$directory . '/helpers.php']);
 });
 
 it('fails on invalid XML', function (): void {

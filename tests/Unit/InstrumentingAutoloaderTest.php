@@ -88,6 +88,18 @@ it('loads a class of the target directory from its instrumented copy', function 
         ->and($run->cacheDirectory)->toBe($directory . '/cache');
 });
 
+it('loads a file targeted one by one from its instrumented copy, and no other', function (): void {
+    ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app/Order.php']), $directory . '/cache', new Instrumenter());
+
+    $autoloader->load($loader, $namespace . '\App\Order');
+    $autoloader->load($loader, $namespace . '\Lib\Helper');
+
+    $run = $autoloader->run();
+
+    expect(array_column($run->files, 0))->toBe([$directory . '/app/Order.php']);
+});
+
 it('hands the tests recorded so far to the run', function (): void {
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');

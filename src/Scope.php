@@ -8,11 +8,11 @@ use InvalidArgumentException;
 
 use function str_starts_with;
 
-/** Which files are instrumented and reported: the target directories, minus the excluded directories and files, narrowed to a list when given. */
+/** Which files are instrumented and reported: the target directories and files, minus the excluded directories and files, narrowed to a list when given. */
 final readonly class Scope
 {
-    /** @var list<string> real paths, with a trailing slash */
-    private array $targetDirectories;
+    /** @var list<string> real paths; directories have a trailing slash, files do not */
+    private array $targets;
 
     /** @var list<string> real paths; directories have a trailing slash, files do not */
     private array $excludedPaths;
@@ -21,13 +21,13 @@ final readonly class Scope
     private array $onlyFiles;
 
     /**
-     * @param list<string> $targetDirectories must exist
-     * @param list<string> $excludedPaths     directories or individual files; a missing one excludes nothing
-     * @param list<string> $onlyFiles         when not empty, only these files are in scope
+     * @param list<string> $targets       directories or individual files, which must exist
+     * @param list<string> $excludedPaths directories or individual files; a missing one excludes nothing
+     * @param list<string> $onlyFiles     when not empty, only these files are in scope
      */
-    public function __construct(array $targetDirectories, array $excludedPaths = [], array $onlyFiles = [])
+    public function __construct(array $targets, array $excludedPaths = [], array $onlyFiles = [])
     {
-        $this->targetDirectories = $this->realDirectories($targetDirectories);
+        $this->targets = $this->realTargets($targets);
         $this->excludedPaths = $this->realExcludedPaths($excludedPaths);
         $this->onlyFiles = $this->realFiles($onlyFiles);
     }
@@ -42,7 +42,7 @@ final readonly class Scope
             return false;
         }
 
-        return $this->isUnder($realPath, $this->targetDirectories);
+        return $this->isUnder($realPath, $this->targets);
     }
 
     public function narrowsToFiles(): bool
@@ -50,10 +50,16 @@ final readonly class Scope
         return $this->onlyFiles !== [];
     }
 
-    /** @return list<string> */
+    /** @return list<string> real paths, with a trailing slash */
     public function targetDirectories(): array
     {
-        return $this->targetDirectories;
+        return array_values(array_filter($this->targets, static fn (string $target): bool => str_ends_with($target, '/')));
+    }
+
+    /** @return list<string> the real paths of the files targeted one by one */
+    public function targetFiles(): array
+    {
+        return array_values(array_filter($this->targets, static fn (string $target): bool => ! str_ends_with($target, '/')));
     }
 
     /** @return list<string> */
@@ -63,25 +69,25 @@ final readonly class Scope
     }
 
     /**
-     * @param list<string> $directories
+     * @param list<string> $targets
      *
-     * @return list<string> real paths, with a trailing slash
+     * @return list<string> real paths; directories with a trailing slash
      */
-    private function realDirectories(array $directories): array
+    private function realTargets(array $targets): array
     {
-        $realDirectories = [];
+        $realTargets = [];
 
-        foreach ($directories as $directory) {
-            $realDirectory = realpath($directory);
+        foreach ($targets as $target) {
+            $realTarget = realpath($target);
 
-            if ($realDirectory === false) {
-                throw new InvalidArgumentException("The directory {$directory} does not exist.");
+            if ($realTarget === false) {
+                throw new InvalidArgumentException("The directory or file {$target} does not exist.");
             }
 
-            $realDirectories[] = $realDirectory . '/';
+            $realTargets[] = is_dir($realTarget) ? $realTarget . '/' : $realTarget;
         }
 
-        return $realDirectories;
+        return $realTargets;
     }
 
     /**

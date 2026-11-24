@@ -66,3 +66,14 @@ it('checks a view named explicitly, from a view directory that is not in the sou
 
     expect($selection->checkedFiles())->toBe([$views . '/home.blade.php']);
 });
+
+it('lists the files the source includes one by one with those of its directories, sorted, each once', function (): void {
+    $root = selectionProject();
+    file_put_contents($root . '/bootstrap.php', '<?php');
+    $configuration = new TestConfiguration($root . '/phpunit.xml', null, [$root . '/app'], [$root . '/app/Providers'], sourceFiles: [$root . '/resources/viewsOld/Legacy.php', $root . '/app/Order.php', $root . '/app/Providers/AppProvider.php', $root . '/bootstrap.php']);
+
+    $selection = SourceSelection::of($configuration, [$root . '/bootstrap.php' => [1]], [], []);
+
+    expect($selection->filesOf($selection->wholeProject))->toBe([$root . '/app/Invoice.php', $root . '/app/Order.php', $root . '/bootstrap.php', $root . '/resources/viewsOld/Legacy.php'])
+        ->and($selection->checkedFiles())->toBe([$root . '/bootstrap.php']);
+});

@@ -93,6 +93,18 @@ it('builds the scope of the instrumentation', function (): void {
     expect($settings->scope())->toEqual(new Scope([$directory . '/app'], [$directory . '/app/Providers'], [$directory . '/app/Order.php']));
 });
 
+it('builds a scope that takes the files of the target as well as its directories', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/app');
+    file_put_contents($directory . '/helpers.php', '<?php');
+    file_put_contents($directory . '/other.php', '<?php');
+    $scope = Settings::fromEnvironment(environment(['SONDA_TARGET' => $directory . '/app' . PATH_SEPARATOR . $directory . '/helpers.php']))->scope();
+
+    expect($scope->targetFiles())->toBe([$directory . '/helpers.php'])
+        ->and($scope->includes($directory . '/helpers.php'))->toBeTrue()
+        ->and($scope->includes($directory . '/other.php'))->toBeFalse();
+});
+
 it('leaves the files included by their path alone unless told with the value 1', function (): void {
     expect(Settings::fromEnvironment(environment([]))->includes)->toBeFalse()
         ->and(Settings::fromEnvironment(environment(['SONDA_INCLUDES' => 'true']))->includes)->toBeFalse();
