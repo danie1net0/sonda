@@ -37,13 +37,32 @@ it('writes a PHP that always runs with the prepend file, whatever the characters
 
     $launcher = Restart::launcher($directory, PHP_BINARY, $prepend);
     [$status, $output] = commandStatusAndOutput([$launcher, $script, 'two words']);
+    $name = 'php-with-prepend-' . substr(sha1(PHP_BINARY . "\0" . $prepend), 0, 12);
 
-    expect($launcher)->toBe($directory . '/php-with-prepend')
+    expect($launcher)->toBe($directory . '/' . $name)
         ->and(fileperms($launcher) & 0o777)->toBe(0o700)
-        ->and(scandir($directory))->toBe(['.', '..', 'php-with-prepend', 'prepend.php', 'script.php'])
+        ->and(scandir($directory))->toBe(['.', '..', $name, 'prepend.php', 'script.php'])
         ->and(file_get_contents($launcher))->toBe("#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . ' -d ' . escapeshellarg('auto_prepend_file=' . $prepend) . " \"\$@\"\n")
         ->and($output)->toBe('prepended:' . $prepend . ':two words:' . PHP_BINARY)
         ->and($status)->toBe(7);
+});
+
+it('keeps a PHP of its own for each PHP binary and prepend file, so concurrent runs of a project do not swap them', function (): void {
+    $directory = TemporaryDirectory::create();
+
+    $launchers = [];
+    $launchers[] = Restart::launcher($directory, '/usr/bin/php', '/sonda/prepend.php');
+    $launchers[] = Restart::launcher($directory, '/opt/php', '/sonda/prepend.php');
+    $launchers[] = Restart::launcher($directory, '/usr/bin/php', '/other/sonda/prepend.php');
+    // The separator keeps apart the binary and the prepend file that would join into the same text.
+    $launchers[] = Restart::launcher($directory, '/usr/bin/php/', 'sonda/prepend.php');
+    $launchers[] = Restart::launcher($directory, '/usr/bin/php', '/sonda/prepend.php');
+
+    expect(array_unique($launchers))->toHaveCount(4)
+        ->and($launchers[4])->toBe($launchers[0])
+        ->and(file_get_contents($launchers[0]))->toContain("exec '/usr/bin/php' -d 'auto_prepend_file=/sonda/prepend.php'")
+        ->and(file_get_contents($launchers[1]))->toContain("exec '/opt/php' -d 'auto_prepend_file=/sonda/prepend.php'")
+        ->and(file_get_contents($launchers[2]))->toContain("exec '/usr/bin/php' -d 'auto_prepend_file=/other/sonda/prepend.php'");
 });
 
 it('runs a command on the streams of the process and gives its status', function (): void {

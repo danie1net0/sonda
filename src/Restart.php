@@ -6,6 +6,8 @@ namespace Sonda;
 
 use Closure;
 
+use function substr;
+
 /**
  * Starts the process again with a prepend file: the only way to run code before the test runner
  * requires Composer's autoloader, which is when a helper of Composer's `files` and the classes
@@ -59,16 +61,17 @@ final readonly class Restart
      * PHP_BINARY environment variable, where Symfony's PhpExecutableFinder (ParaTest, and so Pest
      * and Laravel in parallel) looks for the PHP of the workers. A worker cannot be started
      * again: by the time it loads the bootstrap it has read its first command.
+     *
+     * Named after what it runs: two runs of one project at the same time, with another PHP or another
+     * copy of sonda, would otherwise start their workers with each other's.
      */
     public static function launcher(string $directory, string $phpBinary, string $prepend): string
     {
-        $launcher = $directory . '/php-with-prepend';
-        // Written apart and moved into place: parallel processes may write it at the same time.
-        $draft = tempnam($directory, basename($launcher));
+        $launcher = $directory . '/php-with-prepend-' . substr(sha1($phpBinary . "\0" . $prepend), 0, 12);
+        $script = "#!/bin/sh\nexec " . escapeshellarg($phpBinary) . ' -d ' . escapeshellarg('auto_prepend_file=' . $prepend) . " \"\$@\"\n";
 
-        file_put_contents($draft, "#!/bin/sh\nexec " . escapeshellarg($phpBinary) . ' -d ' . escapeshellarg('auto_prepend_file=' . $prepend) . " \"\$@\"\n");
-        chmod($draft, 0o700);
-        rename($draft, $launcher);
+        // Parallel processes may write it at the same time.
+        Filesystem::writeAtomically($launcher, $script, 0o700);
 
         return $launcher;
     }

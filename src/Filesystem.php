@@ -127,9 +127,11 @@ final class Filesystem
      * Writes a file whole and then moves it into place: a reader, a parallel worker included, never
      * sees half of it.
      *
+     * @param int $permissions the mode of the file, set before it is in place
+     *
      * @throws RuntimeException when the directory of the file cannot be written, or the file not whole
      */
-    public static function writeAtomically(string $path, string $contents): void
+    public static function writeAtomically(string $path, string $contents, int $permissions = 0o600): void
     {
         $directory = dirname($path);
 
@@ -149,6 +151,7 @@ final class Filesystem
             throw new RuntimeException("The file {$path} could not be written whole: the disk may be full.");
         }
 
+        chmod($temporary, $permissions);
         rename($temporary, $path);
     }
 

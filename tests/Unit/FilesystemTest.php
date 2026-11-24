@@ -123,7 +123,17 @@ it('writes a file whole, replacing the one in place, and leaves nothing else beh
     Filesystem::writeAtomically($directory . '/map.ser', 'new');
 
     expect(file_get_contents($directory . '/map.ser'))->toBe('new')
+        ->and(fileperms($directory . '/map.ser') & 0o777)->toBe(0o600)
         ->and(scandir($directory))->toBe(['.', '..', 'map.ser']);
+});
+
+it('writes a file with the permissions asked for', function (): void {
+    $path = TemporaryDirectory::create() . '/launcher';
+
+    Filesystem::writeAtomically($path, "#!/bin/sh\n", 0o700);
+
+    expect(fileperms($path) & 0o777)->toBe(0o700)
+        ->and(file_get_contents($path))->toBe("#!/bin/sh\n");
 });
 
 /** A limit of posix_getrlimit() as posix_setrlimit() takes it. */
