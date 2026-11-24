@@ -195,3 +195,24 @@ it('says that the files included by their path are not measured where another st
         ->and($status)->toBe(0)
         ->and(glob($directory . '/runs/run-*.ser'))->toHaveCount(1);
 });
+
+it('registers the autoloader of the sonda classes once in a process that runs the prepend file and then the bootstrap', function (): void {
+    $directory = TemporaryDirectory::create();
+    $sonda = dirname(__DIR__, 2);
+    mkdir($directory . '/src');
+    file_put_contents($directory . '/autoload.php', "<?php\nreturn require '{$sonda}/vendor/autoload.php';\n");
+    file_put_contents($directory . '/count.php', <<<PHP
+    <?php
+    \$own = array_filter(spl_autoload_functions(), static fn (mixed \$autoloader): bool => \$autoloader instanceof Closure && new ReflectionFunction(\$autoloader)->getFileName() === '{$sonda}/autoload.php');
+    echo count(\$own), " autoloader of sonda\\n";
+    PHP);
+
+    [$status, $output] = commandStatusAndOutput(
+        [PHP_BINARY, '-d', 'auto_prepend_file=' . $sonda . '/prepend.php', $sonda . '/bootstrap.php'],
+        $directory,
+        [...getenv(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/runs', 'SONDA_CHAIN' => $directory . '/count.php'],
+    );
+
+    expect($output)->toBe("1 autoloader of sonda\n")
+        ->and($status)->toBe(0);
+});

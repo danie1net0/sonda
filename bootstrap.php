@@ -12,7 +12,7 @@ use Sonda\{ComposerFiles, IncludeWrapper, InstrumentingAutoloader, Restart, Run,
 use Sonda\Blade\Views;
 use Sonda\PhpUnit\CollectionWindow;
 
-require __DIR__ . '/autoload.php';
+require_once __DIR__ . '/autoload.php';
 
 // OPcache keeps compiled code by the path of the file: it would hand the original code of a file
 // of the scope to the include that asks for its instrumented copy under that path, and keep the

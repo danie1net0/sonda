@@ -13,7 +13,7 @@ use Sonda\{ComposerFiles, Settings};
 // since PHP_BINARY is then the launcher of Sonda\Restart: one started with an environment of its
 // own has no settings of sonda, and runs as it would without it.
 if (getenv('SONDA_AUTOLOAD') !== false) {
-    require __DIR__ . '/autoload.php';
+    require_once __DIR__ . '/autoload.php';
 
     // Before the first file of the scope, as in the bootstrap: OPcache would mix the instrumented code with the original.
     ini_set('opcache.enable', '0');
