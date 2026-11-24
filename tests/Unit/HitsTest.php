@@ -20,6 +20,7 @@ it('keeps the same test records from the first test to the last', function (): v
 });
 
 it('adds the probes of a finished test to the accumulated ones', function (): void {
+    Hits::startTest();
     Hits::$accumulated['a'] = [1 => 1];
     Hits::$current['a'] = [2 => 1];
     Hits::$current['b'] = [0 => 1];
@@ -54,7 +55,7 @@ it('starts empty and collecting every probe', function (): void {
         ->and($default('tests'))->toBeNull()
         ->and($default('failed'))->toBe([])
         ->and($default('problems'))->toBe([])
-        ->and($default('startedAt'))->toBe(0);
+        ->and($default('startedAt'))->toBeNull();
 });
 
 it('keeps the probes each test hit, with its file, size, outcome and duration', function (): void {
@@ -109,13 +110,36 @@ it('measures the duration of a test in seconds', function (): void {
 });
 
 it('keeps once the probes of a file that several tests hit', function (): void {
+    Hits::startTest();
     Hits::$current['a'] = [1 => 1, 2 => 1];
     Hits::finishTest('first', '/tests/A.php', 'unknown');
+    Hits::startTest();
     Hits::$current['a'] = [1 => 1, 2 => 1];
     Hits::finishTest('second', '/tests/A.php', 'unknown');
 
     expect(Hits::tests()->pairs)->toBe([['a', pack('V*', 1, 2)]])
         ->and(Hits::tests()->records['first'][4])->toBe(Hits::tests()->records['second'][4]);
+});
+
+it('gives a test that finishes without having started, as a crashed isolated test does, no probes and no time', function (): void {
+    Hits::startTest();
+    Hits::$current['a'] = [1 => 1];
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+    // setUpBeforeClass() of the next class, then a child of an isolated test that crashed.
+    Hits::$current['b'] = [0 => 1];
+    Hits::failTest('Tests\\CrashTest::test_it');
+
+    Hits::finishTest('Tests\\CrashTest::test_it', '/tests/CrashTest.php', 'unknown');
+
+    [$file, , $passed, $seconds, $hits] = recordsOf(Hits::tests())['Tests\\CrashTest::test_it'];
+
+    expect($file)->toBe('/tests/CrashTest.php')
+        ->and($passed)->toBeFalse()
+        ->and($seconds)->toBe(0.0)
+        ->and($hits)->toBe([])
+        ->and(Hits::$accumulated)->toBe(['a' => [1 => 1]])
+        ->and(Hits::$current)->toBe(['b' => [0 => 1]])
+        ->and(Hits::$failed)->toBe([]);
 });
 
 it('records the non-null outcome of ?-> and passes the value through', function (): void {

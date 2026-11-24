@@ -30,7 +30,8 @@ final class Hits
     /** What each finished test hit, created the first time it is asked for. */
     private static ?TestRecords $tests = null;
 
-    private static int $startedAt = 0;
+    /** When the running test started (hrtime), or null between tests. */
+    private static ?int $startedAt = null;
 
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
@@ -53,20 +54,25 @@ final class Hits
     /**
      * Adds the probes of the test that finished to the accumulated ones and keeps which probes it hit.
      *
+     * A test can finish without having started: the child of an isolated test that crashed (exit,
+     * a fatal error, the memory exhausted) sends none of its events, and the parent reports the
+     * test errored and finished. What ran since the last test, setUpBeforeClass() for one, is not
+     * that test's: it gets no probes and no time, and those probes stay out, as outside any test.
+     *
      * @param 'small'|'medium'|'large'|'unknown' $size
      */
     public static function finishTest(string $testId, string $testFile, string $size): void
     {
         $packedHits = [];
+        $seconds = 0.0;
 
-        foreach (self::$current as $fileId => $hits) {
-            self::$accumulated[$fileId] = (self::$accumulated[$fileId] ?? []) + $hits;
-            $packedHits[$fileId] = pack('V*', ...array_keys($hits));
+        if (self::$startedAt !== null) {
+            $seconds = (hrtime(true) - self::$startedAt) / 1e9;
+            $packedHits = self::closeWindow();
         }
 
-        self::tests()->add($testId, $testFile, $size, ! isset(self::$failed[$testId]), (hrtime(true) - self::$startedAt) / 1e9, $packedHits);
+        self::tests()->add($testId, $testFile, $size, ! isset(self::$failed[$testId]), $seconds, $packedHits);
         unset(self::$failed[$testId]);
-        self::$current = [];
     }
 
     /**
@@ -126,5 +132,25 @@ final class Hits
         }
 
         return self::$current;
+    }
+
+    /**
+     * Ends the window of the running test: its probes join the accumulated ones.
+     *
+     * @return array<string, string> file id => the probes the test hit, packed
+     */
+    private static function closeWindow(): array
+    {
+        $packedHits = [];
+
+        foreach (self::$current as $fileId => $hits) {
+            self::$accumulated[$fileId] = (self::$accumulated[$fileId] ?? []) + $hits;
+            $packedHits[$fileId] = pack('V*', ...array_keys($hits));
+        }
+
+        self::$current = [];
+        self::$startedAt = null;
+
+        return $packedHits;
     }
 }
