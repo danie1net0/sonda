@@ -31,7 +31,8 @@ final class Uncovered
     /**
      * The gaps within what a change touched. In a file with changed lines, only those lines and
      * the methods and functions they fall in are checked; a file mapped to null (a new one) or
-     * absent from the changes is checked whole.
+     * absent from the changes is checked whole. A file checked that the report has no node for,
+     * a view no test rendered, is unmeasured.
      *
      * @param array<string, list<int>|null> $changes changed lines by real path
      * @param list<string>|null             $files   the only files of the report checked, or all of them when null
@@ -39,6 +40,7 @@ final class Uncovered
     public static function ofChanges(CodeCoverage $coverage, array $changes, ?array $files = null): ChangeCoverage
     {
         $checked = $files === null ? null : array_flip($files);
+        $unmeasured = $checked ?? [];
         $api = CoverageApis::current();
         $change = new ChangeCoverage([], 0, 0, 0, 0);
 
@@ -48,6 +50,7 @@ final class Uncovered
             }
 
             $file = $node->pathAsString();
+            unset($unmeasured[$file]);
 
             if ($checked !== null && ! isset($checked[$file])) {
                 continue;
@@ -56,7 +59,7 @@ final class Uncovered
             $change = $change->plus(self::ofFile($api, $node, $changes[$file] ?? null));
         }
 
-        return $change;
+        return $change->plus(new ChangeCoverage([], 0, 0, 0, 0, array_keys($unmeasured)));
     }
 
     /**

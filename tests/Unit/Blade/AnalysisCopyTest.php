@@ -104,18 +104,34 @@ it('leaves the use of a trait alone, which sits inside a class', function (): vo
     expect(AnalysisCopy::of($compiled, $compiled))->toBe("<?php function view() { ?><?php class Row { use Sortable; } ?><?php } ?>\n");
 });
 
-it('gives back the newline the function opening eats when the view starts with one', function (): void {
-    expect(AnalysisCopy::of("\n<p>x</p>\n", ''))->toBe("<?php function view() { ?>\n\n<p>x</p><?php ?><?php } ?>\n")
-        ->and(AnalysisCopy::of("\r\n<p>x</p>\r\n", ''))->toBe("<?php function view() { ?>\n\r\n<p>x</p><?php ?><?php } ?>\r\n")
-        ->and(AnalysisCopy::of("\r\n<p>x</p>", ''))->toBe("<?php function view() { ?>\n\r\n<p>x</p><?php } ?>")
+it('keeps the newline a view starts with on its own line, which the function opening does not take', function (): void {
+    expect(AnalysisCopy::of("\n<p>x</p>\n", ''))->toBe("<?php function view() { ?>\n<p>x</p><?php ?><?php } ?>\n")
+        ->and(AnalysisCopy::of("\r\n<p>x</p>\r\n", ''))->toBe("<?php function view() { ?>\r\n<p>x</p><?php ?><?php } ?>\r\n")
+        ->and(AnalysisCopy::of("\r\n<p>x</p>", ''))->toBe("<?php function view() { ?>\r\n<p>x</p><?php } ?>")
         ->and(AnalysisCopy::of("<p>x</p>\r\n", ''))->toBe("<?php function view() { ?><p>x</p><?php ?><?php } ?>\r\n")
         ->and(AnalysisCopy::of("<p>x</p>", ''))->toBe("<?php function view() { ?><p>x</p><?php } ?>");
 });
 
-it('closes the function in PHP mode when the view ends in it', function (): void {
-    expect(AnalysisCopy::of("<p>x</p>\n<?php echo 1;", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1; }")
-        ->and(AnalysisCopy::of("<p>x</p>\n<?php echo 1;\n", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1; }\n");
+it('has the executable lines of the compiled view when it starts with a newline', function (string $compiled): void {
+    expect(analysed(AnalysisCopy::of($compiled, $compiled))['executable'])->toBe(analysed($compiled)['executable']);
+})->with([
+    'HTML after the newline' => ["\n<div>\n<?php if(\$show): ?>\n  <?php echo e(\$title); ?>\n<?php endif; ?>\n</div>\n"],
+    'PHP after the newline' => ["\n<?php echo 1; ?>\n<p>x</p>\n<?php echo 2; ?>\n"],
+    'a blank line after the newline' => ["\n\n<?php echo 1; ?>\n"],
+]);
+
+it('closes the function in a PHP block of its own when the view ends in PHP mode', function (): void {
+    expect(AnalysisCopy::of("<p>x</p>\n<?php echo 1;", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1;?><?php }")
+        ->and(AnalysisCopy::of("<p>x</p>\n<?php echo 1;\n", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1;?><?php }\n");
 });
+
+it('closes the function past a comment the view ends in, which would take a brace after it', function (string $compiled): void {
+    expect(analysed(AnalysisCopy::of($compiled, $compiled))['functions'])->toBe(['view' => [1, 2]]);
+})->with([
+    'a // comment' => ["<p>x</p>\n<?php \$total = 1; // keep\n"],
+    'a # comment' => ["<p>x</p>\n<?php \$total = 1; # note"],
+    'a statement with no semicolon' => ["<p>x</p>\n<?php echo 1\n"],
+]);
 
 it('pads the copy to the lines of the template, so the function spans them all', function (): void {
     $copy = AnalysisCopy::of("<p>x</p>\n", "<p>x</p>\n{{-- a comment\nover\nlines --}}\n");

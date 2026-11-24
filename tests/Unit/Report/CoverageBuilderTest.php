@@ -243,8 +243,8 @@ it('names the tests of a probed line on the other lines of its block, which php-
     $root = TemporaryDirectory::create();
     $order = $root . '/Order.php';
     $unused = $root . '/Unused.php';
-    // The return spans lines 5 to 8, one block; line 10 is a block of its own.
-    file_put_contents($order, "<?php\n\nfunction total(int \$a): int\n{\n    return max(\n        \$a,\n        2,\n    );\n\n    \$b = 1;\n}\n");
+    // The assignment spans lines 5 to 8, one block; line 10 is a block of its own.
+    file_put_contents($order, "<?php\n\nfunction total(int \$a): void\n{\n    \$c = max(\n        \$a,\n        2,\n    );\n\n    \$b = 1;\n}\n");
     file_put_contents($unused, "<?php\n\nfunction unused(): int\n{\n    return 1;\n}\n");
     // Probe 2, on the blank line 9, is no executable line; probe 3 sits on line 6, in the block of probe 0.
     new InstrumentationCache($root . '/cache')->store('key', new InstrumentationResult('<?php', [
@@ -277,4 +277,44 @@ it('credits every covered line to the single test sonda unless asked to name the
 
     expect(lineTestsOf($coverage->getData())[$order])->toBe([5 => ['sonda']])
         ->and(array_keys($coverage->getTests()))->toBe(['sonda']);
+});
+
+it('names the tests of a file with unreachable code, which php-code-coverage 14 marks not executable', function (): void {
+    $root = TemporaryDirectory::create();
+    $order = $root . '/Order.php';
+    file_put_contents($order, "<?php\n\nfunction total(): int\n{\n    return 1;\n\n    echo 'never';\n}\n\nfunction other(): int\n{\n    return 3;\n}\n");
+    new InstrumentationCache($root . '/cache')->store('key', new InstrumentationResult('<?php', [
+        0 => new Probe(5, false, 'total', 0, 0),
+        1 => new Probe(7, false, 'total', 0, 0),
+        2 => new Probe(12, false, 'other', 0, 0),
+    ]));
+    $run = new Run($root . '/cache', ['o' => [$order, 'key']], ['o' => [0 => 1, 2 => 1]], testRecords(['A::a' => ['/tests/A.php', 'unknown', true, 0.0, ['o' => pack('V*', 0, 2)]]]));
+
+    $lines = lineTestsOf(CoverageBuilder::build($run, [$order], coveredBy: true)->getData())[$order];
+
+    // The line after the return is null on php-code-coverage 14, and never executed before it.
+    expect($lines[5])->toBe(['A::a'])
+        ->and($lines[7] ?? [])->toBe([])
+        ->and($lines[12])->toBe(['A::a']);
+});
+
+it('maps the unreachable lines of a view, a template line staying null only when all its compiled lines are', function (): void {
+    $root = TemporaryDirectory::create();
+    mkdir($root . '/resources/views', 0777, true);
+    $view = $root . '/resources/views/home.blade.php';
+    file_put_contents($view, "@if (\$a)\n@php return; @endphp\n{{ \$b }}\n@endif\n");
+    // Compiled lines 4 and 5 come after the return: line 4 shares template line 2 with the return, line 5 is
+    // all of template line 3.
+    $compiled = "<?php if (\$a) {\n\$a = 1;\nreturn;\n\$b = 2;\n\$c = 3;\n}\n";
+    $probes = [];
+
+    foreach ([1, 2, 3, 4, 5] as $line) {
+        $probes[] = new Probe($line, false, '{main}', 0, 0);
+    }
+
+    new InstrumentationCache($root . '/cache')->store('view', new InstrumentationResult($compiled, $probes, [1 => 1, 2 => 1, 3 => 2, 4 => 2, 5 => 3, 6 => 4], $compiled));
+    $run = new Run($root . '/cache', ['v' => [$view, 'view']], ['v' => [0 => 1, 1 => 1, 2 => 1]], testRecords(['A::a' => ['/tests/A.php', 'unknown', true, 0.0, ['v' => pack('V*', 0, 1, 2)]]]));
+
+    expect(lineTestsOf(CoverageBuilder::build($run, [$view])->getData()))->toBe([$view => [1 => ['sonda'], 2 => ['sonda'], 3 => onCoverage14() ? null : []]])
+        ->and(lineTestsOf(CoverageBuilder::build($run, [$view], coveredBy: true)->getData()))->toBe([$view => [1 => ['A::a'], 2 => ['A::a'], 3 => onCoverage14() ? null : []]]);
 });

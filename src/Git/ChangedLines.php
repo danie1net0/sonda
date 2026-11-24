@@ -47,7 +47,8 @@ final class ChangedLines
      * The PHP files of a listing that still exist, by their path in the listing, which is relative
      * to the top level. A link is left out: its real path is its target's, whose lines its own
      * diff (the target's path, as one line) would take the place of; the target comes through its
-     * own entry when it changed.
+     * own entry when it changed. The real path is spelled as the directories list it, as the
+     * source files are: git lists a name precomposed on macOS, which may keep it decomposed.
      *
      * @param list<string> $listing
      *
@@ -66,7 +67,7 @@ final class ChangedLines
                 continue;
             }
 
-            $files[$relative] = $path;
+            $files[$relative] = ListedPath::of($path);
         }
 
         return $files;

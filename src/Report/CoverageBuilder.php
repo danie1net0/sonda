@@ -116,9 +116,10 @@ final class CoverageBuilder
                 }
             }
 
-            // A line here is never null: sonda's raw data marks each line executed or not, never not executable.
+            // A line no test ran names none; nor does one php-code-coverage 14 found unreachable (code
+            // after a return), which it marks not executable, null, whatever sonda's raw data says.
             foreach ($lines[$file] as $line => $tests) {
-                if ($tests !== []) {
+                if (($tests ?? []) !== []) {
                     $lines[$file][$line] = $hits(array_keys($blockTests[$blocks[$line]]));
                 }
             }
@@ -214,13 +215,14 @@ final class CoverageBuilder
 
     /**
      * The line data of a compiled view on the lines of its template: a template line is
-     * executed by the tests of all its compiled lines, each test once. php-code-coverage
-     * never marks a line fed by sonda as not executable, so none comes as null here.
+     * executed by the tests of all its compiled lines, each test once. php-code-coverage 14
+     * marks an unreachable compiled line (code after a return) not executable, null: it adds
+     * nothing to its template line, which stays null only when all its compiled lines are.
      *
      * @param array<int, array<mixed>|null> $compiledLines the tests of each line, of the kind php-code-coverage keeps
      * @param array<int, int>               $lineMap
      *
-     * @return array<int, array<mixed>>
+     * @return array<int, array<mixed>|null>
      */
     private static function mapped(array $compiledLines, array $lineMap, CoverageApi $api): array
     {
@@ -229,13 +231,29 @@ final class CoverageBuilder
         foreach ($compiledLines as $compiledLine => $tests) {
             // The line map has every line of the compiled code, which the analysis copy keeps.
             $templateLine = $lineMap[$compiledLine];
-            /** @var array<mixed> $tests none comes as null, as said above */
-            $lines[$templateLine] = $api->mergedHits($lines[$templateLine] ?? [], $tests);
+            $lines[$templateLine] = self::merged($lines[$templateLine] ?? null, $tests, $api);
         }
 
         ksort($lines);
 
         return $lines;
+    }
+
+    /**
+     * The tests of a template line with those of one more of its compiled lines.
+     *
+     * @param array<mixed>|null $templateTests null while no compiled line of it is executable
+     * @param array<mixed>|null $compiledTests null for a line not executable
+     *
+     * @return array<mixed>|null
+     */
+    private static function merged(?array $templateTests, ?array $compiledTests, CoverageApi $api): ?array
+    {
+        if ($compiledTests === null) {
+            return $templateTests;
+        }
+
+        return $api->mergedHits($templateTests ?? [], $compiledTests);
     }
 
     /**

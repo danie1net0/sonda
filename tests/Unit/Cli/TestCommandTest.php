@@ -475,6 +475,18 @@ it('narrows to a Blade view named explicitly, and not to a plain PHP file under 
     expect($runner->environment)->toHaveKey('SONDA_ONLY', $root . '/resources/views/home.blade.php');
 });
 
+it('fails on a checked view no test rendered, which it cannot measure, and names it', function (): void {
+    $root = laravelProject();
+
+    [$viewStatus, $viewOutput] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--files=resources/views/home.blade.php']), TemporaryDirectory::create());
+    [$bothStatus, $bothOutput] = runTestCommand(new FakeRunner(hits: [0 => 1, 2 => 1]), $root, TestOptions::parse(['--files=app/Order.php,resources/views/home.blade.php']), TemporaryDirectory::create());
+
+    expect($viewStatus)->toBe(1)
+        ->and($viewOutput)->toEndWith("Not measured, as no test rendered them:\nresources/views/home.blade.php\n")
+        ->and($bothStatus)->toBe(1)
+        ->and($bothOutput)->toEndWith("Uncovered:\napp/Order.php: lines 8; branches 8\nNot measured, as no test rendered them:\nresources/views/home.blade.php\n");
+});
+
 it('measures the views of the packages and modules kept in the project, not of its dependencies', function (): void {
     $root = laravelProject();
     mkdir($root . '/packages/ui/resources/views', 0777, true);
