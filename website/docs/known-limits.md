@@ -26,6 +26,13 @@ The limits found so far; an issue is welcome for any other.
   show the copy in the cache. Sonda leaves that wrapper in its place, so a file of the target that
   the code includes by its path is not measured; where the wrapper is there before the bootstrap,
   Sonda says so.
+- **Access checks under the stream wrapper.** While Sonda's wrapper answers for `file://` (in the
+  test processes, where the target has files that the code includes by their path), PHP answers
+  `is_writable()`, `is_readable()` and `is_executable()` from the mode bits of the file and the
+  user and groups of the process, as for any stream wrapper of PHP code, and not from the system:
+  where an ACL, or root, may write what the bits forbid, the answer differs from the one without
+  Sonda. Opening the file still gets the system's answer. `--no-includes` keeps the wrapper out of
+  the tests.
 - **OPcache in the test processes.** OPcache keeps compiled code by the path of the file, and the
   instrumented code is read under the path of the original: it would give one in place of the
   other, in the run and in later processes that share its file cache. Sonda turns OPcache off in

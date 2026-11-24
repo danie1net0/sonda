@@ -26,6 +26,13 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   cópia no cache. O Sonda deixa esse wrapper no lugar dele, então um arquivo do alvo que o código
   inclui pelo caminho fica sem medição; quando o wrapper já está lá antes do bootstrap, o Sonda
   avisa.
+- **Verificação de acesso sob o stream wrapper.** Enquanto o wrapper do Sonda responde por
+  `file://` (nos processos dos testes, quando o alvo tem arquivos que o código inclui pelo
+  caminho), o PHP responde `is_writable()`, `is_readable()` e `is_executable()` pelos bits de
+  permissão do arquivo e pelo usuário e grupos do processo, como faz com qualquer stream wrapper
+  escrito em PHP, e não pelo sistema: onde uma ACL, ou o root, pode escrever o que os bits proíbem,
+  a resposta difere da que se tem sem o Sonda. Abrir o arquivo continua com a resposta do sistema.
+  O `--no-includes` deixa o wrapper fora dos testes.
 - **OPcache nos processos dos testes.** O OPcache guarda o código compilado pelo caminho do
   arquivo, e o código instrumentado é lido com o caminho do original: um tomaria o lugar do outro,
   na execução e nos processos seguintes que dividem o cache em arquivo dela. O Sonda desliga o
