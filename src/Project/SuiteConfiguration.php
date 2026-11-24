@@ -28,27 +28,56 @@ final class SuiteConfiguration
     {
         $configurationPath = Filesystem::absolute($configurationPath, $projectRoot);
         $document = self::load($configurationPath);
-        /** @var DOMElement $root a loaded document has one */
-        $root = $document->documentElement;
+
+        self::replaceSuites($document, self::suite($document, $paths, $projectRoot));
+
+        $file = dirname($configurationPath) . '/.sonda-' . bin2hex(random_bytes(4)) . '.phpunit.xml';
+        file_put_contents($file, $document->saveXML());
+
+        return $file;
+    }
+
+    /**
+     * The suite of the paths given, each a directory or a file.
+     *
+     * @param list<string> $paths
+     */
+    private static function suite(DOMDocument $document, array $paths, string $projectRoot): DOMElement
+    {
         $suite = $document->createElement('testsuite');
         $suite->setAttribute('name', 'sonda');
 
         foreach ($paths as $path) {
-            $absolute = realpath(Filesystem::absolute($path, $projectRoot));
-
-            if ($absolute === false) {
-                throw new InvalidArgumentException("The test path {$path} does not exist.");
-            }
-
-            $element = $document->createElement(is_dir($absolute) ? 'directory' : 'file');
-            $element->appendChild($document->createTextNode($absolute));
-
-            if (is_dir($absolute)) {
-                $element->setAttribute('suffix', self::suffix($document));
-            }
-
-            $suite->appendChild($element);
+            $suite->appendChild(self::entry($document, $path, $projectRoot));
         }
+
+        return $suite;
+    }
+
+    /** A test path as the element of a suite: a directory takes the suffix of the project's test files. */
+    private static function entry(DOMDocument $document, string $path, string $projectRoot): DOMElement
+    {
+        $absolute = realpath(Filesystem::absolute($path, $projectRoot));
+
+        if ($absolute === false) {
+            throw new InvalidArgumentException("The test path {$path} does not exist.");
+        }
+
+        $element = $document->createElement(is_dir($absolute) ? 'directory' : 'file');
+        $element->appendChild($document->createTextNode($absolute));
+
+        if (is_dir($absolute)) {
+            $element->setAttribute('suffix', self::suffix($document));
+        }
+
+        return $element;
+    }
+
+    /** The suite in place of the test suites of the project. */
+    private static function replaceSuites(DOMDocument $document, DOMElement $suite): void
+    {
+        /** @var DOMElement $root a loaded document has one */
+        $root = $document->documentElement;
 
         foreach (iterator_to_array($root->getElementsByTagName('testsuites')) as $testsuites) {
             $root->removeChild($testsuites);
@@ -58,11 +87,6 @@ final class SuiteConfiguration
         $testsuites->appendChild($suite);
 
         $root->appendChild($testsuites);
-
-        $file = dirname($configurationPath) . '/.sonda-' . bin2hex(random_bytes(4)) . '.phpunit.xml';
-        file_put_contents($file, $document->saveXML());
-
-        return $file;
     }
 
     private static function load(string $path): DOMDocument
