@@ -8,6 +8,14 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 
 - **Views do Blade**: só as pastas `resources/views` do projeto são achadas sozinhas; outra pasta
   entra com `--views`.
+- **Views do Blade com `view.cache` desligado.** Com `'cache' => false` no `config/view.php`, o
+  Laravel compila cada view de novo a cada renderização, por cima da cópia instrumentada, e as views
+  rodam sem sondas. O Sonda as deixa fora do relatório e avisa no stderr:
+
+  ```
+  Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.
+  ```
+
 - **Arquivo da chave `files` do Composer carregado duas vezes.** Um arquivo da chave `files` do
   Composer que outro arquivo do diretório alvo também carrega por `require` direto seria declarado
   duas vezes, da cópia instrumentada e do próprio caminho. O comando se recusa a rodar nesse caso,
@@ -55,6 +63,13 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   linhas de fechamento em que o Sonda não põe sonda, como o `})($valor);` de uma closure chamada
   onde é escrita. Essa linha aparece como descoberta mesmo quando rodou; é raro, um punhado de
   linhas em centenas de arquivos. O PHPUnit 11 e o 12 não a contam.
+- **Código morto no PHPUnit 13.** O php-code-coverage 14 marca o código morto como não executável
+  (depois de um `return`, `throw` ou `exit`, o corpo de um `if (false)`), mas um branch dentro dele
+  ainda conta, nunca coberto: o arquivo fica abaixo de 100% dos branches sem linha descoberta que o
+  mostre. Com o Xdebug ele faz o mesmo para os branches que o PHP compila, como o corpo de um
+  `if (false)`; o Sonda conta também os branches de uma decisão depois de um `return`, que o Xdebug
+  não vê. No PHPUnit 11 e no 12 as linhas do código morto também aparecem descobertas. Nos dois
+  casos, a saída é remover o código morto.
 - **Memória do relatório.** Depois da suíte, o processo do `sonda` junta as execuções de todos os
   workers e monta o relatório, e uma suíte grande precisa de memória ali também. Ele usa o
   `memory_limit` do `<php><ini>` do `phpunit.xml` quando esse é maior que o dele. Sem um, uma

@@ -43,6 +43,8 @@ Sonda: the compiled views are not in <dir> (VIEW_COMPILED_PATH did not reach the
 ```
 
 Uma view que não compila fica de fora, com o erro dela: `Sonda: the view <view> did not compile and is not measured: <error>`.
+Com `view.cache` desligado, o Laravel compila cada view de novo a cada renderização, sem sondas: as
+views ficam de fora, com `Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.`
 
 ## O que não conta como decisão
 

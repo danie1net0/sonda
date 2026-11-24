@@ -16,6 +16,7 @@ use function max, substr;
  * - The whole view becomes the function `view`, the unit the report counts branches by: the probes
  *   of the view carry that name, and php-code-coverage counts the branches of declared functions only.
  * - `use` statements, which cannot sit inside a function, are blanked; they run no code.
+ * - Inline HTML loses the blanks it ends in, the indentation of the directive that follows it.
  * - Inline HTML ending in a newline gets `<?php ?>` before it, so the next line is not taken as
  *   part of the HTML statement: an `@endif` line stays non-executable instead of never covered.
  * - The copy has at least as many lines as the template, so the function spans every template line.
@@ -43,8 +44,8 @@ final class AnalysisCopy
     }
 
     /**
-     * The edits that shape the compiled view: `<?php ?>` before the newline that ends inline HTML,
-     * and blanks over the `use` statements, which only count outside every brace.
+     * The edits that shape the compiled view: the end of every inline HTML, and blanks over the
+     * `use` statements, which only count outside every brace.
      *
      * @param array<PhpToken> $tokens
      *
@@ -57,10 +58,9 @@ final class AnalysisCopy
 
         for ($index = 0, $count = count($tokens); $index < $count; $index++) {
             $token = $tokens[$index];
-            $newline = $token->is(T_INLINE_HTML) ? self::trailingNewline($token->text) : '';
 
-            if ($newline !== '') {
-                $edits[] = Edit::opening($token->pos + strlen($token->text) - strlen($newline), '<?php ?>');
+            if ($token->is(T_INLINE_HTML)) {
+                $edits[] = self::htmlEnd($token);
 
                 continue;
             }
@@ -129,6 +129,21 @@ final class AnalysisCopy
         $length = ($end->is(';') ? $end->pos + 1 : $end->pos) - $start;
 
         return Edit::opening($start, Pattern::replace('/[^\r\n]/', ' ', substr($code, $start, $length)), $length);
+    }
+
+    /**
+     * The end of inline HTML, reshaped: its trailing blanks left out, and `<?php ?>` before the
+     * newline that then ends it. The blanks print nothing a test could miss, and they would be
+     * HTML of their own on the line of the directive they indent: executable, or dead after an
+     * `@break`.
+     */
+    private static function htmlEnd(PhpToken $token): Edit
+    {
+        $body = rtrim($token->text, " \t");
+        $newline = self::trailingNewline($body);
+        $tag = $newline === '' ? '' : '<?php ?>';
+
+        return Edit::opening($token->pos + strlen($body) - strlen($newline), $tag . $newline, strlen($token->text) - strlen($body) + strlen($newline));
     }
 
     /** The newline that ends the text: `\r\n`, `\n`, or none. */

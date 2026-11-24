@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Filesystem\Filesystem;
+use Illuminate\View\Compilers\BladeCompiler;
 use Sonda\Report\Compat\CoverageApis;
 use Sonda\Blade\AnalysisCopy;
 
@@ -50,7 +52,7 @@ it('declares the whole view as the function view, on the same lines', function (
 
     $copy = AnalysisCopy::of($compiled, "<h1>Home</h1>\n@if (\$show)\n    {{ \$title }}\n@endif\n");
 
-    expect($copy)->toBe("<?php function view() { ?><h1>Home</h1><?php ?>\n<?php if(\$show): ?>\n    <?php echo e(\$title); ?>\n<?php ?>\n<?php endif; ?><?php } ?>\n")
+    expect($copy)->toBe("<?php function view() { ?><h1>Home</h1><?php ?>\n<?php if(\$show): ?>\n<?php echo e(\$title); ?>\n<?php ?>\n<?php endif; ?><?php } ?>\n")
         ->and(substr_count($copy, "\n"))->toBe(substr_count($compiled, "\n"))
         ->and(analysed($copy))->toBe(['functions' => ['view' => [1, 5]], 'executable' => [1, 2, 3]]);
 });
@@ -60,6 +62,26 @@ it('keeps an endif line out of the executable lines, which the newline of the HT
 
     expect(analysed($compiled)['executable'])->toBe([1, 2, 3])
         ->and(analysed(AnalysisCopy::of($compiled, $compiled))['executable'])->toBe([1, 2]);
+});
+
+it('has the executable lines of the flat view when its directives are indented', function (string $flat, string $indented): void {
+    $compiler = new BladeCompiler(new Filesystem(), TemporaryDirectory::create());
+    $executable = static fn (string $template): array => analysed(AnalysisCopy::of($compiler->compileString($template), $template))['executable'];
+
+    expect($executable($indented))->toBe($executable($flat));
+})->with([
+    'if' => ["<div>\n@if(\$x)\n<p>y</p>\n@endif\n</div>\n", "<div>\n    @if(\$x)\n        <p>y</p>\n    @endif\n</div>\n"],
+    'if, elseif and else' => ["<div>\n@if(\$x)\n<p>a</p>\n@elseif(\$y)\n<p>b</p>\n@else\n<p>c</p>\n@endif\n</div>\n", "<div>\n    @if(\$x)\n        <p>a</p>\n    @elseif(\$y)\n        <p>b</p>\n    @else\n        <p>c</p>\n    @endif\n</div>\n"],
+    'foreach' => ["<ul>\n@foreach(\$xs as \$x)\n<li>{{ \$x }}</li>\n@endforeach\n</ul>\n", "<ul>\n    @foreach(\$xs as \$x)\n        <li>{{ \$x }}</li>\n    @endforeach\n</ul>\n"],
+    'switch' => ["@switch(\$k)\n@case(1)\none\n@break\n@case(2)\ntwo\n@break\n@default\nother\n@endswitch\n", "@switch(\$k)\n    @case(1)\n        one\n        @break\n    @case(2)\n        two\n        @break\n    @default\n        other\n@endswitch\n"],
+    'tabs' => ["<div>\n@if(\$x)\n<p>y</p>\n@endif\n</div>\n", "<div>\n\t@if(\$x)\n\t\t<p>y</p>\n\t@endif\n</div>\n"],
+    'CRLF' => ["<div>\r\n@if(\$x)\r\n<p>y</p>\r\n@endif\r\n</div>\r\n", "<div>\r\n    @if(\$x)\r\n        <p>y</p>\r\n    @endif\r\n</div>\r\n"],
+]);
+
+it('leaves out the blanks inline HTML ends in, with the tag before the newline they follow', function (): void {
+    expect(AnalysisCopy::of("<p>a</p>\n \t<?php echo 1; ?> \t<?php echo 2; ?>\r\n\t<?php echo 3; ?>\n", ''))
+        ->toBe("<?php function view() { ?><p>a</p><?php ?>\n<?php echo 1; ?><?php echo 2; ?>\r\n<?php echo 3; ?><?php } ?>\n")
+        ->and(AnalysisCopy::of("<?php echo 1; ?>  ", ''))->toBe("<?php function view() { ?><?php echo 1; ?><?php } ?>");
 });
 
 it('blanks the use statements, which cannot sit in a function, keeping their lines', function (): void {

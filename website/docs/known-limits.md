@@ -8,6 +8,14 @@ The limits found so far; an issue is welcome for any other.
 
 - **Blade views**: only the project's `resources/views` directories are found on their own;
   another directory comes in with `--views`.
+- **Blade views with `view.cache` off.** With `'cache' => false` in `config/view.php`, Laravel
+  compiles every view again at each render, over the instrumented copy, so the views run without
+  probes. Sonda leaves them out of the report and says so on stderr:
+
+  ```
+  Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.
+  ```
+
 - **A file of Composer's `files` key loaded twice.** A file of Composer's `files` key that another
   file of the target directory also loads by a direct `require` would be declared twice, from the
   instrumented copy and from its own path. The command refuses to run in that case, resolving
@@ -54,6 +62,12 @@ The limits found so far; an issue is welcome for any other.
   that Sonda places no probe on, such as the `})($value);` of a closure called where it is
   written. Such a line shows as uncovered even when it ran; it is rare, a handful of lines in
   hundreds of files. PHPUnit 11 and 12 do not count it.
+- **Dead code under PHPUnit 13.** php-code-coverage 14 marks dead code not executable (after a
+  `return`, `throw` or `exit`, the body of an `if (false)`), but a branch in it still counts, never
+  covered: the file stays below 100% of its branches with no uncovered line to show for it. It does
+  the same with Xdebug for the branches PHP compiles, such as the body of an `if (false)`; Sonda also
+  counts the branches of a decision after a `return`, which Xdebug does not see. Under PHPUnit 11 and
+  12 the lines of dead code show as uncovered too. Either way, the way out is to remove the dead code.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of

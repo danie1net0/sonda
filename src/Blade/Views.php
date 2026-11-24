@@ -120,6 +120,8 @@ final class Views
                 $this->prepareView($compiler, $view);
             }
         }
+
+        $this->leaveOutIfRecompiled($compiler);
     }
 
     /** @return array<string, array{0: string, 1: string}> file id => [view path, cache key] */
@@ -151,6 +153,23 @@ final class Views
         // Laravel compiles again, without probes, a view as new as its compiled file: a template saved this second stays older.
         touch($compiledPath, max(time(), filemtime($view) + 1));
         $this->files[$fileId] = [$view, $key];
+    }
+
+    /**
+     * Leaves the views out when Laravel would compile them again, without probes, at their first
+     * render: with `view.cache` off, its compiler takes every view as expired, the copy just
+     * written included, and nothing would tell the views reported at 0% from views not measured.
+     */
+    private function leaveOutIfRecompiled(BladeCompiler $compiler): void
+    {
+        $expired = array_filter($this->files, static fn (array $file): bool => $compiler->isExpired($file[0]));
+
+        if ($expired === []) {
+            return;
+        }
+
+        fwrite($this->errors, "Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.\n");
+        $this->files = [];
     }
 
     /**
