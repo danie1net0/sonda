@@ -30,7 +30,7 @@ phpstan.neon
 /gl.json
 /*.phpunit.xml
 /.cache/
-/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/
+/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
 /[0-9]*/
 
 # Site da documentação (Docusaurus)
