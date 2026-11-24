@@ -118,12 +118,12 @@ it('merges the runs of every process of a suite', function (): void {
     file_put_contents($directory . '/notes.txt', 'not a run');
 
     $run = Run::loadDirectory($directory);
-    $hitsA = $run->hits['a'];
-    ksort($hitsA);
+    $firstFileHits = $run->hits['a'];
+    ksort($firstFileHits);
 
     expect($run->cacheDirectory)->toBe('/cache')
         ->and($run->files)->toEqualCanonicalizing(['a' => ['/app/A.php', 'ka'], 'b' => ['/app/B.php', 'kb'], 'c' => ['/app/C.php', 'kc']])
-        ->and($hitsA)->toBe([0 => 1, 2 => 1])
+        ->and($firstFileHits)->toBe([0 => 1, 2 => 1])
         ->and($run->hits['b'])->toBe([1 => 1])
         ->and($run->hits)->toHaveCount(2);
 });

@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 use PhpParser\{Node, NodeFinder, ParserFactory};
-use PhpParser\Node\{FunctionLike, Identifier, PropertyItem, UseItem};
-use PhpParser\Node\Expr\{Array_, Variable};
-use PhpParser\Node\Stmt\{ClassLike, ElseIf_, Else_, GroupUse, If_, Return_, Use_};
+use PhpParser\Node\{FunctionLike, Identifier, Name, PropertyItem, UseItem};
+use PhpParser\Node\Expr\{Array_, ArrowFunction, FuncCall, Variable};
+use PhpParser\Node\Stmt\{ClassLike, ElseIf_, Else_, GroupUse, If_, Namespace_, Return_, Use_};
 
 /** @return Generator<string, array{string}> */
 function codingStandardFiles(): Generator
@@ -76,7 +76,7 @@ it('keeps executable code flat, leaving syntax samples in fixture strings alone'
 
 it('composes returned arrays by assignment', function (string $file): void {
     $nodes = new ParserFactory()->createForHostVersion()->parse(file_get_contents($file));
-    $returns = new NodeFinder()->findInstanceOf($nodes, Return_::class);
+    $returns = new NodeFinder()->find($nodes, static fn (Node $node): bool => $node instanceof Return_ || $node instanceof ArrowFunction);
     $violations = [];
 
     foreach ($returns as $return) {
@@ -89,24 +89,99 @@ it('composes returned arrays by assignment', function (string $file): void {
     expect($violations)->toBe([], $file);
 })->with(codingStandardFiles());
 
+/**
+ * The native functions PHP 8.5 compiles frameless. Called unqualified inside a namespace, each one
+ * compiles a fallback jump that only its import removes.
+ *
+ * @return list<string>
+ */
+function framelessFunctions(): array
+{
+    $functions = [];
+    $functions[] = 'class_exists';
+    $functions[] = 'dechex';
+    $functions[] = 'dirname';
+    $functions[] = 'implode';
+    $functions[] = 'in_array';
+    $functions[] = 'is_numeric';
+    $functions[] = 'max';
+    $functions[] = 'min';
+    $functions[] = 'preg_match';
+    $functions[] = 'preg_replace';
+    $functions[] = 'property_exists';
+    $functions[] = 'str_contains';
+    $functions[] = 'str_replace';
+    $functions[] = 'str_starts_with';
+    $functions[] = 'strpos';
+    $functions[] = 'strstr';
+    $functions[] = 'strtr';
+    $functions[] = 'substr';
+    $functions[] = 'trim';
+
+    return $functions;
+}
+
+/**
+ * The functions a file imports, each with the line of its import.
+ *
+ * @param array<Node> $nodes
+ *
+ * @return list<array{string, int}>
+ */
+function functionImports(array $nodes): array
+{
+    $imports = [];
+
+    foreach (new NodeFinder()->find($nodes, static fn (Node $node): bool => $node instanceof Use_ || $node instanceof GroupUse) as $use) {
+        foreach ($use->uses as $import) {
+            $type = $use->type === Use_::TYPE_UNKNOWN ? $import->type : $use->type;
+
+            if ($type !== Use_::TYPE_FUNCTION) {
+                continue;
+            }
+
+            $imports[] = [strtolower($import->name->toString()), $import->getStartLine()];
+        }
+    }
+
+    return $imports;
+}
+
 it('imports only frameless native functions and never constants', function (string $file): void {
-    $allowed = ['in_array', 'implode', 'min', 'max', 'is_numeric', 'class_exists', 'dirname', 'str_contains', 'str_starts_with', 'str_replace', 'strpos', 'substr', 'trim', 'strtr', 'preg_match', 'preg_replace', 'property_exists'];
     $nodes = new ParserFactory()->createForHostVersion()->parse(file_get_contents($file));
     $violations = [];
 
-    foreach (new NodeFinder()->findInstanceOf($nodes, Use_::class) as $use) {
+    foreach (new NodeFinder()->find($nodes, static fn (Node $node): bool => $node instanceof Use_ || $node instanceof GroupUse) as $use) {
         if ($use->type === Use_::TYPE_CONSTANT) {
             $violations[] = 'constant import on line ' . $use->getStartLine();
         }
+    }
 
-        if ($use->type !== Use_::TYPE_FUNCTION) {
+    foreach (functionImports($nodes) as [$function, $line]) {
+        if (! in_array($function, framelessFunctions(), true)) {
+            $violations[] = 'function import on line ' . $line;
+        }
+    }
+
+    expect($violations)->toBe([], $file);
+})->with(codingStandardFiles());
+
+it('imports each frameless native function it calls inside a namespace', function (string $file): void {
+    $nodes = new ParserFactory()->createForHostVersion()->parse(file_get_contents($file));
+    $imported = array_column(functionImports($nodes), 0);
+    // Outside a namespace a call goes straight to the native function: there is no fallback to remove.
+    $calls = new NodeFinder()->findFirstInstanceOf($nodes, Namespace_::class) instanceof Node ? new NodeFinder()->findInstanceOf($nodes, FuncCall::class) : [];
+    $violations = [];
+
+    foreach ($calls as $call) {
+        if (! $call->name instanceof Name || ! $call->name->isUnqualified()) {
             continue;
         }
 
-        foreach ($use->uses as $import) {
-            if (! in_array($import->name->toString(), $allowed, true)) {
-                $violations[] = 'function import on line ' . $import->getStartLine();
-            }
+        $function = strtolower($call->name->toString());
+
+        if (in_array($function, framelessFunctions(), true) && ! in_array($function, $imported, true)) {
+            $violations[] = $function . ' on line ' . $call->getStartLine();
         }
     }
 
@@ -135,7 +210,15 @@ it('names variables, parameters and properties in full words', function (string 
     foreach (new NodeFinder()->find($nodes, static fn (Node $node): bool => $node instanceof Variable || $node instanceof PropertyItem) as $node) {
         $name = $node instanceof PropertyItem ? $node->name->toString() : $node->name;
 
-        if (is_string($name) && (strlen($name) === 1 || in_array(strtolower($name), $abbreviations, true))) {
+        if (! is_string($name)) {
+            continue;
+        }
+
+        // Each word of a camelCase or snake_case name counts: $hitsA ends in a loose letter.
+        $words = preg_split('/(?<=[a-z0-9])(?=[A-Z])|_/', $name, flags: PREG_SPLIT_NO_EMPTY);
+        $short = array_filter($words, static fn (string $word): bool => preg_match('/^[a-z]$/i', $word) === 1 || in_array(strtolower($word), $abbreviations, true));
+
+        if ($short !== []) {
             $violations[] = '$' . $name . ' on line ' . $node->getStartLine();
         }
     }

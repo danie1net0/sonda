@@ -90,11 +90,11 @@ it('looks for the text of an unmarked compiled line from the line of the last co
 });
 
 /** A compiler of `@a`, `@b` and `@c`, one line each, but `@b` compiles to two lines, as the marked template gives them. */
-function splitCompiler(string $markedB): Closure
+function splitCompiler(string $markedCompilation): Closure
 {
     return static fn (string $template): string => str_replace(
         ['@a', '@b', '@c'],
-        ['<?php a(); ?>', str_contains($template, '|---SONDA:') ? $markedB : "<?php\nb(); ?>", '<?php c(); ?>'],
+        ['<?php a(); ?>', str_contains($template, '|---SONDA:') ? $markedCompilation : "<?php\nb(); ?>", '<?php c(); ?>'],
         $template,
     );
 }

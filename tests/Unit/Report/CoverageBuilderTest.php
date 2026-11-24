@@ -82,7 +82,9 @@ it('reports the branches of a view on the lines of its template, as the function
     $branches = branchesOf($coverage->getData()->functionCoverage()[$view][ViewInstrumenter::FUNCTION], $coverage->getData());
 
     expect(array_keys($coverage->getData()->functionCoverage()[$view]))->toBe([ViewInstrumenter::FUNCTION])
-        ->and(array_map(static fn (array $branch): array => [$branch['line_start'], $branch['line_end'], $branch['hit'] !== []], $branches))->toBe([[3, 3, false], [4, 4, true]])
+        ->and(array_column($branches, 'line_start'))->toBe([3, 4])
+        ->and(array_column($branches, 'line_end'))->toBe([3, 4])
+        ->and(array_map(static fn (array $branch): bool => $branch['hit'] !== [], $branches))->toBe([false, true])
         ->and($file)->toBeInstanceOf(File::class)
         ->and(array_keys($file->functions()))->toBe([ViewInstrumenter::FUNCTION])
         ->and(CoverageApis::current()->functionSpans($file)[ViewInstrumenter::FUNCTION][0])->toBe(1)

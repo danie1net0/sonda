@@ -156,7 +156,18 @@ it('counts the branches of methods, trait methods and functions, not those of cl
     $root = TemporaryDirectory::create();
     $file = $root . '/Order.php';
     file_put_contents($file, "<?php\n\ntrait Totals\n{\n    public function sum(): int\n    {\n        return 3;\n    }\n}\n\nfinal class Order\n{\n    public function never(): int\n    {\n        return 2;\n    }\n\n    public function total(): int\n    {\n        return 1;\n    }\n}\n");
-    $branch = static fn (int $line, int $hit): array => ['op_start' => 0, 'op_end' => 0, 'line_start' => $line, 'line_end' => $line, 'hit' => $hit, 'out' => [], 'out_hit' => []];
+    $branch = static function (int $line, int $hit): array {
+        $branch = [];
+        $branch['op_start'] = 0;
+        $branch['op_end'] = 0;
+        $branch['line_start'] = $line;
+        $branch['line_end'] = $line;
+        $branch['hit'] = $hit;
+        $branch['out'] = [];
+        $branch['out_hit'] = [];
+
+        return $branch;
+    };
     $raw = RawCodeCoverageData::fromXdebugWithPathCoverage([
         $file => [
             'lines' => [7 => 1, 19 => 1],
