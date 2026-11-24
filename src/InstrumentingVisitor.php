@@ -484,10 +484,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $line = $node->getEndLine();
+        // The line of the last token, which a closing tag that eats a newline ends past.
+        $line = $this->tokens[$node->getEndTokenPos()]->line;
         $id = $this->probe(new Probe(null, true, $this->currentFunction(), $line, $line));
+        // Before the closing tag that may end the if, a last body left without braces still needs its `;`.
+        $semicolon = $this->instrumentable($this->lastBody($node)) === [] ? ';' : '';
 
-        $this->close($node->getEndFilePos() + 1, ' else { ' . $this->probeCode($id) . '; }');
+        $this->closeAfter($node, ' else { ' . $this->probeCode($id) . '; }', $semicolon);
     }
 
     /**
@@ -739,7 +742,24 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->statementList($statements, $isOutcome, '{ ');
-        $this->close($first->getEndFilePos() + 1, ' }');
+        $this->closeAfter($first, ' }', ';');
+    }
+
+    /**
+     * Code that goes right after a statement. A `?>` that ends the statement in place of a `;` leaves
+     * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one.
+     */
+    private function closeAfter(Node $statement, string $text, string $semicolon): void
+    {
+        $last = $this->tokens[$statement->getEndTokenPos()];
+
+        if ($last->id !== T_CLOSE_TAG) {
+            $this->close($statement->getEndFilePos() + 1, $text);
+
+            return;
+        }
+
+        $this->close($last->pos, $semicolon . $text);
     }
 
     /**
@@ -929,10 +949,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Whether the last statement before the `endif` is an if left without an else, braced or not. */
     private function endsWithIfWithoutElse(If_ $node): bool
     {
-        $body = $node->elseifs === [] ? $node->stmts : $node->elseifs[array_key_last($node->elseifs)]->stmts;
+        $body = $this->lastBody($node);
         $last = $body === [] ? null : $body[array_key_last($body)];
 
         return $last instanceof If_ && ! $last->else instanceof Else_;
+    }
+
+    /**
+     * The statements of the last body of an if without else: its own, or those of its last elseif.
+     *
+     * @return array<Node>
+     */
+    private function lastBody(If_ $node): array
+    {
+        return $node->elseifs === [] ? $node->stmts : $node->elseifs[array_key_last($node->elseifs)]->stmts;
     }
 
     /**

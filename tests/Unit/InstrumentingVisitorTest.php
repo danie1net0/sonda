@@ -1591,6 +1591,34 @@ it('closes inner wrappers before outer ones at the same offset', function (): vo
         ]);
 });
 
+it('closes the braces and the else of an unbraced body that a closing tag ends before that tag', function (string $source, string $output): void {
+    foreach ([false, true] as $strict) {
+        [$code] = instrumentCode($source, $strict);
+
+        ob_start();
+        eval('?>' . str_replace("'f'", "'t'", $code));
+
+        expect(ob_get_clean())->toBe($output);
+    }
+})->with([
+    'if' => ['<?php $a = true; if ($a) echo 1 ?>' . "\n<p>x</p>", '1<p>x</p>'],
+    'if not taken' => ['<?php $a = false; if ($a) echo 1 ?>' . "\n<p>x</p>", '<p>x</p>'],
+    'elseif' => ['<?php $a = false; if ($a) echo 1; elseif (! $a) echo 2 ?>' . "\n<p>x</p>", '2<p>x</p>'],
+    'else' => ['<?php $a = false; if ($a) echo 1; else echo 2 ?>' . "\n<p>x</p>", '2<p>x</p>'],
+    'nested if' => ['<?php $a = true; if ($a) if (! $a) echo 1 ?>' . "\n<p>x</p>", '<p>x</p>'],
+    'empty if' => ['<?php $a = true; if ($a) ?>' . "\n<p>x</p>", '<p>x</p>'],
+    'while' => ['<?php $index = 0; while ($index < 2) echo $index++ ?>' . "\n<p>x</p>", '01<p>x</p>'],
+    'for' => ['<?php for ($index = 0; $index < 2; $index++) echo $index ?>' . "\n<p>x</p>", '01<p>x</p>'],
+    'foreach' => ['<?php foreach ([1, 2] as $item) echo $item ?>' . "\n<p>x</p>", '12<p>x</p>'],
+]);
+
+it('writes the ; that a closing tag stood for before the braces and the else it closes', function (): void {
+    [$code, $probes] = instrumentCode("<?php if (\$a) echo 1 ?>\n<?php if (\$b) ?>\n", strict: true);
+
+    expect($code)->toBe(expected("<?php {p0}if (\$a) { {p2}echo 1 ; } else { {p3} }?>\n<?php {p1}if (\$b) ; else { {p4} }?>\n"))
+        ->and(branchLinesOf($probes))->toBe([1, 2]);
+});
+
 it('closes an unbraced body before the probe of the next statement', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
