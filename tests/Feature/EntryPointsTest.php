@@ -43,3 +43,20 @@ it('stops the bootstrap with a message in English when the autoload gives no Cla
     expect($status)->toBe(255)
         ->and($output)->toContain("The autoload {$directory}/autoload.php did not return Composer's ClassLoader.");
 });
+
+it('builds no report outside the root of a project with vendor/autoload.php', function (): void {
+    [$status, $output] = runEntryPoint('report.php', ['/runs', 'src', '/coverage.cov'], TemporaryDirectory::create());
+
+    expect($status)->toBe(1)
+        ->and($output)->toBe("Run report.php from the root of a project with vendor/autoload.php.\n");
+});
+
+it('ends the report with the message of a run directory it cannot read', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/runs');
+
+    [$status, $output] = runEntryPoint('report.php', [$directory . '/runs', 'src', $directory . '/coverage.cov'], dirname(__DIR__, 2));
+
+    expect($status)->toBe(1)
+        ->and($output)->toBe("The directory {$directory}/runs has no sonda runs.\n");
+});

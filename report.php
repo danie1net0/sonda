@@ -7,16 +7,19 @@ declare(strict_types=1);
 
 use Sonda\Report\ReportCommand;
 
-require getcwd() . '/vendor/autoload.php';
+$projectRoot = getcwd();
+$projectAutoload = $projectRoot . '/vendor/autoload.php';
+
+if ($projectRoot === false || ! is_file($projectAutoload)) {
+    fwrite(STDERR, "Run report.php from the root of a project with vendor/autoload.php.\n");
+
+    exit(1);
+}
+
+require $projectAutoload;
 require __DIR__ . '/autoload.php';
 
 $arguments = $_SERVER['argv'] ?? null;
 $strings = is_array($arguments) ? array_values(array_filter($arguments, is_string(...))) : [];
 
-try {
-    fwrite(STDERR, ReportCommand::run(array_slice($strings, 1)) . "\n");
-} catch (InvalidArgumentException $invalidArgumentException) {
-    fwrite(STDERR, $invalidArgumentException->getMessage() . "\n");
-
-    exit(1);
-}
+exit(ReportCommand::main(array_slice($strings, 1), STDERR));

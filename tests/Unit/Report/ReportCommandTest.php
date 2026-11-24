@@ -44,3 +44,55 @@ it('builds the report with the three required arguments only', function (): void
 
     expect(array_keys($data->lineCoverage()))->toEqualCanonicalizing([$order, $provider]);
 });
+
+/** @return resource */
+function reportErrorOutput(): mixed
+{
+    $stream = fopen('php://memory', 'w+');
+
+    if ($stream === false) {
+        throw new RuntimeException('Could not open a memory stream.');
+    }
+
+    return $stream;
+}
+
+/** @param resource $stream */
+function reportErrorsWritten(mixed $stream): string
+{
+    rewind($stream);
+
+    return (string) stream_get_contents($stream);
+}
+
+it('tells how long the report took and ends well', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/app');
+    new Run($directory . '/cache', [], [])->saveIn($directory . '/runs');
+    $errorOutput = reportErrorOutput();
+
+    $status = ReportCommand::main([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov'], $errorOutput);
+
+    expect($status)->toBe(0)
+        ->and(reportErrorsWritten($errorOutput))->toMatch('/^report built in \d+\.\d\ds\n$/');
+});
+
+it('ends with the usage when an argument is missing', function (): void {
+    $errorOutput = reportErrorOutput();
+
+    $status = ReportCommand::main(['/runs'], $errorOutput);
+
+    expect($status)->toBe(1)
+        ->and(reportErrorsWritten($errorOutput))->toBe(ReportCommand::USAGE . "\n");
+});
+
+it('ends with the message, not a stack trace, when the runs cannot be read', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/runs');
+    $errorOutput = reportErrorOutput();
+
+    $status = ReportCommand::main([$directory . '/runs', $directory, $directory . '/coverage.cov'], $errorOutput);
+
+    expect($status)->toBe(1)
+        ->and(reportErrorsWritten($errorOutput))->toBe("The directory {$directory}/runs has no sonda runs.\n");
+});
