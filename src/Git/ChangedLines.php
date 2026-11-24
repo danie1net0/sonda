@@ -14,16 +14,23 @@ use function preg_match, str_starts_with, substr, trim;
  */
 final class ChangedLines
 {
+    /**
+     * The diff as addedLinesByFile() reads it, whatever the configuration of git says: no colour,
+     * no external diff nor text conversion, renames found, and the new path from the top level
+     * under `b/` (`diff.relative` is set by `-c`, as `--no-relative` only came with git 2.28).
+     */
+    private const array DIFF = ['-c', 'diff.relative=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--dst-prefix=b/', '--unified=0'];
+
     /** @return array<string, list<int>|null> real path => changed lines, sorted by path */
     public static function since(string $repository, string $reference): array
     {
         // The listings and the diff headers name paths from the top level, which a project in a subdirectory of the repository is not.
         $root = trim(Git::run($repository, ['rev-parse', '--show-toplevel']));
         $base = Git::base($repository, $reference);
-        $hunks = self::addedLinesByFile(Git::run($repository, ['diff', '--unified=0', $base]));
+        $hunks = self::addedLinesByFile(Git::run($repository, [...self::DIFF, $base]));
         $changes = [];
 
-        foreach (self::phpFiles($root, Git::run($repository, ['diff', '--name-only', $base])) as $relative => $path) {
+        foreach (self::phpFiles($root, Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', $base])) as $relative => $path) {
             $changes[$path] = $hunks[$relative] ?? [];
         }
 

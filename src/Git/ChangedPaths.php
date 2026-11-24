@@ -16,9 +16,10 @@ final class ChangedPaths
     /** @return list<string> absolute paths, under the top level of the repository, sorted */
     public static function since(string $repository, string $reference): array
     {
-        // Both listings name paths from the top level, which a project in a subdirectory of the repository is not.
+        // Both listings name paths from the top level, which a project in a subdirectory of the
+        // repository is not; `diff.relative` would name them from that subdirectory, and only its own.
         $root = trim(Git::run($repository, ['rev-parse', '--show-toplevel']));
-        $changed = Git::run($repository, ['diff', '--name-only', '--no-renames', Git::base($repository, $reference)]);
+        $changed = Git::run($repository, ['-c', 'diff.relative=false', 'diff', '--name-only', '--no-renames', Git::base($repository, $reference)]);
         $untracked = Git::run($repository, ['ls-files', '--others', '--exclude-standard', '--full-name']);
         $paths = [];
 

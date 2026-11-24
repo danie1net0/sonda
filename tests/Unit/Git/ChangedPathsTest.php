@@ -55,10 +55,12 @@ it('lists nothing when nothing changed', function (): void {
     expect(ChangedPaths::since($repository, 'master'))->toBe([]);
 });
 
-it('names the paths from the top level of the repository for a project in a subdirectory of it', function (): void {
+it('names the paths from the top level of the repository for a project in a subdirectory of it', function (bool $relative): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
     Git::run($repository, ['init', '-q', '-b', 'master']);
+    // A user's diff.relative would name the paths from the subdirectory, and list only its own.
+    Git::run($repository, ['config', 'diff.relative', $relative ? 'true' : 'false']);
     Git::run($repository, ['config', 'user.email', 'tests@example.com']);
     Git::run($repository, ['config', 'user.name', 'Tests']);
     file_put_contents($repository . '/project/app/Order.php', 'one');
@@ -66,9 +68,12 @@ it('names the paths from the top level of the repository for a project in a subd
     Git::run($repository, ['commit', '-q', '-m', 'base']);
     file_put_contents($repository . '/project/app/Order.php', 'two');
     file_put_contents($repository . '/project/app/Fresh.php', 'new');
+    file_put_contents($repository . '/outside.txt', 'new');
+    Git::run($repository, ['add', 'outside.txt']);
 
     expect(ChangedPaths::since($repository . '/project', 'master'))->toBe([
+        $repository . '/outside.txt',
         $repository . '/project/app/Fresh.php',
         $repository . '/project/app/Order.php',
     ]);
-});
+})->with(['as git prints it by default' => [false], 'with diff.relative set' => [true]]);

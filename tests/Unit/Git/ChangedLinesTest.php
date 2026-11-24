@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Sonda\Filesystem;
 use Sonda\Git\{ChangedLines, Git};
 
 /**
@@ -50,8 +51,39 @@ function repositoryWithLineChanges(): string
     return $repository;
 }
 
-it('maps each changed PHP file to the lines its change added or replaced, and an untracked file to null', function (): void {
+/**
+ * Sets in a repository what a user's configuration may, each of which changes what git diff prints:
+ * other prefixes or none, paths from the subdirectory, colours, an external diff, a text
+ * conversion of PHP files, no renames and more context.
+ */
+function configureGitDiffAgainstParsing(string $repository): void
+{
+    $settings = [];
+    $settings['diff.mnemonicPrefix'] = 'true';
+    $settings['diff.noprefix'] = 'true';
+    $settings['diff.relative'] = 'true';
+    $settings['color.diff'] = 'always';
+    $settings['color.ui'] = 'always';
+    $settings['diff.external'] = 'true';
+    $settings['diff.renames'] = 'false';
+    $settings['diff.context'] = '5';
+    $settings['diff.banner.textconv'] = "sh -c 'echo banner; cat \"\$0\"'";
+
+    foreach ($settings as $key => $value) {
+        Git::run($repository, ['config', $key, $value]);
+    }
+
+    Filesystem::ensureDirectory($repository . '/.git/info');
+    file_put_contents($repository . '/.git/info/attributes', "*.php diff=banner\n");
+}
+
+it('maps each changed PHP file to the lines its change added or replaced, and an untracked file to null', function (bool $configured): void {
     $repository = repositoryWithLineChanges();
+
+    if ($configured) {
+        configureGitDiffAgainstParsing($repository);
+    }
+
     $real = (string) realpath($repository);
 
     expect(ChangedLines::since($repository, 'master'))->toBe([
@@ -63,7 +95,7 @@ it('maps each changed PHP file to the lines its change added or replaced, and an
         $real . '/app/Shrunk.php' => [],
         $real . '/app/Staged.php' => [1, 2],
     ]);
-});
+})->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);
 
 it('maps nothing when nothing changed', function (): void {
     $repository = TemporaryDirectory::create();
@@ -97,10 +129,15 @@ it('takes the reference itself as the base when there is no merge base, as in a 
         ->and(fn (): array => ChangedLines::since($repository, 'nowhere'))->toThrow(RuntimeException::class);
 });
 
-it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (): void {
+it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (bool $configured): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
     Git::run($repository, ['init', '-q', '-b', 'master']);
+
+    if ($configured) {
+        configureGitDiffAgainstParsing($repository);
+    }
+
     Git::run($repository, ['config', 'user.email', 'tests@example.com']);
     Git::run($repository, ['config', 'user.name', 'Tests']);
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// two\n");
@@ -113,4 +150,4 @@ it('finds the files and lines from the top level of the repository for a project
         $repository . '/project/app/Fresh.php' => null,
         $repository . '/project/app/Order.php' => [3],
     ]);
-});
+})->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);
