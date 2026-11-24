@@ -127,9 +127,11 @@ final class Filesystem
      * Writes a file whole and then moves it into place: a reader, a parallel worker included, never
      * sees half of it.
      *
-     * @throws RuntimeException when the directory of the file cannot be written
+     * @param int $permissions the mode of the file, set before it is in place
+     *
+     * @throws RuntimeException when the directory of the file cannot be written, or the file not whole
      */
-    public static function writeAtomically(string $path, string $contents): void
+    public static function writeAtomically(string $path, string $contents, int $permissions = 0o600): void
     {
         $directory = dirname($path);
 
@@ -140,8 +142,29 @@ final class Filesystem
         }
 
         $temporary = tempnam($directory, basename($path));
-        file_put_contents($temporary, $contents);
+
+        // A full disk takes part of it: moved into place, the cut file would stand for the whole one (in
+        // the instrumentation cache, under a key that never changes).
+        if (self::bytesWritten($temporary, $contents) !== strlen($contents)) {
+            unlink($temporary);
+
+            throw new RuntimeException("The file {$path} could not be written whole: the disk may be full.");
+        }
+
+        chmod($temporary, $permissions);
         rename($temporary, $path);
+    }
+
+    /** What file_put_contents() wrote, without the warnings of a write it could not finish: the exception tells. */
+    private static function bytesWritten(string $path, string $contents): int|false
+    {
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            return file_put_contents($path, $contents);
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**

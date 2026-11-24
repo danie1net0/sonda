@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Sonda;
 
 use Closure;
+use ReflectionExtension;
+
+use function substr, trim;
 
 /**
  * Starts the process again with a prepend file: the only way to run code before the test runner
@@ -32,12 +35,13 @@ final readonly class Restart
      * The command that starts this process again with the prepend file, or null when it cannot be
      * started again: its code came from the standard input, or it already runs with that file.
      *
-     * @param list<string> $arguments $_SERVER['argv']
-     * @param string       $prepended the auto_prepend_file this process runs with
+     * @param non-empty-list<string> $interpreter the PHP binary, with the options that make it the PHP of this process
+     * @param list<string>           $arguments   $_SERVER['argv']
+     * @param string                 $prepended   the auto_prepend_file this process runs with
      *
      * @return non-empty-list<string>|null
      */
-    public static function command(string $phpBinary, string $prepend, array $arguments, string $prepended): ?array
+    public static function command(array $interpreter, string $prepend, array $arguments, string $prepended): ?array
     {
         $script = $arguments[0] ?? null;
 
@@ -45,8 +49,7 @@ final readonly class Restart
             return null;
         }
 
-        $command = [];
-        $command[] = $phpBinary;
+        $command = $interpreter;
         $command[] = '-d';
         $command[] = 'auto_prepend_file=' . $prepend;
         array_push($command, ...$arguments);
@@ -55,20 +58,74 @@ final readonly class Restart
     }
 
     /**
+     * The options of the interpreter that started this process, which $_SERVER['argv'] lacks: the
+     * settings given with -d (or by a file given with -c, or left at their defaults with -n) are
+     * lost to a process started again without them.
+     *
+     * @return list<string>
+     */
+    public static function interpreterOptions(): array
+    {
+        return self::optionsFor(php_ini_loaded_file(), php_ini_scanned_files(), self::configuration());
+    }
+
+    /**
+     * The options that give a PHP the configuration of this process: the ini file it loaded (-c),
+     * or none (-n), and then each setting of the configuration that those files do not give (-d),
+     * the ones of -d and the ones the CLI fixes itself. A file that cannot be read gives nothing,
+     * so its settings come as options too.
+     *
+     * @param string|false          $loadedFile    php_ini_loaded_file()
+     * @param string|false          $scannedFiles  php_ini_scanned_files()
+     * @param array<string, string> $configuration the configuration value of each setting
+     *
+     * @return list<string>
+     */
+    public static function optionsFor(string|false $loadedFile, string|false $scannedFiles, array $configuration): array
+    {
+        $options = [];
+
+        if ($loadedFile === false && $scannedFiles === false) {
+            $options[] = '-n';
+        }
+
+        if ($loadedFile !== false) {
+            $options[] = '-c';
+            $options[] = $loadedFile;
+        }
+
+        $files = explode(',', (string) $scannedFiles);
+        array_unshift($files, (string) $loadedFile);
+        $fromFiles = self::settingsIn($files);
+
+        foreach ($configuration as $name => $value) {
+            if (($fromFiles[$name] ?? null) === $value) {
+                continue;
+            }
+
+            $options[] = '-d';
+            $options[] = $name . '=' . $value;
+        }
+
+        return $options;
+    }
+
+    /**
      * A PHP that always runs with the prepend file, written in the directory: the path for the
      * PHP_BINARY environment variable, where Symfony's PhpExecutableFinder (ParaTest, and so Pest
      * and Laravel in parallel) looks for the PHP of the workers. A worker cannot be started
      * again: by the time it loads the bootstrap it has read its first command.
+     *
+     * Named after what it runs: two runs of one project at the same time, with another PHP or another
+     * copy of sonda, would otherwise start their workers with each other's.
      */
     public static function launcher(string $directory, string $phpBinary, string $prepend): string
     {
-        $launcher = $directory . '/php-with-prepend';
-        // Written apart and moved into place: parallel processes may write it at the same time.
-        $draft = tempnam($directory, basename($launcher));
+        $launcher = $directory . '/php-with-prepend-' . substr(sha1($phpBinary . "\0" . $prepend), 0, 12);
+        $script = "#!/bin/sh\nexec " . escapeshellarg($phpBinary) . ' -d ' . escapeshellarg('auto_prepend_file=' . $prepend) . " \"\$@\"\n";
 
-        file_put_contents($draft, "#!/bin/sh\nexec " . escapeshellarg($phpBinary) . ' -d ' . escapeshellarg('auto_prepend_file=' . $prepend) . " \"\$@\"\n");
-        chmod($draft, 0o700);
-        rename($draft, $launcher);
+        // Parallel processes may write it at the same time.
+        Filesystem::writeAtomically($launcher, $script, 0o700);
 
         return $launcher;
     }
@@ -108,5 +165,65 @@ final readonly class Restart
         }
 
         return proc_close($process);
+    }
+
+    /**
+     * The configuration value of each setting this process has: what php.ini, the scanned files,
+     * -d and the CLI set, before any ini_set() of the test runner.
+     *
+     * @return array<string, string>
+     */
+    private static function configuration(): array
+    {
+        $configuration = [];
+
+        foreach (get_loaded_extensions() as $extension) {
+            foreach (array_keys(new ReflectionExtension($extension)->getINIEntries()) as $name) {
+                $value = get_cfg_var($name);
+
+                if (is_string($value)) {
+                    $configuration[$name] = $value;
+                }
+            }
+        }
+
+        return $configuration;
+    }
+
+    /**
+     * What the ini files set, the later ones over the earlier, as PHP reads them.
+     *
+     * @param list<string> $files with blanks around the paths, and empty ones
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function settingsIn(array $files): array
+    {
+        $settings = [];
+
+        foreach ($files as $file) {
+            $path = trim($file);
+
+            if ($path === '') {
+                continue;
+            }
+
+            // PHP warned of a file it could not read when it started.
+            set_error_handler(static fn (): bool => true);
+
+            try {
+                $read = parse_ini_file($path);
+            } finally {
+                restore_error_handler();
+            }
+
+            if ($read === false) {
+                continue;
+            }
+
+            $settings = array_replace($settings, $read);
+        }
+
+        return $settings;
     }
 }

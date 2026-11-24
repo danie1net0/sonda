@@ -32,6 +32,10 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   funciona). Um teste que o PHPUnit roda em processo separado, e um worker do paralelo iniciado sem
   o `PhpExecutableFinder` do Symfony, não podem: o Sonda diz quais arquivos ficam sem medição
   naquele processo.
+- **Extensões da linha de comando, num processo que recomeça.** O processo que começa de novo
+  mantém as configurações dadas ao PHP (`-d`, o arquivo do `-c`, `-n`), mas não uma extensão
+  carregada com `-d extension=` ou `-d zend_extension=`, nem um valor com aspas duplas, que o leitor
+  de ini lê diferente da segunda vez: uma configuração assim vai no php.ini.
 - **Linhas de fechamento no PHPUnit 13.** O php-code-coverage 14 conta como executáveis algumas
   linhas de fechamento em que o Sonda não põe sonda, como o `})($valor);` de uma closure chamada
   onde é escrita. Essa linha aparece como descoberta mesmo quando rodou; é raro, um punhado de

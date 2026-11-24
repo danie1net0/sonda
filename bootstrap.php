@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 // PHPUnit/Pest bootstrap, also with --parallel: --bootstrap <this file>
 // Settings come from the environment (see Sonda\Settings::fromEnvironment).
+// A process started again (see Sonda\Restart) keeps the -d, -c and -n of its PHP, but not an
+// extension loaded with -d extension= or -d zend_extension=.
 
 use Composer\Autoload\ClassLoader;
 use Sonda\{ComposerFiles, IncludeWrapper, InstrumentingAutoloader, Restart, Run, Settings};
@@ -36,7 +38,8 @@ $prepended = (string) ini_get('auto_prepend_file');
 $restartable = $uninstrumented !== [] && getenv('TEST_TOKEN') === false;
 /** @var list<string> $arguments */
 $arguments = $_SERVER['argv'] ?? [];
-$restart = $restartable ? Restart::command(PHP_BINARY, $prepend, $arguments, $prepended) : null;
+// With the options of the interpreter too (-d, -c, -n), which $_SERVER['argv'] lacks.
+$restart = $restartable ? Restart::command([PHP_BINARY, ...Restart::interpreterOptions()], $prepend, $arguments, $prepended) : null;
 
 if ($restart !== null) {
     // The auto_prepend_file of the user's own configuration, which the prepend file requires in turn.

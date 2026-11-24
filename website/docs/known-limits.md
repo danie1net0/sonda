@@ -31,6 +31,10 @@ The limits found so far; an issue is welcome for any other.
   target that is already loaded when the bootstrap runs makes the process start again (see how it
   works). A test that PHPUnit runs in a separate process, and a parallel worker started without
   Symfony's `PhpExecutableFinder`, cannot: Sonda says which files are not measured in that process.
+- **Extensions of the command line, in a process started again.** The process started again keeps
+  the settings its PHP was given (`-d`, the file of `-c`, `-n`), but not an extension loaded with
+  `-d extension=` or `-d zend_extension=`, nor a value with a double quote, which the ini parser
+  reads differently the second time: such a setting goes in the php.ini.
 - **Closing lines under PHPUnit 13.** php-code-coverage 14 counts as executable some closing lines
   that Sonda places no probe on, such as the `})($value);` of a closure called where it is
   written. Such a line shows as uncovered even when it ran; it is rare, a handful of lines in

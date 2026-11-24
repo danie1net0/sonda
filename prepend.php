@@ -9,9 +9,14 @@ declare(strict_types=1);
 
 use Sonda\{ComposerFiles, Settings};
 
-require __DIR__ . '/autoload.php';
+// Every PHP that the measured suite starts through Symfony's PhpExecutableFinder comes here too,
+// since PHP_BINARY is then the launcher of Sonda\Restart: one started with an environment of its
+// own has no settings of sonda, and runs as it would without it.
+if (getenv('SONDA_AUTOLOAD') !== false) {
+    require __DIR__ . '/autoload.php';
 
-ComposerFiles::intercept(Settings::fromEnvironment(getenv()));
+    ComposerFiles::intercept(Settings::fromEnvironment(getenv()));
+}
 
 // The auto_prepend_file of the user's own PHP configuration, which the restart replaced.
 if ((string) getenv('SONDA_PREPEND_CHAIN') !== '') {
