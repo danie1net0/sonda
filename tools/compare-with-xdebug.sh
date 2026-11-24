@@ -17,7 +17,7 @@
 # CodeCoverage::merge(). Each queue uses the database ${DB_DATABASE}_q<N>, created with createdb
 # when available. Run on an idle machine (caffeinate keeps it from sleeping).
 
-OUT=${1:?give the output directory}
+OUTPUT=${1:?give the output directory}
 shift
 ROOT=$(pwd)
 SONDA=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,77 +40,77 @@ fi
 RUNNER=vendor/bin/pest; [ -x "$RUNNER" ] || RUNNER=vendor/bin/paratest
 [ -x "$RUNNER" ] || { echo "Missing vendor/bin/pest or vendor/bin/paratest." >&2; exit 1; }
 
-mkdir -p "$OUT/ini"
-OUT=$(cd "$OUT" && pwd)
+mkdir -p "$OUTPUT/ini"
+OUTPUT=$(cd "$OUTPUT" && pwd)
 # pcov.enabled=0: PCOV, when PHP loads it, would compete with Xdebug for the coverage.
-printf '%s\nxdebug.mode=coverage\npcov.enabled=0\nmemory_limit=-1\n' "$XDEBUG_LOAD" > "$OUT/ini/xdebug.ini"
+printf '%s\nxdebug.mode=coverage\npcov.enabled=0\nmemory_limit=-1\n' "$XDEBUG_LOAD" > "$OUTPUT/ini/xdebug.ini"
 
-step() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }
+step() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUTPUT/summary.txt"; }
 tests_line() { sed 's/\x1b\[[0-9;]*m//g' "$1" | grep -E 'Tests:' | tail -1 | sed 's/^ *//'; }
 
 # Batches of up to $BATCH tests (whole test files), spread by count over $PROCESSES queues; each
 # batch is a new process, each queue has its own database; the .cov files are merged at the end.
 xdebug_in_batches() {
     local tests_root=$1
-    mkdir -p "$OUT/batches" "$OUT/queues"
-    rm -f "$OUT/batches"/* "$OUT/queues"/*
-    for f in $(find "$tests_root" -name '*Test.php' | sort); do
+    mkdir -p "$OUTPUT/batches" "$OUTPUT/queues"
+    rm -f "$OUTPUT/batches"/* "$OUTPUT/queues"/*
+    for test_file in $(find "$tests_root" -name '*Test.php' | sort); do
         # Pest tests (it, test, arch) or PHPUnit test* methods; at least one per file.
-        echo "$(grep -cE '^\s*(it|test|arch)\(|function test' "$f" | awk '{print ($1 > 0) ? $1 : 1}') $f"
-    done > "$OUT/queues/files.txt"
-    python3 - "$OUT/queues" "$PROCESSES" "$BATCH" <<'PY'
+        echo "$(grep -cE '^\s*(it|test|arch)\(|function test' "$test_file" | awk '{print ($1 > 0) ? $1 : 1}') $test_file"
+    done > "$OUTPUT/queues/files.txt"
+    python3 - "$OUTPUT/queues" "$PROCESSES" "$BATCH" <<'PY'
 import sys
-out, queues, cap = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-files = sorted(((int(c), f) for c, f in (line.split() for line in open(f"{out}/files.txt"))), reverse=True)
+directory, queues, capacity = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+files = sorted(((int(count), path) for count, path in (line.split() for line in open(f"{directory}/files.txt"))), reverse=True)
 batches = []
 for count, path in files:
     for batch in batches:
-        if batch[0] + count <= cap:
+        if batch[0] + count <= capacity:
             batch[0] += count; batch[1].append(path); break
     else:
         batches.append([count, [path]])
-batches.sort(key=lambda b: -b[0])
+batches.sort(key=lambda batch: -batch[0])
 loads = [0] * queues
-lists = [[] for _ in range(queues)]
+lists = [[] for queue in range(queues)]
 for number, (count, paths) in enumerate(batches, start=1):
-    i = loads.index(min(loads))
-    loads[i] += count
-    lists[i].append(f"batch-{number:03d} " + " ".join(paths))
-for i, items in enumerate(lists, start=1):
-    open(f"{out}/queue-{i}.txt", "w").write("\n".join(items) + "\n")
+    emptiest = loads.index(min(loads))
+    loads[emptiest] += count
+    lists[emptiest].append(f"batch-{number:03d} " + " ".join(paths))
+for number, items in enumerate(lists, start=1):
+    open(f"{directory}/queue-{number}.txt", "w").write("\n".join(items) + "\n")
 PY
-    local total; total=$(cat "$OUT/queues"/queue-*.txt | grep -c .)
+    local total; total=$(cat "$OUTPUT/queues"/queue-*.txt | grep -c .)
     step "xdebug in batches: start, $total batches of up to $BATCH tests in $PROCESSES queues"
     local start; start=$(date +%s)
     local queue
     for queue in $(seq 1 "$PROCESSES"); do
         (
-            db=${DB_DATABASE:-}
-            if [ -n "$db" ]; then
-                db="${db}_q${queue}"
-                command -v createdb >/dev/null && createdb "$db" 2>/dev/null
+            database=${DB_DATABASE:-}
+            if [ -n "$database" ]; then
+                database="${database}_q${queue}"
+                command -v createdb >/dev/null && createdb "$database" 2>/dev/null
             fi
             while read -r name files; do
                 [ -z "$name" ] && continue
-                s=$(date +%s)
+                batch_start=$(date +%s)
                 # Pest takes several paths; PHPUnit, one only: then each file of the batch runs alone.
                 if [ "$RUNNER" = vendor/bin/pest ]; then
-                    DB_DATABASE=$db php "$RUNNER" -c "$OUT/phpunit.xdebug.xml" --do-not-cache-result --coverage-php="$OUT/batches/$name.cov" $files > "$OUT/batches/$name.log" 2>&1
+                    DB_DATABASE=$database php "$RUNNER" -c "$OUTPUT/phpunit.xdebug.xml" --do-not-cache-result --coverage-php="$OUTPUT/batches/$name.cov" $files > "$OUTPUT/batches/$name.log" 2>&1
                     status=$?
                 else
                     status=0
                     index=0
                     for file in $files; do
                         index=$((index + 1))
-                        DB_DATABASE=$db php vendor/bin/phpunit -c "$OUT/phpunit.xdebug.xml" --do-not-cache-result --coverage-php="$OUT/batches/$name-$index.cov" "$file" >> "$OUT/batches/$name.log" 2>&1 || status=$?
+                        DB_DATABASE=$database php vendor/bin/phpunit -c "$OUTPUT/phpunit.xdebug.xml" --do-not-cache-result --coverage-php="$OUTPUT/batches/$name-$index.cov" "$file" >> "$OUTPUT/batches/$name.log" 2>&1 || status=$?
                     done
                 fi
-                echo "BATCH queue $queue $name exit=$status $(( $(date +%s) - s ))s | $(tests_line "$OUT/batches/$name.log")" >> "$OUT/queues/progress.txt"
-            done < "$OUT/queues/queue-$queue.txt"
+                echo "BATCH queue $queue $name exit=$status $(( $(date +%s) - batch_start ))s | $(tests_line "$OUTPUT/batches/$name.log")" >> "$OUTPUT/queues/progress.txt"
+            done < "$OUTPUT/queues/queue-$queue.txt"
         ) &
     done
     wait
-    step "xdebug in batches: done, $(( $(date +%s) - start ))s | $(grep -c '^BATCH' "$OUT/queues/progress.txt") batches, $(grep -c 'exit=0' "$OUT/queues/progress.txt") with exit 0, $(grep -oE '[0-9]+ failed' "$OUT/queues/progress.txt" | awk '{s+=$1} END {print s+0}') failed tests"
+    step "xdebug in batches: done, $(( $(date +%s) - start ))s | $(grep -c '^BATCH' "$OUTPUT/queues/progress.txt") batches, $(grep -c 'exit=0' "$OUTPUT/queues/progress.txt") with exit 0, $(grep -oE '[0-9]+ failed' "$OUTPUT/queues/progress.txt" | awk '{total+=$1} END {print total+0}') failed tests"
     # php-code-coverage 14 (PHPUnit 13) merges serialized .cov files with its Merger and writes the
     # result in its own format; older versions load each .cov as a CodeCoverage and merge objects.
     php -d memory_limit=-1 -r '
@@ -123,42 +123,42 @@ PY
             echo "merge: " . count($files) . " batches\n";
             exit(0);
         }
-        $merged = null; $n = 0;
-        foreach (glob($argv[1] . "/batches/*.cov") as $file) { $coverage = require $file; $n++; if ($merged === null) { $merged = $coverage; continue; } $merged->merge($coverage); unset($coverage); }
+        $merged = null; $count = 0;
+        foreach (glob($argv[1] . "/batches/*.cov") as $file) { $coverage = require $file; $count++; if ($merged === null) { $merged = $coverage; continue; } $merged->merge($coverage); unset($coverage); }
         if ($merged === null) { fwrite(STDERR, "no batch .cov\n"); exit(1); }
         new SebastianBergmann\CodeCoverage\Report\PHP()->process($merged, $argv[1] . "/xdebug.cov");
-        echo "merge: $n batches\n";
-    ' "$OUT" > "$OUT/merge.log" 2>&1
-    step "merge exit=$? | $(tail -1 "$OUT/merge.log")"
+        echo "merge: $count batches\n";
+    ' "$OUTPUT" > "$OUTPUT/merge.log" 2>&1
+    step "merge exit=$? | $(tail -1 "$OUTPUT/merge.log")"
 }
 
-: > "$OUT/summary.txt"
+: > "$OUTPUT/summary.txt"
 step "project $ROOT, tree: $(git -C "$ROOT" status --short 2>/dev/null | wc -l | tr -d ' ') modified file(s)"
 
 # 1. Sonda, with the <source> of the project's phpunit.xml.
 step "sonda: start"
 start=$(date +%s)
 # XDEBUG_MODE=off: an Xdebug that PHP loads from its conf.d would slow the Sonda side for nothing.
-XDEBUG_MODE=off $CAFFEINATE "$SONDA/bin/sonda" test --cov="$OUT/sonda.cov" "$@" > "$OUT/sonda.log" 2>&1
-step "sonda: exit=$? $(( $(date +%s) - start ))s | $(tests_line "$OUT/sonda.log") | $(sed 's/\x1b\[[0-9;]*m//g' "$OUT/sonda.log" | grep -E '^Coverage: lines' | tail -1)"
+XDEBUG_MODE=off $CAFFEINATE "$SONDA/bin/sonda" test --cov="$OUTPUT/sonda.cov" "$@" > "$OUTPUT/sonda.log" 2>&1
+step "sonda: exit=$? $(( $(date +%s) - start ))s | $(tests_line "$OUTPUT/sonda.log") | $(sed 's/\x1b\[[0-9;]*m//g' "$OUTPUT/sonda.log" | grep -E '^Coverage: lines' | tail -1)"
 
 # 2. phpunit.xml with absolute paths and pathCoverage on: --path-coverage does not go through ParaTest,
 #    and a config outside the root resolves relative paths from its own directory.
 sed -e "s#bootstrap=\"\([^/\"][^\"]*\)\"#bootstrap=\"$ROOT/\1\"#" \
     -e "s#\(<directory[^>]*>\)\([^/]\)#\1$ROOT/\2#" \
     -e "s#\(<file[^>]*>\)\([^/]\)#\1$ROOT/\2#" \
-    "$ROOT/phpunit.xml" > "$OUT/phpunit.xdebug.xml"
-if ! grep -q '<coverage' "$OUT/phpunit.xdebug.xml"; then
-    sed 's#</source>#</source>\n  <coverage pathCoverage="true"/>#' "$OUT/phpunit.xdebug.xml" > "$OUT/phpunit.tmp" && mv "$OUT/phpunit.tmp" "$OUT/phpunit.xdebug.xml"
-elif ! grep -q 'pathCoverage=' "$OUT/phpunit.xdebug.xml"; then
-    sed 's#<coverage#<coverage pathCoverage="true"#' "$OUT/phpunit.xdebug.xml" > "$OUT/phpunit.tmp" && mv "$OUT/phpunit.tmp" "$OUT/phpunit.xdebug.xml"
+    "$ROOT/phpunit.xml" > "$OUTPUT/phpunit.xdebug.xml"
+if ! grep -q '<coverage' "$OUTPUT/phpunit.xdebug.xml"; then
+    sed 's#</source>#</source>\n  <coverage pathCoverage="true"/>#' "$OUTPUT/phpunit.xdebug.xml" > "$OUTPUT/phpunit.tmp" && mv "$OUTPUT/phpunit.tmp" "$OUTPUT/phpunit.xdebug.xml"
+elif ! grep -q 'pathCoverage=' "$OUTPUT/phpunit.xdebug.xml"; then
+    sed 's#<coverage#<coverage pathCoverage="true"#' "$OUTPUT/phpunit.xdebug.xml" > "$OUTPUT/phpunit.tmp" && mv "$OUTPUT/phpunit.tmp" "$OUTPUT/phpunit.xdebug.xml"
 fi
 
 # 3. Xdebug in the workers via PHP_INI_SCAN_DIR (the -d option does not reach child processes). The
 #    leading ":" keeps PHP's own scan directory, so the extensions of its conf.d still load (Debian,
 #    Alpine and Docker builds load dom, tokenizer and pdo_* from there); this script's directory only
 #    adds Xdebug and turns PCOV off.
-export PHP_INI_SCAN_DIR=":$OUT/ini" XDEBUG_MODE=coverage LARAVEL_PARALLEL_TESTING=1
+export PHP_INI_SCAN_DIR=":$OUTPUT/ini" XDEBUG_MODE=coverage LARAVEL_PARALLEL_TESTING=1
 if [ "$BATCH" -gt 0 ]; then
     # The tests directory is the first runner argument when it is a directory; the others do not reach the batches.
     tests_root=tests; [ $# -gt 0 ] && [ -d "$1" ] && tests_root=$1
@@ -168,14 +168,14 @@ else
     start=$(date +%s)
     # Pest needs --parallel to hand the run to ParaTest; ParaTest itself does not know the option.
     PARALLEL=""; [ "$RUNNER" = vendor/bin/pest ] && PARALLEL="--parallel"
-    $CAFFEINATE php "$RUNNER" $PARALLEL --processes="$PROCESSES" -c "$OUT/phpunit.xdebug.xml" --coverage-php="$OUT/xdebug.cov" "$@" > "$OUT/xdebug.log" 2>&1
-    step "xdebug: exit=$? $(( $(date +%s) - start ))s | $(tests_line "$OUT/xdebug.log")"
+    $CAFFEINATE php "$RUNNER" $PARALLEL --processes="$PROCESSES" -c "$OUTPUT/phpunit.xdebug.xml" --coverage-php="$OUTPUT/xdebug.cov" "$@" > "$OUTPUT/xdebug.log" 2>&1
+    step "xdebug: exit=$? $(( $(date +%s) - start ))s | $(tests_line "$OUTPUT/xdebug.log")"
 fi
 unset PHP_INI_SCAN_DIR XDEBUG_MODE LARAVEL_PARALLEL_TESTING
 
 # 4. Comparison line by line and method by method.
-[ -f "$OUT/xdebug.cov" ] || { step "xdebug.cov was not written: see $OUT/xdebug.log"; exit 1; }
-php -d memory_limit=-1 "$SONDA/tools/compare.php" "$OUT/xdebug.cov" "$OUT/sonda.cov" -v > "$OUT/compare.txt" 2>&1
+[ -f "$OUTPUT/xdebug.cov" ] || { step "xdebug.cov was not written: see $OUTPUT/xdebug.log"; exit 1; }
+php -d memory_limit=-1 "$SONDA/tools/compare.php" "$OUTPUT/xdebug.cov" "$OUTPUT/sonda.cov" -v > "$OUTPUT/compare.txt" 2>&1
 step "compare: exit=$?"
-grep -E 'LINES|only|hit,|BRANCH|METHOD|SOUNDNESS' "$OUT/compare.txt" | tee -a "$OUT/summary.txt"
+grep -E 'LINES|only|hit,|BRANCH|METHOD|SOUNDNESS' "$OUTPUT/compare.txt" | tee -a "$OUTPUT/summary.txt"
 step "done"
