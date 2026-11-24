@@ -198,6 +198,20 @@ it('uses the configuration file given, relative to the project', function (array
     'attached short' => [['-cphpunit.ci.xml'], ['-cphpunit.ci.xml']],
 ]);
 
+it('reads the configuration file of a directory given as the configuration, as the runner does', function (array $arguments): void {
+    $root = fakeProject();
+    mkdir($root . '/conf');
+    file_put_contents($root . '/conf/phpunit.xml.dist', '<phpunit><source><include><directory>../app/Providers</directory></include></source></phpunit>');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse($arguments), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_TARGET', $root . '/conf/../app/Providers');
+})->with([
+    'short' => [['-c', 'conf']],
+    'long, with a slash' => [['--configuration', 'conf/']],
+]);
+
 it('reads the configuration as the runner does when -c is the value of another option', function (): void {
     $root = fakeProject();
     file_put_contents($root . '/phpunit.ci.xml', '<phpunit><source><include><directory>app/Providers</directory></include></source></phpunit>');

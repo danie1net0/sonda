@@ -57,12 +57,15 @@ final readonly class TestCommand
         return $this->measureAndJudge($options, $configuration, $selection, $checkedFiles, $projectRoot, $output);
     }
 
-    /** The configuration the runner reads: the one its arguments name, or the project's own. */
+    /**
+     * The configuration the runner reads: the one its arguments name, or the project's own. A
+     * directory named stands, as for the runner, for the configuration file found in it.
+     */
     private function configuration(TestOptions $options, string $projectRoot): TestConfiguration
     {
-        $path = $this->testSelection($options->runnerArguments, $options, $projectRoot)->configuration ?? TestConfiguration::find($projectRoot);
+        $path = Filesystem::absolute($this->testSelection($options->runnerArguments, $options, $projectRoot)->configuration ?? $projectRoot, $projectRoot);
 
-        return TestConfiguration::load(Filesystem::absolute($path, $projectRoot));
+        return TestConfiguration::load(is_dir($path) ? TestConfiguration::find(rtrim($path, '/')) : $path);
     }
 
     private function sourceSelection(TestOptions $options, TestConfiguration $configuration, string $projectRoot): SourceSelection
