@@ -85,7 +85,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
     private ?Node $leftAlone = null;
 
-    /** @var SplObjectStorage<Node, Node> the node left alone in force before each closure inside one */
+    /** @var SplObjectStorage<Node, ?Node> the node left alone in force before each closure, if any */
     private SplObjectStorage $enclosingLeftAlone;
 
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
@@ -237,10 +237,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function enterClosure(Closure $node): void
     {
-        if ($this->leftAlone instanceof Node) {
-            $this->enclosingLeftAlone[$node] = $this->leftAlone;
-            $this->leftAlone = null;
-        }
+        $this->enclosingLeftAlone[$node] = $this->leftAlone;
+        $this->leftAlone = null;
 
         $this->enterFunction($node, '{closure}', $node->stmts);
     }
@@ -697,12 +695,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The fast mode keeps a reference named `$__sonda` in each function, which the function
      * would see among its own variables: the result goes through a function that takes it out.
-     * The call itself stays as written, with the line breaks between its parentheses.
+     * The call itself stays as written, with the line breaks between its parentheses: its last
+     * parenthesis becomes two, which close the call and the function around it.
      */
     private function enterDefinedVariables(Node $node): void
     {
         $this->edits[] = Edit::opening($node->getStartFilePos(), self::HITS . '::definedVariables(');
-        $this->close($node->getEndFilePos() + 1, ')');
+        $this->edits[] = Edit::opening($node->getEndFilePos(), '))', 1);
     }
 
     /**
@@ -958,11 +957,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
     private function leadingNewlineEcho(string $text): string
     {
-        if (preg_match('/^(\r\n|\n|\r)/', $text, $newline) !== 1) {
+        if (preg_match('/^\r?\n|^\r/', $text, $newline) !== 1) {
             return '';
         }
 
-        return ' echo "' . addcslashes($newline[1], "\r\n") . '";';
+        return ' echo "' . addcslashes($newline[0], "\r\n") . '";';
     }
 
     /**
