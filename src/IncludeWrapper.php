@@ -127,7 +127,7 @@ final class IncludeWrapper
         // which PHP refuses to open again through the wrapper that is opening it.
         $handle = $this->native(function () use ($path, $mode, $options): mixed {
             if (($options & self::OPEN_FOR_INCLUDE) !== 0) {
-                $path = $this->codeOf($path);
+                return $this->openForInclude($this->codeOf($path), $mode);
             }
 
             // PHP resolves the include path before it reaches the wrapper: the path here is the file.
@@ -198,12 +198,13 @@ final class IncludeWrapper
     }
 
     /**
-     * What a plain file answers: it takes the blocking mode, which changes nothing for it, and
-     * has no timeouts nor buffers to set.
+     * What a plain file answers: it takes the blocking mode, which changes nothing for it, and a
+     * read buffer, which PHP keeps on the stream it reads this one through; it has no timeouts,
+     * nor a write buffer, which PHP's own wrapper only sets on a file of the C library.
      */
     public function stream_set_option(int $option): bool
     {
-        return $option === STREAM_OPTION_BLOCKING;
+        return $option === STREAM_OPTION_BLOCKING || $option === STREAM_OPTION_READ_BUFFER;
     }
 
     /** @return resource */
@@ -289,6 +290,21 @@ final class IncludeWrapper
     public function dir_closedir(): void
     {
         closedir($this->directory);
+    }
+
+    /**
+     * Opens a file to include, as PHP's own wrapper does: only a regular file, and without a
+     * warning of its own when there is none, since the include gives its own.
+     *
+     * @return resource|false
+     */
+    private function openForInclude(string $path, string $mode): mixed
+    {
+        if (! is_file($path)) {
+            return false;
+        }
+
+        return fopen($path, $mode, false, $this->context);
     }
 
     /** The file whose code an included path gets: the one given for that include, or the copy the closure maps. */

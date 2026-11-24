@@ -141,7 +141,8 @@ it('passes the stream options it knows on to the file and declines the others', 
         ->and(stream_set_blocking($handle, false))->toBeTrue()
         ->and(stream_set_timeout($handle, 1))->toBeFalse()
         ->and(stream_set_write_buffer($handle, 0))->toBe(-1)
-        ->and(stream_set_read_buffer($handle, 0))->toBe(-1);
+        ->and(stream_set_read_buffer($handle, 0))->toBe(0)
+        ->and(stream_set_read_buffer($handle, 4096))->toBe(0);
 
     fclose($handle);
 });
@@ -291,6 +292,20 @@ it('fails to open what does not exist with the warnings PHP gives', function ():
         ->and(implode("\n", $warnings))->toContain('fopen(/nowhere/file.txt): Failed to open stream: No such file or directory')
         ->toContain('opendir(/nowhere): Failed to open directory: No such file or directory');
 });
+
+it('fails to include what does not exist or is no file with the warnings of the include alone, as PHP does', function (string $name): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/directory');
+    wrapping(static fn (): ?string => null);
+    $warnings = warningsDuring(static function () use (&$included, $directory, $name): void {
+        $included = include $directory . '/' . $name;
+    });
+
+    expect($included)->toBeFalse()
+        ->and($warnings)->toHaveCount(2)
+        ->and($warnings[0])->toStartWith("include({$directory}/{$name}): Failed to open stream:")
+        ->and($warnings[1])->toStartWith("include(): Failed opening '{$directory}/{$name}' for inclusion");
+})->with(['missing.php', 'directory']);
 
 it("puts PHP's own wrapper back after each operation and when unregistered", function (): void {
     wrapping(static fn (): ?string => null);
