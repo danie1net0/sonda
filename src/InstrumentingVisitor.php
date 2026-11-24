@@ -7,9 +7,9 @@ namespace Sonda;
 use PhpParser\Node\{Arg, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitor, NodeVisitorAbstract, Token};
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
+use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
 use PhpParser\Node\Expr\{ArrayDimFetch, ArrowFunction, BinaryOp, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, Variable};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\InterpolatedString;
@@ -727,7 +727,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Only an echo statement can start with `<?=`.
      *
-     * @phpstan-assert-if-true Stmt\Echo_ $statement
+     * @phpstan-assert-if-true Echo_ $statement
      */
     private function isShortEcho(Node $statement): bool
     {
@@ -929,7 +929,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $instrumentable;
     }
 
-    /** Constant-expression contexts: probes are not valid there. */
     /**
      * Livewire wraps every `@if`, `@unless` and `@foreach` of a compiled view in
      * `if (ExtendBlade::isRenderingLivewireComponent()): ... endif;`, which only prints markers and
@@ -1029,6 +1028,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             && $node->valueVar instanceof Variable && $node->valueVar->name === '__value';
     }
 
+    /** Constant-expression contexts: probes are not valid there. */
     private function isConstantContext(Node $node): bool
     {
         return $node instanceof Param || $node instanceof PropertyItem || $node instanceof NodeConstant
