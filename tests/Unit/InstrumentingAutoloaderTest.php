@@ -290,6 +290,7 @@ it('says that a file of the scope php-parser does not parse is not measured, for
     // What the parser expects in its place varies between versions of php-parser.
     expect($copy)->toBeNull()
         ->and($problems)->toHaveCount(1)
+        ->and(array_values(Hits::$problems))->toBe([true])
         ->and($problems[0])->toStartWith("Sonda could not instrument {$path}, so it is not measured: Syntax error, unexpected ';'")
         ->toEndWith(' on line 3');
 });
