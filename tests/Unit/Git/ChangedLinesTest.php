@@ -2,11 +2,12 @@
 
 declare(strict_types=1);
 
+use Sonda\Filesystem;
 use Sonda\Git\{ChangedLines, Git};
 
 /**
  * A repository with master and a branch whose changes replace one line, add two, drop one, create
- * files committed and untracked, delete and rename others, and leave one alone.
+ * files committed, staged and untracked, delete and rename others, and leave one alone.
  */
 function repositoryWithLineChanges(): string
 {
@@ -36,6 +37,8 @@ function repositoryWithLineChanges(): string
     file_put_contents($repository . '/app/Modified.php', "<?php\n// line 1\n// line 2\n// line 3\n// line 4\n// modified 5\n// line 6\n// line 7\n// line 8\n// line 9\n// line 10\n");
     file_put_contents($repository . '/app/Shrunk.php', "<?php\n// line 1\n// line 2\n// line 4\n// line 5\n// line 6\n// line 7\n// line 8\n// line 9\n// line 10\n");
     file_put_contents($repository . '/app/Brand.php', "<?php\n// untracked\n");
+    file_put_contents($repository . '/app/Staged.php', "<?php\n// staged, not committed\n");
+    $git('add', 'app/Staged.php');
     file_put_contents($repository . '/app/Ignored.php', "<?php\n// untracked and ignored\n");
     file_put_contents($repository . '/notes.txt', 'changed text');
     unlink($repository . '/app/Deleted.php');
@@ -44,8 +47,39 @@ function repositoryWithLineChanges(): string
     return $repository;
 }
 
-it('maps each changed PHP file to the lines its change added or replaced, and a new file to null', function (): void {
+/**
+ * Sets in a repository what a user's configuration may, each of which changes what git diff prints:
+ * other prefixes or none, paths from the subdirectory, colours, an external diff, a text
+ * conversion of PHP files, no renames and more context.
+ */
+function configureGitDiffAgainstParsing(string $repository): void
+{
+    $settings = [];
+    $settings['diff.mnemonicPrefix'] = 'true';
+    $settings['diff.noprefix'] = 'true';
+    $settings['diff.relative'] = 'true';
+    $settings['color.diff'] = 'always';
+    $settings['color.ui'] = 'always';
+    $settings['diff.external'] = 'true';
+    $settings['diff.renames'] = 'false';
+    $settings['diff.context'] = '5';
+    $settings['diff.banner.textconv'] = "sh -c 'echo banner; cat \"\$0\"'";
+
+    foreach ($settings as $key => $value) {
+        Git::run($repository, ['config', $key, $value]);
+    }
+
+    Filesystem::ensureDirectory($repository . '/.git/info');
+    file_put_contents($repository . '/.git/info/attributes', "*.php diff=banner\n");
+}
+
+it('maps each changed PHP file to the lines its change added or replaced, and an untracked file to null', function (bool $configured): void {
     $repository = repositoryWithLineChanges();
+
+    if ($configured) {
+        configureGitDiffAgainstParsing($repository);
+    }
+
     $real = (string) realpath($repository);
 
     expect(ChangedLines::since($repository, 'master'))->toBe([
@@ -55,6 +89,52 @@ it('maps each changed PHP file to the lines its change added or replaced, and a 
         $real . '/app/Moved.php' => [],
         $real . '/app/Service.php' => [3, 8, 9],
         $real . '/app/Shrunk.php' => [],
+        $real . '/app/Staged.php' => [1, 2],
+    ]);
+})->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);
+
+it('reads an added line that starts with ++ as a line, not as the header of another file', function (): void {
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/Counter.php', "<?php\n\$count = 0;\n-- \$count;\n// keep\n// keep\n// keep\n// end\n");
+    file_put_contents($repository . '/Second.php', "<?php\n// one\n");
+    commitAll($repository);
+    // Without context, the diff shows `-- $count;` as `--- $count;` and `++ $count;` as `+++ $count;`, then the hunk of line 7.
+    file_put_contents($repository . '/Counter.php', "<?php\n\$count = 0;\n++ \$count;\n// keep\n// keep\n// keep\n// finish\n");
+    file_put_contents($repository . '/Second.php', "<?php\n// two\n");
+
+    expect(ChangedLines::since($repository, 'master'))->toBe([
+        $repository . '/Counter.php' => [3, 7],
+        $repository . '/Second.php' => [2],
+    ]);
+});
+
+it('finds the files whose names git quotes or pads: with a non-ASCII byte, a quote, a space or both', function (): void {
+    $repository = TemporaryDirectory::create();
+    $git = static fn (string ...$arguments): string => Git::run($repository, [...$arguments]);
+    gitRepository($repository);
+    // Quoted in the listings and in the diff header, a quote escaped within; a space makes the header end with a tab.
+    $git('config', 'core.quotePath', 'true');
+    mkdir($repository . '/relatórios');
+
+    foreach (['relatórios/Mensal.php', 'with space.php', 'relatório final.php', 'say "hi".php'] as $file) {
+        file_put_contents($repository . '/' . $file, "<?php\n// one\n");
+    }
+
+    commitAll($repository);
+
+    foreach (['relatórios/Mensal.php', 'with space.php', 'relatório final.php', 'say "hi".php'] as $file) {
+        file_put_contents($repository . '/' . $file, "<?php\n// two\n");
+    }
+
+    file_put_contents($repository . '/Ação.php', "<?php\n");
+
+    expect(ChangedLines::since($repository, 'master'))->toBe([
+        $repository . '/Ação.php' => null,
+        $repository . '/relatório final.php' => [2],
+        $repository . '/relatórios/Mensal.php' => [2],
+        $repository . '/say "hi".php' => [2],
+        $repository . '/with space.php' => [2],
     ]);
 });
 
@@ -83,10 +163,15 @@ it('takes the reference itself as the base when there is no merge base, as in a 
         ->and(fn (): array => ChangedLines::since($repository, 'nowhere'))->toThrow(RuntimeException::class);
 });
 
-it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (): void {
+it('finds the files and lines from the top level of the repository for a project in a subdirectory of it', function (bool $configured): void {
     $repository = TemporaryDirectory::create();
     mkdir($repository . '/project/app', 0777, true);
     gitRepository($repository);
+
+    if ($configured) {
+        configureGitDiffAgainstParsing($repository);
+    }
+
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// two\n");
     commitAll($repository);
     file_put_contents($repository . '/project/app/Order.php', "<?php\n// one\n// changed\n");
@@ -96,4 +181,4 @@ it('finds the files and lines from the top level of the repository for a project
         $repository . '/project/app/Fresh.php' => null,
         $repository . '/project/app/Order.php' => [3],
     ]);
-});
+})->with(['as git prints it by default' => [false], 'whatever the configuration of git says' => [true]]);

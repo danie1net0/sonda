@@ -33,21 +33,39 @@ final class AnalysisCopy
         }
 
         $tokens = PhpToken::tokenize($compiled);
+        $code = self::padded(SourceEditor::apply($compiled, self::edits($compiled, $tokens)), $template);
+        $inHtml = $tokens[count($tokens) - 1]->is([T_INLINE_HTML, T_CLOSE_TAG]);
+
+        return self::opening($code) . self::closed($code, $inHtml ? '<?php } ?>' : ' }');
+    }
+
+    /**
+     * The edits that shape the compiled view: `<?php ?>` before the newline that ends inline HTML,
+     * and blanks over the `use` statements, which only count outside every brace.
+     *
+     * @param array<PhpToken> $tokens
+     *
+     * @return list<Edit>
+     */
+    private static function edits(string $compiled, array $tokens): array
+    {
         $edits = [];
         $depth = 0;
 
         for ($index = 0, $count = count($tokens); $index < $count; $index++) {
             $token = $tokens[$index];
+            $newline = $token->is(T_INLINE_HTML) ? self::trailingNewline($token->text) : '';
 
-            if ($token->is(T_INLINE_HTML) && self::trailingNewline($token->text) !== '') {
-                $newline = self::trailingNewline($token->text);
+            if ($newline !== '') {
                 $edits[] = Edit::opening($token->pos + strlen($token->text) - strlen($newline), '<?php ?>');
 
                 continue;
             }
 
             if ($token->is(T_USE) && $depth === 0 && ! self::closesOver($tokens, $index)) {
-                $index = self::blank($compiled, $tokens, $index, $edits);
+                $end = self::statementEnd($tokens, $index);
+                $edits[] = self::blank($compiled, $token->pos, $tokens[$end]);
+                $index = $end;
 
                 continue;
             }
@@ -63,46 +81,51 @@ final class AnalysisCopy
             }
         }
 
-        $code = self::padded(SourceEditor::apply($compiled, $edits), $template);
-        $inHtml = $tokens[count($tokens) - 1]->is([T_INLINE_HTML, T_CLOSE_TAG]);
-
-        return self::opening($code) . self::closed($code, $inHtml ? '<?php } ?>' : ' }');
+        return $edits;
     }
 
     /**
      * `function () use ($x)` is a closure capturing variables, not a statement.
      *
+     * The walk back skips whitespace and comments only. It stops at the opening tag, which
+     * `isIgnorable()` would skip too, and which always comes before a `use`, since that is PHP
+     * code: a `use` first in its PHP block is a statement, whatever the HTML before the tag holds,
+     * a lone `)` included.
+     *
      * @param array<PhpToken> $tokens
      */
     private static function closesOver(array $tokens, int $index): bool
     {
-        $before = array_filter(array_slice($tokens, 0, $index), static fn (PhpToken $token): bool => ! $token->isIgnorable());
+        $previous = $index - 1;
 
-        // The opening tag always comes before a `use`: what precedes it is never nothing.
-        return (string) end($before) === ')';
+        while ($tokens[$previous]->is([T_WHITESPACE, T_COMMENT, T_DOC_COMMENT])) {
+            $previous--;
+        }
+
+        return $tokens[$previous]->is(')');
     }
 
     /**
-     * Blanks a `use` statement up to its `;` (or the closing tag that ends it), keeping its newlines.
+     * The index of the token that ends a `use` statement: its `;`, or the closing tag that ends it.
      *
      * @param array<PhpToken> $tokens
-     * @param list<Edit>      $edits
-     *
-     * @return int the index of the token that ends the statement
      */
-    private static function blank(string $code, array $tokens, int $index, array &$edits): int
+    private static function statementEnd(array $tokens, int $index): int
     {
-        $start = $tokens[$index]->pos;
-
         // A `use` at the top of the file holds no `;` before its own: its braces group names.
         while (! $tokens[$index]->is([';', T_CLOSE_TAG])) {
             $index++;
         }
 
-        $end = $tokens[$index]->is(';') ? $tokens[$index]->pos + 1 : $tokens[$index]->pos;
-        $edits[] = Edit::opening($start, Pattern::replace('/[^\r\n]/', ' ', substr($code, $start, $end - $start)), $end - $start);
-
         return $index;
+    }
+
+    /** Blanks a statement from its first byte through its `;` (up to, not over, a closing tag), keeping its newlines. */
+    private static function blank(string $code, int $start, PhpToken $end): Edit
+    {
+        $length = ($end->is(';') ? $end->pos + 1 : $end->pos) - $start;
+
+        return Edit::opening($start, Pattern::replace('/[^\r\n]/', ' ', substr($code, $start, $length)), $length);
     }
 
     /** The newline that ends the text: `\r\n`, `\n`, or none. */

@@ -72,6 +72,20 @@ it('blanks the use statements, which cannot sit in a function, keeping their lin
         ->and(analysed($copy)['functions'])->toBe(['view' => [1, 5]]);
 });
 
+it('blanks a use statement first in its PHP block, whatever the HTML before the opening tag', function (): void {
+    // `{{ $count }})@use('App\Models\User')`: the HTML between the two tags is a lone parenthesis, no closure's.
+    $compiled = "<?php echo e(\$count); ?>)<?php use App\\Models\\User; ?>\n";
+
+    expect(AnalysisCopy::of($compiled, $compiled))
+        ->toBe("<?php function view() { ?><?php echo e(\$count); ?>)<?php " . str_repeat(' ', strlen('use App\\Models\\User;')) . " ?><?php } ?>\n");
+});
+
+it('keeps the use of a closure whose parenthesis a comment parts from it', function (): void {
+    $compiled = "<?php \$f = function () /* captures */ use (\$x) { return \$x; }; \$g = function () /** captures */\n use (\$y) { return \$y; }; ?>\n";
+
+    expect(AnalysisCopy::of($compiled, $compiled))->toBe("<?php function view() { ?>" . substr($compiled, 0, -1) . "<?php } ?>\n");
+});
+
 it('blanks a use statement that a closing tag ends', function (): void {
     expect(AnalysisCopy::of("<?php use App\\Models\\User ?>\n<p>x</p>\n", ''))
         ->toBe("<?php function view() { ?><?php " . str_repeat(' ', strlen('use App\\Models\\User')) . " ?>\n<p>x</p><?php ?><?php } ?>\n");
