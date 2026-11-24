@@ -76,3 +76,28 @@ it('fails with an empty reason when git fails without a word', function (): void
             expect($runtimeException->getMessage())->toBe('git config --get sonda.missing failed: ');
         });
 });
+
+/**
+ * The arguments of a git that warns about each of many files, far more than a pipe holds, after a
+ * first word on its standard output, and then ends as told: a shell alias stands for it.
+ *
+ * @return list<string>
+ */
+function noisyGitArguments(string $ending): array
+{
+    $arguments = [];
+    $arguments[] = '-c';
+    $arguments[] = "alias.noisy=!printf out && yes warning | head -n 100000 >&2 && {$ending}";
+    $arguments[] = 'noisy';
+
+    return $arguments;
+}
+
+it('reads what git prints while it fills its standard error, instead of waiting on it forever', function (): void {
+    expect(Git::run(TemporaryDirectory::create(), noisyGitArguments('printf " and more"')))->toBe('out and more')
+        ->and(fn (): string => Git::run(TemporaryDirectory::create(), noisyGitArguments('echo gave up >&2 && false')))
+        ->toThrow(function (RuntimeException $runtimeException): void {
+            expect($runtimeException->getMessage())->toEndWith("warning\nwarning\ngave up")
+                ->and(substr_count($runtimeException->getMessage(), "warning\n"))->toBe(100000);
+        });
+});

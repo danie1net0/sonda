@@ -20,14 +20,13 @@ final class Git
     {
         $pipes = [];
         $process = Process::open(['git', '-C', $repository, ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        $output = stream_get_contents($pipes[1]) ?: '';
-        $error = stream_get_contents($pipes[2]) ?: '';
+        $printed = self::drained($pipes);
 
         if (proc_close($process) !== 0) {
-            throw new RuntimeException('git ' . implode(' ', $arguments) . ' failed: ' . trim($error));
+            throw new RuntimeException('git ' . implode(' ', $arguments) . ' failed: ' . trim($printed[2]));
         }
 
-        return $output;
+        return $printed[1];
     }
 
     /**
@@ -41,5 +40,44 @@ final class Git
         } catch (RuntimeException) {
             return trim(self::run($repository, ['rev-parse', '--verify', $reference]));
         }
+    }
+
+    /**
+     * What came through each pipe until it closed, read as it comes. git stops once a pipe it
+     * writes to is full: reading one pipe to its end before the other would wait forever on a git
+     * that fills its standard error first (a warning per file, say) and only then exits.
+     *
+     * @param array<int, resource> $pipes
+     *
+     * @return array<int, string> pipe number => what came through it
+     */
+    private static function drained(array $pipes): array
+    {
+        $contents = [];
+        $open = $pipes;
+
+        foreach ($pipes as $number => $pipe) {
+            stream_set_blocking($pipe, false);
+            $contents[$number] = '';
+        }
+
+        while ($open !== []) {
+            $ready = $open;
+            $writable = null;
+            $exceptional = null;
+            stream_select($ready, $writable, $exceptional, null);
+
+            foreach ($ready as $number => $pipe) {
+                $chunk = stream_get_contents($pipe);
+                $contents[$number] .= $chunk;
+
+                // Ready, yet with nothing to read: git closed the pipe.
+                if ($chunk === '') {
+                    unset($open[$number]);
+                }
+            }
+        }
+
+        return $contents;
     }
 }
