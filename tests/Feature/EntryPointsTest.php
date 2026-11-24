@@ -92,3 +92,32 @@ it("runs the sonda classes of its own copy where the project's Composer maps the
     expect($output)->toBe('sonda ' . Version::of($sonda) . "\n")
         ->and($status)->toBe(0);
 });
+
+it("lets a PHP started with an environment of its own run under the prepend file, without sonda's settings", function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/script.php', '<?php echo "the script ran\n";');
+
+    [$status, $output] = commandStatusAndOutput(
+        [PHP_BINARY, '-d', 'auto_prepend_file=' . dirname(__DIR__, 2) . '/prepend.php', $directory . '/script.php'],
+        $directory,
+        ['XDEBUG_MODE' => 'off'],
+    );
+
+    expect($output)->toBe("the script ran\n")
+        ->and($status)->toBe(0);
+});
+
+it("still requires the user's own prepend file in a PHP started without sonda's settings", function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/user-prepend.php', '<?php echo "the user prepend ran\n";');
+    file_put_contents($directory . '/script.php', '<?php echo "the script ran\n";');
+
+    [$status, $output] = commandStatusAndOutput(
+        [PHP_BINARY, '-d', 'auto_prepend_file=' . dirname(__DIR__, 2) . '/prepend.php', $directory . '/script.php'],
+        $directory,
+        ['XDEBUG_MODE' => 'off', 'SONDA_PREPEND_CHAIN' => $directory . '/user-prepend.php'],
+    );
+
+    expect($output)->toBe("the user prepend ran\nthe script ran\n")
+        ->and($status)->toBe(0);
+});
