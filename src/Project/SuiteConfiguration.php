@@ -10,7 +10,7 @@ use InvalidArgumentException;
 use RuntimeException;
 use Sonda\Filesystem;
 
-use function dirname, str_starts_with;
+use function dirname;
 
 /**
  * A PHPUnit configuration like the project's, whose only test suite is the paths given: ParaTest
@@ -26,7 +26,7 @@ final class SuiteConfiguration
      */
     public static function write(string $configurationPath, array $paths, string $projectRoot): string
     {
-        $configurationPath = self::absolute($configurationPath, $projectRoot);
+        $configurationPath = Filesystem::absolute($configurationPath, $projectRoot);
         $document = self::load($configurationPath);
         /** @var DOMElement $root a loaded document has one */
         $root = $document->documentElement;
@@ -34,7 +34,7 @@ final class SuiteConfiguration
         $suite->setAttribute('name', 'sonda');
 
         foreach ($paths as $path) {
-            $absolute = realpath(self::absolute($path, $projectRoot));
+            $absolute = realpath(Filesystem::absolute($path, $projectRoot));
 
             if ($absolute === false) {
                 throw new InvalidArgumentException("The test path {$path} does not exist.");
@@ -96,10 +96,5 @@ final class SuiteConfiguration
         }
 
         return 'Test.php';
-    }
-
-    private static function absolute(string $path, string $projectRoot): string
-    {
-        return str_starts_with($path, '/') ? $path : $projectRoot . '/' . $path;
     }
 }

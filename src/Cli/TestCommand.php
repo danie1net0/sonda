@@ -44,7 +44,7 @@ final readonly class TestCommand
         $selection = $this->testSelection($options->runnerArguments, $options, $projectRoot);
         $configurationPath = $selection->configuration ?? TestConfiguration::find($projectRoot);
         $configuration = TestConfiguration::load(
-            $this->absolute($configurationPath, $projectRoot),
+            Filesystem::absolute($configurationPath, $projectRoot),
         );
         $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : [];
         $explicitFiles = $this->explicitFiles($options, $projectRoot);
@@ -77,7 +77,7 @@ final readonly class TestCommand
 
         $workDirectory = $this->projectWorkDirectory($projectRoot);
         $runsDirectory = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
-        $mapPath = $options->map !== null ? $this->reportPath($options->map, $projectRoot) : $workDirectory . '/tests.map';
+        $mapPath = $options->map !== null ? Filesystem::absolute($options->map, $projectRoot) : $workDirectory . '/tests.map';
         $wholeProject = new Scope($sourceDirectories, $configuration->excludedDirectories);
         // Null when --affected runs the whole suite: then the whole project is measured, for the map to learn all of it.
         $affectedTests = $options->affected ? $this->affectedTests($options, $configuration, $projectRoot, $explicitFiles, $this->sourceFiles($wholeProject, $viewDirectories), $hasFloor, $mapPath, $output) : [];
@@ -258,7 +258,7 @@ final readonly class TestCommand
         $files = [];
 
         foreach ($options->files as $file) {
-            $absolute = $this->absolute($file, $projectRoot);
+            $absolute = Filesystem::absolute($file, $projectRoot);
             $files[] = realpath($absolute) ?: $absolute;
         }
 
@@ -301,7 +301,7 @@ final readonly class TestCommand
         $found = is_file($projectRoot . '/artisan') ? ViewFolders::in($projectRoot) : [];
 
         foreach ([...$found, ...$options->views] as $directory) {
-            $realDirectory = realpath(str_starts_with($directory, '/') ? $directory : $projectRoot . '/' . $directory);
+            $realDirectory = realpath(Filesystem::absolute($directory, $projectRoot));
 
             if ($realDirectory === false) {
                 throw new InvalidArgumentException("The views directory {$directory} does not exist.");
@@ -354,27 +354,27 @@ final readonly class TestCommand
         $report = $api->reportInput($coverage);
 
         if ($options->html !== null) {
-            $directory = $this->absolute($options->html, $projectRoot);
+            $directory = Filesystem::absolute($options->html, $projectRoot);
             /** @phpstan-ignore argument.type (the input of the installed version) */
             new Facade()->process($report, $directory);
             fwrite($output, "HTML report in {$directory}\n");
         }
 
         if ($options->clover !== null) {
-            $file = $this->reportPath($options->clover, $projectRoot);
+            $file = Filesystem::absolute($options->clover, $projectRoot);
             /** @phpstan-ignore argument.type (the input of the installed version) */
             new Clover()->process($report, $file);
             fwrite($output, "Clover report in {$file}\n");
         }
 
         if ($options->phpReport !== null) {
-            $file = $this->reportPath($options->phpReport, $projectRoot);
+            $file = Filesystem::absolute($options->phpReport, $projectRoot);
             $api->writeCov($coverage, $file);
             fwrite($output, ".cov report in {$file}\n");
         }
 
         if ($options->cobertura !== null) {
-            $file = $this->reportPath($options->cobertura, $projectRoot);
+            $file = Filesystem::absolute($options->cobertura, $projectRoot);
             /** @phpstan-ignore argument.type (the input of the installed version) */
             new Cobertura()->process($report, $file);
             fwrite($output, "Cobertura report in {$file}\n");
@@ -400,7 +400,7 @@ final readonly class TestCommand
             $root = $projectRoot;
         }
 
-        $file = $this->reportPath($options->codeQuality, $projectRoot);
+        $file = Filesystem::absolute($options->codeQuality, $projectRoot);
         Filesystem::ensureDirectory(dirname($file));
         file_put_contents($file, CodeQuality::of($uncovered, $root));
         fwrite($output, "Code Quality report in {$file}\n");
@@ -585,20 +585,5 @@ final readonly class TestCommand
             $change->executableBranches,
             TextSummary::percentage($change->executedBranches, $change->executableBranches),
         );
-    }
-
-    private function absolute(string $path, string $root): string
-    {
-        return str_starts_with($path, '/') ? $path : $root . '/' . $path;
-    }
-
-    /**
-     * @param non-empty-string $path
-     *
-     * @return non-empty-string
-     */
-    private function reportPath(string $path, string $root): string
-    {
-        return str_starts_with($path, '/') ? $path : $root . '/' . $path;
     }
 }

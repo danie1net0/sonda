@@ -38,10 +38,10 @@ final readonly class TestMap
             return new self();
         }
 
-        $root = rtrim($projectRoot, '/') . '/';
+        $root = rtrim($projectRoot, '/');
 
         try {
-            return $map->mapped(static fn (string $path): string => str_starts_with($path, '/') ? $path : $root . $path);
+            return $map->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
         } catch (TypeError) {
             // A path that is no string: not a map this command wrote.
             return new self();

@@ -8,7 +8,7 @@ use RuntimeException;
 use SimpleXMLElement;
 use Sonda\Filesystem;
 
-use function dirname, str_starts_with, substr, trim;
+use function dirname, trim;
 
 /** What sonda needs from the project's phpunit.xml: the bootstrap and the `<source>` directories. */
 final readonly class TestConfiguration
@@ -58,7 +58,7 @@ final readonly class TestConfiguration
         }
 
         $base = dirname($path);
-        $bootstrap = isset($xml['bootstrap']) ? self::absolute((string) $xml['bootstrap'], $base) : null;
+        $bootstrap = isset($xml['bootstrap']) ? Filesystem::absolute((string) $xml['bootstrap'], $base) : null;
         $sources = self::directories($xml, '/phpunit/source/include/directory', $base);
 
         if ($sources === []) {
@@ -88,22 +88,9 @@ final readonly class TestConfiguration
         $directories = [];
 
         foreach ($xml->xpath($query) ?: [] as $element) {
-            $directories[] = self::absolute(trim((string) $element), $base);
+            $directories[] = Filesystem::absolute(trim((string) $element), $base);
         }
 
         return $directories;
-    }
-
-    private static function absolute(string $path, string $base): string
-    {
-        if (str_starts_with($path, '/')) {
-            return $path;
-        }
-
-        if (str_starts_with($path, './')) {
-            return $base . '/' . substr($path, 2);
-        }
-
-        return $base . '/' . $path;
     }
 }
