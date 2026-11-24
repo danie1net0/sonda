@@ -171,6 +171,12 @@ it('renders an instrumented template exactly as the original', function (): void
         ->and(substr_count($code, "\n"))->toBe(substr_count($template, "\n"));
 });
 
+it('reads the data after __halt_compiler through constant expressions as the original does', function (): void {
+    $code = "<?php\nclass HaltReader { const OFFSET = __COMPILER_HALT_OFFSET__; public function read(int \$offset = __COMPILER_HALT_OFFSET__): string { return substr(file_get_contents(__FILE__), \$offset) . '|' . substr(file_get_contents(__FILE__), self::OFFSET); } }\nreturn static fn (): string => new HaltReader()->read();\n__halt_compiler();DATA";
+
+    expect(instrumentedClosure($code, new Instrumenter())())->toBe('DATA|DATA');
+});
+
 it('keeps the output and the lines of a template whose inline HTML starts with a newline', function (string $newline): void {
     $template = "{$newline}<p>x</p>{$newline}<?php echo __LINE__; ?>{$newline}{$newline}<p>y</p><?php echo __LINE__;";
     $render = static function (string $path): string {

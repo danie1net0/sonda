@@ -134,6 +134,34 @@ it('gives __COMPILER_HALT_OFFSET__ the offset of the data in the original file',
         ->and($closed)->toBe(expected("<?php\n{p0}echo 58;\n__halt_compiler() ?>\nraw\n"));
 });
 
+it('gives __COMPILER_HALT_OFFSET__ the offset in the original file inside constant expressions too', function (): void {
+    $source = <<<'PHP'
+    <?php
+    const AT = __COMPILER_HALT_OFFSET__;
+    #[Offset(__COMPILER_HALT_OFFSET__)]
+    class Reader
+    {
+        const OFFSET = __COMPILER_HALT_OFFSET__;
+        public int $offset = __COMPILER_HALT_OFFSET__;
+        public function read(int $offset = __COMPILER_HALT_OFFSET__): int
+        {
+            return $offset;
+        }
+    }
+    enum Place: int
+    {
+        case Data = __COMPILER_HALT_OFFSET__;
+    }
+    __halt_compiler();raw data
+    PHP;
+    $offset = (string) (strlen($source) - strlen('raw data'));
+
+    [$code] = instrumentCode($source);
+
+    expect($code)->toBe(expected(str_replace(['__COMPILER_HALT_OFFSET__', 'return'], [$offset, '{p0}return'], $source)))
+        ->and(substr_count($code, $offset))->toBe(6);
+});
+
 it('leaves __COMPILER_HALT_OFFSET__ alone in a file without __halt_compiler', function (): void {
     [$code] = instrumentCode("<?php\n\$offset = __COMPILER_HALT_OFFSET__;\n");
 

@@ -129,12 +129,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->visitIndex++;
 
         if ($this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node)) {
-            $this->replacePathsIn($node);
+            $this->replaceFileConstantsIn($node);
 
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
 
-        $this->replacePath($node);
+        $this->replaceFileConstant($node);
 
         match (true) {
             $node instanceof Namespace_ => $this->enterNamespace($node),
@@ -166,7 +166,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof InterpolatedString,
             $node instanceof ShellExec => $this->enterInterpolation($node->parts),
             $this->isCallTo($node, 'get_defined_vars') => $this->enterDefinedVariables($node),
-            $node instanceof ConstFetch => $this->enterConstant($node),
             $node instanceof Isset_ => $this->silence($node->vars),
             $node instanceof Empty_ => $this->silence([$node->expr]),
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
@@ -626,20 +625,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * `__COMPILER_HALT_OFFSET__` is where the data after `__halt_compiler();` starts in the file
-     * PHP compiled, the instrumented code, which is longer than the file the code reads the data
-     * from: the offset in the original file takes its place.
-     */
-    private function enterConstant(ConstFetch $node): void
-    {
-        if ($this->haltOffset === null || $node->name->toString() !== '__COMPILER_HALT_OFFSET__') {
-            return;
-        }
-
-        $this->replace($node, (string) $this->haltOffset);
-    }
-
-    /**
      * Inside a string (a heredoc and a shell command included), PHP takes an expression only when
      * it starts with `$`: `"{$order?->total}"` cannot have a call around `$order`.
      *
@@ -990,18 +975,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * `__FILE__` and `__DIR__` inside a node left alone, a constant expression above all: the string
-     * of the original path is a constant expression too, and the copy may be loaded by its own path.
+     * The constants of the file inside a node left alone, a constant expression above all: the
+     * string of the original path and the offset in the original file are constant expressions too.
      */
-    private function replacePathsIn(Node $node): void
+    private function replaceFileConstantsIn(Node $node): void
     {
         foreach (new NodeFinder()->find($node, static fn (): bool => true) as $child) {
-            $this->replacePath($child);
+            $this->replaceFileConstant($child);
         }
     }
 
-    /** `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded from; other nodes stay. */
-    private function replacePath(Node $node): void
+    /**
+     * `__FILE__` and `__DIR__` stand for the original file, wherever the instrumented copy is loaded
+     * from. `__COMPILER_HALT_OFFSET__` is where the data after `__halt_compiler();` starts in the file
+     * PHP compiled, the instrumented code, which is longer than the file the code reads the data from:
+     * the offset in the original file takes its place. Other nodes stay.
+     */
+    private function replaceFileConstant(Node $node): void
     {
         if ($node instanceof File) {
             $this->replace($node, var_export($this->path, true));
@@ -1009,6 +999,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         if ($node instanceof Dir) {
             $this->replace($node, var_export(dirname($this->path), true));
+        }
+
+        if ($this->haltOffset !== null && $node instanceof ConstFetch && $node->name->toString() === '__COMPILER_HALT_OFFSET__') {
+            $this->replace($node, (string) $this->haltOffset);
         }
     }
 
