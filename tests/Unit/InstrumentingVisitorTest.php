@@ -382,7 +382,7 @@ it('turns a by-reference arrow function with only parameters into a closure with
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$get = function &(array &$items) { {p1} return $items; };
+    {p0}$get = function &(array &$items) { {p1} return  $items; };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
@@ -461,7 +461,7 @@ it('probes property hooks with a block body, an expression body, and one returni
             set => {o1}strtoupper($value){c};
         }
         public array $items {
-            &get { {p2} return $this->items; }
+            &get { {p2} return  $this->items; }
         }
     }
     PHP . "\n"))
@@ -1727,10 +1727,10 @@ it('turns an arrow function returning by reference into the closure it stands fo
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$f = function &(int $x, $y = A::B) use ($a): int { {p4} return $a[$x]; };
-    {p1}$g = static function &() use ($b) { {p5} return $b; };
-    {p2}$h = function &($x) use ($z, $list, $w) { {p6} return $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
-    {p3}$i = #[Pure] function &() use ($items): array { {p10} return $items; };
+    {p0}$f = function&(int $x, $y = A::B) use ($a): int { {p4} return  $a[$x]; };
+    {p1}$g = static function&() use ($b) { {p5} return  $b; };
+    {p2}$h = function&($x) use ($z, $list, $w) { {p6} return  $x + array_map(fn ($y) => {o7}$y + $z + $x{c}, $list)[0] + (function () use ($w) { {p8}$q = $w; {p9}return $q; })() + $_GET['k'] + $GLOBALS['g'] + $this->v + $z; };
+    {p3}$i = #[Pure] function&() use ($items): array { {p10} return  $items; };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
@@ -1744,6 +1744,47 @@ it('turns an arrow function returning by reference into the closure it stands fo
             8 => new Probe(4, true, '{closure}', 4, 4),
             9 => new Probe(4, false, '{closure}', 0, 0),
             10 => new Probe(5, true, '{closure}', 5, 5, [5]),
+        ]);
+});
+
+it('rewrites a by-reference body by its own arrow, keeping parentheses, line breaks and the arrows before it', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $wrapped = fn&() => ($x);
+    $split = fn&(
+        array $options = [1 => 2],
+    )
+        => $options;
+    class Box
+    {
+        public array $items {
+            #[Marker([1 => 2])] &get =>
+                ($this->items);
+        }
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$wrapped = function&() use ($x) { {p2} return  ($x); };
+    {p1}$split = function&(
+        array $options = [1 => 2],
+    )
+        { {p3} return  $options; };
+    class Box
+    {
+        public array $items {
+            #[Marker([1 => 2])] &get { {p4} return 
+                ($this->items); }
+        }
+    }
+    PHP . "\n"))
+        ->and($probes)->toEqual([
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(3, false, '{main}', 0, 0),
+            2 => new Probe(2, true, '{closure}', 2, 2, [2]),
+            3 => new Probe(6, true, '{closure}', 6, 6, [6]),
+            4 => new Probe(11, true, '{hook}', 11, 11, [11]),
         ]);
 });
 

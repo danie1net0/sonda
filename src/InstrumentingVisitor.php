@@ -15,7 +15,7 @@ use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
-use function implode, in_array, preg_match, str_starts_with, substr, trim, dirname;
+use function implode, in_array, preg_match, str_starts_with, dirname;
 
 /**
  * Walks the AST and records the edits (probe insertions) and the probe metadata of a file.
@@ -236,22 +236,56 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * `fn&(...) => expr` cannot hold a probe around its expression, which must stay a reference: it
-     * becomes the closure it is sugar for, `function &(...) use (...) { probe; return expr; }`, with
-     * the variables of the expression captured by value, as the arrow function captures them.
+     * becomes the closure it is sugar for, `function&(...) use (...) { probe; return expr; }`, with
+     * the variables of the expression captured by value, as the arrow function captures them. Only
+     * the keyword and the arrow are replaced, so the line breaks of the signature stay where they are.
      */
     private function rewriteByReferenceArrowFunction(ArrowFunction $node): void
     {
         $arrowKeyword = $this->nextTokenOfKind($node->getStartTokenPos(), T_FN);
-        $signatureEnd = $node->returnType instanceof Node ? $node->returnType->getStartFilePos() : $node->expr->getStartFilePos();
-        // From the `&` to the `=>` (or to the return type): `&(int $x) ` with its colon trimmed.
-        $parameters = trim(rtrim(rtrim($this->sourceBetween($arrowKeyword->pos + 2, $signatureEnd)), '=>:'));
-        $returnType = $node->returnType instanceof Node ? ': ' . $this->sourceBetween($node->returnType->getStartFilePos(), $node->returnType->getEndFilePos() + 1) : '';
         $captured = $this->capturedVariables($node);
         $use = $captured === [] ? '' : ' use ($' . implode(', $', $captured) . ')';
-        $id = $this->expressionProbe($node->expr, true, $this->ownLines($node->expr));
 
-        $this->edits[] = Edit::opening($arrowKeyword->pos, 'function ' . $parameters . $use . $returnType . ' { ' . $this->probeCode($id) . '; return ', $node->expr->getStartFilePos() - $arrowKeyword->pos);
-        $this->close($node->expr->getEndFilePos() + 1, '; }');
+        $this->edits[] = Edit::opening($this->tokens[$arrowKeyword]->pos, 'function', 2);
+        $this->edits[] = Edit::opening($this->parametersEnd($node, $arrowKeyword)->pos + 1, $use);
+        $this->returnFromBlock($node->expr);
+        $this->close($node->getEndFilePos() + 1, '; }');
+    }
+
+    /** The `)` that closes the parameters of an arrow function: the first one past the last parameter. */
+    private function parametersEnd(ArrowFunction $node, int $arrowKeyword): Token
+    {
+        $position = $arrowKeyword;
+
+        foreach ($node->params as $parameter) {
+            $position = $parameter->getEndTokenPos();
+        }
+
+        return $this->tokens[$this->nextTokenOfKind($position, ')')];
+    }
+
+    /**
+     * The `=>` of a body that returns by reference becomes `{ probe; return `, for the caller to close
+     * after the expression: a probe around the expression would turn the reference into a value.
+     */
+    private function returnFromBlock(Expr $expression): void
+    {
+        $arrow = $this->arrowBefore($expression);
+        $id = $this->expressionProbe($expression, true, $this->ownLines($expression));
+
+        $this->edits[] = Edit::opening($arrow->pos, '{ ' . $this->probeCode($id) . '; return ', 2);
+    }
+
+    /** The `=>` before an expression: only blanks, comments and opening parentheses come between them. */
+    private function arrowBefore(Expr $expression): Token
+    {
+        $position = $expression->getStartTokenPos();
+
+        do {
+            $position--;
+        } while (! $this->tokens[$position]->is(T_DOUBLE_ARROW));
+
+        return $this->tokens[$position];
     }
 
     /**
@@ -324,18 +358,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $names;
     }
 
-    private function nextTokenOfKind(int $position, int $kind): Token
+    /** The index of the first token of a kind, a token id or a character, from a position on. */
+    private function nextTokenOfKind(int $position, int|string $kind): int
     {
-        while ($this->tokens[$position]->id !== $kind) {
+        while (! $this->tokens[$position]->is($kind)) {
             $position++;
         }
 
-        return $this->tokens[$position];
-    }
-
-    private function sourceBetween(int $start, int $end): string
-    {
-        return substr($this->code, $start, $end - $start);
+        return $position;
     }
 
     private function enterPropertyHook(PropertyHook $node): void
@@ -356,10 +386,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         if ($node->byRef) {
             // `&get => expr;` must return a reference: it becomes `&get { probe; return expr; }`.
-            $arrow = $this->nextTokenOfKind($node->getStartTokenPos(), T_DOUBLE_ARROW);
-            $id = $this->expressionProbe($body, true, $this->ownLines($body));
-
-            $this->edits[] = Edit::opening($arrow->pos, '{ ' . $this->probeCode($id) . '; return', 2);
+            $this->returnFromBlock($body);
             $this->close($node->getEndFilePos() + 1, ' }');
 
             return;
