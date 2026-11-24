@@ -107,6 +107,12 @@ final readonly class TestOptions
         return new self(...$settings);
     }
 
+    /** Whether a coverage floor was asked for: a promise about the whole project. */
+    public function hasFloor(): bool
+    {
+        return $this->minLines !== null || $this->minBranches !== null;
+    }
+
     /**
      * What one argument says: a flag of sonda, an option of sonda with its value, or an argument
      * for the runner.

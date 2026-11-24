@@ -10,12 +10,12 @@ use Sonda\{ComposerFiles, Filesystem, Run, Scope};
 use Sonda\Git\{ChangedLines, ChangedPaths, Git};
 use Sonda\Project\{AffectedTests, DirectRequires, IncludedFiles, Runner, SuiteConfiguration, TestConfiguration, TestMap, TestSelection, ViewFolders};
 use Sonda\Report\Compat\CoverageApis;
-use Sonda\Report\{ChangeCoverage, CodeQuality, CoverageBuilder, SourceFiles, TextSummary, Uncovered};
+use Sonda\Report\{ChangeCoverage, CodeQuality, CoverageBuilder, TextSummary, Uncovered};
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Report\{Clover, Cobertura};
 use SebastianBergmann\CodeCoverage\Report\Html\Facade;
 
-use function dirname, implode, str_starts_with, substr, trim;
+use function dirname, implode, substr, trim;
 
 /**
  * `sonda test`: runs the project's tests instrumented, then reports the coverage of the
@@ -41,33 +41,12 @@ final readonly class TestCommand
      */
     public function run(TestOptions $options, string $projectRoot, $output): int
     {
-        $selection = $this->testSelection($options->runnerArguments, $options, $projectRoot);
-        $configurationPath = $selection->configuration ?? TestConfiguration::find($projectRoot);
-        $configuration = TestConfiguration::load(
-            Filesystem::absolute($configurationPath, $projectRoot),
-        );
-        $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : [];
-        $explicitFiles = $this->explicitFiles($options, $projectRoot);
+        $configuration = $this->configuration($options, $projectRoot);
+        $selection = $this->sourceSelection($options, $configuration, $projectRoot);
+        $checkedFiles = $selection->checkedFiles();
 
-        // A file named explicitly is checked whole, even when it also changed.
-        foreach ($explicitFiles as $file) {
-            unset($changes[$file]);
-        }
-
-        $viewDirectories = $this->viewDirectories($options, $projectRoot);
-        $sourceDirectories = [...$configuration->sourceDirectories, ...$viewDirectories];
-        $narrowed = new Scope($sourceDirectories, $configuration->excludedDirectories, [...$explicitFiles, ...array_keys($changes)]);
-        // The files the verdict checks: those of --changed and --files, or none to check (null) without them.
-        $checkedFiles = $narrowed->narrowsToFiles() ? $this->sourceFiles($narrowed, $viewDirectories) : null;
-        $hasFloor = $options->minLines !== null || $options->minBranches !== null;
-
-        if ($checkedFiles === [] && ! $hasFloor) {
-            fwrite($output, "No changed file inside <source>: nothing to measure.\n");
-            // The reports asked for still exist, empty, for whatever reads them after the job.
-            $this->writeReports($options, CoverageBuilder::empty(), $projectRoot, $output);
-            $this->writeCodeQuality($options, [], $projectRoot, $output);
-
-            return 0;
+        if ($checkedFiles === [] && ! $options->hasFloor()) {
+            return $this->measureNothing($options, $projectRoot, $output);
         }
 
         if ($checkedFiles === []) {
@@ -75,19 +54,64 @@ final readonly class TestCommand
             $checkedFiles = null;
         }
 
+        return $this->measureAndJudge($options, $configuration, $selection, $checkedFiles, $projectRoot, $output);
+    }
+
+    /** The configuration the runner reads: the one its arguments name, or the project's own. */
+    private function configuration(TestOptions $options, string $projectRoot): TestConfiguration
+    {
+        $path = $this->testSelection($options->runnerArguments, $options, $projectRoot)->configuration ?? TestConfiguration::find($projectRoot);
+
+        return TestConfiguration::load(Filesystem::absolute($path, $projectRoot));
+    }
+
+    private function sourceSelection(TestOptions $options, TestConfiguration $configuration, string $projectRoot): SourceSelection
+    {
+        $changes = $options->changed !== null ? ChangedLines::since($projectRoot, $options->changed) : [];
+
+        return SourceSelection::of($configuration, $changes, $this->explicitFiles($options, $projectRoot), $this->viewDirectories($options, $projectRoot));
+    }
+
+    /**
+     * Nothing of what changed is in the source: the reports asked for still exist, empty, for
+     * whatever reads them after the job.
+     *
+     * @param resource $output
+     *
+     * @return int the exit code
+     */
+    private function measureNothing(TestOptions $options, string $projectRoot, $output): int
+    {
+        fwrite($output, "No changed file inside <source>: nothing to measure.\n");
+        $this->writeReports($options, CoverageBuilder::empty(), $projectRoot, $output);
+        $this->writeCodeQuality($options, [], $projectRoot, $output);
+
+        return 0;
+    }
+
+    /**
+     * Runs the tests, measures them and judges the files checked.
+     *
+     * @param list<string>|null $checkedFiles
+     * @param resource          $output
+     *
+     * @return int the exit code
+     */
+    private function measureAndJudge(TestOptions $options, TestConfiguration $configuration, SourceSelection $selection, ?array $checkedFiles, string $projectRoot, $output): int
+    {
         $workDirectory = $this->projectWorkDirectory($projectRoot);
         $runsDirectory = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
         $mapPath = $options->map !== null ? Filesystem::absolute($options->map, $projectRoot) : $workDirectory . '/tests.map';
-        $wholeProject = new Scope($sourceDirectories, $configuration->excludedDirectories);
-        // Null when --affected runs the whole suite: then the whole project is measured, for the map to learn all of it.
-        $affectedTests = $options->affected ? $this->affectedTests($options, $configuration, $projectRoot, $explicitFiles, $this->sourceFiles($wholeProject, $viewDirectories), $hasFloor, $mapPath, $output) : [];
 
+        // Null when --affected runs the whole suite: then the whole project is measured, for the map to learn all of it.
+        $affectedTests = $options->affected ? $this->affectedTests($options, $configuration, $selection, $mapPath, $projectRoot, $output) : [];
         // A floor is a promise about the whole project: with one, the whole project is measured, and
         // the verdict of --changed and --files still looks only at their files.
-        $scope = $hasFloor || $affectedTests === null ? $wholeProject : $narrowed;
-        $sourceFiles = $this->sourceFiles($scope, $viewDirectories);
+        $scope = $options->hasFloor() || $affectedTests === null ? $selection->wholeProject : $selection->narrowed;
+        $sourceFiles = $selection->filesOf($scope);
+
         $this->refuseDoubleDeclarations($sourceFiles, $scope, $projectRoot);
-        $status = $this->runTests($options, $configuration, $projectRoot, $scope, $sourceFiles, $viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
+        $status = $this->runTests($options, $configuration, $projectRoot, $scope, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
 
         try {
             [$run, $coverage] = $this->measure($options, $configuration, $sourceFiles, $runsDirectory);
@@ -100,7 +124,7 @@ final readonly class TestCommand
         $this->updateTestMap($mapPath, $projectRoot, $run, $sourceFiles, $output);
         $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
 
-        return $this->verdict($options, $coverage, $changes, $checkedFiles, $status, $projectRoot, $output);
+        return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $status, $projectRoot, $output);
     }
 
     /** The private directory of the project's runs, as the real path php-code-coverage keeps. */
@@ -266,26 +290,6 @@ final readonly class TestCommand
     }
 
     /**
-     * The files of the scope: the PHP files of the source and the Blade views of the view directories.
-     *
-     * @param list<string> $viewDirectories
-     *
-     * @return list<string>
-     */
-    private function sourceFiles(Scope $scope, array $viewDirectories): array
-    {
-        $files = [];
-
-        foreach (SourceFiles::findAll($scope->targetDirectories(), $scope->excludedDirectories()) as $file) {
-            if ($scope->includes($file) && (str_ends_with($file, '.blade.php') || ! $this->isUnder($file, $viewDirectories))) {
-                $files[] = $file;
-            }
-        }
-
-        return $files;
-    }
-
-    /**
      * The Blade views: `resources/views` of a Laravel project and of the packages and modules kept
      * in it, plus the directories of `--views`; `--no-blade` leaves them all out.
      *
@@ -312,12 +316,6 @@ final readonly class TestCommand
 
         // A directory given twice, by two paths, is measured once, where it first came.
         return array_keys(array_flip($directories));
-    }
-
-    /** @param list<string> $directories */
-    private function isUnder(string $file, array $directories): bool
-    {
-        return array_any($directories, static fn (string $directory): bool => str_starts_with($file, $directory . '/'));
     }
 
     /**
@@ -482,39 +480,19 @@ final readonly class TestCommand
      * The test files `--affected` runs, or null when the map sends the whole suite. With a coverage
      * floor, or test paths given to the runner, `--affected` stands aside (none).
      *
-     * @param list<string> $explicitFiles
-     * @param list<string> $allSources    every source file of the project
-     * @param resource     $output
+     * @param resource $output
      *
      * @return list<string>|null
      */
-    private function affectedTests(TestOptions $options, TestConfiguration $configuration, string $projectRoot, array $explicitFiles, array $allSources, bool $hasFloor, string $mapPath, $output): ?array
+    private function affectedTests(TestOptions $options, TestConfiguration $configuration, SourceSelection $selection, string $mapPath, string $projectRoot, $output): ?array
     {
-        if ($hasFloor) {
-            fwrite($output, "--affected ignored: with a coverage floor, the whole suite runs.\n");
-
+        if ($this->affectedStandsAside($options, $projectRoot, $output)) {
             return [];
-        }
-
-        if ($this->testSelection($options->runnerArguments, $options, $projectRoot)->paths !== []) {
-            fwrite($output, "--affected ignored: the tests to run were given.\n");
-
-            return [];
-        }
-
-        $changed = $options->changed !== null ? ChangedPaths::since($projectRoot, $options->changed) : $explicitFiles;
-        // The map itself, kept in the project for CI to cache, is no change of the project.
-        $map = realpath($mapPath) ?: $mapPath;
-        $changes = [];
-
-        foreach ($changed as $path) {
-            if ($path !== $map) {
-                $changes[] = $path;
-            }
         }
 
         $testMap = TestMap::load($mapPath, $projectRoot);
-        $affected = AffectedTests::of($changes, $testMap, $allSources, $configuration->testPaths);
+        $changes = $this->changedPaths($options, $selection, $mapPath, $projectRoot);
+        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), $configuration->testPaths);
 
         if ($affected->tests === null) {
             fwrite($output, "Running the whole suite and measuring the whole project: {$affected->reason}.\n");
@@ -522,13 +500,67 @@ final readonly class TestCommand
             return null;
         }
 
-        // Up to ten test files are named; more only counted, against the test files the map knows.
-        $which = count($affected->tests) <= 10
-            ? implode(', ', array_map(static fn (string $test): string => TextSummary::relative($test, $projectRoot), $affected->tests))
-            : count($affected->tests) . ' of ' . count($testMap->sources) . ' test files';
-        fwrite($output, "Running only the affected tests: {$which}\n");
+        fwrite($output, 'Running only the affected tests: ' . $this->describeTests($affected->tests, $testMap, $projectRoot) . "\n");
 
         return $affected->tests;
+    }
+
+    /**
+     * Whether `--affected` leaves the choice of the tests alone, saying why: a floor runs the
+     * whole suite, and tests given to the runner are the ones to run.
+     *
+     * @param resource $output
+     */
+    private function affectedStandsAside(TestOptions $options, string $projectRoot, $output): bool
+    {
+        if ($options->hasFloor()) {
+            fwrite($output, "--affected ignored: with a coverage floor, the whole suite runs.\n");
+
+            return true;
+        }
+
+        if ($this->testSelection($options->runnerArguments, $options, $projectRoot)->paths !== []) {
+            fwrite($output, "--affected ignored: the tests to run were given.\n");
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * What changed for `--affected`: the paths changed since the reference, or the files given
+     * without one, apart from the map itself, which the project keeps for CI to cache.
+     *
+     * @return list<string>
+     */
+    private function changedPaths(TestOptions $options, SourceSelection $selection, string $mapPath, string $projectRoot): array
+    {
+        $changed = $options->changed !== null ? ChangedPaths::since($projectRoot, $options->changed) : $selection->explicitFiles;
+        $map = realpath($mapPath) ?: $mapPath;
+        $paths = [];
+
+        foreach ($changed as $path) {
+            if ($path !== $map) {
+                $paths[] = $path;
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * Up to ten test files are named; more only counted, against the test files the map knows.
+     *
+     * @param list<string> $tests
+     */
+    private function describeTests(array $tests, TestMap $testMap, string $projectRoot): string
+    {
+        if (count($tests) > 10) {
+            return count($tests) . ' of ' . count($testMap->sources) . ' test files';
+        }
+
+        return implode(', ', array_map(static fn (string $test): string => TextSummary::relative($test, $projectRoot), $tests));
     }
 
     private function summary(CodeCoverage $coverage): string

@@ -99,3 +99,11 @@ it('decides the includes by itself unless told to, either way', function (): voi
         ->and(TestOptions::parse(['--includes'])->includes)->toBeTrue()
         ->and(TestOptions::parse(['--no-includes'])->includes)->toBeFalse();
 });
+
+it('has a floor when either percentage is asked for', function (array $arguments, bool $hasFloor): void {
+    expect(TestOptions::parse($arguments)->hasFloor())->toBe($hasFloor);
+})->with([
+    'none' => [[], false],
+    'lines' => [['--min-lines=90'], true],
+    'branches' => [['--min-branches=80'], true],
+]);
