@@ -13,6 +13,17 @@ it('saves and loads a run', function (): void {
     expect(Run::load($path))->toEqual($run);
 });
 
+it('saves a run private to its owner, and fails with a message where it cannot write it whole', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/closed', 0o500);
+    $run = new Run('/cache', ['a' => ['/app/A.php', 'ka']], ['a' => [1 => 1]]);
+
+    $run->save($directory . '/run.ser');
+
+    expect(fileperms($directory . '/run.ser') & 0o777)->toBe(0o600)
+        ->and(fn () => $run->save($directory . '/closed/run.ser'))->toThrow(RuntimeException::class, "The directory {$directory}/closed is not writable.");
+});
+
 it('has no tests nor problems unless given', function (): void {
     expect(new Run('/cache', [], [])->tests)->toEqual(new TestRecords())
         ->and(new Run('/cache', [], [])->problems)->toBe([]);

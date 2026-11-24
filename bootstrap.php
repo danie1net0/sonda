@@ -12,7 +12,13 @@ use Sonda\{ComposerFiles, IncludeWrapper, InstrumentingAutoloader, Restart, Run,
 use Sonda\Blade\Views;
 use Sonda\PhpUnit\CollectionWindow;
 
-require __DIR__ . '/autoload.php';
+require_once __DIR__ . '/autoload.php';
+
+// OPcache keeps compiled code by the path of the file: it would hand the original code of a file
+// of the scope to the include that asks for its instrumented copy under that path, and keep the
+// instrumented code for later processes, sonda's or not, that include the original. OPcache can
+// only be turned off for the rest of the process, from its first file of the scope on.
+ini_set('opcache.enable', '0');
 
 $settings = Settings::fromEnvironment(getenv());
 // Where this bootstrap is the first to require Composer's autoloader, the files of the scope in
@@ -61,10 +67,11 @@ $views = Views::configure($settings, $autoloader->instrumenter());
 // too, when the scope has such files, in the processes that run tests. The parallel orchestrator
 // follows the output files of its workers as they grow, which a stream wrapper would see end at
 // the first end of file.
-$runsTests = CollectionWindow::open();
+$runsTests = CollectionWindow::open(function_exists('__phpunit_run_isolated_test'));
 
-if ($runsTests && $settings->includes) {
-    IncludeWrapper::register($autoloader->copyFor(...));
+// Another stream wrapper for files keeps its place (see Sonda\IncludeWrapper::register).
+if ($runsTests && $settings->includes && ! IncludeWrapper::register($autoloader->copyFor(...))) {
+    fwrite(STDERR, "Sonda: another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.\n");
 }
 
 if ($settings->chainedBootstrap !== null) {

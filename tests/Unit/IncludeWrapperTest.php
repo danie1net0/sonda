@@ -141,7 +141,8 @@ it('passes the stream options it knows on to the file and declines the others', 
         ->and(stream_set_blocking($handle, false))->toBeTrue()
         ->and(stream_set_timeout($handle, 1))->toBeFalse()
         ->and(stream_set_write_buffer($handle, 0))->toBe(-1)
-        ->and(stream_set_read_buffer($handle, 0))->toBe(-1);
+        ->and(stream_set_read_buffer($handle, 0))->toBe(0)
+        ->and(stream_set_read_buffer($handle, 4096))->toBe(0);
 
     fclose($handle);
 });
@@ -291,6 +292,20 @@ it('fails to open what does not exist with the warnings PHP gives', function ():
         ->and(implode("\n", $warnings))->toContain('fopen(/nowhere/file.txt): Failed to open stream: No such file or directory')
         ->toContain('opendir(/nowhere): Failed to open directory: No such file or directory');
 });
+
+it('fails to include what does not exist or is no file with the warnings of the include alone, as PHP does', function (string $name): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/directory');
+    wrapping(static fn (): ?string => null);
+    $warnings = warningsDuring(static function () use (&$included, $directory, $name): void {
+        $included = include $directory . '/' . $name;
+    });
+
+    expect($included)->toBeFalse()
+        ->and($warnings)->toHaveCount(2)
+        ->and($warnings[0])->toStartWith("include({$directory}/{$name}): Failed to open stream:")
+        ->and($warnings[1])->toStartWith("include(): Failed opening '{$directory}/{$name}' for inclusion");
+})->with(['missing.php', 'directory']);
 
 it("puts PHP's own wrapper back after each operation and when unregistered", function (): void {
     wrapping(static fn (): ?string => null);
@@ -567,6 +582,56 @@ it('gives way to the stream wrapper of somebody else that took its place after i
     expect($done)->toBeFalse()
         ->and($included)->toBeFalse()
         ->and($registered)->toBeFalse()
+        ->and($copyFor)->toBeNull()
+        ->and($after)->toBeInstanceOf(ForeignFileWrapper::class);
+});
+
+it('stays out where the stream wrapper of somebody else answers for files, and leaves it there when unregistered', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/original.php', '<?php return "original";');
+    file_put_contents($directory . '/copy.php', '<?php return "copy";');
+    class_exists(IncludeWrapper::class);
+    ForeignFileWrapper::install();
+
+    try {
+        $done = IncludeWrapper::register(static fn (): string => $directory . '/copy.php');
+        $included = include $directory . '/original.php';
+        $registered = new ReflectionProperty(IncludeWrapper::class, 'registered')->getValue();
+        IncludeWrapper::unregister();
+        $handle = fopen(__FILE__, 'r');
+        $after = stream_get_meta_data($handle)['wrapper_data'];
+        fclose($handle);
+    } finally {
+        ForeignFileWrapper::remove();
+    }
+
+    expect($done)->toBeFalse()
+        ->and($included)->toBe('original')
+        ->and($registered)->toBeFalse()
+        ->and($after)->toBeInstanceOf(ForeignFileWrapper::class);
+});
+
+it('registers itself where PHP answers for files, and says so', function (): void {
+    expect(IncludeWrapper::register(static fn (): ?string => null))->toBeTrue()
+        ->and(new ReflectionProperty(IncludeWrapper::class, 'registered')->getValue())->toBeTrue();
+});
+
+it('leaves the stream wrapper of somebody else that took its place where it is when unregistered', function (): void {
+    wrapping(static fn (): ?string => null);
+    ForeignFileWrapper::install();
+
+    try {
+        IncludeWrapper::unregister();
+        $registered = new ReflectionProperty(IncludeWrapper::class, 'registered')->getValue();
+        $copyFor = new ReflectionProperty(IncludeWrapper::class, 'copyFor')->getValue();
+        $handle = fopen(__FILE__, 'r');
+        $after = stream_get_meta_data($handle)['wrapper_data'];
+        fclose($handle);
+    } finally {
+        ForeignFileWrapper::remove();
+    }
+
+    expect($registered)->toBeFalse()
         ->and($copyFor)->toBeNull()
         ->and($after)->toBeInstanceOf(ForeignFileWrapper::class);
 });

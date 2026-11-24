@@ -89,9 +89,10 @@ final readonly class Run
         return new self($runs[0]->cacheDirectory, $files, $hits, TestRecords::merge($tests), array_values(array_unique($problems)));
     }
 
+    /** Saves whole or not at all: the command reads every run after the suite, and a cut one would not load. */
     public function save(string $path): void
     {
-        file_put_contents($path, serialize($this));
+        Filesystem::writeAtomically($path, serialize($this));
     }
 
     /** Saves under a name of its own, so the processes of a parallel run do not overwrite each other. */

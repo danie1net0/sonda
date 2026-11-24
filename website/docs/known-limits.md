@@ -23,7 +23,22 @@ The limits found so far; an issue is welcome for any other.
   original file, so reflection and stack traces show the file of the project. Where another stream
   wrapper answers for `file://` (the one of `dg/bypass-finals`, for example), the instrumented
   copy is included by its own path instead: `ReflectionClass::getFileName()` and the stack traces
-  show the copy in the cache.
+  show the copy in the cache. Sonda leaves that wrapper in its place, so a file of the target that
+  the code includes by its path is not measured; where the wrapper is there before the bootstrap,
+  Sonda says so.
+- **Access checks under the stream wrapper.** While Sonda's wrapper answers for `file://` (in the
+  test processes, where the target has files that the code includes by their path), PHP answers
+  `is_writable()`, `is_readable()` and `is_executable()` from the mode bits of the file and the
+  user and groups of the process, as for any stream wrapper of PHP code, and not from the system:
+  where an ACL, or root, may write what the bits forbid, the answer differs from the one without
+  Sonda. Opening the file still gets the system's answer. And an include of a file that is not
+  there gives the two warnings of PHP, the first one with the `stream_open` of the wrapper in place
+  of the reason of the system. `--no-includes` keeps the wrapper out of the tests.
+- **OPcache in the test processes.** OPcache keeps compiled code by the path of the file, and the
+  instrumented code is read under the path of the original: it would give one in place of the
+  other, in the run and in later processes that share its file cache. Sonda turns OPcache off in
+  the processes that run the tests, from the bootstrap on, and the suite does without what OPcache
+  would save it there.
 - **`get_defined_vars()` called by another name.** In the fast mode (the default) each function
   has a local reference named `$__sonda`. A direct call to `get_defined_vars()` does not see it;
   a call that reaches it another way (`compact('__sonda')`, a variable variable) does.
@@ -33,8 +48,8 @@ The limits found so far; an issue is welcome for any other.
   Symfony's `PhpExecutableFinder`, cannot: Sonda says which files are not measured in that process.
 - **Extensions of the command line, in a process started again.** The process started again keeps
   the settings its PHP was given (`-d`, the file of `-c`, `-n`), but not an extension loaded with
-  `-d extension=` or `-d zend_extension=`, nor a value with a double quote, which the ini parser
-  reads differently the second time: such a setting goes in the php.ini.
+  `-d extension=` or `-d zend_extension=`, nor a value with `${`, which the ini parser reads as an
+  environment variable the second time: such a setting goes in the php.ini.
 - **Closing lines under PHPUnit 13.** php-code-coverage 14 counts as executable some closing lines
   that Sonda places no probe on, such as the `})($value);` of a closure called where it is
   written. Such a line shows as uncovered even when it ran; it is rare, a handful of lines in

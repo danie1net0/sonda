@@ -82,21 +82,33 @@ it('merges the records of several runs, moving their pairs into one table', func
         ->and($first->pairs)->toHaveCount(1);
 });
 
-it('keeps the record of the first run when two runs recorded the same test', function (): void {
+it('joins what two runs recorded of the same test: the probes of both, failed if one says so, the longest time', function (): void {
     $first = new TestRecords();
-    $first->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)]);
+    $first->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 4), 'ghi' => pack('V', 7)]);
 
     $second = new TestRecords();
-    $second->add('A::a', '/tests/A.php', 'small', false, 9.0, ['def' => pack('V', 2)]);
-    $second->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V', 1)]);
+    $second->add('A::a', '/tests/A.php', 'small', false, 9.0, ['def' => pack('V', 2), 'abc' => pack('V*', 4, 3)]);
+    $second->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 4)]);
 
     $merged = TestRecords::merge([$first, $second]);
 
     expect($merged->records)->toBe([
-        'A::a' => ['/tests/A.php', 'small', true, 0.5, pack('V', 0)],
+        'A::a' => ['/tests/A.php', 'small', false, 9.0, pack('V*', 2, 3, 1)],
         'B::b' => ['/tests/B.php', 'small', true, 0.5, pack('V', 0)],
     ])
-        ->and($merged->pairs)->toBe([['abc', pack('V', 1)]]);
+        ->and($merged->pairs)->toBe([['abc', pack('V*', 1, 4)], ['ghi', pack('V', 7)], ['def', pack('V', 2)], ['abc', pack('V*', 1, 4, 3)]]);
+});
+
+it('keeps the probes and the time of the first run when the second recorded the test without probes', function (): void {
+    $first = new TestRecords();
+    $first->add('A::a', '/tests/A.php', 'small', true, 2.5, ['abc' => pack('V', 1)]);
+
+    $second = new TestRecords();
+    $second->add('A::a', '/tests/A.php', 'small', true, 0.0, []);
+
+    $merged = TestRecords::merge([$first, $second]);
+
+    expect($merged->records['A::a'])->toBe(['/tests/A.php', 'small', true, 2.5, pack('V', 0)]);
 });
 
 it('gives back the records of a single run as they are', function (): void {

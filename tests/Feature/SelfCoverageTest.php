@@ -50,6 +50,6 @@ it('keeps a restricted self-coverage scope out of the fixture subprocesses', fun
     fclose($output);
 
     expect($status)->toBe(0, $text)
-        ->and($text)->toContain('9 passed')
+        ->and($text)->toContain('11 passed')
         ->toContain('The changed files are 100% covered.');
 });

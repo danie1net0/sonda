@@ -118,7 +118,7 @@ it('reuses the instrumented copy already in the cache', function (): void {
     ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
     $instrumenter = new Instrumenter();
     $path = $directory . '/app/Order.php';
-    $key = sha1($path . filemtime($path) . $instrumenter->fingerprint());
+    $key = sha1($path . hash_file('xxh128', $path) . $instrumenter->fingerprint());
     mkdir($directory . '/cache');
     file_put_contents($directory . "/cache/{$key}.php", "<?php\n\nnamespace {$namespace}\\App;\n\nfinal class Order\n{\n    public const CACHED = true;\n}\n");
 
@@ -244,6 +244,36 @@ it('hands the instrumented copy of a PHP file of the scope that code includes by
         ->and($autoloader->copyFor($directory . '/app/notes.txt'))->toBeNull()
         ->and($autoloader->copyFor($directory . '/app/views/home.blade.php'))->toBeNull()
         ->and($autoloader->copyFor($directory . '/app/missing.php'))->toBeNull();
+});
+
+it('instruments a file again when its code changes and its modification time does not', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    $path = $directory . '/app/routes.php';
+    file_put_contents($path, "<?php\n\nreturn 'before';\n");
+    // The time cp -p and rsync -a keep, or that two edits within a second share.
+    touch($path, 1_700_000_000);
+    $before = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter())->copyFor($path);
+    file_put_contents($path, "<?php\n\nreturn 'after';\n");
+    touch($path, 1_700_000_000);
+    clearstatcache();
+
+    $after = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter())->copyFor($path);
+
+    expect($after)->not->toBe($before)
+        ->and(include (string) $after)->toBe('after')
+        ->and(include (string) $before)->toBe('before');
+});
+
+it('leaves a file of the scope that does not parse to PHP, which gives its own ParseError, as without sonda', function (): void {
+    ['directory' => $directory, 'loader' => $loader] = fixtureProject();
+    $path = $directory . '/app/broken.php';
+    file_put_contents($path, "<?php\n\nreturn [1, 2;\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $autoloader->register($loader);
+
+    expect(fn () => $autoloader->loadFile($path))->toThrow(ParseError::class, 'syntax error, unexpected token ";", expecting "]"')
+        ->and($autoloader->copyFor($path))->toBeNull()
+        ->and($autoloader->run()->files)->toBe([]);
 });
 
 it('leaves a Blade template of the scope to the views, which instrument its compiled code', function (): void {

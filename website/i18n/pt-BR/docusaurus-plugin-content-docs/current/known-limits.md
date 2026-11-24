@@ -23,7 +23,22 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   original, então a reflexão e os stack traces mostram o arquivo do projeto. Onde outro stream
   wrapper responde por `file://` (o do `dg/bypass-finals`, por exemplo), a cópia instrumentada é
   incluída pelo próprio caminho: o `ReflectionClass::getFileName()` e os stack traces mostram a
-  cópia no cache.
+  cópia no cache. O Sonda deixa esse wrapper no lugar dele, então um arquivo do alvo que o código
+  inclui pelo caminho fica sem medição; quando o wrapper já está lá antes do bootstrap, o Sonda
+  avisa.
+- **Verificação de acesso sob o stream wrapper.** Enquanto o wrapper do Sonda responde por
+  `file://` (nos processos dos testes, quando o alvo tem arquivos que o código inclui pelo
+  caminho), o PHP responde `is_writable()`, `is_readable()` e `is_executable()` pelos bits de
+  permissão do arquivo e pelo usuário e grupos do processo, como faz com qualquer stream wrapper
+  escrito em PHP, e não pelo sistema: onde uma ACL, ou o root, pode escrever o que os bits proíbem,
+  a resposta difere da que se tem sem o Sonda. Abrir o arquivo continua com a resposta do sistema.
+  E o include de um arquivo que não existe dá os dois avisos do PHP, o primeiro com o `stream_open`
+  do wrapper no lugar do motivo do sistema. O `--no-includes` deixa o wrapper fora dos testes.
+- **OPcache nos processos dos testes.** O OPcache guarda o código compilado pelo caminho do
+  arquivo, e o código instrumentado é lido com o caminho do original: um tomaria o lugar do outro,
+  na execução e nos processos seguintes que dividem o cache em arquivo dela. O Sonda desliga o
+  OPcache nos processos que rodam os testes, do bootstrap em diante, e a suíte fica sem o que o
+  OPcache pouparia ali.
 - **`get_defined_vars()` chamado por outro nome.** No modo rápido (o padrão), cada função tem uma
   referência local chamada `$__sonda`. A chamada direta a `get_defined_vars()` não a vê; a que
   chega a ela por outro caminho (`compact('__sonda')`, variável variável) vê.
@@ -34,8 +49,8 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   naquele processo.
 - **Extensões da linha de comando, num processo que recomeça.** O processo que começa de novo
   mantém as configurações dadas ao PHP (`-d`, o arquivo do `-c`, `-n`), mas não uma extensão
-  carregada com `-d extension=` ou `-d zend_extension=`, nem um valor com aspas duplas, que o leitor
-  de ini lê diferente da segunda vez: uma configuração assim vai no php.ini.
+  carregada com `-d extension=` ou `-d zend_extension=`, nem um valor com `${`, que o leitor de ini
+  lê como variável de ambiente da segunda vez: uma configuração assim vai no php.ini.
 - **Linhas de fechamento no PHPUnit 13.** O php-code-coverage 14 conta como executáveis algumas
   linhas de fechamento em que o Sonda não põe sonda, como o `})($valor);` de uma closure chamada
   onde é escrita. Essa linha aparece como descoberta mesmo quando rodou; é raro, um punhado de

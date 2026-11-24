@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Fixture\Project\Tests\{DiscountTest, ShippingTest};
+use Sonda\Run;
+
 /**
  * @param list<string>          $command
  * @param array<string, string> $environment
@@ -20,7 +23,7 @@ function runCommand(array $command, array $environment = []): string
  *
  * @param list<string> $runner the command, before the sonda options
  *
- * @return array{output: string, runFiles: int, lines: array<string, array<int, bool>>, branches: array<string, list<bool>>}
+ * @return array{output: string, runFiles: int, lines: array<string, array<int, bool>>, tests: array<string, array{passed: bool, files: list<string>}>, branches: array<string, list<bool>>}
  */
 function measureFixtureProject(array $runner): array
 {
@@ -47,7 +50,7 @@ function measureFixtureProject(array $runner): array
     $branches = [];
 
     foreach ($data->lineCoverage() as $file => $fileLines) {
-        $statuses = array_map(static fn (?array $tests): bool => $tests !== [] && $tests !== null, $fileLines);
+        $statuses = array_map(static fn (?array $lineTests): bool => $lineTests !== [] && $lineTests !== null, $fileLines);
         ksort($statuses);
         $lines[basename($file)] = $statuses;
     }
@@ -67,9 +70,30 @@ function measureFixtureProject(array $runner): array
     $result['output'] = $output;
     $result['runFiles'] = count(glob($directory . '/runs/run-*.ser') ?: []);
     $result['lines'] = $lines;
+    $result['tests'] = filesHitByEachTest(Run::loadDirectory($directory . '/runs'));
     $result['branches'] = $branches;
 
     return $result;
+}
+
+/**
+ * Whether each test passed, and the files of the probes it hit, as the runs of every process merged keep them.
+ *
+ * @return array<string, array{passed: bool, files: list<string>}> test id => outcome and file names
+ */
+function filesHitByEachTest(Run $run): array
+{
+    $tests = [];
+
+    foreach ($run->tests->records as $testId => [, , $passed, , $packedPairIds]) {
+        $files = array_map(static fn (array $pair): string => basename($run->files[$pair[0]][0]), $run->tests->pairsOf($packedPairIds));
+        sort($files);
+        $tests[$testId] = ['passed' => $passed, 'files' => $files];
+    }
+
+    ksort($tests);
+
+    return $tests;
 }
 
 /**
@@ -101,6 +125,37 @@ it('measures a parallel run, merging the run of each worker', function (): void 
 
     expect($measured['output'])->toContain('OK (2 tests, 3 assertions)')
         ->and($measured['runFiles'])->toBeGreaterThanOrEqual(2);
+
+    expectFixtureCoverage($measured);
+});
+
+it('measures the tests that run each in a process of its own, with what each of them hit', function (): void {
+    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--process-isolation']);
+
+    expect($measured['output'])->toContain('OK (2 tests, 3 assertions)')
+        ->and($measured['tests'])->toBe([
+            DiscountTest::class . '::testLargeOrdersGetTheMaximumRate#0' => ['passed' => true, 'files' => ['Discount.php']],
+            ShippingTest::class . '::testShortDistancesCostTheMinimum' => ['passed' => true, 'files' => ['Shipping.php']],
+        ]);
+
+    expectFixtureCoverage($measured);
+});
+
+it("keeps the instrumented code out of OPcache, which would give it to a later include of the original file", function (): void {
+    $fileCache = TemporaryDirectory::create();
+    $opcache = [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_cache=' . $fileCache, '-d', 'opcache.validate_timestamps=0', '-d', 'opcache.file_update_protection=0'];
+    $sources = realpath(__DIR__ . '/../Fixtures/Project/src');
+    $costOfShipping = [...$opcache, '-r', "require '{$sources}/Shipping.php'; echo Fixture\\Project\\Shipping::cost(5);"];
+    $rateOfDiscount = [...$opcache, '-r', "require '{$sources}/Discount.php'; echo Fixture\\Project\\Discount::rate(20);"];
+    // Cached before sonda runs: the run must not get the original code from the cache.
+    $before = runCommand($costOfShipping);
+
+    $measured = measureFixtureProject([...$opcache, 'vendor/bin/phpunit', '--no-coverage']);
+
+    // Cached by the run, the instrumented code would ask for the class of sonda's probes.
+    expect($before)->toBe('10')
+        ->and(runCommand($costOfShipping))->toBe('10')
+        ->and(runCommand($rateOfDiscount))->toBe('10');
 
     expectFixtureCoverage($measured);
 });

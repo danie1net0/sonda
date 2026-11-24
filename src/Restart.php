@@ -7,7 +7,7 @@ namespace Sonda;
 use Closure;
 use ReflectionExtension;
 
-use function substr, trim;
+use function strtr, substr, trim;
 
 /**
  * Starts the process again with a prepend file: the only way to run code before the test runner
@@ -103,8 +103,10 @@ final readonly class Restart
                 continue;
             }
 
+            // Unquoted, the ini parser reads a `;` as a comment and a `(` as an expression: in double
+            // quotes it reads the value as it is, but for a backslash or a double quote, escaped here.
             $options[] = '-d';
-            $options[] = $name . '=' . $value;
+            $options[] = $name . '="' . strtr($value, ['\\' => '\\\\', '"' => '\\"']) . '"';
         }
 
         return $options;
