@@ -88,6 +88,17 @@ it('reads a map holding objects as an empty one, without reviving them', functio
         ->and(RevivalWitness::$revived)->toBeFalse();
 });
 
+it('reads a map whose properties are not of their types as an empty one', function (string $contents): void {
+    $path = TemporaryDirectory::create() . '/tests.map';
+    file_put_contents($path, $contents);
+
+    expect(TestMap::load($path, '/project')->sources)->toBe([]);
+})->with([
+    'sources that are no array' => ['O:21:"Sonda\\Project\\TestMap":1:{s:7:"sources";s:1:"x";}'],
+    'a test file that is no string' => ['O:21:"Sonda\\Project\\TestMap":1:{s:7:"sources";a:1:{i:7;a:0:{}}}'],
+    'a source file that is no string' => ['O:21:"Sonda\\Project\\TestMap":1:{s:7:"sources";a:1:{s:15:"tests/ATest.php";a:1:{i:0;a:0:{}}}}'],
+]);
+
 it('maps each test file of a run to the source files its tests ran, sorted', function (): void {
     [$firstTest, $secondTest] = existingTestFiles();
 

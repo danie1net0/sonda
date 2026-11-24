@@ -32,18 +32,19 @@ final readonly class TestMap
             return new self();
         }
 
-        $map = unserialize(Filesystem::read($path), ['allowed_classes' => [self::class]]);
-
-        if (! $map instanceof self) {
-            return new self();
-        }
-
         $root = rtrim($projectRoot, '/');
 
+        // Typed properties are checked while the file is unserialized: a map whose sources are not
+        // an array of path lists fails there or while its paths move, and is no map this command wrote.
         try {
+            $map = unserialize(Filesystem::read($path), ['allowed_classes' => [self::class]]);
+
+            if (! $map instanceof self) {
+                return new self();
+            }
+
             return $map->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
         } catch (TypeError) {
-            // A path that is no string: not a map this command wrote.
             return new self();
         }
     }
