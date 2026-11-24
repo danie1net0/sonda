@@ -41,6 +41,12 @@ XDEBUG_MODE=off vendor/bin/pest tests/Unit/ProbeTest.php --mutate --parallel --c
   above. Code that looks unreachable is removed, not excluded from coverage.
 - No surviving mutant in what you changed (`composer test:mutation`). An equivalent mutant is
   removed by rewriting the code, not excluded.
+- The entry points (`autoload.php`, `bootstrap.php`, `prepend.php`, `report.php` and `bin/sonda`)
+  are outside both gates: the `<source>` of `phpunit.xml.dist` and the mutation gate hold only
+  `src/`. The tests run them in processes of their own (`tests/Feature/EntryPointsTest.php`,
+  `tests/Feature/SondaCommandTest.php`), as the main script or the `auto_prepend_file`, which Sonda
+  cannot instrument and the mutation plugin does not see. Keep them thin: logic goes into a class of
+  `src/`, and a change to an entry point needs a test in those files that fails without it.
 - Pint and PHPStan clean.
 - Braces on every control body; no `else`, `elseif` or nested `if`. Use guard clauses and
   separate logical steps with blank lines. Compose returned arrays by assignment. The
