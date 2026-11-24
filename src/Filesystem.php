@@ -69,7 +69,13 @@ final class Filesystem
 
         /** @var SplFileInfo $entry */
         foreach ($entries as $entry) {
-            $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+            if ($entry->isDir()) {
+                rmdir($entry->getPathname());
+
+                continue;
+            }
+
+            unlink($entry->getPathname());
         }
 
         rmdir($directory);
