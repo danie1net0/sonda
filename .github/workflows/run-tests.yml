@@ -1,5 +1,6 @@
 name: run-tests
 
+# The paths are the same for both events and for the gate of semantic-release.yml: WorkflowPathsTest keeps them so.
 on:
   pull_request:
     paths:
@@ -13,10 +14,11 @@ on:
       - 'phpstan.neon.dist'
       - 'pint.json'
       - 'composer.json'
-      # Guarded by tests: ArchiveTest, GitIgnoreTest and GitHooksTest.
+      # Guarded by tests: ArchiveTest, GitIgnoreTest, GitHooksTest and WorkflowPathsTest.
       - '.gitattributes'
       - '.gitignore'
       - '.husky/**'
+      - '.github/workflows/semantic-release.yml'
   push:
     branches: [master]
     paths:
@@ -30,10 +32,11 @@ on:
       - 'phpstan.neon.dist'
       - 'pint.json'
       - 'composer.json'
-      # Guarded by tests: ArchiveTest, GitIgnoreTest and GitHooksTest.
+      # Guarded by tests: ArchiveTest, GitIgnoreTest, GitHooksTest and WorkflowPathsTest.
       - '.gitattributes'
       - '.gitignore'
       - '.husky/**'
+      - '.github/workflows/semantic-release.yml'
 
 # A new push to a pull request replaces its run. Each push to master runs in a group of its own (its run id), and
 # says whether its head passed, which semantic-release looks for: in a group shared by the pushes, GitHub keeps one

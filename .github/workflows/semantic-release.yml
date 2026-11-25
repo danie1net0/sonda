@@ -40,9 +40,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The paths of the filters of run-tests.yml, as git pathspecs (a * of git crosses directories): what master holds
-      # anywhere else, the tests have nothing to say about. The run must be of an ancestor of master, not of a commit a
-      # force-push took away.
+      # The paths of the filters of run-tests.yml, as git pathspecs (a * of git crosses directories), which
+      # WorkflowPathsTest holds equal to them: what master holds anywhere else, the tests have nothing to say about. The
+      # run must be of an ancestor of master, not of a commit a force-push took away.
       - name: Find a run of run-tests that passed on what master holds
         id: gate
         shell: bash
@@ -50,7 +50,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gated=('*.php' bin/sonda scripts tools tests/Fixtures .github/workflows/run-tests.yml phpunit.xml.dist
-            phpstan.neon.dist pint.json composer.json .gitattributes .gitignore .husky)
+            phpstan.neon.dist pint.json composer.json .gitattributes .gitignore .husky
+            .github/workflows/semantic-release.yml)
           passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow run-tests.yml --branch master --event push \
             --status success --limit 20 --json headSha --jq '.[].headSha')
 
