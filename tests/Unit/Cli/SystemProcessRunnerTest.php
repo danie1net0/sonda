@@ -48,7 +48,7 @@ function processStatus(bool $running, int $exitCode = -1, int $signal = 0): arra
  * answer after the other, and what each wait gives.
  *
  * @param list<array{running: bool, pid: int, exitcode: int, signaled: bool, termsig: int}> $statuses
- * @param list<array{0: int, 1: int, 2: int}>                                            $waits
+ * @param list<array{0: int, 1: int}>                                                    $waits
  */
 function runWithAnswers(array $statuses, array $waits): int
 {
@@ -131,13 +131,15 @@ it('gives what the first status of a process that ended before the wait says, si
 ]);
 
 it('gives the exit code of the status the wait got, or 128 plus the signal that ended the process', function (int $waitStatus, int $exitCode): void {
-    expect(runWithAnswers([processStatus(true)], [[42, $waitStatus, 0]]))->toBe($exitCode);
+    expect(runWithAnswers([processStatus(true)], [[42, $waitStatus]]))->toBe($exitCode);
 })->with([
     'an exit code' => [3 << 8, 3],
     'a signal' => [15, 143],
 ]);
 
-it('gives what PHP kept of a process something else reaped, instead of waiting for it again', function (): void {
-    // 10 is ECHILD, the error of a wait for a process that is not there to wait for.
-    expect(runWithAnswers([processStatus(true), processStatus(false, 5)], [[-1, 0, 10]]))->toBe(5);
+it('gives the exit code of a process started with SIGCHLD ignored, which would have the system reap it unwaited', function (): void {
+    systemSignals();
+    $code = 'pcntl_signal(SIGCHLD, SIG_IGN); echo new ' . SystemProcessRunner::class . '(STDIN, STDOUT, STDERR, ' . Signals::class . '::native(true))->run(["/bin/sh", "-c", "sleep 0.2; exit 3"], [], "/");';
+
+    expect(phpWithSignalsIgnored([], $code))->toBe('3');
 });

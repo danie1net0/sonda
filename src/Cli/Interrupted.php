@@ -17,6 +17,6 @@ final class Interrupted extends RuntimeException
     /** The exit code of a command the signal ended, as the shells give it. */
     public function exitCode(): int
     {
-        return 128 + $this->signal;
+        return ExitCode::ofSignal($this->signal);
     }
 }

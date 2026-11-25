@@ -303,7 +303,7 @@ final class FakeSignalSystem
     /** @var list<string> the calls Signals made, in order */
     public array $calls = [];
 
-    /** @var list<array{0: int, 1: int, 2: int}> what each wait gives: its result, the status it sets, the last error after it */
+    /** @var list<array{0: int, 1: int}> what each wait gives: its result (-1 when a signal ended it early), and the status it sets */
     public array $waits = [];
 
     /** @var array<int, list<int>> signals to send as the wait of that index begins */
@@ -311,8 +311,6 @@ final class FakeSignalSystem
 
     /** @var list<int> signals that come as soon as Signals sets their handler */
     public array $sendOnSet = [];
-
-    private int $lastError = 0;
 
     /** @param array<int, callable|int> $handlers */
     public function __construct(public array $handlers = [])
@@ -344,14 +342,8 @@ final class FakeSignalSystem
                     $this->send($signal);
                 }
 
-                [$result, $status, $this->lastError] = $this->waits[$index];
-                $waited = [];
-                $waited[] = $result;
-                $waited[] = $status;
-
-                return $waited;
+                return $this->waits[$index];
             },
-            fn (): int => $this->lastError,
         );
     }
 

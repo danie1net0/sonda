@@ -58,23 +58,14 @@ final readonly class SystemProcessRunner implements ProcessRunner
         $status = $this->status($process);
 
         if (! $status['running']) {
-            return $this->exitCodeOf($status);
+            return ExitCode::of($status['signaled'], $status['termsig'], $status['exitcode']);
         }
 
         $waited = $signals->waitFor($status['pid'], static fn (int $signal): bool => proc_terminate($process, $signal));
 
-        // Reaped by something else (with SIGCHLD ignored, the system does it): what PHP kept of it.
-        if ($waited === null) {
-            return $this->exitCodeOf($this->status($process));
-        }
-
         // Reaped here, the process leaves its resource nothing to wait for: it goes with the variable.
-        if (pcntl_wifsignaled($waited)) {
-            return 128 + pcntl_wtermsig($waited);
-        }
-
-        /** @phpstan-ignore return.type (false only on a system without WEXITSTATUS, which POSIX requires) */
-        return pcntl_wexitstatus($waited);
+        /** @phpstan-ignore argument.type (false only on a system without WTERMSIG), argument.type (or WEXITSTATUS, which POSIX requires) */
+        return ExitCode::of(pcntl_wifsignaled($waited), pcntl_wtermsig($waited), pcntl_wexitstatus($waited));
     }
 
     /**
@@ -85,15 +76,5 @@ final readonly class SystemProcessRunner implements ProcessRunner
     private function status($process): array
     {
         return ($this->statusOf ?? proc_get_status(...))($process);
-    }
-
-    /** @param array{running: bool, pid: int, exitcode: int, signaled: bool, termsig: int} $status */
-    private function exitCodeOf(array $status): int
-    {
-        if ($status['signaled']) {
-            return 128 + $status['termsig'];
-        }
-
-        return $status['exitcode'];
     }
 }

@@ -123,7 +123,7 @@ it('forgets the signal of a hold that is over', function (): void {
 
 it('waits for the process until the system gives its status', function (): void {
     $system = new FakeSignalSystem();
-    $system->waits = [[42, 9, 0]];
+    $system->waits = [[42, 9]];
 
     expect($system->signals()->waitFor(42, static fn (int $signal): never => throw new LogicException("passed on {$signal}")))->toBe(9)
         ->and($system->calls)->toBe(['dispatch', 'wait 42']);
@@ -132,7 +132,7 @@ it('waits for the process until the system gives its status', function (): void 
 it('passes SIGTERM and SIGHUP on to the process, not SIGINT, which the terminal sent its whole group, and waits again', function (): void {
     $system = new FakeSignalSystem();
     $signals = $system->signals();
-    $system->waits = [[-1, 0, PCNTL_EINTR], [-1, 0, PCNTL_EINTR], [42, 15, 0]];
+    $system->waits = [[-1, 0], [-1, 0], [42, 15]];
     $system->sendDuringWait = [0 => [2, 15], 1 => [1]];
 
     $passedOn = [];
@@ -152,11 +152,11 @@ it('passes SIGTERM and SIGHUP on to the process, not SIGINT, which the terminal 
 it('passes on a signal that came after the process started, before the wait began', function (): void {
     $system = new FakeSignalSystem();
     $signals = $system->signals();
-    $system->waits = [[42, 0, 0]];
+    $system->waits = [[42, 0]];
     $passedOn = [];
 
     expect(function () use ($signals, $system, &$passedOn): void {
-        $signals->held(function () use ($signals, $system, &$passedOn): ?int {
+        $signals->held(function () use ($signals, $system, &$passedOn): int {
             $system->send(15);
 
             return $signals->waitFor(42, static function (int $signal) use (&$passedOn): void {
@@ -165,14 +165,6 @@ it('passes on a signal that came after the process started, before the wait bega
         });
     })->toThrow(new Interrupted(15))
         ->and($passedOn)->toBe([15]);
-});
-
-it('gives no status for a process the system has none for, instead of waiting again', function (): void {
-    $system = new FakeSignalSystem();
-    $system->waits = [[-1, 0, PCNTL_ECHILD]];
-
-    expect($system->signals()->waitFor(42, static fn (int $signal): never => throw new LogicException("passed on {$signal}")))->toBeNull()
-        ->and($system->calls)->toBe(['dispatch', 'wait 42']);
 });
 
 it('holds the signals of the system where PHP has pcntl, and none without', function (): void {
@@ -188,6 +180,20 @@ it('holds the signals of the system where PHP has pcntl, and none without', func
         ->and($during)->toBeInstanceOf(Closure::class)
         ->and(pcntl_signal_get_handler(15))->toBe($handler)
         ->and(Signals::native(false))->toBeNull();
+});
+
+it('puts SIGCHLD back to its default, for the system to leave the processes it starts to wait for', function (): void {
+    $previous = pcntl_signal_get_handler(SIGCHLD);
+    pcntl_signal(SIGCHLD, SIG_IGN);
+
+    try {
+        Signals::native(true);
+        $handler = pcntl_signal_get_handler(SIGCHLD);
+    } finally {
+        pcntl_signal(SIGCHLD, $previous);
+    }
+
+    expect($handler)->toBe(SIG_DFL);
 });
 
 it('leaves out of the hold the signals the process ignores since it started, which PHP takes for handled by default, ignored', function (): void {
