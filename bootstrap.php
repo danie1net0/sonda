@@ -55,7 +55,7 @@ if ($restart !== null) {
     putenv('SONDA_PREPEND_CHAIN=' . $prepended);
     // The parallel workers that this process starts come with the prepend file from their first line.
     putenv('PHP_BINARY=' . Restart::launcher($settings->cacheDirectory, PHP_BINARY, $prepend));
-    Restart::native(function_exists('pcntl_exec'))->run($restart);
+    Restart::native(function_exists('pcntl_exec'), function_exists('pcntl_signal') && function_exists('pcntl_waitpid'))->run($restart);
 }
 
 // PHPUnit 11 starts the child of an isolated test without the prepend file, which then loads the
@@ -83,9 +83,9 @@ $whenTestBegins = $settings->includes ? static fn (): null => null : IncludeWrap
 $runsTests = CollectionWindow::open($inIsolation, $whenTestBegins);
 $wrapsIncludes = $runsTests && ($settings->includes || $inIsolation);
 
-// Where the scope does not need the wrapper, it hands there only the files that the parent loaded
-// instrumented, which the parent lists for it: the test itself, which the child requires by its
-// path too, and a file that a bootstrap requires so have no probes in the parent, and the test
+// Where the scope does not need the wrapper, the child of an isolated test copies only the files
+// that the parent lists as loaded instrumented. A file that the parent included without probes
+// (the test itself, what a bootstrap requires) stays without probes in the child too, and the test
 // measures the same files in a process of its own as in the parent.
 if ($runsTests && ! $inIsolation && ! $settings->includes) {
     putenv('SONDA_LOADED_LIST=' . $autoloader->listLoadedFilesIn($settings->outputDirectory));
@@ -100,10 +100,6 @@ if ($wrapsIncludes && ! IncludeWrapper::register($autoloader->copyFor(...)) && $
     BootstrapWarning::give('another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.', $inIsolation, STDERR);
 }
 
-if ($settings->chainedBootstrap !== null) {
-    require $settings->chainedBootstrap;
-}
-
 // Each process (ParaTest worker included) saves its own run in the output directory.
 register_shutdown_function(static function () use ($autoloader, $settings, $views): void {
     $run = $autoloader->run();
@@ -114,3 +110,11 @@ register_shutdown_function(static function () use ($autoloader, $settings, $view
 
     $run->saveIn($settings->outputDirectory);
 });
+
+// The project's own bootstrap runs in a scope of its own, as PHPUnit runs a bootstrap: a variable
+// it assigns, `$autoloader = require 'vendor/autoload.php'` for one, does not replace one of these.
+if ($settings->chainedBootstrap !== null) {
+    (static function (string $bootstrap): void {
+        require $bootstrap;
+    })($settings->chainedBootstrap);
+}
