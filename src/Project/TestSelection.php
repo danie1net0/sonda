@@ -15,11 +15,13 @@ final readonly class TestSelection
      * Options whose next token is a required value in PHPUnit, Pest or ParaTest.
      * ParaTest also accepts separate optional values, unlike PHPUnit's CLI parser.
      * Inline values and unknown options are left to the runner to interpret and validate.
+     * `--bootstrap` is not among them: TestOptions takes it, with its value, off the arguments of
+     * the runner, and Sonda gives the runner its own.
      *
      * @var list<string>
      */
     private const array VALUE_OPTIONS = [
-        '--atleast-version', '--bootstrap', '--cache-directory', '--columns',
+        '--atleast-version', '--cache-directory', '--columns',
         '--coverage-filter', '--coverage-clover', '--coverage-cobertura', '--coverage-crap4j',
         '--coverage-html', '--coverage-openclover', '--coverage-php', '--coverage-xml', '--coverage-jsonl',
         '--default-time-limit', '--exclude-group', '--filter', '--exclude-filter',

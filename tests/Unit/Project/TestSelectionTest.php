@@ -138,7 +138,8 @@ function runnerValueOptions(): Generator
     // Check the contract against every installed PHPUnit version in CI, so new options cannot
     // silently become paths. Production code does not depend on PHPUnit's internal constants.
     foreach (new ReflectionClass(Builder::class)->getConstant('LONG_OPTIONS') as $option) {
-        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || in_array($option, ['configuration=', 'testsuite=', 'exclude-testsuite='], true)) {
+        // TestOptions takes --bootstrap off the arguments of the runner before they come here.
+        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || in_array($option, ['bootstrap=', 'configuration=', 'testsuite=', 'exclude-testsuite='], true)) {
             continue;
         }
 
