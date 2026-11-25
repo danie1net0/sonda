@@ -535,11 +535,11 @@ it('removes the generated configuration and the runs of a run a signal cuts shor
     touch($root . '/vendor/bin/paratest');
     mkdir($root . '/tests/Unit', 0777, true);
     mkdir($root . '/tests/Feature');
-    $runner = new FakeRunner(interruptedBy: SIGINT);
+    $runner = new FakeRunner(interruptedBy: 2);
     $output = memoryStream();
 
     expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, $output))
-        ->toThrow(new Interrupted(SIGINT))
+        ->toThrow(new Interrupted(2))
         ->and($runner->generatedConfiguration)->not->toBe('')
         ->and(glob($root . '/.sonda-*'))->toBe([])
         ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()

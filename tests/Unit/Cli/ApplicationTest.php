@@ -96,7 +96,7 @@ it('ends as the signal that cut the run short asked, saying so', function (): vo
     $interrupting = new class() implements ProcessRunner {
         public function run(array $command, array $environment, string $directory): int
         {
-            throw new Interrupted(SIGTERM);
+            throw new Interrupted(15);
         }
     };
     $project = TemporaryDirectory::create();
