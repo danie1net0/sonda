@@ -401,7 +401,7 @@ final class IncludeWrapper
      * meanwhile: the child of an isolated test lets it go as its test begins, at a class loaded while
      * a copy is made.
      */
-    private static function reinstate(): void
+    private function reinstate(): void
     {
         if (! self::$registered) {
             return;
@@ -428,7 +428,7 @@ final class IncludeWrapper
         try {
             return $operation();
         } finally {
-            self::reinstate();
+            $this->reinstate();
         }
     }
 }
