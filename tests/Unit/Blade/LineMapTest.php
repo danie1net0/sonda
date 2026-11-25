@@ -197,6 +197,21 @@ it('ends a directive at the parenthesis that closes its arguments, a raw echo at
     expect($marked)->toBe("|---SONDA:1-3---|@if (\$a\n    && (\$b\n    || \$c))\n|---SONDA:4-5---|{!! \$d\n!!}\n|---SONDA:6-6---|@endif");
 });
 
+it('marks an escaped directive before both of its at signs, so the marked compilation keeps it as text too', function (): void {
+    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "<p>{{ \$a }} uses @@error('email')</p>\n@@verbatim\n");
+
+    expect($marked)->toBe("<p>|---SONDA:1-1---|{{ \$a }} uses |---SONDA:1-1---|@@error('email')</p>\n|---SONDA:2-2---|@@verbatim\n");
+});
+
+it('maps the lines after an escaped directive that Blade would compile to several lines', function (): void {
+    $compiler = bladeCompiler();
+    $template = "@if(\$a)\n    yes\n@endif\n<p>{{ \$b }} uses @@error('email')</p>\n<p>{{ \$c }}</p>\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))
+        ->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 5]);
+});
+
 it('marks a component tag once, at its start, so its attributes still compile and no line passes the template', function (): void {
     $container = new Container();
     $container->instance(Factory::class, test()->createStub(Factory::class));
@@ -355,6 +370,7 @@ it('reports a multi-line construct on the lines the same code written in PHP has
     'an @if over two lines, both operands true' => ["<p>start</p>\n@if (\$flag\n    && \$other)\n    <b>in</b>\n@endif\n<p>end</p>\n", "<p>start</p>\n<?php if(\$flag\n    && \$other): ?>\n    <b>in</b>\n<?php endif; ?>\n<p>end</p>\n", ['flag' => true, 'other' => true]],
     'an @php() over two lines' => ["@php(\$double = fn (\$value)\n    => \$value * 2)\n{{ \$double(1) }}\n", "<?php (\$double = fn (\$value)\n    => \$value * 2); ?>\n<?php echo e(\$double(1)); ?>\n", []],
     'an @php block' => ["@php\n    \$double = fn (\$value)\n        => \$flag ? \$value * 2 : \$value;\n@endphp\n{{ \$double(1) }}\n", "<?php\n    \$double = fn (\$value)\n        => \$flag ? \$value * 2 : \$value;\n?>\n<?php echo e(\$double(1)); ?>\n", ['flag' => true]],
+    'an escaped directive in a branch that did not run' => ["@if(\$flag)\n    <p>{{ \$text }} uses @@error('email')</p>\n@endif\n", "<?php if(\$flag): ?>\n    <p><?php echo e(\$text); ?> uses error('email')</p>\n<?php endif; ?>\n", ['flag' => false, 'text' => 'a']],
     'a directive argument over four lines' => ["<p @class([\n    'wide' => \$flag,\n    'tall' => \$flag ? false : \$other,\n])></p>\n", "<p class=\"<?php echo \\" . Arr::class . "::toCssClasses([\n    'wide' => \$flag,\n    'tall' => \$flag ? false : \$other,\n]); ?>\"></p>\n", ['flag' => false, 'other' => true]],
 ]);
 

@@ -51,9 +51,12 @@ final class LineMap
     /**
      * An echo up to its end, a directive and its arguments, a whole component tag or the start of
      * another tag with a prefix: matching the component tag whole leaves its attributes without a
-     * construct of their own. Only the tags start with `<`.
+     * construct of their own. Only the tags start with `<`. An escaped echo or directive (`@{{`,
+     * `@@if`) is matched with its escape, as Blade matches it, so the marker goes before the escape:
+     * between the two `@` of a directive, it would make the marked compilation compile the directive
+     * that the real one keeps as text.
      */
-    private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@\w+(?:[ \t]*(?&parentheses))?|'
+    private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:[ \t]*(?&parentheses))?|'
         . self::COMPONENT_TAG . '|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/s';
 
     /** How many lines the markers may add or change before the compilations are no longer lined up by text. */
