@@ -34,3 +34,26 @@ it('hands the settings on to the analyser it wraps', function (): void {
 
     expect($inner->calls)->toBe([['/project/a.php', '<?php echo 1;', false, true]]);
 })->skip(! onCoverage12(), 'php-code-coverage 12 and 14 only');
+
+it('counts the lines of code of a view by its template, and keeps the rest of the analysis of its copy', function (): void {
+    $root = TemporaryDirectory::create();
+    $copyCode = "<?php function view() {\n    // The title.\n    echo 1;\n    echo 2;\n}\n";
+    file_put_contents($root . '/copy.php', $copyCode);
+    $analyser = new ViewSourceAnalyser([$root . '/home.blade.php' => $root . '/copy.php'], new ParsingSourceAnalyser());
+    $copy = new ParsingSourceAnalyser()->analyse($root . '/home.blade.php', $copyCode, true, false);
+
+    $view = $analyser->analyse($root . '/home.blade.php', "{{-- The title. --}}\n<h1>{{ \$title }}</h1>\n", true, false);
+    $other = $analyser->analyse($root . '/Other.php', $copyCode, true, false);
+    $lines = $view->linesOfCode();
+
+    expect([$lines->linesOfCode(), $lines->commentLinesOfCode(), $lines->nonCommentLinesOfCode()])->toBe([3, 1, 2])
+        ->and($other->linesOfCode())->toEqual($copy->linesOfCode());
+
+    foreach (new ReflectionObject($copy)->getProperties() as $property) {
+        if ($property->getName() === 'linesOfCode') {
+            continue;
+        }
+
+        expect($property->getValue($view))->toEqual($property->getValue($copy), $property->getName());
+    }
+})->skip(! onCoverage12(), 'php-code-coverage 12 and 14 only');

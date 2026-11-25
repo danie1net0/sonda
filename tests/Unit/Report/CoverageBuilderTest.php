@@ -9,6 +9,7 @@ use Illuminate\View\Compilers\BladeCompiler;
 use Sonda\Blade\ViewInstrumenter;
 use Sonda\{InstrumentationCache, InstrumentationResult, Instrumenter, Probe, Run};
 use Sonda\Report\{CoverageBuilder, Uncovered};
+use SebastianBergmann\CodeCoverage\Report\Clover;
 
 it('builds a coverage object with the branch data of the run and the source files never loaded', function (): void {
     $root = TemporaryDirectory::create();
@@ -360,4 +361,19 @@ it('maps the unreachable lines of a view, a template line staying null only when
 
     expect(lineTestsOf(CoverageBuilder::build($run, [$view])->getData()))->toBe([$view => [1 => ['sonda'], 2 => ['sonda'], 3 => onCoverage14() ? null : []]])
         ->and(lineTestsOf(CoverageBuilder::build($run, [$view], coveredBy: true)->getData()))->toBe([$view => [1 => ['A::a'], 2 => ['A::a'], 3 => onCoverage14() ? null : []]]);
+});
+
+it('counts the lines of code of a view by its template in the reports, not by its compiled code', function (): void {
+    $root = TemporaryDirectory::create();
+    $view = $root . '/home.blade.php';
+    file_put_contents($view, "{{-- The title,\n     escaped. --}}\n<h1>{{ \$title }}</h1>\n");
+    $compiled = "<?php\n\$a = 1;\n\$b = 2;\n\$c = 3;\n?>\n<h1><?php echo e(\$title); ?></h1>\n";
+    new InstrumentationCache($root . '/cache')->store('view', new InstrumentationResult($compiled, [0 => new Probe(7, false, '{main}', 0, 0)], [1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1, 6 => 1, 7 => 3, 8 => 4], $compiled));
+    $run = new Run($root . '/cache', ['v' => [$view, 'view']], ['v' => [0 => 1]]);
+
+    $clover = new Clover()->process(CoverageApis::current()->reportInput(CoverageBuilder::build($run, [$view])));
+
+    // Four lines, two of them the comment; the compiled code has eight.
+    expect($clover)->toContain('<file name="' . $view . '">')
+        ->and(substr_count($clover, 'loc="4" ncloc="2"'))->toBe(2);
 });

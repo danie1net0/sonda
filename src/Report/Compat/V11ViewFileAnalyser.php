@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Sonda\Report\Compat;
 
+use Sonda\Filesystem;
+use Sonda\Blade\TemplateLinesOfCode;
 use SebastianBergmann\CodeCoverage\StaticAnalysis\{FileAnalyser, ParsingFileAnalyser};
 
 /**
  * php-code-coverage 11's analyser, reading each Blade view through the analysis copy of its
  * compiled code: the template itself is not PHP, and the copy declares the function `view` whose
- * branches the report counts.
+ * branches the report counts. The lines of code of a view are those of its template, which the
+ * report shows, not those of the copy.
  */
 final readonly class V11ViewFileAnalyser implements FileAnalyser
 {
@@ -39,7 +42,11 @@ final readonly class V11ViewFileAnalyser implements FileAnalyser
 
     public function linesOfCodeFor(string $filename): array
     {
-        return $this->analyser->linesOfCodeFor($this->source($filename));
+        if (! isset($this->copies[$filename])) {
+            return $this->analyser->linesOfCodeFor($filename);
+        }
+
+        return TemplateLinesOfCode::of(Filesystem::read($filename));
     }
 
     /** @return array<int, int> line => block */
