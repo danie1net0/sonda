@@ -9,7 +9,7 @@ use Illuminate\Support\Arr;
 use Illuminate\View\Compilers\BladeCompiler;
 use Illuminate\View\Component;
 use Sonda\Blade\{LineMap, ViewInstrumenter};
-use Sonda\{Hits, InstrumentationCache, Instrumenter, Run};
+use Sonda\{Hits, InstrumentationCache, Instrumenter, Pattern, Run};
 use Sonda\Report\{CoverageBuilder, Uncovered};
 
 /** A class component for the component tags of the templates. */
@@ -46,6 +46,14 @@ function linesContaining(string $compiled, array $map, string $text): array
     }
 
     return $lines;
+}
+
+/** The template with a marker before each construct, each component tag marked whole. */
+function markedTemplate(string $template): string
+{
+    $constructs = new ReflectionMethod(LineMap::class, 'constructs')->invoke(null, $template, []);
+
+    return new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template, $constructs);
 }
 
 beforeEach(function (): void {
@@ -186,13 +194,13 @@ it('goes on along the construct that the last marker of a line starts', function
 });
 
 it('ends an echo without its closing braces at its own line', function (): void {
-    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "{{ \$a\n{!! \$b\n@if (\$c\n");
+    $marked = markedTemplate("{{ \$a\n{!! \$b\n@if (\$c\n");
 
     expect($marked)->toBe("|---SONDA:1-1---|{{ \$a\n|---SONDA:2-2---|{!! \$b\n|---SONDA:3-3---|@if (\$c\n");
 });
 
 it('ends a directive at the parenthesis that closes its arguments, a raw echo at its closing marks', function (): void {
-    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "@if (\$a\n    && (\$b\n    || \$c))\n{!! \$d\n!!}\n@endif");
+    $marked = markedTemplate("@if (\$a\n    && (\$b\n    || \$c))\n{!! \$d\n!!}\n@endif");
 
     expect($marked)->toBe("|---SONDA:1-3---|@if (\$a\n    && (\$b\n    || \$c))\n|---SONDA:4-5---|{!! \$d\n!!}\n|---SONDA:6-6---|@endif");
 });
@@ -205,7 +213,7 @@ it('ends the arguments of a directive at their own closing parenthesis, past the
     <p>{{ rtrim($d, ')') }}</p>
     BLADE;
 
-    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template);
+    $marked = markedTemplate($template);
 
     expect($marked)->toBe(<<<'MARKED'
     |---SONDA:1-1---|@if(str_starts_with($a, '('))
@@ -235,12 +243,12 @@ it('marks a namespaced directive with its arguments, as Blade compiles it', func
     $template = "<div>\n@money::sum(\n    \$a,\n    \$b\n)\n<p>{{ \$x }}</p>\n</div>\n";
     $compiled = $compiler->compileString($template);
 
-    expect(new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "@money::sum(\n    \$a\n)"))->toBe("|---SONDA:1-3---|@money::sum(\n    \$a\n)")
+    expect(markedTemplate("@money::sum(\n    \$a\n)"))->toBe("|---SONDA:1-3---|@money::sum(\n    \$a\n)")
         ->and(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 6, 5 => 7, 6 => 7]);
 });
 
 it('marks an escaped directive before both of its at signs, so the marked compilation keeps it as text too', function (): void {
-    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "<p>{{ \$a }} uses @@error('email')</p>\n@@verbatim\n");
+    $marked = markedTemplate("<p>{{ \$a }} uses @@error('email')</p>\n@@verbatim\n");
 
     expect($marked)->toBe("<p>|---SONDA:1-1---|{{ \$a }} uses |---SONDA:1-1---|@@error('email')</p>\n|---SONDA:2-2---|@@verbatim\n");
 });
@@ -283,12 +291,83 @@ it('keeps the markers inside a custom HTML element, which Blade compiles as text
     expect(array_values(linesContaining($compiled, $map, 'echo e($label)')))->toBe([2]);
 });
 
+it('keeps the markers inside a namespaced XML element, which Blade compiles as text', function (): void {
+    $compiler = bladeCompiler();
+    $template = "<!--[if mso]>\n<v:roundrect xmlns:v=\"urn:schemas-microsoft-com:vml\"\n    href=\"{{ \$url }}\"\n    style=\"height:40px;\"\n    fillcolor=\"{{ \$color }}\">\n    <center>{{ \$label }}</center>\n</v:roundrect>\n<![endif]-->\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect($map)->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 6, 7 => 7, 8 => 8, 9 => 8]);
+});
+
+it('marks a tag with a prefix that a precompiler compiles whole, as a component tag', function (): void {
+    $compiler = bladeCompiler();
+    // As Livewire turns its tags into a directive, the tag becomes `@spread`, but only with an echo as its title: a marker before the echo would keep it text.
+    $compiler->precompiler(static fn (string $template): string => Pattern::replace('/<ui:card\s+title="\{\{ \$\w+ \}\}"\s*\/>/', '@spread', $template));
+
+    $template = "<div>\n  <ui:card\n    title=\"{{ \$title }}\"\n  />\n</div>\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect($map)->toBe([1 => 1, 2 => 2, 3 => 2, 4 => 2, 5 => 2, 6 => 5, 7 => 5]);
+});
+
+it('compiles the marked template again only while a tag it marked whole as a component stays text', function (string $template, int $compilations): void {
+    $compiler = bladeCompiler();
+    $count = 0;
+    $compile = static function (string $template) use ($compiler, &$count): string {
+        $count++;
+
+        return $compiler->compileString($template);
+    };
+
+    LineMap::of($template, $compiler->compileString($template), $compile);
+
+    expect($count)->toBe($compilations);
+})->with([
+    'no tag' => ["<p>{{ \$a }}</p>\n", 1],
+    'a closing tag and a custom element, no component tag' => ["<my-button>{{ \$a }}</my-button>\n</x-card>\n", 1],
+    'a namespaced XML element' => ["<o:p title=\"{{ \$a }}\"></o:p>\n", 2],
+    'a namespaced XML element inside another one' => ["grep `<o:p` and\n@if(\$a)\ngrep `<w:anchorlock` too\n@endif\n", 3],
+]);
+
+it('marks the constructs after a tag that stays text, which a tag that stays text before it held', function (): void {
+    $compiler = bladeCompiler();
+    // Without a `>`, each tag goes on to the end of the template: the second one shows once the first one is text.
+    $template = "grep `<o:p` and\n@if(\$a)\ngrep `<w:anchorlock` too\n@endif\n{{ \$b }}\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect(array_values(linesContaining($compiled, $map, 'endif')))->toBe([4])
+        ->and(array_values(linesContaining($compiled, $map, 'echo e($b)')))->toBe([5]);
+});
+
+it('marks again as text only the tags that stayed text, by their place in the template', function (): void {
+    // Two tags with the same name: the one inside @verbatim stays text, the other one compiles.
+    $container = new Container();
+    $container->instance(Factory::class, test()->createStub(Factory::class));
+    Container::setInstance($container);
+    $compiler = bladeCompiler();
+    $compiler->component(LineMapCard::class, 'card');
+
+    $template = "@verbatim\n<x-card title=\"{{ \$a }}\" />\n@endverbatim\n<x-card\n  {{ \$attributes }}\n/>\n<p>{{ \$b }}</p>\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect(array_unique(array_values(linesContaining($compiled, $map, '$__componentOriginal'))))->toBe([4])
+        ->and(array_values(linesContaining($compiled, $map, 'echo e($b)')))->toBe([7]);
+});
+
 it('ends a component tag at its own closing bracket, past quotes, echos and parentheses that hold one', function (): void {
     $compile = static fn (string $template): string => $template;
     $template = "<x-a b=\"1 > 0\" c='>' {{ \$d->e }} {!! \$f->g !!} @h(\$i > (1)) { ( >\n{{ \$after }}\n";
 
     $markers = [];
-    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template), $markers);
+    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', markedTemplate($template), $markers);
 
     expect($markers[1])->toBe(['1', '2'])
         ->and(LineMap::of($template, $template, $compile))->toBe([1 => 1, 2 => 2, 3 => 2]);
@@ -298,7 +377,7 @@ it('ends an unclosed component tag at the end of the template', function (): voi
     $template = "<x-a\n{{ \$b }}";
 
     $markers = [];
-    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template), $markers);
+    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', markedTemplate($template), $markers);
 
     expect($markers[1])->toBe(['1']);
 });
@@ -318,7 +397,7 @@ it('looks for the text of a line after a construct past the line of the construc
 });
 
 it('counts the lines of the marker from the first character of the template', function (): void {
-    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "\n{{ \$a }}");
+    $marked = markedTemplate("\n{{ \$a }}");
 
     expect($marked)->toBe("\n|---SONDA:2-2---|{{ \$a }}");
 });

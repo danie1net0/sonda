@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use Sonda\Pattern;
 use Throwable;
 
-use function max, str_replace, str_starts_with, substr, trim;
+use function max, preg_match, str_contains, str_replace, str_starts_with, substr, trim;
 
 /**
  * Which line of a Blade template each line of its compiled PHP comes from.
@@ -29,7 +29,10 @@ use function max, str_replace, str_starts_with, substr, trim;
  * A component tag gets one marker, at its start, and none inside it: the compiler reads the
  * attributes of the tag, and a marker among them (before `{{ $attributes }}` or `@class`) breaks
  * the tag, which then compiles to other lines. Its own lines end at that line: Blade compiles the
- * tag to lines of its own, not to the lines of its attributes.
+ * tag to lines of its own, not to the lines of its attributes. Only a tag Blade compiles is a
+ * component tag: a namespaced XML element (`<v:roundrect>`) or a prefix without its precompiler
+ * stays text once compiled, and the constructs inside it get their own markers, as inside a custom
+ * HTML element.
  *
  * The two compilations are lined up by their text without the markers, not by line number: a
  * construct that a marker still changes moves no line around it. Its own compiled lines take no
@@ -43,13 +46,19 @@ final class LineMap
 
     private const string MARKER_PATTERN = '/\|---SONDA:(\d+)-(\d+)---\|/';
 
+    /** The start of a tag that may be a component, `<x-`, `<x:` or a prefix such as `livewire:`, before its name. */
+    private const string COMPONENT_START = '<\s*(?=x[-:]|\w+:)';
+
+    /** The start of a tag with a prefix, opening or closing, up to the end of its name. */
+    private const string TAG_START = '<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*+';
+
     /**
-     * An opening component tag (`<x-`, `<x:` or a prefix such as `livewire:`) up to its `>`, which a
-     * quoted value, an echo or parentheses may hold. The parentheses end at their own closing one,
-     * past those inside a quoted string, as Blade counts them with the PHP tokenizer. A custom HTML element is no component tag: Blade
-     * compiles it as text, so the constructs inside it get their own markers.
+     * An opening component tag up to its `>`, which a quoted value, an echo or parentheses may hold.
+     * The parentheses end at their own closing one, past those inside a quoted string, as Blade
+     * counts them with the PHP tokenizer. A custom HTML element is no component tag: Blade compiles
+     * it as text, so the constructs inside it get their own markers.
      */
-    private const string COMPONENT_TAG = '<\s*(?=x[-:]|\w+:)[a-zA-Z]\w*[-:][\w\-:.]*+'
+    private const string COMPONENT_TAG = self::COMPONENT_START . '[a-zA-Z]\w*[-:][\w\-:.]*+'
         . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:\'(?:[^\'\\\\]|\\\\.)*+\'|"(?:[^"\\\\]|\\\\.)*+"|[^()\'"]++|(?&parentheses))*+\))|[^>"\'{(]++|[{(])*+>?';
 
     /**
@@ -62,7 +71,7 @@ final class LineMap
      * Blade's own pattern and its custom directives allow.
      */
     private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
-        . self::COMPONENT_TAG . '|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/s';
+        . self::COMPONENT_TAG . '|' . self::TAG_START . '/s';
 
     /** How many lines two lists may differ in before they are no longer lined up by the shortest edit between them. */
     private const int MAX_EDITS = 500;
@@ -232,10 +241,82 @@ final class LineMap
     private static function markedCompilation(string $template, callable $compile): array
     {
         try {
-            return self::lines($compile(self::mark($template)));
+            return self::lines(self::compiledMarked($template, $compile));
         } catch (Throwable) {
             return [];
         }
+    }
+
+    /**
+     * The template compiled with a marker before each construct. A tag marked whole as a component
+     * that Blade keeps as text (a namespaced XML element such as `<v:roundrect>`, a prefix without
+     * its precompiler) still follows its marker once compiled: the template is then marked and
+     * compiled again with that tag as text, so the constructs inside it get their own markers, until
+     * no other tag stays text (one inside such a tag only shows once the tag is text).
+     *
+     * @param callable(string): string $compile
+     */
+    private static function compiledMarked(string $template, callable $compile): string
+    {
+        $textTags = [];
+
+        do {
+            $known = $textTags;
+            $constructs = self::constructs($template, $textTags);
+            $compiled = $compile(self::mark($template, $constructs));
+            $textTags += self::textTags($template, $constructs, $compiled);
+        } while ($textTags !== $known);
+
+        return $compiled;
+    }
+
+    /**
+     * Each construct of the template, by its offset. A component tag at one of the offsets of text
+     * tags given is text: only its start is a construct, and the constructs inside it are found too.
+     *
+     * @param array<int, true> $textTags offset => true
+     *
+     * @return array<int, string> offset => construct
+     */
+    private static function constructs(string $template, array $textTags): array
+    {
+        $constructs = [];
+        $offset = 0;
+
+        while (preg_match(self::CONSTRUCT_PATTERN, $template, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            [$construct, $start] = $match[0];
+            $constructs[$start] = isset($textTags[$start]) ? self::tagStart($construct) : $construct;
+            $offset = $start + strlen($constructs[$start]);
+        }
+
+        return $constructs;
+    }
+
+    /** The start of a tag, up to the end of its name. */
+    private static function tagStart(string $tag): string
+    {
+        return Pattern::replace('/^(' . self::TAG_START . ').*/s', '$1', $tag);
+    }
+
+    /**
+     * The offsets of the component tags that the marked compilation keeps as text, each still right
+     * after its marker.
+     *
+     * @param array<int, string> $constructs offset => construct
+     *
+     * @return array<int, true> offset => true
+     */
+    private static function textTags(string $template, array $constructs, string $markedCompilation): array
+    {
+        $textTags = [];
+
+        foreach ($constructs as $offset => $construct) {
+            if (preg_match('/^' . self::COMPONENT_START . '/', $construct) === 1 && str_contains($markedCompilation, self::markerAt($template, $offset, $construct) . self::tagStart($construct))) {
+                $textTags[$offset] = true;
+            }
+        }
+
+        return $textTags;
     }
 
     /**
@@ -417,19 +498,25 @@ final class LineMap
     }
 
     /**
-     * The template with a marker before each construct, naming its first line and the last line Blade
-     * keeps of it, from the end so offsets hold.
+     * The template with a marker before each construct given, from the end so offsets hold.
+     *
+     * @param array<int, string> $constructs offset => construct
      */
-    private static function mark(string $template): string
+    private static function mark(string $template, array $constructs): string
     {
-        preg_match_all(self::CONSTRUCT_PATTERN, $template, $matches, PREG_OFFSET_CAPTURE);
-
-        foreach (array_reverse($matches[0]) as [$construct, $offset]) {
-            $line = substr_count($template, "\n", 0, $offset) + 1;
-            $template = substr($template, 0, $offset) . sprintf(self::MARKER, $line, self::lastLine($construct, $line)) . substr($template, $offset);
+        foreach (array_reverse($constructs, true) as $offset => $construct) {
+            $template = substr($template, 0, $offset) . self::markerAt($template, $offset, $construct) . substr($template, $offset);
         }
 
         return $template;
+    }
+
+    /** The marker of a construct at the offset given: its first line and the last line Blade keeps of it. */
+    private static function markerAt(string $template, int $offset, string $construct): string
+    {
+        $line = substr_count($template, "\n", 0, $offset) + 1;
+
+        return sprintf(self::MARKER, $line, self::lastLine($construct, $line));
     }
 
     /**
