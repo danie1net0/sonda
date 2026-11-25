@@ -16,6 +16,9 @@ use function strtr, substr, trim;
  */
 final readonly class Restart
 {
+    /** The signals that end a command, which the process passes on to the command it runs as a child. */
+    private const array SIGNALS = [SIGHUP, SIGINT, SIGTERM];
+
     /**
      * @param (Closure(string, list<string>): mixed)|null $replace   pcntl_exec(), where PHP has it: the same process, with its pipes
      * @param Closure(non-empty-list<string>): int        $spawn     runs the command on this process's streams and gives its status
@@ -25,10 +28,13 @@ final readonly class Restart
     {
     }
 
-    /** @param bool $canReplace whether PHP has pcntl_exec() */
-    public static function native(bool $canReplace): self
+    /**
+     * @param bool $canReplace      whether PHP has pcntl_exec()
+     * @param bool $passesSignalsOn whether PHP has the pcntl functions that pass a signal on to a child
+     */
+    public static function native(bool $canReplace, bool $passesSignalsOn): self
     {
-        return new self($canReplace ? pcntl_exec(...) : null, self::spawn(...), exit(...));
+        return new self($canReplace ? pcntl_exec(...) : null, $passesSignalsOn ? self::spawnPassingSignalsOn(...) : self::spawn(...), exit(...));
     }
 
     /**
@@ -179,19 +185,102 @@ final readonly class Restart
      */
     public static function spawn(array $command): int
     {
-        // The descriptors themselves, opened anew: the test runner may have put a filter on STDOUT,
-        // and PHP refuses to hand a filtered stream to another process.
-        $streams = [];
-        $streams[] = ['file', 'php://fd/0', 'r'];
-        $streams[] = ['file', 'php://fd/1', 'w'];
-        $streams[] = ['file', 'php://fd/2', 'w'];
-        $process = proc_open($command, $streams, $pipes);
+        $process = self::open($command);
 
         if ($process === false) {
             return 1;
         }
 
         return proc_close($process);
+    }
+
+    /**
+     * Runs the command as spawn() does, with each signal that ends a command passed on to it: the
+     * command line ends the test runner with SIGTERM, say, which would otherwise end this process
+     * and leave the command running on its own. A signal this process ignores, as under nohup,
+     * stays ignored, by the command too.
+     *
+     * @param non-empty-list<string> $command
+     */
+    public static function spawnPassingSignalsOn(array $command): int
+    {
+        $received = null;
+        $handlers = [];
+        $asynchronous = pcntl_async_signals(true);
+
+        // The handler only takes note of the signal; with the wait not restarted, the signal ends it.
+        foreach (self::SIGNALS as $signal) {
+            $handler = pcntl_signal_get_handler($signal);
+
+            if ($handler === SIG_IGN) {
+                continue;
+            }
+
+            $handlers[$signal] = $handler;
+            pcntl_signal($signal, static function (int $signal) use (&$received): void {
+                $received = $signal;
+            }, false);
+        }
+
+        try {
+            $process = self::open($command);
+
+            if ($process === false) {
+                return 1;
+            }
+
+            return self::waitPassingSignalsOn($process, $received);
+        } finally {
+            foreach ($handlers as $signal => $handler) {
+                pcntl_signal($signal, $handler);
+            }
+
+            pcntl_async_signals($asynchronous);
+        }
+    }
+
+    /**
+     * Starts the command on the descriptors of this process themselves, opened anew: the test
+     * runner may have put a filter on STDOUT, and PHP refuses to hand a filtered stream to another
+     * process.
+     *
+     * @param non-empty-list<string> $command
+     *
+     * @return resource|false
+     */
+    private static function open(array $command): mixed
+    {
+        $streams = [];
+        $streams[] = ['file', 'php://fd/0', 'r'];
+        $streams[] = ['file', 'php://fd/1', 'w'];
+        $streams[] = ['file', 'php://fd/2', 'w'];
+
+        return proc_open($command, $streams, $pipes);
+    }
+
+    /**
+     * Waits for the process, passing on to it each signal that ends the wait early; then its exit
+     * code, or for a process a signal ended, 128 plus the signal, as the shells give it.
+     *
+     * @param resource $process
+     */
+    private static function waitPassingSignalsOn(mixed $process, ?int &$received): int
+    {
+        $pid = proc_get_status($process)['pid'];
+
+        while (pcntl_waitpid($pid, $status) === -1) {
+            /** @var int $received the wait ends early only on a signal, of which the handler took note */
+            proc_terminate($process, $received);
+        }
+
+        // Reaped here, the process leaves its resource nothing to wait for: it goes with the variable.
+        /** @var int $status what the wait that reaped the process set */
+        if (pcntl_wifsignaled($status)) {
+            return 128 + pcntl_wtermsig($status);
+        }
+
+        /** @phpstan-ignore return.type (false only on a system without WEXITSTATUS, which POSIX requires) */
+        return pcntl_wexitstatus($status);
     }
 
     /**
