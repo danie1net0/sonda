@@ -9,9 +9,9 @@ use Closure;
 final readonly class SystemProcessRunner implements ProcessRunner
 {
     /**
-     * @param resource                                                                                             $input    what the command reads
-     * @param resource                                                                                             $output   where its output goes
-     * @param resource                                                                                             $error    where its errors go
+     * @param resource|array{string, string, string}                                                              $input    what the command reads: a stream, or a file to open, as proc_open() takes it
+     * @param resource|array{string, string, string}                                                              $output   where its output goes
+     * @param resource|array{string, string, string}                                                              $error    where its errors go
      * @param Signals|null                                                                                         $signals  where PHP has pcntl: the signals held off while the process runs, which Sonda passes on to it
      * @param (Closure(resource): array{running: bool, pid: int, exitcode: int, signaled: bool, termsig: int})|null $statusOf proc_get_status(), unless another is given
      */

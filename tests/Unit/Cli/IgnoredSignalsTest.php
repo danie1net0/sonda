@@ -4,6 +4,13 @@ declare(strict_types=1);
 
 use Sonda\Cli\IgnoredSignals;
 
+// The signals, by name, come with pcntl, and the copy signals itself with posix.
+beforeEach(function (): void {
+    if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')) {
+        $this->markTestSkipped('pcntl or posix is not installed.');
+    }
+});
+
 /**
  * Signals looked for in a system that answers as given: the handler PHP code set for each signal
  * (0 for the default, 1 for an ignore), what the fork gives and what ended the copy it waits for.
@@ -55,10 +62,6 @@ it('leaves with its default action a signal that ends the copy of the process', 
 });
 
 it('sends the copy the signal and then SIGKILL, from the copy itself', function (): void {
-    if (! function_exists('posix_getpid')) {
-        $this->markTestSkipped('posix is not installed.');
-    }
-
     $calls = [];
     $copy = posix_getpid();
 
@@ -86,10 +89,6 @@ it('leaves alone a signal PHP code handles, or set to be ignored', function (): 
 });
 
 it('finds a signal handled by default not ignored, in this process too', function (): void {
-    if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')) {
-        $this->markTestSkipped('pcntl or posix is not installed.');
-    }
-
     // SIGUSR1, which nothing ignores for the suite, as nohup does SIGHUP: the system has the number.
     IgnoredSignals::native()->keep([SIGUSR1]);
 
@@ -97,12 +96,6 @@ it('finds a signal handled by default not ignored, in this process too', functio
 });
 
 describe('in a PHP of its own', function (): void {
-    beforeEach(function (): void {
-        if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')) {
-            $this->markTestSkipped('pcntl or posix is not installed.');
-        }
-    });
-
     it('makes the signals the process ignores since it started known to PHP as ignored, and to the processes it starts', function (): void {
         $code = '$before = pcntl_signal_get_handler(1); ' . IgnoredSignals::class . '::native()->keep([1, 15]); $shell = proc_open(["/bin/sh", "-c", "kill -1 \$\$"], [], $pipes); echo $before, " ", pcntl_signal_get_handler(1), " ", pcntl_signal_get_handler(15), " ", proc_close($shell);';
 
