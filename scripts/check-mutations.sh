@@ -143,8 +143,9 @@ files_to_mutate() {
 
 mutate() {
     # No --processes: the plugin passes it on to each mutant without --parallel, PHPUnit refuses it and every mutant
-    # counts as killed (a false 100%).
-    php vendor/bin/pest --mutate --parallel --no-cache --covered-only --min=100 \
+    # counts as killed (a false 100%). The process that runs the mutants keeps the output of each of them: over the
+    # whole of src/ it outgrows the usual memory_limit of 128M.
+    php -d memory_limit=-1 vendor/bin/pest --mutate --parallel --no-cache --covered-only --min=100 \
         --ignore-min-score-on-zero-mutations "$@"
 }
 
