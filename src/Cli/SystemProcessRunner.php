@@ -12,7 +12,7 @@ final readonly class SystemProcessRunner implements ProcessRunner
      * @param resource|array{string, string, string}                                                              $input    what the command reads: a stream, or a file to open, as proc_open() takes it
      * @param resource|array{string, string, string}                                                              $output   where its output goes
      * @param resource|array{string, string, string}                                                              $error    where its errors go
-     * @param Signals|null                                                                                         $signals  where PHP has pcntl: the signals held off while the process runs, which Sonda passes on to it
+     * @param Signals|null                                                                                         $signals  where PHP has pcntl: the signals held off while the process runs, which Sonda passes on to it, but SIGINT
      * @param (Closure(resource): array{running: bool, pid: int, exitcode: int, signaled: bool, termsig: int})|null $statusOf proc_get_status(), unless another is given
      */
     public function __construct(private mixed $input, private mixed $output, private mixed $error, private ?Signals $signals = null, private ?Closure $statusOf = null)
@@ -45,7 +45,8 @@ final readonly class SystemProcessRunner implements ProcessRunner
     }
 
     /**
-     * Waits for the process, passing on to it the signals that come meanwhile, for what cleans up
+     * Waits for the process, passing on to it the signals that come meanwhile but SIGINT, which the
+     * terminal sent its whole group, the process in it (see Signals::waitFor()), for what cleans up
      * after it (a configuration generated in the project, say) to run once it ended; then its exit
      * code, or for a process a signal ended, 128 plus the signal, as the shells give it.
      *
