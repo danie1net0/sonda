@@ -48,8 +48,22 @@ final class Signals
     }
 
     /**
+     * Whether PHP has the pcntl and posix functions that native() needs, for bin/sonda, the
+     * bootstrap and the self-coverage to ask the same.
+     *
+     * @param (Closure(string): bool)|null $exists function_exists(), unless another is given
+     */
+    public static function available(?Closure $exists = null): bool
+    {
+        $exists ??= function_exists(...);
+
+        // Through a closure of its own: array_all() passes the key too, which function_exists() refuses.
+        return array_all(['pcntl_signal', 'pcntl_waitpid', 'pcntl_fork', 'posix_kill'], static fn (string $function): bool => $exists($function));
+    }
+
+    /**
      * The signals of the system, where PHP has the pcntl and posix functions to hold them: none
-     * without. SIGCHLD goes back to its default first: ignored (a parent may leave it so), it has
+     * without (see available()). SIGCHLD goes back to its default first: ignored (a parent may leave it so), it has
      * the system reap the processes Sonda starts, which leaves no status to wait for, of a copy
      * either. Then those the process ignores since it started are made known to PHP as ignored, so
      * that the hold leaves them alone.

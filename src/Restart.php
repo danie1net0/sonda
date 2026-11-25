@@ -38,7 +38,7 @@ final readonly class Restart
      * may have put a filter on STDOUT, and PHP refuses to hand a filtered stream to another process.
      *
      * @param bool $canReplace   whether PHP has pcntl_exec()
-     * @param bool $holdsSignals whether PHP has the pcntl and posix functions of Signals::native()
+     * @param bool $holdsSignals whether PHP has the pcntl and posix functions of Signals::native() (see Signals::available())
      */
     public static function native(bool $canReplace, bool $holdsSignals): self
     {

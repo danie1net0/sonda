@@ -167,6 +167,25 @@ it('passes on a signal that came after the process started, before the wait bega
         ->and($passedOn)->toBe([15]);
 });
 
+it('tells whether PHP has the pcntl and posix functions it holds the signals with', function (array $missing, bool $available): void {
+    $exists = static fn (string $function): bool => ! in_array($function, $missing, true);
+
+    expect(Signals::available($exists))->toBe($available);
+})->with([
+    'all of them' => [[], true],
+    'without pcntl_signal' => [['pcntl_signal'], false],
+    'without pcntl_waitpid' => [['pcntl_waitpid'], false],
+    'without pcntl_fork' => [['pcntl_fork'], false],
+    'without posix_kill' => [['posix_kill'], false],
+]);
+
+it('asks PHP itself whether it has the functions, unless told otherwise', function (): void {
+    $functions = ['pcntl_signal', 'pcntl_waitpid', 'pcntl_fork', 'posix_kill'];
+
+    expect(Signals::available())->toBe(array_all($functions, static fn (string $function): bool => function_exists($function)))
+        ->and(Signals::available(static fn (): bool => false))->toBeFalse();
+});
+
 it('holds the signals of the system where PHP has pcntl, and none without', function (): void {
     $signals = inThisProcessOnly(static fn (): ?Signals => Signals::native(true));
     $handler = pcntl_signal_get_handler(15);
