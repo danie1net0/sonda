@@ -439,17 +439,11 @@ it('instruments the very code it hashed, though the file changes between the two
  * PHP's own `file://` wrapper, but the first read of one file gives its code and leaves another in
  * its place, as an edit saved right after it does; every operation after that goes to PHP's own.
  */
-final class EditedOnReadFileWrapper
+final class EditedOnReadFileWrapper extends PassThroughFileWrapper
 {
-    /** @var resource|null */
-    public mixed $context = null;
-
     private static string $path = '';
 
     private static string $edited = '';
-
-    /** @var resource */
-    private mixed $handle;
 
     public static function install(string $path, string $edited): void
     {
@@ -461,31 +455,25 @@ final class EditedOnReadFileWrapper
             return;
         }
 
-        stream_wrapper_unregister('file');
-        stream_wrapper_register('file', self::class);
+        self::register();
     }
 
     public static function remove(): void
     {
         self::$path = '';
-        stream_wrapper_unregister('file');
-        stream_wrapper_restore('file');
+        parent::remove();
     }
 
     public function stream_open(string $path, string $mode): bool
     {
-        $watched = $path === self::$path;
-        stream_wrapper_unregister('file');
-        stream_wrapper_restore('file');
-
-        if (! $watched) {
-            $this->handle = fopen($path, $mode);
-            self::install(self::$path, self::$edited);
+        if ($path !== self::$path) {
+            $this->handle = self::natively(static fn (): mixed => fopen($path, $mode));
 
             return true;
         }
 
         // From the edit on, PHP's own wrapper answers alone.
+        parent::remove();
         self::$path = '';
         $this->handle = fopen('php://memory', 'r+');
         fwrite($this->handle, (string) file_get_contents($path));
@@ -495,46 +483,13 @@ final class EditedOnReadFileWrapper
         return true;
     }
 
-    /** @param int<1, max> $count */
-    public function stream_read(int $count): string|false
-    {
-        return fread($this->handle, $count);
-    }
-
     public function stream_write(string $data): int|false
     {
         return fwrite($this->handle, $data);
     }
 
-    public function stream_eof(): bool
+    protected static function reinstall(): void
     {
-        return feof($this->handle);
-    }
-
-    /** @return array<int|string, int>|false */
-    public function stream_stat(): array|false
-    {
-        return fstat($this->handle);
-    }
-
-    public function stream_set_option(): bool
-    {
-        return false;
-    }
-
-    public function stream_close(): void
-    {
-        fclose($this->handle);
-    }
-
-    /** @return array<int|string, int>|false */
-    public function url_stat(string $path): array|false
-    {
-        stream_wrapper_unregister('file');
-        stream_wrapper_restore('file');
-        $stat = file_exists($path) ? stat($path) : false;
         self::install(self::$path, self::$edited);
-
-        return $stat;
     }
 }

@@ -5,22 +5,14 @@ declare(strict_types=1);
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
 use Sonda\Project\TestMap;
 use Sonda\Git\Git;
-use Sonda\Cli\{ProcessRunner, TestCommand, TestOptions};
+use Sonda\Cli\{TestCommand, TestOptions};
 
 /**
  * Stands in for the test runner: records the call and, like the bootstrap would, saves a run
  * of the project's Order.php in SONDA_OUT.
  */
-final class FakeRunner implements ProcessRunner
+final class FakeRunner extends RecordingRunner
 {
-    /** @var list<string> */
-    public array $command = [];
-
-    /** @var array<string, string> */
-    public array $environment = [];
-
-    public string $directory = '';
-
     public int $calls = 0;
 
     /** What the generated configuration held, read while it still existed. */
@@ -30,8 +22,9 @@ final class FakeRunner implements ProcessRunner
      * @param array<int, int>                                                                                    $hits  probes of Order.php to report as hit
      * @param array<string, array{0: string, 1: 'small'|'medium'|'large'|'unknown', 2: bool, 3: float, 4: array<string, string>}> $tests what each test hit
      */
-    public function __construct(private readonly int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [])
+    public function __construct(int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [])
     {
+        parent::__construct($status);
     }
 
     public function run(array $command, array $environment, string $directory): int
@@ -42,9 +35,7 @@ final class FakeRunner implements ProcessRunner
             }
         }
 
-        $this->command = $command;
-        $this->environment = $environment;
-        $this->directory = $directory;
+        $status = parent::run($command, $environment, $directory);
         $this->calls++;
 
         if ($this->savesRun) {
@@ -54,7 +45,7 @@ final class FakeRunner implements ProcessRunner
             new Run($environment['SONDA_CACHE'], ['o' => [$order, 'order']], ['o' => $this->hits], testRecords($this->tests), $this->problems)->saveIn($environment['SONDA_OUT']);
         }
 
-        return $this->status;
+        return $status;
     }
 }
 
