@@ -1,0 +1,120 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sonda\Cli;
+
+use FilesystemIterator;
+use RuntimeException;
+use Sonda\Filesystem;
+
+use function str_starts_with;
+
+/**
+ * The directory the processes of one run write their hits into, in the work directory of the
+ * project. Beside it is a lock the run holds until it removes the directory. The system lets go
+ * of a lock when its process ends, however it ends: a signal, a fatal error (memory, while the
+ * runs are merged), the machine going down. So a directory whose lock nobody holds is one a run
+ * left behind, and each new run sweeps those.
+ */
+final readonly class RunsDirectory
+{
+    /** @param resource $lock */
+    private function __construct(public string $path, private mixed $lock)
+    {
+    }
+
+    /**
+     * Sweeps what the runs before left, then claims a directory for this one, which the processes
+     * of the run create as they write into it.
+     */
+    public static function claim(string $workDirectory): self
+    {
+        self::sweep($workDirectory);
+
+        // The lock comes before the directory, for a sweep never to find the directory of a live run
+        // without its lock held. Where the filesystem has no locks, nothing is swept: no lock is had.
+        $path = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
+        $lock = self::lock($path, 'xe');
+        flock($lock, LOCK_EX);
+
+        return new self($path, $lock);
+    }
+
+    public function remove(): void
+    {
+        self::removeHeld($this->path, $this->lock);
+    }
+
+    private static function sweep(string $workDirectory): void
+    {
+        $left = [];
+
+        // The directory and its lock both stand for the run: either may be all that is left.
+        foreach (new FilesystemIterator($workDirectory, FilesystemIterator::KEY_AS_FILENAME | FilesystemIterator::SKIP_DOTS) as $name => $entry) {
+            if (str_starts_with($name, 'runs-')) {
+                $left[] = $workDirectory . '/' . basename($name, '.lock');
+            }
+        }
+
+        // A run its directory and its lock both stand for is looked at twice: the second time finds nothing to remove.
+        foreach ($left as $path) {
+            self::removeIfLeft($path);
+        }
+    }
+
+    /** Removes the directory of a run, unless the run still holds its lock. */
+    private static function removeIfLeft(string $path): void
+    {
+        $lock = self::lock($path, 'ce');
+
+        // A lock another run holds is let go of with the variable, and its directory stays.
+        if (! flock($lock, LOCK_EX | LOCK_NB)) {
+            return;
+        }
+
+        self::removeHeld($path, $lock);
+    }
+
+    /**
+     * The directory first, then the lock, for a sweep that finds the directory to find its lock
+     * held. The lock is closed before it goes, as Windows asks of a file it deletes: a sweep may
+     * take it in between and delete it first, which leaves this one nothing to delete.
+     *
+     * @param resource $lock
+     */
+    private static function removeHeld(string $path, $lock): void
+    {
+        Filesystem::removeDirectory($path);
+        fclose($lock);
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            unlink($path . '.lock');
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * The lock file of a run, opened as fopen() does with the mode given, which closes it in the
+     * processes Sonda starts: a runner left alive does not keep it.
+     *
+     * @return resource
+     */
+    private static function lock(string $path, string $mode)
+    {
+        set_error_handler(static function (int $number, string $message) use ($path): never {
+            throw new RuntimeException("Could not open the lock of {$path}: {$message}");
+        });
+
+        try {
+            /** @var resource $lock fopen() fails only with a warning, which the handler throws */
+            $lock = fopen($path . '.lock', $mode);
+        } finally {
+            restore_error_handler();
+        }
+
+        return $lock;
+    }
+}

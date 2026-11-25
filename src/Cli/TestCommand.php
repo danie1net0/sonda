@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Cli;
 
+use Closure;
 use InvalidArgumentException;
 use RuntimeException;
 use Sonda\{ComposerFiles, Filesystem, Run, Scope};
@@ -31,6 +32,7 @@ final readonly class TestCommand
         private ProcessRunner $processes,
         private string $sondaRoot,
         private string $temporaryRoot,
+        private ?Signals $signals = null,
     ) {
     }
 
@@ -120,7 +122,6 @@ final readonly class TestCommand
     private function measureAndJudge(TestOptions $options, TestConfiguration $configuration, SourceSelection $selection, ?array $checkedFiles, string $projectRoot, $output): int
     {
         $workDirectory = $this->projectWorkDirectory($projectRoot);
-        $runsDirectory = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
         $mapPath = $options->map !== null ? Filesystem::absolute($options->map, $projectRoot) : $workDirectory . '/tests.map';
 
         // Null when --affected runs the whole suite: then the whole project is measured, for the map to learn all of it.
@@ -135,23 +136,21 @@ final readonly class TestCommand
         $sourceFiles = $selection->filesOf($instrumented);
 
         $this->refuseDoubleDeclarations($sourceFiles, $instrumented, $projectRoot);
+        $runs = RunsDirectory::claim($workDirectory);
 
         try {
-            $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
-        } catch (Interrupted $interrupted) {
-            // Nothing measures the runs of tests cut short.
-            Filesystem::removeDirectory($runsDirectory);
-
-            throw $interrupted;
+            $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runs->path, $affectedTests ?? []);
+            $measured = $this->measured($options, $configuration, $selection->filesOf($reported), $runs->path, $output);
+        } finally {
+            // Nothing measures the runs of tests a signal cut short; and once measured, the runs are no longer needed.
+            $runs->remove();
         }
 
-        try {
-            [$run, $coverage, $unparsable] = $this->measure($options, $configuration, $selection->filesOf($reported), $runsDirectory);
-        } catch (RuntimeException $runtimeException) {
-            fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
-
+        if ($measured === null) {
             return $status === 0 ? 1 : $status;
         }
+
+        [$run, $coverage, $unparsable] = $measured;
 
         if (! $instrumented->narrowsToFiles()) {
             $this->updateTestMap($mapPath, $projectRoot, $run, $output);
@@ -184,24 +183,61 @@ final readonly class TestCommand
      */
     private function runTests(TestOptions $options, TestConfiguration $configuration, string $projectRoot, Scope $scope, array $sourceFiles, array $viewDirectories, string $workDirectory, string $runsDirectory, array $affectedTests): int
     {
-        $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $affectedTests);
+        // All the runner needs but its arguments comes before the configuration generated for it, the
+        // scan of includes() too (seconds, on a large project): a signal that comes meanwhile ends
+        // Sonda with nothing in the project to remove.
+        $command = [...Runner::command($projectRoot, $options->parallel), '--no-coverage', '--bootstrap=' . $this->sondaRoot . '/bootstrap.php'];
+        $environment = $this->environment($configuration, $projectRoot, $scope->narrowsToFiles() ? $sourceFiles : [], $viewDirectories, $workDirectory . '/cache', $runsDirectory, $options, $this->includes($options, $sourceFiles, $projectRoot));
 
-        try {
-            return $this->processes->run(
-                [...Runner::command($projectRoot, $options->parallel), '--no-coverage', '--bootstrap=' . $this->sondaRoot . '/bootstrap.php', ...$invocation->arguments],
-                $this->environment($configuration, $projectRoot, $scope->narrowsToFiles() ? $sourceFiles : [], $viewDirectories, $workDirectory . '/cache', $runsDirectory, $options, $this->includes($options, $sourceFiles, $projectRoot)),
-                $projectRoot,
-            );
-        } finally {
-            if ($invocation->generatedConfiguration !== null) {
-                unlink($invocation->generatedConfiguration);
+        return $this->held(function () use ($options, $configuration, $projectRoot, $affectedTests, $command, $environment): int {
+            $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $affectedTests);
+
+            try {
+                return $this->processes->run([...$command, ...$invocation->arguments], $environment, $projectRoot);
+            } finally {
+                if ($invocation->generatedConfiguration !== null) {
+                    unlink($invocation->generatedConfiguration);
+                }
             }
+        });
+    }
+
+    /**
+     * Runs the work with the signals that end a command held off, where PHP has pcntl: what it
+     * generates in the project goes away whenever a signal comes.
+     *
+     * @param Closure(): int $work
+     *
+     * @throws Interrupted when a signal that ends a command came while the work ran
+     */
+    private function held(Closure $work): int
+    {
+        return $this->signals?->held($work) ?? $work();
+    }
+
+    /**
+     * The coverage of what the tests wrote, as measure() gives it, or null when the tests wrote
+     * none, which is said.
+     *
+     * @param list<string> $sourceFiles
+     * @param resource     $output
+     *
+     * @return array{Run, CodeCoverage, UnparsableFiles}|null
+     */
+    private function measured(TestOptions $options, TestConfiguration $configuration, array $sourceFiles, string $runsDirectory, $output): ?array
+    {
+        try {
+            return $this->measure($options, $configuration, $sourceFiles, $runsDirectory);
+        } catch (RuntimeException $runtimeException) {
+            fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
+
+            return null;
         }
     }
 
     /**
      * The coverage of what the tests wrote, and the files of it php-parser cannot read, which the
-     * report leaves out: its analysis cannot read them either. The runs directory goes away either way.
+     * report leaves out: its analysis cannot read them either.
      *
      * @param list<string> $sourceFiles
      *
@@ -211,21 +247,17 @@ final readonly class TestCommand
      */
     private function measure(TestOptions $options, TestConfiguration $configuration, array $sourceFiles, string $runsDirectory): array
     {
-        try {
-            MemoryLimit::raiseTo($configuration->memoryLimit);
-            $run = Run::loadDirectory($runsDirectory);
-            $unparsable = UnparsableFiles::among($run, $sourceFiles);
-            $coverage = CoverageBuilder::build($run, $unparsable->readable, $options->coveredBy);
+        MemoryLimit::raiseTo($configuration->memoryLimit);
+        $run = Run::loadDirectory($runsDirectory);
+        $unparsable = UnparsableFiles::among($run, $sourceFiles);
+        $coverage = CoverageBuilder::build($run, $unparsable->readable, $options->coveredBy);
 
-            $measured = [];
-            $measured[] = $run;
-            $measured[] = $coverage;
-            $measured[] = $unparsable;
+        $measured = [];
+        $measured[] = $run;
+        $measured[] = $coverage;
+        $measured[] = $unparsable;
 
-            return $measured;
-        } finally {
-            Filesystem::removeDirectory($runsDirectory);
-        }
+        return $measured;
     }
 
     /**

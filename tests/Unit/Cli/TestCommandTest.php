@@ -21,9 +21,10 @@ final class FakeRunner extends RecordingRunner
     /**
      * @param array<int, int>                                                                                    $hits  probes of Order.php to report as hit
      * @param array<string, array{0: string, 1: 'small'|'medium'|'large'|'unknown', 2: bool, 3: float, 4: array<string, string>}> $tests what each test hit
-     * @param int|null $interruptedBy a signal that cuts the run short, after the run is saved
+     * @param int|null          $interruptedBy a signal that cuts the run short, after the run is saved
+     * @param (Closure(): mixed)|null $whileRunning what happens while the tests run, after the run is saved
      */
-    public function __construct(int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [], private readonly ?int $interruptedBy = null)
+    public function __construct(int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [], private readonly ?int $interruptedBy = null, private readonly ?Closure $whileRunning = null)
     {
         parent::__construct($status);
     }
@@ -44,6 +45,10 @@ final class FakeRunner extends RecordingRunner
             $probes = [0 => new Probe(7, true, 'Order->total', 7, 11), 1 => new Probe(8, true, 'Order->total', 8, 8), 2 => new Probe(11, false, 'Order->total', 0, 0)];
             new InstrumentationCache($environment['SONDA_CACHE'])->store('order', new InstrumentationResult('<?php', $probes));
             new Run($environment['SONDA_CACHE'], ['o' => [$order, 'order']], ['o' => $this->hits], testRecords($this->tests), $this->problems)->saveIn($environment['SONDA_OUT']);
+        }
+
+        if ($this->whileRunning instanceof Closure) {
+            ($this->whileRunning)();
         }
 
         if ($this->interruptedBy !== null) {
@@ -117,9 +122,24 @@ it('runs the project tests instrumented and reports the coverage of its source',
         ])
         ->and($runner->environment['SONDA_OUT'])->toMatch('#^' . preg_quote($work . '/runs-', '#') . '[0-9a-f]{8}$#')
         ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
+        ->and(glob($work . '/runs-*'))->toBe([])
         ->and(fileperms($temporary . '/sonda') & 0o777)->toBe(0o700)
         ->and(fileperms($work) & 0o777)->toBe(0o700)
         ->and($output)->toBe("\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n");
+});
+
+it('sweeps the runs a Sonda that ended before it removed them left', function (): void {
+    $root = fakeProject();
+    $temporary = TemporaryDirectory::create();
+    $work = $temporary . '/sonda/' . substr(sha1($root), 0, 12);
+    mkdir($work . '/runs-0000000a', 0o700, true);
+    chmod($temporary . '/sonda', 0o700);
+    touch($work . '/runs-0000000a/run-1.ser');
+
+    [$status] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([]), $temporary);
+
+    expect($status)->toBe(0)
+        ->and(glob($work . '/runs-*'))->toBe([]);
 });
 
 it('merges the runs with the memory_limit the project gives its tests', function (): void {
@@ -515,15 +535,66 @@ it('removes the generated configuration and the runs of a run a signal cuts shor
     touch($root . '/vendor/bin/paratest');
     mkdir($root . '/tests/Unit', 0777, true);
     mkdir($root . '/tests/Feature');
-    $runner = new FakeRunner(interruptedBy: SIGINT);
+    $runner = new FakeRunner(interruptedBy: 2);
     $output = memoryStream();
 
     expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, $output))
-        ->toThrow(new Interrupted(SIGINT))
+        ->toThrow(new Interrupted(2))
         ->and($runner->generatedConfiguration)->not->toBe('')
         ->and(glob($root . '/.sonda-*'))->toBe([])
         ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
         ->and(streamContents($output))->toBe('');
+});
+
+/** A project the runner gets a configuration generated for: two test directories, in parallel. */
+function projectWithGeneratedConfiguration(): string
+{
+    $root = fakeProject();
+    touch($root . '/vendor/bin/paratest');
+    mkdir($root . '/tests/Unit', 0777, true);
+    mkdir($root . '/tests/Feature');
+
+    return $root;
+}
+
+it('holds off a signal while the tests run, then removes the generated configuration and the runs before it ends as the signal asked', function (): void {
+    if (! function_exists('pcntl_signal')) {
+        $this->markTestSkipped('pcntl is not installed.');
+    }
+
+    $root = projectWithGeneratedConfiguration();
+    $system = new FakeSignalSystem();
+    $handlers = [];
+    // The runner gets the signal from the terminal too, and ends by itself, as PHPUnit does on Ctrl-C.
+    $runner = new FakeRunner(status: 1, whileRunning: static function () use ($system, &$handlers): void {
+        $handlers = $system->handlers;
+        $system->send(2);
+    });
+
+    expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda', $system->signals())->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, memoryStream()))
+        ->toThrow(new Interrupted(2))
+        ->and($runner->generatedConfiguration)->not->toBe('')
+        ->and($handlers)->each->toBeInstanceOf(Closure::class)
+        ->and(glob($root . '/.sonda-*'))->toBe([])
+        ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
+        ->and($system->handlers)->toBe([1 => 0, 2 => 0, 15 => 0]);
+});
+
+it('generates no configuration and starts no runner once a signal came', function (): void {
+    if (! function_exists('pcntl_signal')) {
+        $this->markTestSkipped('pcntl is not installed.');
+    }
+
+    $root = projectWithGeneratedConfiguration();
+    $system = new FakeSignalSystem();
+    $system->sendOnSet = [15];
+
+    $runner = new FakeRunner();
+
+    expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda', $system->signals())->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, memoryStream()))
+        ->toThrow(new Interrupted(15))
+        ->and($runner->calls)->toBe(0)
+        ->and(glob($root . '/.sonda-*'))->toBe([]);
 });
 
 it('looks in the directories given in parallel for the test files of the suffixes given to the runner, as it would', function (): void {

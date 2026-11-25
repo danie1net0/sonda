@@ -5,7 +5,7 @@ declare(strict_types=1);
 
 // Runs from the root of the measured project: its vendor/ brings php-code-coverage for the report.
 
-use Sonda\Cli\{Application, CompareCommand, SystemProcessRunner, TestCommand, Version, WorkDirectory};
+use Sonda\Cli\{Application, CompareCommand, Signals, SystemProcessRunner, TestCommand, Version, WorkDirectory};
 
 $projectRoot = getcwd();
 $projectAutoload = $projectRoot . '/vendor/autoload.php';
@@ -24,7 +24,8 @@ require __DIR__ . '/../autoload.php';
 
 $arguments = $_SERVER['argv'] ?? null;
 $strings = is_array($arguments) ? array_values(array_filter($arguments, is_string(...))) : [];
-$processes = new SystemProcessRunner(STDIN, STDOUT, STDERR, function_exists('pcntl_signal') && function_exists('pcntl_waitpid'));
-$application = new Application(new TestCommand($processes, dirname(__DIR__), WorkDirectory::default(getenv())), new CompareCommand($processes, dirname(__DIR__)), Version::of(dirname(__DIR__)));
+$signals = Signals::native(function_exists('pcntl_signal') && function_exists('pcntl_waitpid') && function_exists('pcntl_fork') && function_exists('posix_kill'));
+$processes = new SystemProcessRunner(STDIN, STDOUT, STDERR, $signals);
+$application = new Application(new TestCommand($processes, dirname(__DIR__), WorkDirectory::default(getenv()), $signals), new CompareCommand($processes, dirname(__DIR__)), Version::of(dirname(__DIR__)));
 
 exit($application->run(array_slice($strings, 1), $projectRoot, STDOUT, STDERR));
