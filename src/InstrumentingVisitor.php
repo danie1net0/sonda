@@ -843,16 +843,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function silenceNullsafe(NullsafeMethodCall|NullsafePropertyFetch $node, bool $isFetchedSilently, bool $isIssetChain): void
     {
-        $isVariable = $node->var instanceof Variable && is_string($node->var->name);
-        $isPropertyFetchedSilently = $isFetchedSilently && $node instanceof NullsafePropertyFetch;
-
-        if (! $isPropertyFetchedSilently && ! ($isVariable && ($isFetchedSilently || $isIssetChain))) {
+        if (! $this->isReadSilently($node, $isFetchedSilently, $isIssetChain)) {
             return;
         }
 
         $id = spl_object_id($node);
 
         $this->silentNodes[$id] = $id;
+    }
+
+    private function isReadSilently(NullsafeMethodCall|NullsafePropertyFetch $node, bool $isFetchedSilently, bool $isIssetChain): bool
+    {
+        if ($isFetchedSilently && $node instanceof NullsafePropertyFetch) {
+            return true;
+        }
+
+        return $node->var instanceof Variable && is_string($node->var->name) && ($isFetchedSilently || $isIssetChain);
     }
 
     private function enterTernary(Ternary $node): void
