@@ -228,6 +228,16 @@ it('maps the constructs after a parenthesis that a string inside a directive ope
         ->and(array_values(linesContaining($compiled, $map, '<?php endif; ?>')))->toBe([4, 10]);
 });
 
+it('marks a namespaced directive with its arguments, as Blade compiles it', function (): void {
+    $compiler = bladeCompiler();
+    $compiler->directive('money::sum', static fn (string $expression): string => "<?php echo array_sum([{$expression}]); ?>");
+    $template = "<div>\n@money::sum(\n    \$a,\n    \$b\n)\n<p>{{ \$x }}</p>\n</div>\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "@money::sum(\n    \$a\n)"))->toBe("|---SONDA:1-3---|@money::sum(\n    \$a\n)")
+        ->and(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 6, 5 => 7, 6 => 7]);
+});
+
 it('marks an escaped directive before both of its at signs, so the marked compilation keeps it as text too', function (): void {
     $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "<p>{{ \$a }} uses @@error('email')</p>\n@@verbatim\n");
 

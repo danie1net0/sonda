@@ -55,9 +55,10 @@ final class LineMap
      * construct of their own. Only the tags start with `<`. An escaped echo or directive (`@{{`,
      * `@@if`) is matched with its escape, as Blade matches it, so the marker goes before the escape:
      * between the two `@` of a directive, it would make the marked compilation compile the directive
-     * that the real one keeps as text.
+     * that the real one keeps as text. A directive name may hold a namespace (`@money::sum`), as
+     * Blade's own pattern and its custom directives allow.
      */
-    private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:[ \t]*(?&parentheses))?|'
+    private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
         . self::COMPONENT_TAG . '|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/s';
 
     /** How many lines the markers may add or change before the compilations are no longer lined up by text. */
