@@ -1301,6 +1301,41 @@ it('probes catch lines, empty catches and finally', function (): void {
         ]);
 });
 
+it('gives a statement the line PHP runs first when it is not the line of the keyword', function (string $source, array $extraLines): void {
+    [, $probes] = instrumentCode("<?php\n" . $source . "\n");
+
+    expect($probes[0]->extraLines)->toBe($extraLines);
+})->with([
+    'an if' => ["if (\n    strlen(\$value) > 1\n) {\n    echo 1;\n}", [3]],
+    'an if on one line' => ["if (strlen(\$value) > 1) {\n    echo 1;\n}", []],
+    'a while' => ["while (\n    \$value > 0\n) {\n    \$value--;\n}", [3]],
+    'a foreach' => ["foreach (\n    \$items as \$item\n) {\n    echo \$item;\n}", [3]],
+    'a for from its first initializer' => ["for (\n    \$index = 0;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3]],
+    'a for without initializer from its first condition' => ["for (;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3]],
+    'a for with its loop expression alone' => ["for (;;\n    \$index++\n) {\n    break;\n}", []],
+    'a switch' => ["switch (\n    strlen(\$value)\n) {\n    case 2:\n        echo 2;\n}", [3]],
+    'a throw' => ["throw\n    new RuntimeException('x');", [3]],
+    'an echo' => ["echo\n    strlen(\$value);", []],
+    'a do-while, whose condition waits for its body' => ["do {\n    \$value--;\n} while (\n    \$value > 0\n);", []],
+]);
+
+it('gives a catch the line its types start on when it is not the line of the keyword', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    try {
+        run();
+    } catch (
+        RuntimeException $exception
+    ) {
+        report($exception);
+    } catch (LogicException) {
+    }
+    PHP . "\n");
+
+    expect($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 8, [5]))
+        ->and($probes[4])->toEqual(new Probe(8, true, '{main}', 8, 9));
+});
+
 it('keeps the probe of a catch line in PHP mode when its first statement is a <?= echo', function (bool $strict, bool $fast): void {
     $source = <<<'PHP'
     <?php try { throw new Exception("boom"); } catch (Exception $e) { ?>
@@ -1458,7 +1493,7 @@ it('probes the leftmost operand when it has a line of its own', function (): voi
     }
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            0 => new Probe(2, false, '{main}', 0, 0, [3]),
             1 => new Probe(7, true, '{main}', 7, 7),
             2 => new Probe(5, true, '{main}', 5, 5),
             3 => new Probe(4, true, '{main}', 4, 4),
@@ -2376,7 +2411,7 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
     }
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            0 => new Probe(2, false, '{main}', 0, 0, [3]),
             1 => new Probe(6, true, '{main}', 6, 6),
             2 => new Probe(4, true, '{main}', 4, 4),
             3 => new Probe(3, true, '{main}', 3, 3),

@@ -8,8 +8,8 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, Ternary, UnaryMinus, UnaryPlus, Variable};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, Switch_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
@@ -631,6 +631,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->currentFunction(),
             $node->getStartLine(),
             $node->getEndLine(),
+            $this->laterStartLines($node->getStartLine(), $node->types[0]),
         ));
         $brace = $this->tokens[$this->nextTokenOfKind($node->getStartTokenPos(), '{')];
 
@@ -962,10 +963,45 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
                 $isOutcome && $isFirst ? $lastLine : 0,
+                $this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
             ));
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
         }
+    }
+
+    /**
+     * The expression PHP evaluates first, whenever the statement runs, when php-code-coverage counts
+     * it on lines of its own and not on the line of the keyword: the condition of an if or a while,
+     * the subject of a switch, the array of a foreach, the first initializer or condition of a for,
+     * and the value a throw throws. Not the condition of a do, which waits for the body.
+     */
+    private function firstEvaluated(Node $statement): ?Expr
+    {
+        return match (true) {
+            $statement instanceof If_, $statement instanceof While_, $statement instanceof Switch_ => $statement->cond,
+            $statement instanceof Foreach_ => $statement->expr,
+            $statement instanceof For_ => [...$statement->init, ...$statement->cond][0] ?? null,
+            $statement instanceof Expression && $statement->expr instanceof Throw_ => $statement->expr->expr,
+            default => null,
+        };
+    }
+
+    /**
+     * The line a part of a node starts on, when it is past the line the node starts on: it runs
+     * whenever the node does, and php-code-coverage counts it as not executed unless told otherwise.
+     *
+     * @return list<int>
+     */
+    private function laterStartLines(int $line, ?Node $part): array
+    {
+        $lines = [];
+
+        if ($part instanceof Node && $part->getStartLine() > $line) {
+            $lines[] = $part->getStartLine();
+        }
+
+        return $lines;
     }
 
     /**
