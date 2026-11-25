@@ -86,14 +86,22 @@ final class ListedPath
     /**
      * The entry of a directory that is the file of the name: the name itself when the directory
      * lists it, as a hard link beside it is another name of the same file; else the entry equal to
-     * it under Unicode normalization, and last the first entry with its inode. The name, when no
-     * entry is the file or the directory cannot be listed.
+     * it under Unicode normalization, and last the first entry with its inode. The name, when it is
+     * no file (a deleted one, which an entry equal under normalization is not), when no entry is
+     * the file, or when the directory cannot be listed.
      */
     private function nameIn(string $directory, string $name): string
     {
         $listing = $this->listing($directory);
 
         if (isset($listing['names'][$name])) {
+            return $name;
+        }
+
+        $inode = ($this->inodeOf)($directory . $name);
+
+        // A deleted file, or every entry of a directory that cannot be searched: none is the file.
+        if ($inode === false) {
             return $name;
         }
 
@@ -105,19 +113,12 @@ final class ListedPath
             }
         }
 
-        return $this->entryWithInodeOf($directory, $name, $listing['entries']);
+        return $this->entryWithInode($directory, $inode, $listing['entries'], $name);
     }
 
     /** @param list<string> $entries */
-    private function entryWithInodeOf(string $directory, string $name, array $entries): string
+    private function entryWithInode(string $directory, int $inode, array $entries, string $name): string
     {
-        $inode = ($this->inodeOf)($directory . $name);
-
-        // Every entry of a directory that cannot be searched has no inode either: none is the file.
-        if ($inode === false) {
-            return $name;
-        }
-
         foreach ($entries as $entry) {
             if (($this->inodeOf)($directory . $entry) === $inode) {
                 return $entry;

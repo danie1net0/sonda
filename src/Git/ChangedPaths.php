@@ -23,8 +23,8 @@ final class ChangedPaths
         $listedPath = ListedPath::onDisk();
 
         foreach ([...$changes->changed, ...$changes->untracked] as $relative) {
-            $path = $changes->root . '/' . $relative;
-            $paths[$relative] = file_exists($path) ? $listedPath->of($path) : $path;
+            // A deleted path stays as git names it: no entry of its directory is that file.
+            $paths[$relative] = $listedPath->of($changes->root . '/' . $relative);
         }
 
         ksort($paths);

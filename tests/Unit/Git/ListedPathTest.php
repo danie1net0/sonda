@@ -36,10 +36,20 @@ function fakeFilesystem(array $entries, array $inodes): array
 it('spells each name of a path by the entry of its own directory equal to it under Unicode normalization', function (): void {
     $precomposed = "A\u{00e7}\u{00e3}o.php";
     $decomposed = "Ac\u{0327}a\u{0303}o.php";
-    [$paths, $asked] = fakeFilesystem(['/' => ['app'], '/app/' => ['.', 'Other.php', $decomposed]], []);
+    // macOS opens the decomposed file by its precomposed name.
+    [$paths, $asked] = fakeFilesystem(['/' => ['app'], '/app/' => ['.', 'Other.php', $decomposed]], ['/app/' . $precomposed => 7, '/app/' . $decomposed => 7]);
 
     expect($paths->spelled('/app/' . $precomposed))->toBe('/app/' . $decomposed)
-        ->and($asked['inodes'])->toBe(0);
+        ->and($asked['inodes'])->toBe(1);
+});
+
+it('keeps the name of a file that is gone, though an entry of its directory is equal to it under normalization', function (): void {
+    $precomposed = "A\u{00e7}\u{00e3}o.php";
+    $decomposed = "Ac\u{0327}a\u{0303}o.php";
+    // Linux keeps both spellings as two files: the precomposed one was deleted, the other one stays.
+    [$paths] = fakeFilesystem(['/' => ['app'], '/app/' => [$decomposed]], ['/app/' . $decomposed => 7]);
+
+    expect($paths->spelled('/app/' . $precomposed))->toBe('/app/' . $precomposed);
 });
 
 it('keeps a name the directory lists without asking any inode, before an entry equal to it under normalization', function (): void {
