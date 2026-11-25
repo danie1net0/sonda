@@ -35,9 +35,9 @@ on:
       - '.gitignore'
       - '.husky/**'
 
-# A new push to a pull request replaces its run. Each push to master runs in a group of its own (its run id), as
-# each gates only its own range (event.before..sha), which no other run gates: in a group shared by the pushes, GitHub
-# keeps one run pending at most, and a third push would cancel the pending second, cancel-in-progress or not.
+# A new push to a pull request replaces its run. Each push to master runs in a group of its own (its run id), and
+# says whether its head passed, which semantic-release looks for: in a group shared by the pushes, GitHub keeps one
+# run pending at most, and a third push would cancel the pending second, cancel-in-progress or not.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -149,13 +149,29 @@ jobs:
       - name: Configure source for the installed coverage API
         run: php tools/phpunit-for-installed-coverage.php
 
-      # Without the base (a force-push, a new branch), the whole of src/ must be covered. No --affected: a runner
+      # The base of the gate. For a pull request, its base. For a push to master, the last release before it (the tag
+      # semantic-release puts on master), not event.before: a push that fails the gate releases nothing, and the next
+      # one, passing on its own range alone, would release the range of the one that failed too. Without a release
+      # before it, the zero commit, as event.before for a new branch: the whole of src/.
+      - name: Find the base of the gate
+        id: base
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PULL_REQUEST_BASE" ]; then
+            echo "sha=$PULL_REQUEST_BASE" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+
+          echo "sha=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || echo 0000000000000000000000000000000000000000)" >> "$GITHUB_OUTPUT"
+
+      # Without the base (no release before the push), the whole of src/ must be covered. No --affected: a runner
       # starts with no map of the tests, so --affected would run the whole suite anyway, instrument the whole of src/
       # for the map to learn it, and lose that map with the runner. Without it, the whole suite runs with the changed
       # files alone instrumented.
       - name: Require full line and branch coverage of changed code
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
           if ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" >/dev/null; then
             php tools/self-coverage.php --min-lines=100 --min-branches=100 -- --ci
@@ -197,9 +213,22 @@ jobs:
       - name: Configure source for the installed coverage API
         run: php tools/phpunit-for-installed-coverage.php
 
-      # Without the base (a force-push, a new branch), the script mutates the whole of src/.
+      # The base of the gate, as in the coverage job.
+      - name: Find the base of the gate
+        id: base
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PULL_REQUEST_BASE" ]; then
+            echo "sha=$PULL_REQUEST_BASE" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+
+          echo "sha=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || echo 0000000000000000000000000000000000000000)" >> "$GITHUB_OUTPUT"
+
+      # Without the base (no release before the push), the script mutates the whole of src/.
       - name: Require no surviving mutant in changed code
         env:
-          MUTATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MUTATION_BASE: ${{ steps.base.outputs.sha }}
           MUTATION_OTHER_VERSIONS: skip
         run: scripts/check-mutations.sh
