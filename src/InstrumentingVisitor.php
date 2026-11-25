@@ -8,7 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, UnaryMinus, UnaryPlus, Variable};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, Ternary, UnaryMinus, UnaryPlus, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -187,8 +187,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof InterpolatedString,
             $node instanceof ShellExec => $this->enterInterpolation($node->parts),
             $this->isCallTo($node, 'get_defined_vars') => $this->enterDefinedVariables($node),
-            $node instanceof Isset_ => $this->silence($node->vars),
-            $node instanceof Empty_ => $this->silence([$node->expr]),
+            $node instanceof Isset_ => $this->silenceIsset($node->vars),
+            $node instanceof Empty_ => $this->silenceEmpty($node->expr),
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
@@ -639,7 +639,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterCoalesce(Coalesce $node): void
     {
-        $this->silence([$node->left]);
+        $this->silence($node->left, true, false);
         $this->enterShortCircuit($node);
     }
 
@@ -735,19 +735,65 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
     }
 
-    /**
-     * Inside isset(), empty() and the left side of `??`, an undefined variable, key or property
-     * gives no warning. Passed to a function it would: `?? null` keeps it silent.
-     *
-     * @param array<Node> $nodes
-     */
-    private function silence(array $nodes): void
+    /** @param array<Expr> $variables */
+    private function silenceIsset(array $variables): void
     {
-        foreach (new NodeFinder()->find($nodes, static fn (): bool => true) as $node) {
-            $id = spl_object_id($node);
-
-            $this->silentNodes[$id] = $id;
+        foreach ($variables as $variable) {
+            $this->silence($variable, true, true);
         }
+    }
+
+    /** empty() of a call takes it as an expression, which PHP evaluates as anywhere else. */
+    private function silenceEmpty(Expr $expression): void
+    {
+        if ($expression instanceof MethodCall || $expression instanceof NullsafeMethodCall) {
+            return;
+        }
+
+        $this->silence($expression, true, true);
+    }
+
+    /**
+     * Inside isset(), empty() and the left side of `??`, PHP fetches the chain of keys and properties
+     * without warning of an undefined one; not the keys themselves, the arguments of a call, nor the
+     * object of a call, which it fetches as anywhere else. Before a `?->`, an undefined variable gives
+     * no warning either when the access is fetched so, or anywhere in the chain of isset() and empty().
+     * Passed to a function the value would warn: `?? null` keeps it silent where PHP is.
+     *
+     * @param bool $isFetchedSilently whether PHP fetches the expression without warning
+     * @param bool $isIssetChain      whether the expression is in the chain of an isset() or empty()
+     */
+    private function silence(Expr $expression, bool $isFetchedSilently, bool $isIssetChain): void
+    {
+        if ($expression instanceof NullsafePropertyFetch || $expression instanceof NullsafeMethodCall) {
+            $this->silenceNullsafe($expression, $isFetchedSilently, $isIssetChain);
+        }
+
+        if ($expression instanceof PropertyFetch || $expression instanceof NullsafePropertyFetch || $expression instanceof ArrayDimFetch) {
+            $this->silence($expression->var, $isFetchedSilently, $isIssetChain);
+        }
+
+        if ($expression instanceof MethodCall || $expression instanceof NullsafeMethodCall) {
+            $this->silence($expression->var, false, $isIssetChain);
+        }
+    }
+
+    /**
+     * The value before `?->` is silent when PHP fetches it so, as the object of a property, or when
+     * it is a variable, which `?->` itself reads without warning in a silent fetch or chain.
+     */
+    private function silenceNullsafe(NullsafeMethodCall|NullsafePropertyFetch $node, bool $isFetchedSilently, bool $isIssetChain): void
+    {
+        $isVariable = $node->var instanceof Variable && is_string($node->var->name);
+        $isPropertyFetchedSilently = $isFetchedSilently && $node instanceof NullsafePropertyFetch;
+
+        if (! $isPropertyFetchedSilently && ! ($isVariable && ($isFetchedSilently || $isIssetChain))) {
+            return;
+        }
+
+        $id = spl_object_id($node);
+
+        $this->silentNodes[$id] = $id;
     }
 
     private function enterTernary(Ternary $node): void

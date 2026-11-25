@@ -2286,7 +2286,56 @@ it('keeps an undefined left side of ?-> silent inside isset, empty and ??', func
             9 => new Probe(null, true, '{main}', 5, 5),
         ]);
 });
-it('silences ?-> method calls in isset, but not the operands of &&', function (): void {
+it('warns of an undefined value around ?-> where PHP does, and only there, inside isset, empty and ??', function (string $expression): void {
+    $warnings = static function (string $code): array {
+        $messages = [];
+        set_error_handler(static function (int $level, string $message) use (&$messages): bool {
+            $messages[] = $message;
+
+            return true;
+        });
+
+        try {
+            (static function (string $__code): void {
+                eval('?>' . $__code);
+            })($code);
+        } finally {
+            restore_error_handler();
+        }
+
+        return $messages;
+    };
+    $source = "<?php\n\$result = {$expression};\n";
+
+    foreach ([false, true] as $strict) {
+        [$code] = instrumentCode($source, $strict);
+
+        expect($warnings(str_replace("'f'", "'t'", $code)))->toBe($warnings($source));
+    }
+})->with([
+    'a key before ?-> in isset' => ["isset(\$data['user']?->name)"],
+    'a key before ?-> of a call in isset' => ["isset(\$data['user']?->profile()->name)"],
+    'a variable before ?-> of a call in isset' => ['isset($user?->profile()->name)'],
+    'a variable before ?-> of a call before a call in isset' => ['isset($user?->profile()->address()->street)'],
+    'a variable before ?-> before a call in isset' => ['isset($user?->profile->address()->street)'],
+    'a variable before ?-> inside a key in isset' => ['isset($list[$user?->id])'],
+    'a variable before ?-> inside the key of a call in isset' => ['isset($list[$user?->id()])'],
+    'a variable before ?-> in an argument in isset' => ['isset(\array_filter([$user?->id])[0])'],
+    'a variable before ?-> in a closure in isset' => ['isset($list[(fn () => $user?->id)()])'],
+    'a property before ?-> in isset' => ['isset($user->profile?->name)'],
+    'a variable before ?-> of a call before ?-> in isset' => ['isset($user?->profile()?->address()->street)'],
+    'a variable before ?-> in empty' => ['empty($user?->name)'],
+    'a variable before ?-> of a call that empty takes as an expression' => ['empty($user?->profile())'],
+    'a variable before ?-> of a call in empty' => ['empty($user?->profile()->name)'],
+    'a key before ?-> on the left of ??' => ["\$data['user']?->name ?? 'none'"],
+    'a variable before ?-> of a call on the left of ??' => ["\$user?->profile() ?? 'none'"],
+    'a key before ?-> of a call on the left of ??' => ["\$data['user']?->profile() ?? 'none'"],
+    'a variable before ?-> before a call on the left of ??' => ["\$user?->profile->address() ?? 'none'"],
+    'a variable before ?-> of a call before ?-> of a call on the left of ??' => ["\$user?->profile()?->address() ?? 'none'"],
+    'a variable before ?-> on the right of ??' => ["\$fallback ?? \$user?->name"],
+]);
+
+it('leaves loud the key PHP fetches as the object of a ?-> method call in isset, and the operands of &&', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     $a = isset($data['user']?->profile()->name);
@@ -2295,7 +2344,7 @@ it('silences ?-> method calls in isset, but not the operands of &&', function ()
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$a = isset(\Sonda\Hits::nullsafe('f', 2, null, $data['user'] ?? null)?->profile()->name);
+    {p0}$a = isset(\Sonda\Hits::nullsafe('f', 2, null, $data['user'])?->profile()->name);
     {p1}$b = \Sonda\Hits::nullsafe('f', 4, null, $user)?->name && {o3}$active{c};
     PHP . "\n"))
         ->and($probes)->toEqual([
