@@ -20,7 +20,8 @@ use function max, substr;
  *   those it starts with before a newline, left after the directive before it.
  * - Inline HTML ending in a newline gets `<?php ?>` before it, so the next line is not taken as
  *   part of the HTML statement: an `@endif` line stays non-executable instead of never covered.
- * - The copy has at least as many lines as the template, so the function spans every template line.
+ * - The copy has at least as many lines as the template, so the function spans every template line:
+ *   the newlines it lacks go in the PHP block that closes the function, where no statement holds them.
  * - The function opening adds no line: its `?>` takes a newline after it, which still counts.
  * - A view that ends in PHP mode closes the function in a PHP block of its own, past a trailing
  *   `//` comment or a statement with no `;`.
@@ -38,10 +39,10 @@ final class AnalysisCopy
         }
 
         $tokens = PhpToken::tokenize($compiled);
-        $code = self::padded(SourceEditor::apply($compiled, self::edits($compiled, $tokens)), $template);
+        $code = SourceEditor::apply($compiled, self::edits($compiled, $tokens));
         $inHtml = $tokens[count($tokens) - 1]->is([T_INLINE_HTML, T_CLOSE_TAG]);
 
-        return self::OPENING . self::closed($code, $inHtml ? '<?php } ?>' : '?><?php }');
+        return self::OPENING . self::closed($code, ($inHtml ? '' : '?>') . '<?php ' . self::padding($code, $template) . '} ?>');
     }
 
     /**
@@ -159,12 +160,16 @@ final class AnalysisCopy
         return str_ends_with($text, "\n") ? "\n" : '';
     }
 
-    /** Newlines appended until the code has the lines of the template. */
-    private static function padded(string $code, string $template): string
+    /**
+     * The newlines the code lacks to have the lines of the template. They go in the PHP block that
+     * closes the function: after inline HTML, they would extend its statement, which would then
+     * reach lines the compiled view does not have.
+     */
+    private static function padding(string $code, string $template): string
     {
         $missing = substr_count($template, "\n") - substr_count($code, "\n");
 
-        return $code . str_repeat("\n", max(0, $missing));
+        return str_repeat("\n", max(0, $missing));
     }
 
     /** The code with the function closed before its final newline, so no line is added. */
