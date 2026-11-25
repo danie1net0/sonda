@@ -3,7 +3,10 @@
 # with the base. MUTATION_BASE picks the base (default: origin/master). Without the base, or with
 # MUTATION_SCOPE=all, the whole of src/ is mutated. A changed test brings in every file of src/ that it covers, run
 # alone with the coverage driver. A deleted test, or a change to the rest of tests/ (the helpers, tests/Pest.php, the
-# fixtures), may weaken any test, and mutates the whole of src/. composer check and the mutation job of the CI run it.
+# fixtures), may weaken any test, and mutates the whole of src/. The installed PHPUnit measures no compatibility file
+# of the php-code-coverage versions it does not install: the gate refuses such a file, naming the PHPUnit to mutate
+# it on, or leaves it to the mutation job of that version with MUTATION_OTHER_VERSIONS=skip, as the CI runs it.
+# composer check and the mutation jobs of the CI run it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -141,6 +144,19 @@ files_to_mutate() {
     fi
 }
 
+# The files of the list that the installed PHPUnit measures (tools/mutation-scope.php). A failure of the tool, when it
+# refuses a file, ends the gate where its output is assigned.
+measured_here() {
+    local paths=()
+    local path
+
+    while IFS= read -r path; do
+        paths+=("$path")
+    done <<<"$1"
+
+    php tools/mutation-scope.php "${MUTATION_OTHER_VERSIONS:-refuse}" "${paths[@]}"
+}
+
 mutate() {
     # No --processes: the plugin passes it on to each mutant without --parallel, PHPUnit refuses it and every mutant
     # counts as killed (a false 100%). The process that runs the mutants keeps the output of each of them: over the
@@ -156,6 +172,7 @@ since=$(since_commit)
 
 if [ -z "$since" ]; then
     echo "No base, or MUTATION_SCOPE=all: mutating the whole of src/."
+    php tools/mutation-scope.php everything
     mutate --everything
 
     exit
@@ -166,6 +183,7 @@ reason=$(reason_for_everything "$changed")
 
 if [ -n "$reason" ]; then
     echo "Mutating the whole of src/: $reason."
+    php tools/mutation-scope.php everything
     mutate --everything
 
     exit
@@ -175,6 +193,14 @@ files=$(files_to_mutate "$changed" | sort -u | sed '/^$/d')
 
 if [ -z "$files" ]; then
     echo "Nothing to mutate: no file of src/ changed, and no changed test covers one."
+
+    exit 0
+fi
+
+files=$(measured_here "$files")
+
+if [ -z "$files" ]; then
+    echo "Nothing to mutate here: the mutation jobs of the other PHPUnit versions mutate what changed."
 
     exit 0
 fi

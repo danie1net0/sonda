@@ -28,7 +28,20 @@ CI: it mutates the covered lines of the files of `src/` changed since the merge 
 with PCOV to find them), and fails when a mutant survives. A deleted test, or a change to the rest
 of `tests/` (`tests/Support`, `tests/Pest.php`, `tests/Fixtures`), may weaken any test, and mutates
 the whole of `src/`. `MUTATION_BASE` picks another base; `MUTATION_SCOPE=all` mutates the whole of
-`src/`. For one class while you work on it:
+`src/`. The compatibility classes of the php-code-coverage versions that the installed PHPUnit does
+not install (`tools/files-left-out-by-phpunit-version.php`) are outside its `<source>` and get no
+mutant: the gate refuses a changed one and names the PHPUnit that measures it. Install that version
+to mutate it, as the CI does, with one mutation job per PHPUnit version that leaves the other
+versions' classes to their own jobs (`MUTATION_OTHER_VERSIONS=skip`):
+
+```bash
+composer require --no-update "phpunit/phpunit:^11.5" && composer update -W
+php tools/phpunit-for-installed-coverage.php
+composer test:mutation
+git checkout composer.json && composer update -W && php tools/phpunit-for-installed-coverage.php
+```
+
+For one class while you work on it:
 
 ```bash
 XDEBUG_MODE=off vendor/bin/pest tests/Unit/ProbeTest.php --mutate --parallel --class='Sonda\Probe'
