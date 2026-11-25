@@ -294,7 +294,7 @@ function inThisProcessOnly(Closure $work): mixed
  */
 function skipWithoutSignals(): void
 {
-    if (function_exists('pcntl_signal') && function_exists('pcntl_waitpid') && function_exists('pcntl_fork') && function_exists('posix_kill')) {
+    if (Signals::available()) {
         return;
     }
 
