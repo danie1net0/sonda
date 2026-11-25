@@ -42,11 +42,12 @@ final class LineMap
 
     /**
      * An opening component tag (`<x-`, `<x:` or a prefix such as `livewire:`) up to its `>`, which a
-     * quoted value, an echo or parentheses may hold. A custom HTML element is no component tag: Blade
+     * quoted value, an echo or parentheses may hold. The parentheses end at their own closing one,
+     * past those inside a quoted string, as Blade counts them with the PHP tokenizer. A custom HTML element is no component tag: Blade
      * compiles it as text, so the constructs inside it get their own markers.
      */
     private const string COMPONENT_TAG = '<\s*(?=x[-:]|\w+:)[a-zA-Z]\w*[-:][\w\-:.]*+'
-        . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:[^()]++|(?&parentheses))*\))|[^>"\'{(]++|[{(])*+>?';
+        . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:\'(?:[^\'\\\\]|\\\\.)*+\'|"(?:[^"\\\\]|\\\\.)*+"|[^()\'"]++|(?&parentheses))*+\))|[^>"\'{(]++|[{(])*+>?';
 
     /**
      * An echo up to its end, a directive and its arguments, a whole component tag or the start of

@@ -197,6 +197,37 @@ it('ends a directive at the parenthesis that closes its arguments, a raw echo at
     expect($marked)->toBe("|---SONDA:1-3---|@if (\$a\n    && (\$b\n    || \$c))\n|---SONDA:4-5---|{!! \$d\n!!}\n|---SONDA:6-6---|@endif");
 });
 
+it('ends the arguments of a directive at their own closing parenthesis, past the parentheses inside strings', function (): void {
+    $template = <<<'BLADE'
+    @if(str_starts_with($a, '('))
+    {{ $b }}
+    @if($c === ")\"" || $c === '\'(')
+    <p>{{ rtrim($d, ')') }}</p>
+    BLADE;
+
+    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template);
+
+    expect($marked)->toBe(<<<'MARKED'
+    |---SONDA:1-1---|@if(str_starts_with($a, '('))
+    |---SONDA:2-2---|{{ $b }}
+    |---SONDA:3-3---|@if($c === ")\"" || $c === '\'(')
+    <p>|---SONDA:4-4---|{{ rtrim($d, ')') }}</p>
+    MARKED);
+});
+
+it('maps the constructs after a parenthesis that a string inside a directive opens', function (): void {
+    $compiler = bladeCompiler();
+    $template = "<div>\n@if(str_starts_with(\$phone, '('))\n    <p>{{ \$phone }}</p>\n@endif\n@error('phone')\n    <span>{{ \$message }}</span>\n@enderror\n@if(\$show)\n    <p>{{ \$name }}</p>\n@endif\n<p>{{ rtrim(\$phone, ')') }}</p>\n</div>\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect(array_values(linesContaining($compiled, $map, 'echo e($message)')))->toBe([6])
+        ->and(array_values(linesContaining($compiled, $map, 'if($show)')))->toBe([8])
+        ->and(array_values(linesContaining($compiled, $map, 'echo e($name)')))->toBe([9])
+        ->and(array_values(linesContaining($compiled, $map, '<?php endif; ?>')))->toBe([4, 10]);
+});
+
 it('marks an escaped directive before both of its at signs, so the marked compilation keeps it as text too', function (): void {
     $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "<p>{{ \$a }} uses @@error('email')</p>\n@@verbatim\n");
 
