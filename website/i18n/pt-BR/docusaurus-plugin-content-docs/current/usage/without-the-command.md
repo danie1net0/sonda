@@ -23,7 +23,17 @@ incluído) grava a própria execução em `SONDA_OUT`; use um diretório novo pa
 
 ### Variáveis
 
-Listas são separadas por `PATH_SEPARATOR` (`:` no Linux e no macOS).
+Uma lista traz os caminhos separados por `PATH_SEPARATOR` (`:` no Linux e no macOS), como no
+exemplo acima, ou um array JSON deles, para um caminho que tenha o separador. Um valor que começa
+com `[` é lido como array JSON:
+
+```bash
+SONDA_TARGET=app:src SONDA_EXCLUDE=app/Providers
+SONDA_TARGET='["/projetos/a:b/app","/projetos/a:b/src"]'
+```
+
+O comando escreve o array JSON; nele, um caminho que não é UTF-8 vai como `{"base64": "..."}`, com
+os bytes em base64.
 
 | Variável | Obrigatória | Significado |
 |---|---|---|

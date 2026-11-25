@@ -119,13 +119,37 @@ it('gives a list of paths as a JSON array, which keeps whole a path with a colon
         ->and(Settings::fromEnvironment(environment(['SONDA_EXCLUDE' => '[]']))->excludedPaths)->toBe([]);
 });
 
-it('rejects a list of paths that is not a JSON array of strings', function (string $name, string $value): void {
+it('gives a path that is not UTF-8 in the JSON array as its bytes in base64, and reads them back whole', function (): void {
+    // A name that Linux allows, from a project directory, --files or a file git names.
+    $paths = ["/tmp/caf\xe9/src", '/projects/ação/src'];
+
+    expect(Settings::listValue($paths))->toBe('[{"base64":"L3RtcC9jYWbpL3NyYw=="},"/projects/ação/src"]')
+        ->and(Settings::fromEnvironment(environment(['SONDA_ONLY' => Settings::listValue($paths)]))->onlyFiles)->toBe($paths);
+});
+
+it('reads a list written by hand, its paths separated by PATH_SEPARATOR, where an empty path is none', function (): void {
+    $settings = Settings::fromEnvironment(environment([
+        'SONDA_TARGET' => 'app' . PATH_SEPARATOR . 'src',
+        'SONDA_EXCLUDE' => 'app/Providers',
+        'SONDA_ONLY' => PATH_SEPARATOR . 'app/Order.php' . PATH_SEPARATOR . PATH_SEPARATOR,
+        'SONDA_VIEWS' => '"resources/views"',
+    ]));
+
+    expect($settings)
+        ->targetDirectories->toBe(['app', 'src'])
+        ->excludedPaths->toBe(['app/Providers'])
+        ->onlyFiles->toBe(['app/Order.php'])
+        ->viewDirectories->toBe(['"resources/views"']);
+});
+
+it('rejects a list that starts as a JSON array and is not one of paths', function (string $name, string $value): void {
     expect(fn (): Settings => Settings::fromEnvironment(environment([$name => $value])))
         ->toThrow(InvalidArgumentException::class, "The environment variable {$name} must hold a JSON array of paths.");
 })->with([
-    'separated by colons' => ['SONDA_TARGET', 'app:src'],
-    'a string' => ['SONDA_EXCLUDE', '"app"'],
-    'an object' => ['SONDA_TARGET', '{"a": "app"}'],
+    'not JSON' => ['SONDA_TARGET', '[app'],
     'with a number' => ['SONDA_ONLY', '["app", 1]'],
     'with a list' => ['SONDA_VIEWS', '[["app"]]'],
+    'with an object of no bytes' => ['SONDA_EXCLUDE', '[{"path": "app"}]'],
+    'with bytes that are not a string' => ['SONDA_EXCLUDE', '[{"base64": 1}]'],
+    'with bytes that are not base64' => ['SONDA_TARGET', '[{"base64": "a!b"}]'],
 ]);
