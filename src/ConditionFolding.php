@@ -12,9 +12,11 @@ use PhpParser\Node\Expr\BinaryOp\{Coalesce, Concat};
 use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
+use PhpParser\Node\Stmt\{Class_, ClassLike};
+use ReflectionConstant;
 use TypeError;
 
-use function in_array, is_numeric;
+use function is_numeric;
 
 /**
  * Which conditions of a switch or a match PHP compares on a line of their own, as its opcodes show.
@@ -30,15 +32,21 @@ use function in_array, is_numeric;
  * `??` picks, when that is a literal.
  *
  * PHP folds what the evaluator of php-parser does, with the scalar casts (not of a float to a
- * string) and the constants it knows while compiling: `true`, `false` and `null`; its own constants
- * by a name that no namespace makes it look up at run time (`\PHP_INT_MAX`, or `PHP_INT_MAX` in the
- * global namespace); `Name::class`; the magic constants; and the class constants it folded where
- * they are declared, before the code: by `self::` in a class (not in a trait, nor in a closure), and
- * by name for a class the file declares before, which PHP binds while compiling it (at the top of
- * the file or of a namespace, implementing no interface, using no trait, extending none or one bound
- * so). It never folds `static::`, an enum case, nor an operation that warns or throws. It folds a
- * constant of the user, or of a class of another file, only when it is defined before PHP compiles
- * the file, which only the run knows: such a constant counts as not folded, as an enum case.
+ * string) and the constants it knows while compiling: `true`, `false` and `null`; its own constants,
+ * but the deprecated ones, by a name that no namespace makes it look up at run time (`\PHP_INT_MAX`,
+ * `PHP_INT_MAX` in the global namespace or imported by `use const`); `Name::class`, by the name
+ * the imports and the namespace give the class; `self::class` and `parent::class` where it knows
+ * the class, as for its constants; the magic constants, empty or a name where the code is, but
+ * `__CLASS__` in a trait, which names the class that uses it; and the class constants it folded
+ * where they are declared, before the code: by `self::` in a class (not in a trait, nor in a
+ * closure), and by name for a class the file declares before, which PHP binds while compiling it
+ * (at the top of the file or of a namespace, implementing no interface, using no trait, extending
+ * none or one bound so). It never folds `static::`, `parent::` but its class, an enum case, nor an
+ * operation that warns or throws. It folds a constant of the user, or of a class of another file,
+ * only when it is defined before PHP compiles the file, which only the run knows: such a constant
+ * counts as not folded, as an enum case.
+ *
+ * The names in the conditions are those php-parser's NameResolver resolved, in attributes.
  *
  * A match whose run takes every condition, two at least, is a jump table: a single MATCH on the line
  * of the match, and no condition is compared on a line of its own. A switch compares its cases one by
@@ -49,57 +57,64 @@ final readonly class ConditionFolding
     private ConstExprEvaluator $evaluator;
 
     /**
-     * @param string                              $namespace      the namespace of the code, with its trailing backslash; empty for
-     *                                                            the global one
      * @param array<string, mixed>                $classConstants the constants `self::` names while PHP compiles the code, by name,
      *                                                            with the value PHP folded them to: none where PHP does not know
      *                                                            the class
      * @param array<string, array<string, mixed>> $fileClasses    the classes declared before that PHP binds while compiling the
      *                                                            file, by lowercase name, with their constants so
+     * @param array<string, bool>                 $scopeNames     the magic constants but `__LINE__`, and `self::class` and
+     *                                                            `parent::class`, PHP gives a value while compiling the code, by
+     *                                                            how they are written, and whether that value is a name or empty:
+     *                                                            none for those it leaves to the run
      */
-    public function __construct(private string $namespace, private array $classConstants, private array $fileClasses)
+    public function __construct(private array $classConstants, private array $fileClasses, private array $scopeNames)
     {
         $this->evaluator = new ConstExprEvaluator($this->fallback(...));
     }
 
     /**
-     * The constants of the class with one more, if PHP folds it where it is declared: in the order of
-     * the declarations, a constant folds with those before it only.
+     * The constants of a class with one more, if PHP folds it where it is declared: in the order of
+     * the declarations, a constant folds with those before it only, which `self::` names where PHP
+     * knows the class.
+     *
+     * @param array<string, mixed> $constants those declared before it
      *
      * @return array<string, mixed>
      */
-    public function withConstant(string $name, Expr $value): array
+    public function withConstant(array $constants, string $name, Expr $value): array
     {
         try {
-            $folded = $this->value($value);
+            $constants[$name] = $this->value($value);
         } catch (ConstExprEvaluationException) {
-            return $this->classConstants;
+            return $constants;
         }
-
-        $constants = $this->classConstants;
-        $constants[$name] = $folded;
 
         return $constants;
     }
 
     /**
      * The classes PHP binds while compiling the file, with one more: its constants, those it inherits
-     * included. A class whose parent PHP does not know yet is bound when the code runs: it is left out.
+     * and does not declare again included. A class whose parent PHP does not know yet is bound when
+     * the code runs: it is left out.
      *
-     * @param array<string, mixed> $constants
+     * @param array<string, mixed> $constants those of its own PHP folds
      *
      * @return array<string, array<string, mixed>>
      */
-    public function withClass(string $name, ?Name $parent, array $constants): array
+    public function withClass(ClassLike $class, array $constants): array
     {
         $classes = $this->fileClasses;
-        $inherited = $parent instanceof Name ? $this->fileClasses[$this->lowercaseName($parent)] ?? null : [];
+        $parent = $class instanceof Class_ ? $class->extends : null;
+        $inherited = $parent instanceof Name ? $this->fileClasses[$this->resolvedClass($parent)->toLowerString()] ?? null : [];
 
         if ($inherited === null) {
             return $classes;
         }
 
-        $classes[strtolower($this->namespace . $name)] = $constants + $inherited;
+        // NameResolver names every class it declares.
+        /** @var Name $name */
+        $name = $class->namespacedName;
+        $classes[$name->toLowerString()] = $constants + array_diff_key($inherited, $this->declaredConstants($class));
 
         return $classes;
     }
@@ -130,6 +145,24 @@ final readonly class ConditionFolding
         }
 
         return $this->comparisons($conditions, $runLength);
+    }
+
+    /**
+     * Every constant a class declares, folded or not, by name.
+     *
+     * @return array<string, string>
+     */
+    private function declaredConstants(ClassLike $class): array
+    {
+        $names = [];
+
+        foreach ($class->getConstants() as $declaration) {
+            foreach ($declaration->consts as $constant) {
+                $names[$constant->name->toString()] = $constant->name->toString();
+            }
+        }
+
+        return $names;
     }
 
     /**
@@ -276,30 +309,41 @@ final readonly class ConditionFolding
             $expression instanceof ClassConstFetch => $this->classConstant($expression),
             $expression instanceof Cast => $this->cast($expression),
             $expression instanceof Line => $expression->getStartLine(),
-            $expression instanceof MagicConst => $expression->getName(),
+            $expression instanceof MagicConst => $this->scopeName($expression->getName()),
             default => throw new ConstExprEvaluationException(),
         };
     }
 
-    /** A constant of PHP itself, by a name PHP does not look up in a namespace at run time. */
+    /**
+     * A constant of PHP itself, by a name PHP does not look up in a namespace at run time, as
+     * NameResolver resolved it: it gives a name it cannot resolve none.
+     */
     private function constant(Name $name): mixed
     {
-        if (! $name->isFullyQualified() && $this->namespace !== '') {
+        $resolved = $name->getAttribute('resolvedName');
+
+        if (! $resolved instanceof Name || ! $this->isFoldedConstant($resolved->toString())) {
             throw new ConstExprEvaluationException();
         }
 
+        return constant($resolved->toString());
+    }
+
+    /** Whether PHP folds one of its constants: not a constant of the user, nor a deprecated one, whose use warns. */
+    private function isFoldedConstant(string $name): bool
+    {
         foreach (get_defined_constants(true) as $extension => $constants) {
-            if ($extension !== 'user' && array_key_exists($name->toString(), $constants)) {
-                return $constants[$name->toString()];
+            if ($extension !== 'user' && array_key_exists($name, $constants)) {
+                return ! new ReflectionConstant($name)->isDeprecated();
             }
         }
 
-        throw new ConstExprEvaluationException();
+        return false;
     }
 
     /**
      * `Name::class`, or a constant PHP folded of the class it compiles, by `self::`, or of a class of
-     * the file it binds: a dynamic class or name waits for the run.
+     * the file it binds: a dynamic class or name waits for the run, as `static::` and `parent::` do.
      */
     private function classConstant(ClassConstFetch $expression): mixed
     {
@@ -307,13 +351,15 @@ final readonly class ConditionFolding
             throw new ConstExprEvaluationException();
         }
 
-        $class = $expression->class->toLowerString();
-
-        if ($expression->name->toLowerString() === 'class' && ! in_array($class, ['self', 'static', 'parent'], true)) {
-            return $expression->class->toString();
+        if ($expression->name->toLowerString() === 'class') {
+            return $this->className($expression->class);
         }
 
-        $constants = $class === 'self' ? $this->classConstants : $this->fileClasses[$this->lowercaseName($expression->class)] ?? [];
+        $constants = match ($expression->class->toLowerString()) {
+            'self' => $this->classConstants,
+            'static', 'parent' => [],
+            default => $this->fileClasses[$this->resolvedClass($expression->class)->toLowerString()] ?? [],
+        };
 
         if (! array_key_exists($expression->name->toString(), $constants)) {
             throw new ConstExprEvaluationException();
@@ -322,10 +368,38 @@ final readonly class ConditionFolding
         return $constants[$expression->name->toString()];
     }
 
-    /** The name of a class as PHP resolves it in the namespace, in lowercase, as PHP looks classes up. */
-    private function lowercaseName(Name $name): string
+    /** The name `::class` gives: the one the imports and the namespace give a class, and where the code is that of `self` and `parent`. */
+    private function className(Name $class): string
     {
-        return strtolower($name->isFullyQualified() ? $name->toString() : $this->namespace . $name->toString());
+        if (! $class->isSpecialClassName()) {
+            return $this->resolvedClass($class)->toString();
+        }
+
+        return $this->scopeName($class->toLowerString() . '::class');
+    }
+
+    /** The name of a class as NameResolver resolved it, which it does for every class but `self`, `static` and `parent`. */
+    private function resolvedClass(Name $class): Name
+    {
+        /** @var Name $resolved */
+        $resolved = $class->getAttribute('resolvedName');
+
+        return $resolved;
+    }
+
+    /**
+     * The value PHP gives a name of where the code is: an empty string, or a name, which no condition
+     * tells apart from another, as no name is a number: it stands for itself, by how it is written.
+     *
+     * @throws ConstExprEvaluationException where PHP leaves the value to the run
+     */
+    private function scopeName(string $name): string
+    {
+        if (! array_key_exists($name, $this->scopeNames)) {
+            throw new ConstExprEvaluationException();
+        }
+
+        return $this->scopeNames[$name] ? $name : '';
     }
 
     /**

@@ -75,7 +75,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<ClassLike, ClassLike> the classes at the top of the file PHP may bind while compiling it; each holds itself */
     private SplObjectStorage $topLevelClasses;
 
-    /** @var array{name: string, local: bool} local: holds a `$__sonda` reference (fast mode) */
+    /** @var array{name: string, local: bool, node: ?Node} local: holds a `$__sonda` reference (fast mode); node: the function-like node, none at the top of the file */
     private array $scope;
 
     /** @var array<int, int> the lines with a probe that runs whenever the code the traversal is in does */
@@ -84,10 +84,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, array<int, int>> the probed lines in force before each function-like node */
     private SplObjectStorage $enclosingFunctionProbedLines;
 
-    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>}> the class in force before each class node */
+    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>}> the class in force before each class node, and each named function */
     private SplObjectStorage $enclosingClasses;
 
-    /** @var SplObjectStorage<Node, array{name: string, local: bool}> the scope in force before each function-like node */
+    /** @var SplObjectStorage<Node, array{name: string, local: bool, node: ?Node}> the scope in force before each function-like node */
     private SplObjectStorage $enclosingScopes;
 
     /** Compiled Blade view: the code Blade writes around the template is not probed as decisions. */
@@ -131,7 +131,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     public function __construct(private readonly array $tokens, private readonly string $code, private readonly string $fileId, private readonly string $path, private readonly bool $strict, private readonly bool $fast, string $mainScope = '{main}')
     {
-        $this->scope = ['name' => $mainScope, 'local' => false];
+        $this->scope = ['name' => $mainScope, 'local' => false, 'node' => null];
         $this->view = $mainScope !== '{main}';
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
@@ -200,7 +200,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof ClassLike => $this->enterClass($node),
             $node instanceof ClassConst => $this->declareClassConstants($node),
             $node instanceof ClassMethod => $this->enterFunction($node, $this->className() . '->' . $node->name->toString(), $node->stmts),
-            $node instanceof Function_ => $this->enterFunction($node, $this->namespace . $node->name->toString(), $node->stmts),
+            $node instanceof Function_ => $this->enterNamedFunction($node),
             $node instanceof ArrowFunction => $this->enterArrowFunction($node),
             $node instanceof PropertyHook => $this->enterPropertyHook($node),
             $node instanceof Param => $this->leaveAlone($node->default),
@@ -304,13 +304,25 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterClass(ClassLike $node): void
     {
+        $this->enterClassScope($node, $node);
+    }
+
+    /** The class whose constants the code of a node sees, none for a function: PHP compiles a function declared in a method out of the class. */
+    private function enterClassScope(Node $node, ?ClassLike $class): void
+    {
         $enclosing = [];
         $enclosing['class'] = $this->class;
         $enclosing['constants'] = $this->classConstants;
 
         $this->enclosingClasses[$node] = $enclosing;
-        $this->class = $node;
+        $this->class = $class;
         $this->classConstants = [];
+    }
+
+    private function enterNamedFunction(Function_ $node): void
+    {
+        $this->enterClassScope($node, null);
+        $this->enterFunction($node, $this->namespace . $node->name->toString(), $node->stmts);
     }
 
     /**
@@ -332,19 +344,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** A class PHP may bind while compiling the file, whose constants are all declared now. */
     private function bindClass(ClassLike $node): void
     {
-        // A class statement always has a name.
-        /** @var Identifier $name */
-        $name = $node->name;
-        $parent = $node instanceof Class_ ? $node->extends : null;
-
-        $this->fileClasses = $this->conditionFolding()->withClass($name->toString(), $parent, $this->classConstants);
+        $this->fileClasses = $this->conditionFolding()->withClass($node, $this->classConstants);
     }
 
-    /** PHP folds a class constant where it is declared, with those declared before it: `self::` gives that value after it. */
+    /**
+     * PHP folds a class constant where it is declared, with those declared before it: `self::` gives
+     * that value after it. Those of a class in a closure too, whose methods know the class.
+     */
     private function declareClassConstants(ClassConst $node): void
     {
         foreach ($node->consts as $constant) {
-            $this->classConstants = $this->conditionFolding()->withConstant($constant->name->toString(), $constant->value);
+            $this->classConstants = $this->conditionFolding()->withConstant($this->classConstants, $constant->name->toString(), $constant->value);
         }
     }
 
@@ -630,7 +640,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->enclosingScopes[$function] = $this->scope;
         $this->enclosingFunctionProbedLines[$function] = $this->probedLines;
-        $this->scope = ['name' => $name, 'local' => $local];
+        $this->scope = ['name' => $name, 'local' => $local, 'node' => $function];
         // The body of a function does not run when the code around it does.
         $this->probedLines = [];
     }
@@ -738,16 +748,61 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->leaveAlone($condition);
     }
 
-    /**
-     * What PHP folds in the conditions of a switch or a match here: `self::` names the class only in
-     * its own methods, not in those of a trait, which PHP compiles for every class that uses it, nor in
-     * a closure, whose scope it binds at run time.
-     */
+    /** What PHP folds in the conditions of a switch or a match here, and in the constants a class declares. */
     private function conditionFolding(): ConditionFolding
     {
-        $isScopeKnown = ! $this->class instanceof Trait_ && $this->currentFunction() !== '{closure}';
+        return new ConditionFolding($this->isClassKnown() ? $this->classConstants : [], $this->fileClasses, $this->scopeNames());
+    }
 
-        return new ConditionFolding($this->namespace, $isScopeKnown ? $this->classConstants : [], $this->fileClasses);
+    /**
+     * Whether PHP knows the class `self::` names while compiling the code: in its own methods, not in
+     * those of a trait, which PHP compiles for every class that uses it, nor in a closure, whose scope
+     * it binds at run time.
+     *
+     * @phpstan-assert-if-true ClassLike $this->class
+     */
+    private function isClassKnown(): bool
+    {
+        return $this->class instanceof ClassLike && ! $this->class instanceof Trait_ && $this->currentFunction() !== '{closure}';
+    }
+
+    /**
+     * The magic constants but `__LINE__`, and `self::class` and `parent::class`, PHP gives a value here
+     * while compiling, and whether that value is a name or empty. It leaves `__CLASS__` to the run in a
+     * trait, which names the class that uses it, and `self::class` and `parent::class` where it does
+     * not know the class, or the class has no parent.
+     *
+     * @return array<string, bool>
+     */
+    private function scopeNames(): array
+    {
+        $function = $this->scope['node'];
+        $names = [];
+        $names['__FILE__'] = true;
+        $names['__DIR__'] = true;
+        $names['__NAMESPACE__'] = $this->namespace !== '';
+        $names['__FUNCTION__'] = $function instanceof Node;
+        $names['__METHOD__'] = $function instanceof Node || $this->class instanceof ClassLike;
+        $names['__PROPERTY__'] = $function instanceof PropertyHook;
+        $names['__TRAIT__'] = $this->class instanceof Trait_;
+
+        if ($this->class instanceof Trait_) {
+            return $names;
+        }
+
+        $names['__CLASS__'] = $this->class instanceof ClassLike;
+
+        if (! $this->isClassKnown()) {
+            return $names;
+        }
+
+        $names['self::class'] = true;
+
+        if ($this->class instanceof Class_ && $this->class->extends instanceof Name) {
+            $names['parent::class'] = true;
+        }
+
+        return $names;
     }
 
     private function enterCase(Case_ $node): void

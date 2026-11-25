@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Sonda;
 
 use PhpParser\{Node, NodeTraverser, Parser, ParserFactory};
+use PhpParser\ErrorHandler\Collecting;
+use PhpParser\NodeVisitor\NameResolver;
 
 /**
  * Source-level instrumenter: inserts probe text, which holds no newline, at byte offsets of the
@@ -43,6 +45,10 @@ final readonly class Instrumenter
         // The parser of the factory throws on code that does not parse: it never gives null.
         /** @var array<Node> $ast */
         $ast = $this->parser->parse($code);
+        // The names the conditions of a switch or a match fold by, as PHP resolves them: in attributes,
+        // the nodes as written. A name PHP refuses, such as an import of a name in use, fails the file
+        // when it is compiled, not here.
+        new NodeTraverser(new NameResolver(new Collecting(), ['replaceNodes' => false]))->traverse($ast);
 
         $visitor = new InstrumentingVisitor($this->parser->getTokens(), $code, $fileId, $path, $this->strict, $this->fast, $mainScope);
         $visitor->instrumentTopLevel($ast);

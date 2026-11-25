@@ -25,6 +25,25 @@ function outputOfInstrumented(string $code): string
     return (string) ob_get_clean();
 }
 
+/** A switch on `$x` whose first case is a condition, and its second a literal. */
+function switchOn(string $condition): string
+{
+    return "switch (\$x) {\n    case {$condition}:\n        break;\n    case 'zz':\n        break;\n}";
+}
+
+/**
+ * The first case of the instrumented code, as Sonda probes it: `«` and `»` around what it probes,
+ * on the line of the case, where PHP compares it there.
+ */
+function firstCaseOf(string $code): string
+{
+    [$instrumented] = instrumentCode($code);
+    $marked = str_replace(') : null)', '»', (string) preg_replace('/\(\(\\\\Sonda\\\\Hits::\$current\[\'f\'\]\[\d+\]=1\) \? \(/', '«', $instrumented));
+    preg_match('/case (.*):\n/', $marked, $case);
+
+    return $case[1];
+}
+
 it('puts a probe before each statement', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -2313,6 +2332,64 @@ it('folds the constants of the classes declared before that PHP binds while comp
             {p18}break;
     }
     PHP_WRAP . "\n"));
+});
+
+it('folds the magic constants PHP gives a value where the code is, and tells a name from an empty one', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with([
+    'the class in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn('__CLASS__') . ' } }', '__CLASS__'],
+    'the class in a trait, which names the class that uses it' => ["<?php\ntrait T { function f(\$x) { " . switchOn('__CLASS__') . ' } }', '«__CLASS__»'],
+    'the class in a closure of a trait' => ["<?php\ntrait T { function f() { return function (\$x) { " . switchOn('__CLASS__') . ' }; } }', '«__CLASS__»'],
+    'the class in a closure of a class' => ["<?php\nclass A { function f() { return function (\$x) { " . switchOn("__CLASS__ ? 'a' : 'b'") . ' }; } }', "__CLASS__ ? «'a'» : 'b'"],
+    'no class in a function' => ["<?php\nfunction f(\$x) { " . switchOn("__CLASS__ ? 'a' : 'b'") . ' }', "__CLASS__ ? 'a' : «'b'»"],
+    'no class in a function a method declares' => ["<?php\nclass A { function f() { function g(\$x) { " . switchOn("__CLASS__ ? 'a' : 'b'") . ' } } }', "__CLASS__ ? 'a' : «'b'»"],
+    'the function at the top of the file' => ["<?php\n" . switchOn("__FUNCTION__ ? 'a' : 'b'"), "__FUNCTION__ ? 'a' : «'b'»"],
+    'the function in a closure' => ["<?php\n\$f = function (\$x) { " . switchOn("__FUNCTION__ ? 'a' : 'b'") . ' };', "__FUNCTION__ ? «'a'» : 'b'"],
+    'the method at the top of the file' => ["<?php\n" . switchOn("__METHOD__ ? 'a' : 'b'"), "__METHOD__ ? 'a' : «'b'»"],
+    'the method in a function' => ["<?php\nfunction f(\$x) { " . switchOn("__METHOD__ ? 'a' : 'b'") . ' }', "__METHOD__ ? «'a'» : 'b'"],
+    'the method beside a method, in a class' => ["<?php\nclass A { const M = __METHOD__ ? 'a' : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }', 'self::M'],
+    'the property in a hook' => ["<?php\nclass A { public int \$p { get { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' return 1; } } }', "__PROPERTY__ ? «'a'» : 'b'"],
+    'no property in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' } }', "__PROPERTY__ ? 'a' : «'b'»"],
+    'the trait in a trait' => ["<?php\ntrait T { function f(\$x) { " . switchOn("__TRAIT__ ? 'a' : 'b'") . ' } }', "__TRAIT__ ? «'a'» : 'b'"],
+    'no trait in a class' => ["<?php\nclass A { function f(\$x) { " . switchOn("__TRAIT__ ? 'a' : 'b'") . ' } }', "__TRAIT__ ? 'a' : «'b'»"],
+    'the namespace' => ["<?php\nnamespace App;\n" . switchOn("__NAMESPACE__ ? 'a' : 'b'"), "__NAMESPACE__ ? «'a'» : 'b'"],
+    'the global namespace' => ["<?php\n" . switchOn("__NAMESPACE__ ? 'a' : 'b'"), "__NAMESPACE__ ? 'a' : «'b'»"],
+    'the file' => ["<?php\n" . switchOn("__FILE__ ? 'a' : 'b'"), "'/project/src/File.php' ? «'a'» : 'b'"],
+    'the directory' => ["<?php\n" . switchOn("__DIR__ ? 'a' : 'b'"), "'/project/src' ? «'a'» : 'b'"],
+]);
+
+it('folds self::class and parent::class where PHP knows the class, as for its constants', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with([
+    'self in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn('self::class') . ' } }', 'self::class'],
+    'self in an anonymous class' => ["<?php\n\$a = new class { function f(\$x) { " . switchOn('self::class') . ' } };', 'self::class'],
+    'self in a closure' => ["<?php\nclass A { function f() { return function (\$x) { " . switchOn('self::class') . ' }; } }', '«self::class»'],
+    'self in a trait' => ["<?php\ntrait T { function f(\$x) { " . switchOn('self::class') . ' } }', '«self::class»'],
+    'parent in a method' => ["<?php\nclass A extends B { function f(\$x) { " . switchOn('parent::class') . ' } }', 'parent::class'],
+    'parent of a class without one' => ["<?php\nclass A { function f(\$x) { " . switchOn('parent::class') . ' } }', '«parent::class»'],
+    'parent in a closure' => ["<?php\nclass A extends B { function f() { return function (\$x) { " . switchOn('parent::class') . ' }; } }', '«parent::class»'],
+]);
+
+it('folds a constant and a class by the name their imports give them, and not a deprecated constant of PHP', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with([
+    'a constant imported' => ["<?php\nnamespace App;\nuse const E_WARNING;\n" . switchOn('E_WARNING'), 'E_WARNING'],
+    'a constant imported by an alias' => ["<?php\nnamespace App;\nuse const PHP_INT_MAX as BIG;\n" . switchOn("BIG ? 'a' : 'b'"), "BIG ? «'a'» : 'b'"],
+    'a constant a namespace makes PHP look up at run time' => ["<?php\nnamespace App;\n" . switchOn('E_WARNING'), '«E_WARNING»'],
+    'a class imported by an alias' => ["<?php\nnamespace App;\nuse App\\Kinds as K;\nclass Kinds { const A = 'a'; }\n" . switchOn('K::A'), 'K::A'],
+    'a class of the namespace' => ["<?php\nnamespace App;\nclass Kinds { const A = 'a'; }\n" . switchOn('Kinds::A'), 'Kinds::A'],
+    'a class of another namespace by the same name' => ["<?php\nnamespace App;\nuse Other\\Kinds;\nclass Kinds2 { const A = 'a'; }\n" . switchOn('Kinds::A'), '«Kinds::A»'],
+    'a deprecated constant of PHP' => ["<?php\n" . switchOn('E_STRICT'), '«E_STRICT»'],
+]);
+
+it('keeps the constants of an anonymous class a closure makes, which its methods fold, though its own declarations do not', function (): void {
+    expect(firstCaseOf("<?php\n\$make = function () { return new class { const A = 'a'; const B = 'b'; function f(\$x) { " . switchOn('self::A') . ' } }; };'))->toBe('self::A')
+        ->and(firstCaseOf("<?php\n\$make = function () { return new class { const A = 'a'; const C = self::A; function f(\$x) { " . switchOn('self::C') . ' } }; };'))->toBe('«self::C»');
+});
+
+it('leaves to the run a constant a class declares again over one it inherits, though PHP folded that one', function (): void {
+    expect(firstCaseOf("<?php\nclass A { const Y = 'y'; }\nclass B extends A { const Y = FOO; }\n" . switchOn('B::Y')))->toBe('«B::Y»')
+        ->and(firstCaseOf("<?php\nclass A { const Y = 'y'; }\nclass B extends A { const Z = FOO; }\n" . switchOn('B::Y')))->toBe('B::Y');
 });
 
 it('folds the constants of a class declared before in a file without a namespace', function (): void {
