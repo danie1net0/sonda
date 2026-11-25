@@ -57,26 +57,40 @@ final class Hits
     /** When the window of the running test opened (hrtime). */
     private int $startedAt = 0;
 
+    /** Whether the window opened for a test that PHPUnit retries, which has not started yet (see startRetriedTest()). */
+    private bool $openForRetriedTest = false;
+
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
     {
         return self::instance()->tests ??= new TestRecords();
     }
 
+    /** Opens the window of a test that starts, unless it is the test that PHPUnit retries, whose window is open already. */
     public static function startTest(string $testId): void
     {
-        self::emptyWindow();
-
-        // Until the test finishes, out of PHPUnit's backup of static properties (see OUT_OF_BACKUP).
-        $outOfBackup = static fn (): null => null;
-        /** @phpstan-ignore assign.propertyType (no probe reads it, and closeWindow() takes it out first) */
-        self::$current[self::OUT_OF_BACKUP] = $outOfBackup;
-        self::$failed[self::OUT_OF_BACKUP] = $outOfBackup;
-        self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
-
         $instance = self::instance();
         $instance->runningTest = $testId;
-        $instance->startedAt = hrtime(true);
+
+        if ($instance->openForRetriedTest) {
+            $instance->openForRetriedTest = false;
+
+            return;
+        }
+
+        self::openWindow();
+    }
+
+    /**
+     * Opens the window of a test that PHPUnit 13 retries (`#[Retry]`, `--retry`), before its first
+     * attempt runs. PHPUnit holds back the events of each attempt while it runs, and sends those of
+     * the last one once it has run: the test starts after its probes, and keeps the window opened
+     * here. Every attempt counts, as in PHPUnit's own coverage.
+     */
+    public static function startRetriedTest(): void
+    {
+        self::openWindow();
+        self::instance()->openForRetriedTest = true;
     }
 
     /** Records that a test failed or errored, before it finishes. */
@@ -229,6 +243,20 @@ final class Hits
         self::$instance = static fn (): self => $instance;
 
         return $instance;
+    }
+
+    /** Opens an empty window, out of PHPUnit's backup of static properties until the test finishes (see OUT_OF_BACKUP). */
+    private static function openWindow(): void
+    {
+        self::emptyWindow();
+
+        $outOfBackup = static fn (): null => null;
+        /** @phpstan-ignore assign.propertyType (no probe reads it, and closeWindow() takes it out first) */
+        self::$current[self::OUT_OF_BACKUP] = $outOfBackup;
+        self::$failed[self::OUT_OF_BACKUP] = $outOfBackup;
+        self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
+
+        self::instance()->startedAt = hrtime(true);
     }
 
     /**

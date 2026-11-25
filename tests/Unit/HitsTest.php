@@ -104,7 +104,8 @@ it('starts empty', function (): void {
         ->and($default('failed'))->toBe([])
         ->and($default('problems'))->toBe([])
         ->and($default('runningTest'))->toBeNull()
-        ->and($default('startedAt'))->toBe(0);
+        ->and($default('startedAt'))->toBe(0)
+        ->and($default('openForRetriedTest'))->toBeFalse();
 });
 
 it('keeps the probes each test hit, with its file, size, outcome and duration', function (): void {
@@ -212,6 +213,46 @@ it('gives a test that finishes after one that started and never finished, as a c
         ->and(recordsOf(Hits::tests())['Tests\\OrderTest::test_total'][4])->toBe(['b' => pack('V', 0)])
         ->and(Hits::collected())->toBe(['b' => [0 => 1]])
         ->and(Hits::tests()->records)->not->toHaveKey('Tests\\SkippedTest::test_it');
+});
+
+it('keeps for a test that PHPUnit retries the probes of every attempt, which run before the test starts', function (): void {
+    Hits::$current['a'] = [0 => 1];
+    Hits::startRetriedTest();
+    Hits::$current['a'][1] = 1;
+    Hits::$current['a'][2] = 1;
+    Hits::startTest('Tests\\OrderTest::test_total (attempt 2 of 2)');
+    Hits::finishTest('Tests\\OrderTest::test_total (attempt 2 of 2)', '/tests/OrderTest.php', 'unknown');
+    // The next test opens a window of its own.
+    Hits::$current['a'][3] = 1;
+    Hits::startTest('Tests\\OrderTest::test_other');
+    Hits::$current['a'][4] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_other', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_total (attempt 2 of 2)'][4])->toBe(['a' => pack('V*', 1, 2)])
+        ->and(recordsOf(Hits::tests())['Tests\\OrderTest::test_other'][4])->toBe(['a' => pack('V', 4)])
+        ->and(Hits::collected())->toBe(['a' => [1 => 1, 2 => 1, 4 => 1]]);
+});
+
+it('keeps the probes of the attempts of a retried test out of the backup of static properties that PHPUnit takes for each attempt', function (): void {
+    $hitsAlone = new ExcludeList();
+
+    foreach (get_declared_classes() as $class) {
+        if ($class !== Hits::class) {
+            $hitsAlone->addClass($class);
+        }
+    }
+
+    Hits::$current['a'] = [];
+    Hits::startRetriedTest();
+    $backup = new Snapshot($hitsAlone, false, true, false, false, false, false, false, false, false);
+    Hits::$current['a'][1] = 1;
+    Hits::$problems['Sonda could not instrument a file.'] = true;
+    new Restorer()->restoreStaticProperties($backup);
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(Hits::collected())->toBe(['a' => [1 => 1]])
+        ->and(Hits::problems())->toBe(['Sonda could not instrument a file.']);
 });
 
 it('counts for the test that resumes it a generator of the fast mode started in an earlier test', function (): void {

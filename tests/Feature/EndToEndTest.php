@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use Fixture\Project\Retried\RetriedDiscountTest;
 use Fixture\Project\Tests\{DiscountTest, ShippingTest};
 use Sonda\{Run, Settings};
+use PHPUnit\Framework\Attributes\Retry;
 
 /**
  * @param list<string>          $command
@@ -189,6 +191,24 @@ it('instruments in the process of an isolated test only the files its parent loa
 
     expectFixtureCoverage($measured);
 });
+
+it('measures a run that retries each test that fails, as PHPUnit runs it before telling that the test started, also with static properties backed up', function (): void {
+    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--retry', '2', '--static-backup']);
+
+    expect($measured['output'])->toContain('OK (2 tests, 3 assertions)');
+
+    expectFixtureCoverage($measured);
+})->skip(! class_exists(Retry::class), 'Only PHPUnit 13 retries a test.');
+
+it('counts every attempt of a test that #[Retry] runs again, for the attempt that ends it', function (): void {
+    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', __DIR__ . '/../Fixtures/Project/retried/RetriedDiscountTest.php']);
+
+    expect($measured['output'])->toContain('1 retried test')
+        ->and($measured['lines']['Discount.php'])->toBe([11 => true, 12 => true, 15 => true, 20 => false])
+        ->and($measured['tests'])->toBe([
+            RetriedDiscountTest::class . '::testRatesSmallOrdersAtTheSecondAttempt (attempt 2 of 2)' => ['passed' => true, 'files' => ['Discount.php']],
+        ]);
+})->skip(! class_exists(Retry::class), 'Only PHPUnit 13 retries a test.');
 
 it("keeps the instrumented code out of OPcache, which would give it to a later include of the original file", function (): void {
     $fileCache = TemporaryDirectory::create();

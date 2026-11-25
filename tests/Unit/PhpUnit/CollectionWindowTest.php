@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishTestSubscriber, PreparedSubscriber, StartTestSubscriber};
+use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishTestSubscriber, PreparedSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
 use PHPUnit\Event\Test\{Errored, Failed, Finished, Prepared, PreparationStarted};
+use PHPUnit\Event\TestSuite\Started;
 use PHPUnit\Event\Facade;
 use PHPUnit\Event\Telemetry\HRTime;
 use PHPUnit\Runner\DeprecationCollector\Facade as DeprecationCollector;
@@ -111,11 +112,13 @@ function isolatedSubscribers(object $collecting): array
     return new ReflectionProperty($direct, 'subscribers')->getValue($direct);
 }
 
-it('subscribes to the start, the preparation, the failure and the end of each test', function (): void {
+it('subscribes to the start, the preparation, the failure and the end of each test, and to the start of the attempts of a retried one', function (): void {
     [$opened, $subscribers] = openingTheWindowOnAFreshFacade(false);
 
     expect($opened)->toBeTrue()
-        ->and($subscribers)->toHaveKeys([PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
+        ->and($subscribers)->toHaveKeys([Started::class, PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
+        ->and($subscribers[Started::class])->toHaveCount(1)
+        ->and($subscribers[Started::class][0])->toBeInstanceOf(StartRetriedTestSubscriber::class)
         ->and($subscribers[Failed::class])->toHaveCount(1)
         ->and($subscribers[Failed::class][0])->toBeInstanceOf(FailedTestSubscriber::class)
         ->and($subscribers[Errored::class])->toHaveCount(1)
@@ -133,7 +136,8 @@ it('subscribes, in the child of an isolated test, to the events PHPUnit sets up 
 
     // A class loaded before PHPUnit sets up the events of the child leaves the watch waiting.
     expect($waitingBefore)->toBeTrue()
-        ->and($after)->toHaveKeys([PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
+        ->and($after)->toHaveKeys([Started::class, PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
+        ->and($after[Started::class][0])->toBeInstanceOf(StartRetriedTestSubscriber::class)
         ->and($after[PreparationStarted::class][0])->toBeInstanceOf(StartTestSubscriber::class)
         ->and($after[Prepared::class][0])->toBeInstanceOf(PreparedSubscriber::class)
         ->and($after[Failed::class][0])->toBeInstanceOf(FailedTestSubscriber::class)
