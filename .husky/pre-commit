@@ -16,7 +16,7 @@ if [ -z "$STAGED_FILES" ]; then
 fi
 
 echo "Formatting code..."
-run_composer_script format
+run_composer_script format || exit 1
 
 echo "$STAGED_FILES" | xargs git add
 
