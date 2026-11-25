@@ -1381,20 +1381,59 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line PHP compiles an expression on: a unary operator, a cast and the like take the line of
-     * their operand, and a binary operation, a ternary or an instanceof that of its first operand.
+     * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
+     * cast and the like take the line of their operand, a ternary or an instanceof that of its first
+     * operand, `isset()` and `empty()` that of their first one too. A plain variable gives no code of
+     * its own: the code that reads it does, on the line of what comes after it.
      */
     private function compiledLine(Expr $expression): int
     {
         return match (true) {
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Clone_, $expression instanceof Print_,
-            $expression instanceof Include_, $expression instanceof Instanceof_ => $this->compiledLine($expression->expr),
+            $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
             $expression instanceof PreInc, $expression instanceof PreDec => $this->compiledLine($expression->var),
-            $expression instanceof BinaryOp => $this->compiledLine($expression->left),
+            $expression instanceof BinaryOp => $this->operationLine($expression),
             $expression instanceof Ternary => $this->compiledLine($expression->cond),
+            $expression instanceof ArrayDimFetch => $this->elementLine($expression),
+            $expression instanceof PropertyFetch => $this->propertyLine($expression),
+            $expression instanceof StaticPropertyFetch => $expression->name->getStartLine(),
+            $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
             default => $expression->getStartLine(),
         };
+    }
+
+    /**
+     * An operation is compiled after its operands, on the line of the right one when the left one is
+     * a plain variable. A short-circuit decides on the left one first.
+     */
+    private function operationLine(BinaryOp $operation): int
+    {
+        if ($operation->left instanceof Variable && ! $this->isShortCircuit($operation)) {
+            return $this->compiledLine($operation->right);
+        }
+
+        return $this->compiledLine($operation->left);
+    }
+
+    /** An element of a plain variable is read on the line of its key, which `[]` never lacks where it is read. */
+    private function elementLine(ArrayDimFetch $element): int
+    {
+        if ($element->var instanceof Variable && $element->dim instanceof Expr) {
+            return $this->compiledLine($element->dim);
+        }
+
+        return $this->compiledLine($element->var);
+    }
+
+    /** A property of a plain variable is read on the line of its name. */
+    private function propertyLine(PropertyFetch $property): int
+    {
+        if ($property->var instanceof Variable) {
+            return $property->name->getStartLine();
+        }
+
+        return $this->compiledLine($property->var);
     }
 
     /** @param string $prefix code placed before the probe */
@@ -1912,7 +1951,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $node instanceof PropertyItem || $node instanceof NodeConstant || $node instanceof AttributeGroup || $node instanceof EnumCase;
     }
 
-    /** @phpstan-assert-if-true BinaryOp $node */
+    /** @phpstan-assert-if-true BooleanAnd|BooleanOr|LogicalAnd|LogicalOr|Coalesce $node */
     private function isShortCircuit(Node $node): bool
     {
         return $node instanceof BooleanAnd || $node instanceof BooleanOr

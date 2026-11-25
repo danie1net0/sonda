@@ -1780,8 +1780,39 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'one in the condition of a ternary' => ["!\n    \$a ? \$b : \$c", 3],
     'one in an instanceof' => ["!\n    \$a instanceof Countable", 3],
     'one on the left of an instanceof' => ["(!\n    \$a) instanceof Countable", 3],
-    'a property of a value on another line' => ["\$a\n    ->b", 2],
+    'a property, on the line of its name' => ["\$a\n    ->b", 3],
+    'a property of a call, on the line of the call' => ["\$a()\n    ->b", 2],
+    'a static property, on the line of its name' => ["A::\n    \$b", 3],
+    'an element, on the line of its key' => ["\$a[\n    0]", 3],
+    'an element whose key is on a line of its own' => ["\$a\n    [0]", 3],
+    'an element of an element, on the line of the first key' => ["\$a[0]\n    [1]", 2],
+    'an element of a property, on the line of its name' => ["\$a\n    ->b[0]", 3],
+    'an isset' => ["isset(\n    \$a)", 3],
+    'an isset of an element' => ["isset(\$a\n    [0])", 3],
+    'an isset of more than one' => ["isset(\$a, \$b\n    [0])", 2],
+    'an empty' => ["empty(\n    \$a)", 3],
+    'an operation on a variable, on the line of its right operand' => ["\$a\n    + 1", 3],
+    'an operation on a call, on the line of the call' => ["count(\$a)\n    + 1", 2],
+    'a ?? on a variable, on the line of the variable' => ["\$a\n    ?? 1", 2],
 ]);
+
+it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    switch ($c) {
+        case $d
+            ->p:
+            echo 1;
+    }
+    echo match ($c) {
+        $d
+            ->q => 2,
+        default => 3,
+    };
+    PHP . "\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, 7, 4, 5, 10, 9, 9, 10]);
+});
 
 it('probes on the line PHP compiles it on an elseif and a case PHP compares on its own line, past their operator', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
