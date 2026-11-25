@@ -13,7 +13,7 @@ function environment(array $overrides = []): array
 {
     $environment = [];
     $environment['SONDA_AUTOLOAD'] = 'vendor/autoload.php';
-    $environment['SONDA_TARGET'] = 'app';
+    $environment['SONDA_TARGET'] = '["app"]';
     $environment['SONDA_CACHE'] = '/tmp/cache';
     $environment['SONDA_OUT'] = '/tmp/runs';
 
@@ -36,13 +36,13 @@ it('reads the required settings and defaults the optional ones', function (): vo
 
 it('reads the optional settings', function (): void {
     $settings = Settings::fromEnvironment(environment([
-        'SONDA_TARGET' => 'app' . PATH_SEPARATOR . 'src',
-        'SONDA_EXCLUDE' => 'app/Providers' . PATH_SEPARATOR . PATH_SEPARATOR . 'app/Console',
-        'SONDA_ONLY' => 'app/Order.php',
+        'SONDA_TARGET' => '["app","src"]',
+        'SONDA_EXCLUDE' => '["app/Providers","app/Console"]',
+        'SONDA_ONLY' => '["app/Order.php"]',
         'SONDA_STRICT' => '1',
         'SONDA_FAST' => '1',
         'SONDA_CHAIN' => 'tests/bootstrap.php',
-        'SONDA_VIEWS' => 'resources/views' . PATH_SEPARATOR . 'other/views',
+        'SONDA_VIEWS' => '["resources/views","other/views"]',
         'SONDA_INCLUDES' => '1',
     ]));
 
@@ -85,9 +85,9 @@ it('builds the scope of the instrumentation', function (): void {
     mkdir($directory . '/app/Providers', 0777, true);
     file_put_contents($directory . '/app/Order.php', '<?php');
     $settings = Settings::fromEnvironment(environment([
-        'SONDA_TARGET' => $directory . '/app',
-        'SONDA_EXCLUDE' => $directory . '/app/Providers',
-        'SONDA_ONLY' => $directory . '/app/Order.php',
+        'SONDA_TARGET' => Settings::listValue([$directory . '/app']),
+        'SONDA_EXCLUDE' => Settings::listValue([$directory . '/app/Providers']),
+        'SONDA_ONLY' => Settings::listValue([$directory . '/app/Order.php']),
     ]));
 
     expect($settings->scope())->toEqual(new Scope([$directory . '/app'], [$directory . '/app/Providers'], [$directory . '/app/Order.php']));
@@ -98,7 +98,7 @@ it('builds a scope that takes the files of the target as well as its directories
     mkdir($directory . '/app');
     file_put_contents($directory . '/helpers.php', '<?php');
     file_put_contents($directory . '/other.php', '<?php');
-    $scope = Settings::fromEnvironment(environment(['SONDA_TARGET' => $directory . '/app' . PATH_SEPARATOR . $directory . '/helpers.php']))->scope();
+    $scope = Settings::fromEnvironment(environment(['SONDA_TARGET' => Settings::listValue([$directory . '/app', $directory . '/helpers.php'])]))->scope();
 
     expect($scope->targetFiles())->toBe([$directory . '/helpers.php'])
         ->and($scope->includes($directory . '/helpers.php'))->toBeTrue()
@@ -109,3 +109,23 @@ it('leaves the files included by their path alone unless told with the value 1',
     expect(Settings::fromEnvironment(environment([]))->includes)->toBeFalse()
         ->and(Settings::fromEnvironment(environment(['SONDA_INCLUDES' => 'true']))->includes)->toBeFalse();
 });
+
+it('gives a list of paths as a JSON array, which keeps whole a path with a colon in it', function (): void {
+    $paths = ['/projects/a:b/src', '/projects/ação/src'];
+
+    expect(Settings::listValue($paths))->toBe('["/projects/a:b/src","/projects/ação/src"]')
+        ->and(Settings::listValue([]))->toBe('[]')
+        ->and(Settings::fromEnvironment(environment(['SONDA_TARGET' => Settings::listValue($paths)]))->targetDirectories)->toBe($paths)
+        ->and(Settings::fromEnvironment(environment(['SONDA_EXCLUDE' => '[]']))->excludedPaths)->toBe([]);
+});
+
+it('rejects a list of paths that is not a JSON array of strings', function (string $name, string $value): void {
+    expect(fn (): Settings => Settings::fromEnvironment(environment([$name => $value])))
+        ->toThrow(InvalidArgumentException::class, "The environment variable {$name} must hold a JSON array of paths.");
+})->with([
+    'separated by colons' => ['SONDA_TARGET', 'app:src'],
+    'a string' => ['SONDA_EXCLUDE', '"app"'],
+    'an object' => ['SONDA_TARGET', '{"a": "app"}'],
+    'with a number' => ['SONDA_ONLY', '["app", 1]'],
+    'with a list' => ['SONDA_VIEWS', '[["app"]]'],
+]);

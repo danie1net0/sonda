@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Fixture\Project\Tests\{DiscountTest, ShippingTest};
-use Sonda\Run;
+use Sonda\{Run, Settings};
 
 /**
  * @param list<string>          $command
@@ -47,8 +47,8 @@ function measureFixtureProject(array $runner, array $environment = []): array
         [...$runner, '-c', $project . '/phpunit.xml', '--bootstrap', 'bootstrap.php', '--cache-directory', $directory . '/phpunit'],
         [
             'SONDA_AUTOLOAD' => $project . '/autoload.php',
-            'SONDA_TARGET' => $project . '/src',
-            'SONDA_EXCLUDE' => $project . '/src/Ignored',
+            'SONDA_TARGET' => Settings::listValue([$project . '/src']),
+            'SONDA_EXCLUDE' => Settings::listValue([$project . '/src/Ignored']),
             'SONDA_ONLY' => '',
             'SONDA_CACHE' => $directory . '/cache',
             'SONDA_OUT' => $directory . '/runs',
@@ -178,7 +178,7 @@ it('instruments in the process of an isolated test only the files its parent loa
     // The tests in the target: PHPUnit includes them by their paths, which the parent leaves without probes.
     $measured = measureFixtureProject(
         [PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--process-isolation'],
-        ['SONDA_TARGET' => $project . '/src' . PATH_SEPARATOR . $project . '/tests'],
+        ['SONDA_TARGET' => Settings::listValue([$project . '/src', $project . '/tests'])],
     );
 
     expect($measured['output'])->toContain('OK (2 tests, 3 assertions)')
