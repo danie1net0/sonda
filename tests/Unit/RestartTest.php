@@ -283,7 +283,7 @@ it('runs the child on the descriptors of this process, without replacing the pro
 it('holds the signals while the child runs where PHP can', function (): void {
     skipWithoutSignals();
 
-    expect(restartParts(Restart::native(false, true))['signals'])->toBeTrue();
+    expect(restartParts(inThisProcessOnly(static fn (): Restart => Restart::native(false, true)))['signals'])->toBeTrue();
 });
 
 it('replaces the process with pcntl_exec where PHP has it', function (): void {

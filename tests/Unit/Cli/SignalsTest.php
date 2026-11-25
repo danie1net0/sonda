@@ -168,7 +168,7 @@ it('passes on a signal that came after the process started, before the wait bega
 });
 
 it('holds the signals of the system where PHP has pcntl, and none without', function (): void {
-    $signals = Signals::native(true);
+    $signals = inThisProcessOnly(static fn (): ?Signals => Signals::native(true));
     $handler = pcntl_signal_get_handler(15);
     $during = null;
 
@@ -187,7 +187,7 @@ it('puts SIGCHLD back to its default, for the system to leave the processes it s
     pcntl_signal(SIGCHLD, SIG_IGN);
 
     try {
-        Signals::native(true);
+        inThisProcessOnly(static fn (): ?Signals => Signals::native(true));
         $handler = pcntl_signal_get_handler(SIGCHLD);
     } finally {
         pcntl_signal(SIGCHLD, $previous);

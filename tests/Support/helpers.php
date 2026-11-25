@@ -264,6 +264,29 @@ class RecordingRunner implements ProcessRunner
 }
 
 /**
+ * What the work gives, in this process only. The work forks copies of this process that end at
+ * once (Sonda\Cli\IgnoredSignals), but a mutant of that code may leave one alive, which would
+ * come back here and run the rest of the suite beside this process: it ends here instead.
+ *
+ * @template TResult
+ *
+ * @param Closure(): TResult $work
+ *
+ * @return TResult
+ */
+function inThisProcessOnly(Closure $work): mixed
+{
+    $process = getmypid();
+    $result = $work();
+
+    if (getmypid() !== $process) {
+        posix_kill((int) getmypid(), 9);
+    }
+
+    return $result;
+}
+
+/**
  * What a PHP says after the code given ran with the autoloader, started with the signals given
  * ignored, as nohup starts it, and the other signals that end a command (SIGHUP, SIGINT, SIGTERM)
  * with their default action, whatever this process does with them: a test that changes the

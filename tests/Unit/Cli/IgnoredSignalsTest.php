@@ -88,11 +88,26 @@ it('leaves alone a signal PHP code handles, or set to be ignored', function (): 
     expect($calls)->toBe([]);
 });
 
-it('finds a signal handled by default not ignored, in this process too', function (): void {
-    // SIGUSR1, which nothing ignores for the suite, as nohup does SIGHUP: the system has the number.
-    IgnoredSignals::native()->keep([SIGUSR1]);
+it('waits for the copy, which it gives the signal that ended', function (): void {
+    // A process the test starts stands in for the copy, which this process does not fork.
+    $process = proc_open([PHP_BINARY, '-r', 'usleep(200000); posix_kill(getmypid(), 9);'], [], $pipes);
+    $copy = proc_get_status($process)['pid'];
+    $endedBy = new ReflectionProperty(IgnoredSignals::class, 'endedBy')->getValue(IgnoredSignals::native());
+    $set = [];
 
-    expect(pcntl_signal_get_handler(SIGUSR1))->toBe(SIG_DFL);
+    new IgnoredSignals(
+        static fn (): int => 0,
+        static function (int $signal, int $handler) use (&$set): bool {
+            $set[] = [$signal, $handler];
+
+            return true;
+        },
+        static fn (): int => $copy,
+        static fn (): never => throw new LogicException('Only the copy signals itself.'),
+        $endedBy,
+    )->keep([1]);
+
+    expect($set)->toBe([[1, 1]]);
 });
 
 describe('in a PHP of its own', function (): void {

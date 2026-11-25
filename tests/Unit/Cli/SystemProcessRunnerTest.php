@@ -23,7 +23,7 @@ function systemSignals(): Signals
         test()->markTestSkipped('pcntl or posix is not installed.');
     }
 
-    return Signals::native(true) ?? throw new LogicException('pcntl is installed');
+    return inThisProcessOnly(static fn (): ?Signals => Signals::native(true)) ?? throw new LogicException('pcntl is installed');
 }
 
 /**
