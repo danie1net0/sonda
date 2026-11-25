@@ -240,25 +240,27 @@ final class TemporaryDirectory
  * suite makes. gitRepository() gives each repository the author its commits need. It also keeps
  * them away from the repository the suite runs from: git exports GIT_DIR, GIT_WORK_TREE and
  * GIT_INDEX_FILE to the hooks of a linked worktree and to each command of git rebase -x, and with
- * them every git of the suite would commit, branch and configure there. Every GIT_ variable goes
- * away but the two below. The environment reaches the git processes the tests start, and goes
- * back to what it was after each test.
+ * them every git of the suite would commit, branch and configure there. And it keeps them away from
+ * a repository around the temporary directory (a TMPDIR inside a work tree): git stops looking for
+ * one at that directory, where every repository of the suite is made. Every GIT_ variable goes
+ * away but the three of environment(). The environment reaches the git processes the tests start,
+ * and goes back to what it was after each test.
  */
 final class IsolatedGit
 {
-    private const array ENVIRONMENT = ['GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_CONFIG_NOSYSTEM' => '1'];
-
     /** @var array<string, false|string> */
     private static array $previous = [];
 
     public static function begin(): void
     {
-        foreach ([...self::gitVariables(), ...array_keys(self::ENVIRONMENT)] as $name) {
+        $environment = self::environment();
+
+        foreach ([...self::gitVariables(), ...array_keys($environment)] as $name) {
             self::$previous[$name] = getenv($name);
             putenv($name);
         }
 
-        foreach (self::ENVIRONMENT as $name => $value) {
+        foreach ($environment as $name => $value) {
             putenv($name . '=' . $value);
         }
     }
@@ -270,6 +272,21 @@ final class IsolatedGit
         }
 
         self::$previous = [];
+    }
+
+    /**
+     * The variables every git of the suite runs with.
+     *
+     * @return array<string, string>
+     */
+    private static function environment(): array
+    {
+        $environment = [];
+        $environment['GIT_CONFIG_GLOBAL'] = '/dev/null';
+        $environment['GIT_CONFIG_NOSYSTEM'] = '1';
+        $environment['GIT_CEILING_DIRECTORIES'] = (string) realpath(sys_get_temp_dir());
+
+        return $environment;
     }
 
     /**

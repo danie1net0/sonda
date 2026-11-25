@@ -109,6 +109,13 @@ it('runs git in the tests without the global and system configuration of the mac
         ->and(getenv('GIT_CONFIG_NOSYSTEM'))->toBe('1');
 });
 
+it('runs git in the tests without the repository the temporary directory sits in', function (): void {
+    // With TMPDIR inside a work tree, a directory of the suite that is no repository would be part of that one.
+    expect(getenv('GIT_CEILING_DIRECTORIES'))->toBe(realpath(sys_get_temp_dir()))
+        ->and(fn (): string => Git::run(TemporaryDirectory::create(), ['rev-parse', '--show-toplevel']))
+        ->toThrow(RuntimeException::class, 'not a git repository');
+});
+
 it('runs git in the tests on their own repositories, though the suite runs from a hook of another repository', function (): void {
     // A throwaway repository stands for the one whose hook (or git rebase -x) runs the suite.
     $outer = TemporaryDirectory::create();
