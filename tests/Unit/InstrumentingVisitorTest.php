@@ -541,6 +541,39 @@ it('keeps in a multi-line arrow function the line of a nested one that fits on i
         ]);
 });
 
+it('leaves out of an arrow function the lines only an operand evaluated on some paths holds, but its last one', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $ternary = fn ($c) => $c
+        ? 'a'
+        : 'b';
+    $match = fn ($x) => match ($x) {
+        1 => 'one',
+        default => 'other',
+    };
+    $shortCircuit = fn ($a, $b) => $a
+        && $b
+        || $a;
+    $shared = fn ($a, $b) => f($a ? 1 : 2,
+        $b ? 3
+        : 4);
+    $nested = fn ($c) => fn () => $c
+        ? 'a'
+        : 'b';
+    PHP . "\n");
+
+    $bodies = array_filter($probes, static fn (Probe $probe): bool => $probe->extraLines !== []);
+
+    expect(array_values(array_map(static fn (Probe $probe): array => $probe->extraLines, $bodies)))->toBe([
+        [2, 4],
+        [5, 8],
+        [9, 11],
+        [12, 13, 14],
+        [15],
+        [15, 17],
+    ]);
+});
+
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php

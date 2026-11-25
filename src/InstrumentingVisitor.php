@@ -1344,8 +1344,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines of an expression, minus those of nested functions: all but the first, which the
-     * function shares with the code around it. A function on a single line takes none away.
+     * The lines an expression runs on whenever it is evaluated. Not those of nested functions: all but
+     * the first, which the function shares with the code around it (a function on a single line takes
+     * none away). Nor those only an operand evaluated on some paths holds, an arm of a ternary or of a
+     * match, the right operand of `&&`, `||` or `??`: that operand has probes of its own. The line
+     * where the expression ends stays, whichever operand ends there: the function returns on it.
      *
      * @return list<int>
      */
@@ -1361,7 +1364,49 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1));
         }
 
-        return array_values($lines);
+        $conditionalLines = [];
+        $unconditionalLines = [$expression->getEndLine()];
+        $this->collectEvaluationLines($expression, false, $conditionalLines, $unconditionalLines);
+
+        return array_values(array_diff($lines, array_diff($conditionalLines, $unconditionalLines)));
+    }
+
+    /**
+     * The lines of the operands evaluated only on some paths, and those where a part evaluated
+     * whenever the expression is starts: a line may hold both.
+     *
+     * @param list<int> $conditionalLines
+     * @param list<int> $unconditionalLines
+     */
+    private function collectEvaluationLines(Node $node, bool $isConditional, array &$conditionalLines, array &$unconditionalLines): void
+    {
+        if ($isConditional) {
+            $conditionalLines = [...$conditionalLines, ...range($node->getStartLine(), $node->getEndLine())];
+
+            return;
+        }
+
+        $unconditionalLines[] = $node->getStartLine();
+
+        foreach ($node->getSubNodeNames() as $name) {
+            $child = $node->$name;
+
+            foreach (is_array($child) ? $child : [$child] as $item) {
+                if ($item instanceof Node) {
+                    $this->collectEvaluationLines($item, $this->isConditionalOperand($node, $name), $conditionalLines, $unconditionalLines);
+                }
+            }
+        }
+    }
+
+    /** Whether PHP evaluates a part of a node only on some paths: an arm of a ternary or a match, the right operand of a short-circuit. */
+    private function isConditionalOperand(Node $node, string $part): bool
+    {
+        return match (true) {
+            $node instanceof Ternary => $part !== 'cond',
+            $node instanceof Match_ => $part === 'arms',
+            default => $this->isShortCircuit($node) && $part === 'right',
+        };
     }
 
     private function probe(Probe $probe): int
