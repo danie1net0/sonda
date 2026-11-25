@@ -12,7 +12,6 @@ pest()
         IsolatedGit::begin();
         Hits::$current = [];
         Hits::$accumulated = [];
-        Hits::$perTest = false;
         Hits::$failed = [];
         Hits::$problems = [];
         new ReflectionProperty(Hits::class, 'tests')->setValue(null, null);

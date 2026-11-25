@@ -18,9 +18,6 @@ final class Hits
     /** @var array<string, array<int, int>> probes hit across all finished tests */
     public static array $accumulated = [];
 
-    /** When true, only probes hit inside a test count (the window PHPUnit gives Xdebug). */
-    public static bool $perTest = false;
-
     /** @var array<string, true> what the run could not measure or read, each in a sentence of its own, by sentence */
     public static array $problems = [];
 
@@ -124,14 +121,14 @@ final class Hits
         return $variables;
     }
 
-    /** @return array<string, array<int, int>> */
+    /**
+     * The probes of the finished tests: only probes hit inside a test count, the window PHPUnit gives Xdebug.
+     *
+     * @return array<string, array<int, int>>
+     */
     public static function collected(): array
     {
-        if (self::$perTest) {
-            return self::$accumulated;
-        }
-
-        return self::$current;
+        return self::$accumulated;
     }
 
     /**

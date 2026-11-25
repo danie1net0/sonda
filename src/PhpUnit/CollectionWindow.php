@@ -6,7 +6,6 @@ namespace Sonda\PhpUnit;
 
 use Closure;
 use ReflectionProperty;
-use Sonda\Hits;
 use PHPUnit\Event\{DirectDispatcher, Emitter, EventFacadeIsSealedException, Facade, Subscriber};
 
 /**
@@ -29,8 +28,6 @@ final class CollectionWindow
      */
     public static function open(bool $inIsolation, Closure $whenTestBegins): bool
     {
-        Hits::$perTest = true;
-
         if ($inIsolation) {
             self::openInIsolation(Facade::emitter(), $whenTestBegins);
 

@@ -163,7 +163,6 @@ it('refuses to register over a cache directory open to other users', function ()
 });
 
 it('reports a run with the probes collected so far', function (): void {
-    Hits::$perTest = true;
     Hits::$accumulated = ['abc' => [1 => 1]];
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
 
@@ -222,7 +221,7 @@ it("loads a file of the scope by its path from its instrumented copy, as one of 
 
     expect($result)->toBe(2)
         ->and($run->files)->toBe([$fileId => [$directory . '/app/helpers.php', $run->files[$fileId][1]]])
-        ->and($run->hits[$fileId])->not->toBe([]);
+        ->and(Hits::$current[$fileId])->not->toBe([]);
 });
 
 it('hands the instrumented copy of a PHP file of the scope that code includes by its path, and counts it as loaded', function (): void {
