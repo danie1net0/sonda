@@ -354,7 +354,7 @@ it('spans a branch of a view from the lower template line of its ends to the hig
     $coverage = CoverageBuilder::build(new Run($root . '/cache', ['v' => [$view, 'view']], ['v' => []]), [$view]);
     $branches = branchesOf($coverage->getData()->functionCoverage()[$view][ViewInstrumenter::FUNCTION], $coverage->getData());
 
-    expect(array_map(static fn (array $branch): array => [$branch['line_start'], $branch['line_end']], array_values($branches)))->toBe([[2, 3], [4, 4]]);
+    expect(array_map(null, array_column($branches, 'line_start'), array_column($branches, 'line_end')))->toBe([[2, 3], [4, 4]]);
 })->with([
     'in order' => [[1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 4]],
     'going back' => [[1 => 1, 2 => 3, 3 => 2, 4 => 4, 5 => 4]],
