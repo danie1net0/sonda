@@ -230,6 +230,10 @@ it('compares on its own line the literal a folded ternary or ?? comes down to', 
         ->toBe([0 => '8', 1 => '7', 2 => '8', 3 => '5', 4 => '6']);
 });
 
+it('reads the left operand of a folded ?? as PHP does, a missing key giving null and no warning', function (): void {
+    expect(comparedConditions("[1][5] ?? 'x', [1][0] ?? 'y', \$value", false))->toBe([0 => "'x'", 2 => '$value']);
+});
+
 it('makes a jump table of a match whose every condition folds to an int or a string, two at least', function (): void {
     expect(comparedConditions("-1, 'a', 2 * 3, PHP_INT_MAX, '1', 1", false))->toBe([])
         ->and(comparedConditions('1, 2', false))->toBe([])

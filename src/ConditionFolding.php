@@ -248,9 +248,18 @@ final readonly class ConditionFolding
         return match (true) {
             $this->isLiteral($expression) => $expression,
             $expression instanceof Ternary => $this->foldedLiteral($this->pickedOperand($expression)),
-            $expression instanceof Coalesce => $this->foldedLiteral($this->evaluator->evaluateDirectly($expression->left) === null ? $expression->right : $expression->left),
+            $expression instanceof Coalesce => $this->foldedLiteral($this->hasNullLeft($expression) ? $expression->right : $expression->left),
             default => null,
         };
+    }
+
+    /**
+     * Whether the left operand of a constant `??` is null, read as the `??` reads it: an element
+     * that is missing gives null, without the warning a read of it alone raises.
+     */
+    private function hasNullLeft(Coalesce $expression): bool
+    {
+        return $this->evaluator->evaluateDirectly(new Coalesce($expression->left, new ConstFetch(new Name('null')))) === null;
     }
 
     /** The operand a ternary of a constant condition gives: the condition itself, for a short one that holds. */
