@@ -2410,7 +2410,7 @@ it('keeps an undefined left side of ?-> silent inside isset, empty and ??', func
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     $a = isset($data['user']?->name);
-    $b = empty($user?->email);
+    $b = empty($users['a']?->email);
     $c = $payload['customer']?->name ?? 'none';
     $d = $fallback ?? $user?->name;
     PHP . "\n");
@@ -2418,7 +2418,7 @@ it('keeps an undefined left side of ?-> silent inside isset, empty and ??', func
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$a = isset(\Sonda\Hits::nullsafe('f', 4, null, $data['user'] ?? null)?->name);
-    {p1}$b = empty(\Sonda\Hits::nullsafe('f', 5, null, $user ?? null)?->email);
+    {p1}$b = empty(\Sonda\Hits::nullsafe('f', 5, null, $users['a'] ?? null)?->email);
     {p2}$c = \Sonda\Hits::nullsafe('f', 7, null, $payload['customer'] ?? null)?->name ?? {o6}'none'{c};
     {p3}$d = $fallback ?? {o8}\Sonda\Hits::nullsafe('f', 9, null, $user)?->name{c};
     PHP . "\n"))
@@ -2480,6 +2480,7 @@ it('warns of an undefined value around ?-> where PHP does, and only there, insid
     'a variable before ?-> of a call that empty takes as an expression' => ['empty($user?->profile())'],
     'a variable before ?-> before a call that empty takes as an expression' => ['empty($user?->profile->name())'],
     'a variable before ?-> of a call in empty' => ['empty($user?->profile()->name)'],
+    'a variable before ?-> before a call in empty' => ['empty($user?->profile->name()->first)'],
     'a key before ?-> on the left of ??' => ["\$data['user']?->name ?? 'none'"],
     'a variable before ?-> of a call on the left of ??' => ["\$user?->profile() ?? 'none'"],
     'a key before ?-> of a call on the left of ??' => ["\$data['user']?->profile() ?? 'none'"],
