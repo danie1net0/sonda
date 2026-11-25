@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use PhpToken;
 use Sonda\{Edit, Pattern, SourceEditor};
 
-use function max, substr;
+use function max, substr, trim;
 
 /**
  * The copy of a compiled view that php-code-coverage analyses in place of the template: the same
@@ -25,7 +25,7 @@ use function max, substr;
  * - The function opening adds no line: its `?>` takes a newline after it, which still counts.
  * - A view that ends in PHP mode closes the function in a PHP block of its own, past a trailing
  *   `//` comment or a statement with no `;`.
- * - An empty view gets an empty copy.
+ * - A view that runs nothing, empty or of blanks and comments alone, gets an empty copy.
  */
 final class AnalysisCopy
 {
@@ -33,16 +33,25 @@ final class AnalysisCopy
 
     public static function of(string $compiled, string $template): string
     {
-        // An empty view runs nothing: with no function in its copy, it has no line to cover.
-        if ($compiled === '') {
+        $tokens = PhpToken::tokenize($compiled);
+
+        // A view of blanks, comments and the tags around them runs nothing and prints nothing a test
+        // could miss: with no function in its copy, not even the closing brace of the function is a
+        // line to cover.
+        if (array_all($tokens, self::isInert(...))) {
             return '';
         }
 
-        $tokens = PhpToken::tokenize($compiled);
         $code = SourceEditor::apply($compiled, self::edits($compiled, $tokens));
         $inHtml = $tokens[count($tokens) - 1]->is([T_INLINE_HTML, T_CLOSE_TAG]);
 
         return self::OPENING . self::closed($code, ($inHtml ? '' : '?>') . '<?php ' . self::padding($code, $template) . '} ?>');
+    }
+
+    /** A blank, a comment, a PHP tag that prints nothing, or inline HTML of blanks alone. */
+    private static function isInert(PhpToken $token): bool
+    {
+        return $token->is([T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_OPEN_TAG, T_CLOSE_TAG]) || ($token->is(T_INLINE_HTML) && trim($token->text) === '');
     }
 
     /**
