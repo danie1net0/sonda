@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda;
 
+use ArithmeticError;
 use PhpParser\{ConstExprEvaluationException, ConstExprEvaluator};
 use PhpParser\Node\{Expr, Identifier, Name};
 use PhpParser\Node\Expr\{Cast, ClassConstFetch, ConstFetch, Ternary};
@@ -11,6 +12,7 @@ use PhpParser\Node\Expr\BinaryOp\{Coalesce, Concat};
 use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
+use TypeError;
 
 use function in_array, is_numeric;
 
@@ -68,13 +70,14 @@ final readonly class ConditionFolding
      */
     public function withConstant(string $name, Expr $value): array
     {
-        $constants = $this->classConstants;
-
         try {
-            $constants[$name] = $this->evaluator->evaluateSilently($value);
+            $folded = $this->value($value);
         } catch (ConstExprEvaluationException) {
-            return $constants;
+            return $this->classConstants;
         }
+
+        $constants = $this->classConstants;
+        $constants[$name] = $folded;
 
         return $constants;
     }
@@ -138,14 +141,19 @@ final readonly class ConditionFolding
      */
     private function comparisons(array $conditions, int $runLength): array
     {
-        $foldedCount = $runLength + (int) (isset($conditions[$runLength]) && $this->folds($conditions[$runLength]));
         $comparisons = [];
 
         foreach ($conditions as $index => $condition) {
-            $comparisons[$index] = $index < $foldedCount ? $this->foldedLiteral($condition) : $condition;
+            $comparisons[$index] = $this->isFolded($index, $runLength, $condition) ? $this->foldedLiteral($condition) : $condition;
         }
 
         return array_filter($comparisons);
+    }
+
+    /** The conditions of the run are folded, and the one that ends it if it can be. */
+    private function isFolded(int $index, int $runLength, Expr $condition): bool
+    {
+        return $index < $runLength || ($index === $runLength && $this->folds($condition));
     }
 
     /**
@@ -159,7 +167,7 @@ final readonly class ConditionFolding
 
         foreach ($conditions as $condition) {
             try {
-                $value = $this->evaluator->evaluateSilently($condition);
+                $value = $this->value($condition);
             } catch (ConstExprEvaluationException) {
                 return count($values);
             }
@@ -190,7 +198,7 @@ final readonly class ConditionFolding
     private function folds(Expr $condition): bool
     {
         try {
-            $this->evaluator->evaluateSilently($condition);
+            $this->value($condition);
         } catch (ConstExprEvaluationException) {
             return false;
         }
@@ -220,6 +228,34 @@ final readonly class ConditionFolding
         }
 
         return $expression->if ?? $expression->cond;
+    }
+
+    /**
+     * The value PHP folds an expression to while compiling. An operation that warns or throws is left
+     * to the run, as PHP leaves it.
+     *
+     * @throws ConstExprEvaluationException where PHP does not fold the expression
+     */
+    private function value(Expr $expression): mixed
+    {
+        set_error_handler(static fn (): never => throw new ConstExprEvaluationException());
+
+        try {
+            return $this->evaluated($expression);
+        } catch (ArithmeticError|TypeError) {
+            throw new ConstExprEvaluationException();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * What the evaluator gives. It throws the errors of PHP an operation throws too, such as a
+     * division by zero, which its own `@throws` leaves out.
+     */
+    private function evaluated(Expr $expression): mixed
+    {
+        return $this->evaluator->evaluateDirectly($expression);
     }
 
     /** A number or a string as written, or a concatenation of them: the parser gives PHP its value, on its own line. */

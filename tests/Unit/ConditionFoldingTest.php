@@ -73,6 +73,14 @@ it('ends the folding of a switch at a numeric string', function (): void {
         ->and(comparedConditions("'a', 1 . 2, -1 . 'b'", true))->toBe([0 => "'a'", 1 => '1 . 2', 2 => "-1 . 'b'"]);
 });
 
+it('leaves on the line of a switch a concatenation PHP folds of more than literals', function (): void {
+    expect(comparedConditions("'x', -1 . 'b', 'b' . -1, 'y'", true))->toBe([0 => "'x'", 3 => "'y'"]);
+});
+
+it('folds a cast to a string of what is not a float', function (): void {
+    expect(comparedConditions('1, (string) 5, -1', true))->toBe([0 => '1', 2 => '-1']);
+});
+
 it('ends the folding at a value no jump table holds, which PHP still folds', function (string $condition): void {
     expect(comparedConditions("-1, {$condition}, -2", true))->toBe([2 => '-2'])
         ->and(comparedConditions("-1, {$condition}, -2", false))->toBe([2 => '-2']);
@@ -100,6 +108,7 @@ it('ends the folding at a condition PHP compiles as written, on its own line', f
     'an interpolated string' => ['"a{$value}"'],
     'an operation that throws' => ['1 % 0'],
     'an operation that warns' => ["'5 apples' + 1"],
+    'an operation on a value of the wrong type' => ['[] + 1'],
     'a float cast to a string' => ['(string) 1.5'],
     'an array cast to a string' => ['(string) [1]'],
     'a cast to an array' => ['(array) 1'],
