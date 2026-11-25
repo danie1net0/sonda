@@ -179,6 +179,19 @@ it('chains the bootstrap given to the runner in place of the configuration one, 
     'after the separator' => [['--', '--filter=Order', '--bootstrap', 'tests/ci.php']],
 ]);
 
+it('refuses a bootstrap to chain that does not exist, given or from the configuration, before running anything', function (array $arguments, string $bootstrap): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    mkdir($root . '/tests/bootstrap.php', 0777, true);
+    $runner = new FakeRunner();
+
+    expect(fn (): array => runTestCommand($runner, $root, TestOptions::parse(['--no-parallel', ...$arguments]), TemporaryDirectory::create()))
+        ->toThrow(InvalidArgumentException::class, "The bootstrap {$bootstrap} does not exist.")
+        ->and($runner->calls)->toBe(0);
+})->with([
+    'given' => [['--bootstrap=tests/missing.php'], 'tests/missing.php'],
+    'from the configuration, a directory' => [[], 'tests/bootstrap.php'],
+]);
+
 it('chains no bootstrap given to the runner that is the autoload', function (): void {
     $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
     $runner = new FakeRunner();

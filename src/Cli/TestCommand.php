@@ -409,9 +409,7 @@ final readonly class TestCommand
     private function environment(TestConfiguration $configuration, string $projectRoot, array $onlyFiles, array $viewDirectories, string $cacheDirectory, string $runsDirectory, TestOptions $options, bool $includes): array
     {
         $autoload = $projectRoot . '/vendor/autoload.php';
-        // The bootstrap given to the runner wins over the configuration's, as in the runner.
-        $bootstrap = $options->bootstrap !== null ? Filesystem::absolute($options->bootstrap, $projectRoot) : $configuration->bootstrap;
-        $chained = $bootstrap !== null && realpath($bootstrap) !== realpath($autoload) ? $bootstrap : '';
+        $chained = $this->chainedBootstrap($options, $configuration, $projectRoot, $autoload);
 
         $environment = [];
         $environment['SONDA_AUTOLOAD'] = $autoload;
@@ -430,6 +428,26 @@ final readonly class TestCommand
         $environment['PHP_BINARY'] = PHP_BINARY;
 
         return $environment;
+    }
+
+    /**
+     * The bootstrap Sonda's own runs after itself: the one given to the runner, which wins over the
+     * configuration's, as in the runner, but for the autoload, which Sonda loads anyway. One that
+     * does not exist stops the command before the runner starts, as a missing file of --files does.
+     */
+    private function chainedBootstrap(TestOptions $options, TestConfiguration $configuration, string $projectRoot, string $autoload): string
+    {
+        $bootstrap = $options->bootstrap !== null ? Filesystem::absolute($options->bootstrap, $projectRoot) : $configuration->bootstrap;
+
+        if ($bootstrap === null) {
+            return '';
+        }
+
+        if (! is_file($bootstrap)) {
+            throw new InvalidArgumentException('The bootstrap ' . Filesystem::relative($bootstrap, $projectRoot) . ' does not exist.');
+        }
+
+        return realpath($bootstrap) !== realpath($autoload) ? $bootstrap : '';
     }
 
     /** @param resource $output */
