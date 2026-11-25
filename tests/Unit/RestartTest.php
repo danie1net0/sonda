@@ -265,3 +265,21 @@ it('uses the functions of PHP, without replacing the process where it cannot', f
 it('replaces the process with pcntl_exec where PHP has it', function (): void {
     expect(restartFunctions(Restart::native(true)))->toBe(['pcntl_exec', 'spawn', 'exit']);
 })->skip(! function_exists('pcntl_exec'), 'pcntl is not installed.');
+
+it('keeps the prepend file and the binary of PHPUnit out of what the child of an isolated test requires again', function (): void {
+    // Started again, the process has the prepend file second, where PHPUnit only skips the binary.
+    $includedFiles = [
+        '/project/runner.php',
+        '/sonda/prepend.php',
+        '/project/vendor/phpunit/phpunit/phpunit',
+        '/project/vendor/phpunit/phpunit/phpunit.xsd',
+        '/project/vendor/myphpunit/phpunit/phpunit',
+        'C:\project\vendor\phpunit\phpunit\phpunit',
+        '/project/src/Order.php',
+    ];
+
+    expect(Restart::isolationExcludeList([], $includedFiles, '/sonda/prepend.php'))
+        ->toBe(['/sonda/prepend.php', '/project/vendor/phpunit/phpunit/phpunit', 'C:\project\vendor\phpunit\phpunit\phpunit'])
+        ->and(Restart::isolationExcludeList(['/project/vendor/phpunit/phpunit/phpunit'], ['/project/vendor/bin/phpunit', '/project/src/Order.php'], '/sonda/prepend.php'))
+        ->toBe(['/project/vendor/phpunit/phpunit/phpunit']);
+});

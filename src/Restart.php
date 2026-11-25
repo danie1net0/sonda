@@ -113,6 +113,31 @@ final readonly class Restart
     }
 
     /**
+     * The files that the child of an isolated test with `#[PreserveGlobalState(true)]` must not
+     * require again among the ones the parent had included: PHPUnit leaves out the script of the
+     * process and, second, PHPUnit's binary, but a process started again has the prepend file
+     * second. Required again, the binary runs the suite once more in the child, whose isolated test
+     * starts a child of its own, without end; a Composer proxy lists the binary, a runner of its own
+     * may not.
+     *
+     * @param array<mixed> $excludeList   $GLOBALS['__PHPUNIT_ISOLATION_EXCLUDE_LIST'], the exact paths PHPUnit leaves out
+     * @param list<string> $includedFiles get_included_files()
+     *
+     * @return array<mixed>
+     */
+    public static function isolationExcludeList(array $excludeList, array $includedFiles, string $prepend): array
+    {
+        foreach ($includedFiles as $file) {
+            // As PHPUnit recognizes its binary, with the separators of Windows too.
+            if ($file === $prepend || str_ends_with(strtr($file, '\\', '/'), '/phpunit/phpunit/phpunit')) {
+                $excludeList[] = $file;
+            }
+        }
+
+        return $excludeList;
+    }
+
+    /**
      * A PHP that always runs with the prepend file, written in the directory: the path for the
      * PHP_BINARY environment variable, where Symfony's PhpExecutableFinder (ParaTest, and so Pest
      * and Laravel in parallel) looks for the PHP of the workers. A worker cannot be started

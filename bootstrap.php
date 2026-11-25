@@ -64,6 +64,10 @@ if ($uninstrumented !== []) {
     BootstrapWarning::give("loaded before the instrumentation, in a process that cannot be started again, and not measured in it:\n  " . implode("\n  ", $uninstrumented), $inIsolation, STDERR);
 }
 
+// The child of an isolated test with #[PreserveGlobalState(true)] requires again the files the
+// parent had included, but for these (see Sonda\Restart::isolationExcludeList).
+$GLOBALS['__PHPUNIT_ISOLATION_EXCLUDE_LIST'] = Restart::isolationExcludeList((array) ($GLOBALS['__PHPUNIT_ISOLATION_EXCLUDE_LIST'] ?? []), get_included_files(), $prepend);
+
 $autoloader->register($composer);
 
 $views = Views::configure($settings, $autoloader->instrumenter());
