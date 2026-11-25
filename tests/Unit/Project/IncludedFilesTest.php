@@ -20,6 +20,10 @@ it('picks the files that declare no class, interface, trait or enum by name', fu
         'attributed.php' => "<?php\n\nreturn new #[Table(['orders'], name: 'orders')] class () {\n};\n",
         'Marker.php' => "<?php\n\n#[Attribute([Attribute::TARGET_CLASS])]\nfinal class Marker\n{\n}\n",
         'home.blade.php' => "<h1>Home</h1>\n",
+        'arguments.php' => "<?php\n\nRoute::get('/', handler(class: Home::class, interface: 'a', trait: 'b', enum: 'c'));\n",
+        'Spaced.php' => "<?php\n\nclass /* the name follows */ Spaced\n{\n}\n",
+        'unfinished.php' => "<?php\n\nreturn Order::class",
+        'keyword.php' => "<?php\n\nfunction class_name(): string\n{\n    return 'class';\n}\n\n\$instance = new class {\n};\n",
     ];
 
     foreach ($files as $name => $code) {
@@ -28,6 +32,6 @@ it('picks the files that declare no class, interface, trait or enum by name', fu
 
     $paths = array_map(static fn (string $name): string => $directory . '/' . $name, array_keys($files));
 
-    expect(IncludedFiles::in($paths))->toBe([$directory . '/migration.php', $directory . '/routes.php', $directory . '/commented.php', $directory . '/documented.php', $directory . '/helpers.php', $directory . '/readonly.php', $directory . '/attributed.php'])
+    expect(IncludedFiles::in($paths))->toBe([$directory . '/migration.php', $directory . '/routes.php', $directory . '/commented.php', $directory . '/documented.php', $directory . '/helpers.php', $directory . '/readonly.php', $directory . '/attributed.php', $directory . '/arguments.php', $directory . '/unfinished.php', $directory . '/keyword.php'])
         ->and(IncludedFiles::in([]))->toBe([]);
 });

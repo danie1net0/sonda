@@ -17,8 +17,8 @@ final class IncludedFiles
 {
     private const array DECLARATIONS = [T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM];
 
-    /** What tells nothing of the `class` that follows: `readonly` may stand between `new` and an anonymous class. */
-    private const array IGNORED = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_READONLY];
+    /** What stands between a keyword and the name it declares without saying anything. */
+    private const array IGNORED = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT];
 
     /**
      * @param list<string> $files
@@ -38,45 +38,21 @@ final class IncludedFiles
         return $included;
     }
 
+    /**
+     * Whether a `class`, `interface`, `trait` or `enum` of the file is followed by a name. None that
+     * is not declares a type by name: `new class` is anonymous, `Foo::class` names no declaration,
+     * and `class:` is a named argument.
+     */
     private static function declaresANamedType(string $file): bool
     {
-        $previous = null;
-        $bracketDepth = 0;
+        $tokens = array_values(array_filter(token_get_all(Filesystem::read($file)), static fn (array|string $token): bool => ! is_array($token) || ! in_array($token[0], self::IGNORED, true)));
 
-        foreach (token_get_all(Filesystem::read($file)) as $token) {
-            $bracketDepth += self::bracketChange($token);
-
-            // Nothing in square brackets declares a type: an attribute group, as in `new #[Attribute] class`, is one.
-            if ($bracketDepth > 0 || ! is_array($token) || in_array($token[0], self::IGNORED, true)) {
-                continue;
-            }
-
-            // `new class` is anonymous, and `Foo::class` names no declaration.
-            if (in_array($token[0], self::DECLARATIONS, true) && $previous !== T_NEW && $previous !== T_DOUBLE_COLON) {
-                return true;
-            }
-
-            $previous = $token[0];
-        }
-
-        return false;
+        return array_any($tokens, static fn (array|string $token, int $index): bool => is_array($token) && in_array($token[0], self::DECLARATIONS, true) && self::isName($tokens[$index + 1] ?? ''));
     }
 
-    /**
-     * How a token moves the depth of square brackets: `#[` of an attribute group opens one too.
-     *
-     * @param array{int, string, int}|string $token
-     */
-    private static function bracketChange(array|string $token): int
+    /** @param array{int, string, int}|string $token */
+    private static function isName(array|string $token): bool
     {
-        if ($token === '[' || (is_array($token) && $token[0] === T_ATTRIBUTE)) {
-            return 1;
-        }
-
-        if ($token === ']') {
-            return -1;
-        }
-
-        return 0;
+        return is_array($token) && $token[0] === T_STRING;
     }
 }
