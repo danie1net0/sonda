@@ -264,6 +264,36 @@ class RecordingRunner implements ProcessRunner
 }
 
 /**
+ * What a PHP says after the code given ran with the autoloader, started with the signals given
+ * ignored, as nohup starts it, and the other signals that end a command (SIGHUP, SIGINT, SIGTERM)
+ * with their default action, whatever this process does with them: a test that changes the
+ * signals of this process could not tell what an ignore inherited is, and giving it back would
+ * lose it.
+ *
+ * @param list<int> $ignored
+ */
+function phpWithSignalsIgnored(array $ignored, string $code): string
+{
+    // A shell that traps a signal with nothing to run ignores it, for the PHP it runs too.
+    $traps = '';
+
+    foreach ($ignored as $signal) {
+        $traps .= "trap '' {$signal}; ";
+    }
+
+    // Set to its default by PHP code, a signal is: one the shell had inherited ignored would stay so.
+    $defaults = '';
+
+    foreach (array_diff([1, 2, 15], $ignored) as $signal) {
+        $defaults .= "pcntl_signal({$signal}, SIG_DFL); ";
+    }
+
+    $php = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($defaults . 'require $argv[1]; ' . $code) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/vendor/autoload.php');
+
+    return (string) shell_exec($traps . 'exec ' . $php);
+}
+
+/**
  * Stands in for the signals of the system, for Sonda\Cli\Signals: the test sends a signal with
  * send(), and says what each wait for a process gives. The numbers are those of the signals,
  * which pcntl may not be there to name.

@@ -60,7 +60,10 @@ final class Signals
             return null;
         }
 
-        return new self(IgnoredSignals::kept([SIGHUP, SIGINT, SIGTERM]), pcntl_signal_get_handler(...), pcntl_signal(...), pcntl_signal_dispatch(...), self::waitpid(...), pcntl_get_last_error(...));
+        $ending = [SIGHUP, SIGINT, SIGTERM];
+        IgnoredSignals::native()->keep($ending);
+
+        return new self($ending, pcntl_signal_get_handler(...), pcntl_signal(...), pcntl_signal_dispatch(...), self::waitpid(...), pcntl_get_last_error(...));
     }
 
     /**

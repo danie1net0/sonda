@@ -191,16 +191,8 @@ it('holds the signals of the system where PHP has pcntl, and none without', func
 });
 
 it('leaves out of the hold the signals the process ignores since it started, which PHP takes for handled by default, ignored', function (): void {
-    // The process ignores SIGHUP from its start, as under nohup: the parent ignores it, and the child inherits that.
-    $child = 'require $argv[1]; $handler = null; ' . Signals::class . '::native(true)?->held(static function () use (&$handler): void { $handler = pcntl_signal_get_handler(1); }); echo var_export($handler, true), " ", var_export(pcntl_signal_get_handler(15) === 0, true);';
-    $previous = pcntl_signal_get_handler(1);
-    pcntl_signal(1, SIG_IGN);
+    // The process ignores SIGHUP from its start, as under nohup.
+    $code = '$handler = null; ' . Signals::class . '::native(true)?->held(static function () use (&$handler): void { $handler = pcntl_signal_get_handler(1); }); echo var_export($handler, true), " ", var_export(pcntl_signal_get_handler(15) === 0, true);';
 
-    try {
-        $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($child) . ' ' . escapeshellarg(dirname(__DIR__, 3) . '/vendor/autoload.php'));
-    } finally {
-        pcntl_signal(1, $previous);
-    }
-
-    expect($output)->toBe('1 true');
+    expect(phpWithSignalsIgnored([1], $code))->toBe('1 true');
 });
