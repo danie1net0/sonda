@@ -1779,6 +1779,7 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'one on the left of an operation' => ["!\n    \$a && \$b", 3],
     'one in the condition of a ternary' => ["!\n    \$a ? \$b : \$c", 3],
     'one in an instanceof' => ["!\n    \$a instanceof Countable", 3],
+    'one on the left of an instanceof' => ["(!\n    \$a) instanceof Countable", 3],
     'a property of a value on another line' => ["\$a\n    ->b", 2],
 ]);
 
@@ -1976,6 +1977,22 @@ it('runs the probe of that line after the value is known, which stays a value, a
 
         expect(Hits::$current['t'])->toHaveKey($lineProbe);
     }
+});
+
+it('closes the probe of that line outside the probes of the node around it that close there too', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $f = fn () => $a
+        ? 'p'
+        : 'q';
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$f = fn () => {o1}{a}$a
+        ? {o3}'p'{c}
+        : {o4}'q'{c}{z2}{c};
+    PHP . "\n"));
 });
 
 it('leaves that line alone in an assignment a statement only runs, in a ternary that is a statement and in the subject of a match, not in a destructuring', function (): void {
@@ -2347,7 +2364,8 @@ it('folds the magic constants PHP gives a value where the code is, and tells a n
     'the function in a closure' => ["<?php\n\$f = function (\$x) { " . switchOn("__FUNCTION__ ? 'a' : 'b'") . ' };', "__FUNCTION__ ? «'a'» : 'b'"],
     'the method at the top of the file' => ["<?php\n" . switchOn("__METHOD__ ? 'a' : 'b'"), "__METHOD__ ? 'a' : «'b'»"],
     'the method in a function' => ["<?php\nfunction f(\$x) { " . switchOn("__METHOD__ ? 'a' : 'b'") . ' }', "__METHOD__ ? «'a'» : 'b'"],
-    'the method beside a method, in a class' => ["<?php\nclass A { const M = __METHOD__ ? 'a' : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }', 'self::M'],
+    'the method beside a method, in a class' => ["<?php\nclass A { const M = __METHOD__ ? 'a' : FOO; function f(\$x) { " . switchOn('self::M') . ' } }', 'self::M'],
+    'no method beside a function, in a class' => ["<?php\nfunction f() { return new class { const M = __METHOD__ ? FOO : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }; }', '«self::M»'],
     'the property in a hook' => ["<?php\nclass A { public int \$p { get { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' return 1; } } }', "__PROPERTY__ ? «'a'» : 'b'"],
     'no property in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' } }', "__PROPERTY__ ? 'a' : «'b'»"],
     'the trait in a trait' => ["<?php\ntrait T { function f(\$x) { " . switchOn("__TRAIT__ ? 'a' : 'b'") . ' } }', "__TRAIT__ ? «'a'» : 'b'"],
@@ -2361,11 +2379,12 @@ it('folds the magic constants PHP gives a value where the code is, and tells a n
 it('folds self::class and parent::class where PHP knows the class, as for its constants', function (string $code, string $case): void {
     expect(firstCaseOf($code))->toBe($case);
 })->with([
-    'self in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn('self::class') . ' } }', 'self::class'],
+    'self in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn("self::class ? 'a' : 'b'") . ' } }', "self::class ? «'a'» : 'b'"],
+    'self out of a class' => ["<?php\nfunction f(\$x) { " . switchOn('self::class') . ' }', '«self::class»'],
     'self in an anonymous class' => ["<?php\n\$a = new class { function f(\$x) { " . switchOn('self::class') . ' } };', 'self::class'],
     'self in a closure' => ["<?php\nclass A { function f() { return function (\$x) { " . switchOn('self::class') . ' }; } }', '«self::class»'],
     'self in a trait' => ["<?php\ntrait T { function f(\$x) { " . switchOn('self::class') . ' } }', '«self::class»'],
-    'parent in a method' => ["<?php\nclass A extends B { function f(\$x) { " . switchOn('parent::class') . ' } }', 'parent::class'],
+    'parent in a method' => ["<?php\nclass A extends B { function f(\$x) { " . switchOn("parent::class ? 'a' : 'b'") . ' } }', "parent::class ? «'a'» : 'b'"],
     'parent of a class without one' => ["<?php\nclass A { function f(\$x) { " . switchOn('parent::class') . ' } }', '«parent::class»'],
     'parent in a closure' => ["<?php\nclass A extends B { function f() { return function (\$x) { " . switchOn('parent::class') . ' }; } }', '«parent::class»'],
 ]);
