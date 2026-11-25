@@ -1,10 +1,10 @@
 #!/usr/bin/env sh
 . "$(dirname "$0")/common.sh"
 
-git merge HEAD &> /dev/null
-IS_MERGE_PROCESS=$?
-
-if [ $IS_MERGE_PROCESS -ne 0 ]; then
+# The commit that concludes a merge keeps the files as they were merged: git merge HEAD refuses to
+# run then. In the condition of the if, as Husky runs the hook with sh -e, and with a redirection that
+# dash reads too (its &> would run git merge in the background).
+if ! git merge HEAD > /dev/null 2>&1; then
     exit 0
 fi
 
