@@ -1,10 +1,12 @@
 #!/usr/bin/env sh
 . "$(dirname "$0")/common.sh"
 
-# The commit that concludes a merge keeps the files as they were merged: git merge HEAD refuses to
-# run then. In the condition of the if, as Husky runs the hook with sh -e, and with a redirection that
-# dash reads too (its &> would run git merge in the background).
-if ! git merge HEAD > /dev/null 2>&1; then
+# The commit that concludes a merge keeps the files as they were merged. MERGE_HEAD tells the merge
+# alone, and reading it writes nothing: git merge HEAD, which refused to run then, also wrote ORIG_HEAD
+# on every commit (what a reset, a rebase or a pull leaves there) and refused a cherry-pick or a revert
+# too. In the condition of the if, as Husky runs the hook with sh -e, and with a redirection that dash
+# reads too (its &> would run git in the background).
+if git rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1; then
     exit 0
 fi
 

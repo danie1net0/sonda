@@ -31,6 +31,23 @@ function environmentWithComposer(int $status): array
     return $environment;
 }
 
+/**
+ * The environment of the suite with a composer first on the PATH that formats as Pint would: it
+ * rewrites every PHP file of the directory it runs in, here with the word formatted.
+ *
+ * @return array<string, string>
+ */
+function environmentWithFormattingComposer(): array
+{
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/composer', "#!/bin/sh\necho \"composer \$*\"\nfor file in *.php; do printf formatted > \"\$file\"; done\n");
+    chmod($directory . '/composer', 0o755);
+    $environment = inheritedEnvironment();
+    $environment['PATH'] = $directory . ':' . getenv('PATH');
+
+    return $environment;
+}
+
 it('pushes only when the checks pass', function (int $composerStatus, int $expectedStatus, bool $passed, array $shell): void {
     $hook = dirname(__DIR__, 2) . '/.husky/pre-push';
 
@@ -46,7 +63,6 @@ it('pushes only when the checks pass', function (int $composerStatus, int $expec
 
 it('commits only when the formatting passes', function (int $composerStatus, int $expectedStatus, bool $formatted, array $shell): void {
     $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
-    // A commit first: in a repository without one, git merge HEAD fails, as it does in a merge, and the hook formats nothing.
     $repository = TemporaryDirectory::create();
     gitRepository($repository);
     file_put_contents($repository . '/a.php', '<?php');
@@ -86,4 +102,49 @@ it('commits the conclusion of a merge without formatting it', function (array $s
     expect($mergeStatus)->toBe(1)
         ->and($status)->toBe(0, $output)
         ->and($output)->toBe('');
+})->with('hook shells');
+
+it('leaves ORIG_HEAD where a reset put it', function (array $shell): void {
+    $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/a.php', 'first');
+    commitAll($repository, 'first');
+    file_put_contents($repository . '/a.php', 'second');
+    commitAll($repository, 'second');
+    $second = trim(Git::run($repository, ['rev-parse', 'HEAD']));
+    Git::run($repository, ['reset', '-q', '--hard', 'HEAD~1']);
+    file_put_contents($repository . '/b.php', '<?php');
+    Git::run($repository, ['add', 'b.php']);
+
+    [$status, $output] = commandStatusAndOutput([...$shell, $hook], $repository, environmentWithComposer(0));
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('Code formatted successfully!')
+        ->and(trim(Git::run($repository, ['rev-parse', 'ORIG_HEAD'])))->toBe($second);
+})->with('hook shells');
+
+it('formats the conclusion of a cherry-pick, which is no merge', function (array $shell): void {
+    $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
+    // The pick stops on a conflict, as the merge does, but its conclusion is a commit of its own.
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/a.php', 'base');
+    commitAll($repository);
+    Git::run($repository, ['checkout', '-q', '-b', 'other']);
+    file_put_contents($repository . '/a.php', 'other');
+    commitAll($repository, 'other');
+    Git::run($repository, ['checkout', '-q', 'master']);
+    file_put_contents($repository . '/a.php', 'master');
+    commitAll($repository, 'master');
+    [$pickStatus] = commandStatusAndOutput(['git', 'cherry-pick', 'other'], $repository);
+    file_put_contents($repository . '/a.php', 'picked');
+    Git::run($repository, ['add', 'a.php']);
+
+    [$status, $output] = commandStatusAndOutput([...$shell, $hook], $repository, environmentWithFormattingComposer());
+
+    expect($pickStatus)->toBe(1)
+        ->and($status)->toBe(0, $output)
+        ->and($output)->toContain('Code formatted successfully!')
+        ->and(Git::run($repository, ['show', ':a.php']))->toBe('formatted');
 })->with('hook shells');
