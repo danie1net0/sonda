@@ -14,8 +14,8 @@ npm-debug.log
 /coverage
 
 # Local overrides of the dist files
-phpunit.xml
-phpstan.neon
+/phpunit.xml
+/phpstan.neon
 
 # Editors
 /.idea
