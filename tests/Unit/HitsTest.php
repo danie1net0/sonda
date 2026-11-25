@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\{Hits, Instrumenter, TestRecords};
+use SebastianBergmann\GlobalState\{ExcludeList, Restorer, Snapshot};
 
 it('starts a test with an empty window, emptying the probes of each file in place', function (): void {
     Hits::$current['a'][1] = 1;
@@ -11,8 +12,55 @@ it('starts a test with an empty window, emptying the probes of each file in plac
 
     Hits::startTest();
     $reference[2] = 1;
+    $window = Hits::$current;
+    unset($window['']);
 
-    expect(Hits::$current)->toBe(['a' => [2 => 1]]);
+    expect($window)->toBe(['a' => [2 => 1]]);
+});
+
+it('keeps the probes, the failure and the problems of a test from the backup of static properties that PHPUnit puts back before the test finishes', function (): void {
+    // What PHPUnit does with backupStaticProperties, --static-backup or #[BackupStaticProperties(true)],
+    // here to Hits alone: the classes of the suite itself, its coverage among them, keep their state.
+    $hitsAlone = new ExcludeList();
+
+    foreach (get_declared_classes() as $class) {
+        if ($class !== Hits::class) {
+            $hitsAlone->addClass($class);
+        }
+    }
+
+    Hits::$current['a'] = [];
+    Hits::startTest();
+    $backup = new Snapshot($hitsAlone, false, true, false, false, false, false, false, false, false);
+    Hits::$current['a'][1] = 1;
+    Hits::failTest('Tests\\OrderTest::test_total');
+    Hits::$problems['Sonda could not instrument a file.'] = true;
+    new Restorer()->restoreStaticProperties($backup);
+
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(Hits::$accumulated)->toBe(['a' => [1 => 1]])
+        ->and(Hits::tests()->records['Tests\\OrderTest::test_total'][2])->toBeFalse()
+        ->and(Hits::problems())->toBe(['Sonda could not instrument a file.'])
+        ->and($backup->staticProperties()[Hits::class])->toHaveKey('accumulated')->not->toHaveKeys(['current', 'failed', 'problems']);
+});
+
+it('keeps nothing of a running test in the properties once it finishes', function (): void {
+    Hits::startTest();
+    Hits::$current['a'][1] = 1;
+
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(Hits::$current)->toBe(['a' => []])
+        ->and(Hits::$failed)->toBe([])
+        ->and(Hits::$problems)->toBe([]);
+});
+
+it('gives the problems as sentences, also when a test started and never finished', function (): void {
+    Hits::$problems['Sonda could not instrument a file.'] = true;
+    Hits::startTest();
+
+    expect(Hits::problems())->toBe(['Sonda could not instrument a file.']);
 });
 
 it('keeps the same test records from the first test to the last', function (): void {
@@ -88,7 +136,8 @@ it('marks a test that failed, and forgets the failure once it finishes', functio
 
     expect(Hits::tests()->records['Tests\\OrderTest::test_total'][2])->toBeFalse()
         ->and(Hits::tests()->records['Tests\\OrderTest::test_other'][2])->toBeTrue()
-        ->and($failed)->toBe(['Tests\\OrderTest::test_total' => true])
+        ->and($failed)->toHaveKey('Tests\\OrderTest::test_total')
+        ->and($failed['Tests\\OrderTest::test_total'])->toBeTrue()
         ->and(Hits::$failed)->toBe([]);
 });
 

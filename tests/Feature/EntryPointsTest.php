@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Cli\Version;
-use Sonda\Run;
+use Sonda\{Run, Settings};
 
 /**
  * Runs an entry point of sonda (bootstrap.php, report.php) in a process of its own.
@@ -27,7 +27,7 @@ it('stops the bootstrap with a message in English when the autoload gives no Cla
 
     [$status, $output] = runEntryPoint('bootstrap.php', [], $directory, [
         'SONDA_AUTOLOAD' => $directory . '/autoload.php',
-        'SONDA_TARGET' => $directory . '/src',
+        'SONDA_TARGET' => Settings::listValue([$directory . '/src']),
         'SONDA_CACHE' => $directory . '/cache',
         'SONDA_OUT' => $directory . '/runs',
     ]);
@@ -186,7 +186,7 @@ it('says that the files included by their path are not measured where another st
 
     [$status, $output] = runEntryPoint('bootstrap.php', [], $directory, [
         'SONDA_AUTOLOAD' => $directory . '/autoload.php',
-        'SONDA_TARGET' => $directory . '/src',
+        'SONDA_TARGET' => Settings::listValue([$directory . '/src']),
         'SONDA_CACHE' => $directory . '/cache',
         'SONDA_OUT' => $directory . '/runs',
         'SONDA_INCLUDES' => '1',
@@ -198,7 +198,7 @@ it('says that the files included by their path are not measured where another st
 
     // The child of an isolated test, which PHPUnit makes recognizable by a function of its own.
     file_put_contents($directory . '/child.php', '<?php function __phpunit_run_isolated_test(): void {}');
-    $environment = [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/child-runs', 'SONDA_INCLUDES' => '1'];
+    $environment = [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => Settings::listValue([$directory . '/src']), 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/child-runs', 'SONDA_INCLUDES' => '1'];
 
     [$childStatus, $childOutput] = commandStatusAndOutput([PHP_BINARY, '-d', 'auto_prepend_file=' . $directory . '/child.php', $sonda . '/bootstrap.php'], $directory, $environment);
 
@@ -221,7 +221,7 @@ it('registers the autoloader of the sonda classes once in a process that runs th
     [$status, $output] = commandStatusAndOutput(
         [PHP_BINARY, '-d', 'auto_prepend_file=' . $sonda . '/prepend.php', $sonda . '/bootstrap.php'],
         $directory,
-        [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/runs', 'SONDA_CHAIN' => $directory . '/count.php'],
+        [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => Settings::listValue([$directory . '/src']), 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/runs', 'SONDA_CHAIN' => $directory . '/count.php'],
     );
 
     expect($output)->toBe("1 autoloader of sonda\n")
@@ -245,7 +245,7 @@ it("runs the project's own bootstrap where none of sonda's variables are, so tha
 
     [$status, $output] = runEntryPoint('bootstrap.php', [], $directory, [
         'SONDA_AUTOLOAD' => $directory . '/autoload.php',
-        'SONDA_TARGET' => $directory . '/src',
+        'SONDA_TARGET' => Settings::listValue([$directory . '/src']),
         'SONDA_CACHE' => $directory . '/cache',
         'SONDA_OUT' => $directory . '/runs',
         'SONDA_CHAIN' => $directory . '/project-bootstrap.php',

@@ -282,16 +282,28 @@ it('replaces the process with pcntl_exec where PHP has it', function (): void {
     expect(restartParts(Restart::native(true, false))['replace'])->toBe('pcntl_exec');
 })->skip(! function_exists('pcntl_exec'), 'pcntl is not installed.');
 
+it('ends with 128 plus the signal that ended the command it ran as a child, as the shells do, with or without pcntl', function (string $holdsSignals): void {
+    $script = scriptWithSonda(Restart::class . '::native(false, ' . $holdsSignals . ')->run(["/bin/sh", "-c", "sleep 0.1; kill -9 \\$\\$"]);');
+
+    expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(137);
+})->with([
+    'without pcntl' => ['false'],
+    'with pcntl, where PHP has it' => ['\\' . Signals::class . '::available()'],
+]);
+
 describe('started again as a child', function (): void {
     beforeEach(function (): void {
         skipWithoutSignals();
     });
 
-    it('passes SIGTERM on to the command, and ends with the status of the command it ended', function (): void {
-        // The command sends the signal to the process that runs it, which passes it back on; not passed on, it would sleep and end with 0.
-        $script = scriptWithSonda(Restart::class . '::native(false, true)->run([PHP_BINARY, "-r", "posix_kill(posix_getppid(), 15); sleep(5); exit(0);"]);');
+    it('passes SIGTERM on to the command, and ends as interrupted by it once the command ended', function (): void {
+        $received = TemporaryDirectory::create() . '/received';
+        // The command sends the signal to the process that runs it, and notes the one it gets back; not passed on, it would sleep and note none.
+        $command = 'pcntl_async_signals(true); pcntl_signal(15, static function () use ($argv): void { file_put_contents($argv[1], "15"); exit(0); }); posix_kill(posix_getppid(), 15); sleep(5);';
+        $script = scriptWithSonda(Restart::class . '::native(false, true)->run([PHP_BINARY, "-r", ' . var_export($command, true) . ', "--", ' . var_export($received, true) . ']);');
 
-        expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(143);
+        expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(143)
+            ->and(file_get_contents($received))->toBe('15');
     });
 
     it('leaves to the command the SIGINT the terminal sent its whole group, and ends as interrupted once the command ended', function (): void {

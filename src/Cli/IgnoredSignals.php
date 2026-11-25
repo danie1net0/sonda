@@ -39,8 +39,9 @@ final readonly class IgnoredSignals
     }
 
     /**
-     * Makes PHP know of those of the signals the process ignores since it started as ignored. It
-     * runs before Sonda starts a process, for the wait for a copy to find no other.
+     * Makes PHP know of those of the signals the process ignores since it started as ignored.
+     * SIGCHLD must be at its default by then (see Signals::native()): ignored, it would have the
+     * system reap each copy, and the wait would find no status to tell what ended the copy.
      *
      * @param list<int> $signals
      */

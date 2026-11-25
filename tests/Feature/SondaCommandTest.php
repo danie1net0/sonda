@@ -279,6 +279,45 @@ it('measures a project with plain PHPUnit when asked not to run in parallel', fu
         ->toContain('HTML report in ');
 });
 
+it('measures a project whose path has a colon in it', function (string ...$runner): void {
+    // The project in a directory of its own inside another temporary one, which takes it away after the test.
+    $root = TemporaryDirectory::create() . '/with:colon';
+    rename(sondaProject(), $root);
+
+    [$status, $output] = sonda($root, 'test', ...$runner);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('OK (2 tests, 3 assertions)')
+        ->toContain("\nCoverage: lines 3/5 (60.00%), branches 4/7 (57.14%)\n");
+})->with([
+    'in parallel' => [],
+    'in series' => ['--no-parallel'],
+]);
+
+it('measures the tests whose static properties PHPUnit backs up, and puts back before they finish', function (string $where, string ...$arguments): void {
+    $root = sondaProject();
+    $test = $root . '/tests/DiscountTest.php';
+
+    if ($where === 'attribute') {
+        file_put_contents($test, str_replace('final class DiscountTest', "#[\\PHPUnit\\Framework\\Attributes\\BackupStaticProperties(true)]\nfinal class DiscountTest", (string) file_get_contents($test)));
+    }
+
+    if ($where === 'configuration') {
+        file_put_contents($root . '/phpunit.xml', str_replace('<phpunit ', '<phpunit backupStaticProperties="true" ', (string) file_get_contents($root . '/phpunit.xml')));
+    }
+
+    [$status, $output] = sonda($root, 'test', ...$arguments);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('OK (2 tests, 3 assertions)')
+        ->toContain("\nCoverage: lines 3/5 (60.00%), branches 4/7 (57.14%)\n");
+})->with([
+    'the attribute, in parallel' => ['attribute'],
+    'the attribute, in series' => ['attribute', '--no-parallel'],
+    'the configuration, in parallel' => ['configuration'],
+    'the option of PHPUnit, in series' => ['option', '--no-parallel', '--', '--static-backup'],
+]);
+
 it('uses the runner configuration after the separator for bootstrap, source and generated suites', function (array $configuration, array $paths): void {
     $root = sondaProject();
     $xml = (string) file_get_contents($root . '/phpunit.xml');

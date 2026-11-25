@@ -7,7 +7,7 @@ namespace Sonda\Cli;
 use Closure;
 use InvalidArgumentException;
 use RuntimeException;
-use Sonda\{ComposerFiles, Filesystem, Run, Scope};
+use Sonda\{ComposerFiles, Filesystem, Run, Scope, Settings};
 use Sonda\Git\{ChangedLines, ChangedPaths, Git};
 use Sonda\Project\{AffectedTests, DirectRequires, IncludedFiles, Runner, SuiteConfiguration, TestConfiguration, TestMap, TestSelection, ViewFolders};
 use Sonda\Report\Compat\CoverageApis;
@@ -456,10 +456,10 @@ final readonly class TestCommand
 
         $environment = [];
         $environment['SONDA_AUTOLOAD'] = $autoload;
-        $environment['SONDA_TARGET'] = implode(PATH_SEPARATOR, [...$configuration->sourceDirectories, ...$configuration->sourceFiles, ...$viewDirectories]);
-        $environment['SONDA_VIEWS'] = implode(PATH_SEPARATOR, $viewDirectories);
-        $environment['SONDA_EXCLUDE'] = implode(PATH_SEPARATOR, $configuration->excludedPaths);
-        $environment['SONDA_ONLY'] = implode(PATH_SEPARATOR, $onlyFiles);
+        $environment['SONDA_TARGET'] = Settings::listValue([...$configuration->sourceDirectories, ...$configuration->sourceFiles, ...$viewDirectories]);
+        $environment['SONDA_VIEWS'] = Settings::listValue($viewDirectories);
+        $environment['SONDA_EXCLUDE'] = Settings::listValue($configuration->excludedPaths);
+        $environment['SONDA_ONLY'] = Settings::listValue($onlyFiles);
         $environment['SONDA_CACHE'] = $cacheDirectory;
         $environment['SONDA_OUT'] = $runsDirectory;
         $environment['SONDA_STRICT'] = $options->strict ? '1' : '0';

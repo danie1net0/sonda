@@ -50,7 +50,7 @@ if ($cacheHome === '') {
 }
 
 // As bin/sonda does: a signal that ends the command waits for the run, for the copy to go away after it.
-$signals = Signals::native(function_exists('pcntl_signal') && function_exists('pcntl_waitpid') && function_exists('pcntl_fork') && function_exists('posix_kill'));
+$signals = Signals::native(Signals::available());
 $processes = new SystemProcessRunner(STDIN, STDOUT, STDERR, $signals);
 
 $selfCoverage = static function () use ($root, $runtime, $cacheHome, $processes): int {
