@@ -295,11 +295,14 @@ describe('started again as a child', function (): void {
         skipWithoutSignals();
     });
 
-    it('passes SIGTERM on to the command, and ends with the status of the command it ended', function (): void {
-        // The command sends the signal to the process that runs it, which passes it back on; not passed on, it would sleep and end with 0.
-        $script = scriptWithSonda(Restart::class . '::native(false, true)->run([PHP_BINARY, "-r", "posix_kill(posix_getppid(), 15); sleep(5); exit(0);"]);');
+    it('passes SIGTERM on to the command, and ends as interrupted by it once the command ended', function (): void {
+        $received = TemporaryDirectory::create() . '/received';
+        // The command sends the signal to the process that runs it, and notes the one it gets back; not passed on, it would sleep and note none.
+        $command = 'pcntl_async_signals(true); pcntl_signal(15, static function () use ($argv): void { file_put_contents($argv[1], "15"); exit(0); }); posix_kill(posix_getppid(), 15); sleep(5);';
+        $script = scriptWithSonda(Restart::class . '::native(false, true)->run([PHP_BINARY, "-r", ' . var_export($command, true) . ', "--", ' . var_export($received, true) . ']);');
 
-        expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(143);
+        expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(143)
+            ->and(file_get_contents($received))->toBe('15');
     });
 
     it('leaves to the command the SIGINT the terminal sent its whole group, and ends as interrupted once the command ended', function (): void {
