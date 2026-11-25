@@ -2,36 +2,63 @@
 
 declare(strict_types=1);
 
+use PhpParser\Node\Expr;
+use PhpParser\{NodeFinder, NodeTraverser, ParserFactory};
+use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node;
 use PhpParser\Node\Expr\Array_;
-use PhpParser\Node\Name;
-use PhpParser\Node\Name\FullyQualified;
-use PhpParser\Node\Stmt\Expression;
-use PhpParser\ParserFactory;
+use PhpParser\Node\Stmt\{Class_, Expression, Interface_};
+use PhpParser\NodeVisitor\NameResolver;
 use Sonda\ConditionFolding;
 
 /**
+ * The statements of a piece of code, with the names NameResolver resolves in attributes, as the
+ * instrumenter has them.
+ *
+ * @return array<Node>
+ */
+function resolvedStatements(string $code): array
+{
+    /** @var array<Node> $statements */
+    $statements = new ParserFactory()->createForHostVersion()->parse($code);
+
+    return new NodeTraverser(new NameResolver(new Collecting(), ['replaceNodes' => false]))->traverse($statements);
+}
+
+/**
+ * The first expression a statement of a piece of code is.
+ */
+function firstExpressionOf(string $code): Expr
+{
+    /** @var Expression $statement */
+    $statement = new NodeFinder()->findFirstInstanceOf(resolvedStatements($code), Expression::class);
+
+    return $statement->expr;
+}
+
+/**
  * What PHP compares on a line of its own among the conditions of a switch or a match, by their
- * index, as the source of what it compares there.
+ * index, as the source of what it compares there, after the code of a prelude: a namespace and its
+ * imports.
  *
  * @param array<string, mixed>                $classConstants
  * @param array<string, array<string, mixed>> $fileClasses
+ * @param array<string, bool>                 $scopeNames
  *
  * @return array<int, string>
  */
-function comparedConditions(string $conditions, bool $isSwitch, string $namespace = '', array $classConstants = [], array $fileClasses = []): array
+function comparedConditions(string $conditions, bool $isSwitch, string $prelude = '', array $classConstants = [], array $fileClasses = [], array $scopeNames = []): array
 {
-    $code = "<?php\n[{$conditions}];\n";
-    /** @var list<Expression> $statements */
-    $statements = new ParserFactory()->createForHostVersion()->parse($code);
+    $code = "<?php\n{$prelude}\n[{$conditions}];\n";
     /** @var Array_ $array */
-    $array = $statements[0]->expr;
+    $array = firstExpressionOf($code);
     $expressions = [];
 
     foreach ($array->items as $item) {
         $expressions[] = $item->value;
     }
 
-    $folding = new ConditionFolding($namespace, $classConstants, $fileClasses);
+    $folding = new ConditionFolding($classConstants, $fileClasses, $scopeNames);
     $comparisons = $isSwitch ? $folding->switchComparisons($expressions) : $folding->matchComparisons($expressions);
     $sources = [];
 
@@ -45,16 +72,23 @@ function comparedConditions(string $conditions, bool $isSwitch, string $namespac
 /**
  * The constants of a class after a constant `NAME` of a value, as PHP folds it where it is declared.
  *
- * @param array<string, mixed> $classConstants
+ * @param array<string, mixed> $constants      those declared before
+ * @param array<string, mixed> $classConstants those `self::` names
  *
  * @return array<string, mixed>
  */
-function foldedConstant(string $value, string $namespace = '', array $classConstants = []): array
+function foldedConstant(string $value, string $prelude = '', array $constants = [], array $classConstants = []): array
 {
-    /** @var list<Expression> $statements */
-    $statements = new ParserFactory()->createForHostVersion()->parse("<?php\n{$value};\n");
+    return new ConditionFolding($classConstants, [], [])->withConstant($constants, 'NAME', firstExpressionOf("<?php\n{$prelude}\n{$value};\n"));
+}
 
-    return new ConditionFolding($namespace, $classConstants, [])->withConstant('NAME', $statements[0]->expr);
+/** The class a piece of code declares first, its names resolved. */
+function declaredClass(string $code): Class_|Interface_
+{
+    /** @var Class_|Interface_ $class */
+    $class = new NodeFinder()->findFirst(resolvedStatements($code), static fn (Node $node): bool => $node instanceof Class_ || $node instanceof Interface_);
+
+    return $class;
 }
 
 it('leaves on the line of a switch the cases PHP folds to ints, and gives the literals', function (): void {
@@ -118,15 +152,25 @@ it('ends the folding at a condition PHP compiles as written, on its own line', f
     'a constant of a dynamic class' => ['$class::LIMIT'],
     'a constant of a dynamic name' => ['self::{$name}'],
     'a constant self:: names, but PHP does not know' => ['self::LIMIT'],
+    'a constant by parent::' => ['parent::LIMIT'],
     'the class of static::' => ['static::class'],
-    'the class of self::' => ['self::class'],
-    'the class of parent::' => ['parent::class'],
+    'the class of self:: where PHP does not know it' => ['self::class'],
+    'the class of parent:: where PHP does not know it' => ['parent::class'],
+    'a deprecated constant of PHP' => ['E_STRICT'],
+    'the class of the code in a trait' => ['__CLASS__'],
 ]);
 
 it('folds a constant of PHP by a name a namespace does not make it look up at run time', function (): void {
     expect(comparedConditions('-1, PHP_INT_MAX, -2', true))->toBe([])
-        ->and(comparedConditions('-1, \PHP_INT_MAX, -2', true, 'App\\'))->toBe([])
-        ->and(comparedConditions('-1, PHP_INT_MAX, -2', true, 'App\\'))->toBe([1 => 'PHP_INT_MAX', 2 => '-2']);
+        ->and(comparedConditions('-1, \PHP_INT_MAX, -2', true, 'namespace App;'))->toBe([])
+        ->and(comparedConditions('-1, PHP_INT_MAX, -2', true, 'namespace App;'))->toBe([1 => 'PHP_INT_MAX', 2 => '-2'])
+        ->and(comparedConditions('-1, PHP_INT_MAX, E_ALL, -2', true, 'namespace App; use const PHP_INT_MAX, E_ALL;'))->toBe([])
+        ->and(comparedConditions('-1, BIG, -2', true, 'namespace App; use const PHP_INT_MAX as BIG;'))->toBe([])
+        ->and(comparedConditions('-1, BIG, -2', true, 'namespace App; use const App\\BIG;'))->toBe([1 => 'BIG', 2 => '-2']);
+});
+
+it('leaves a deprecated constant of PHP to the run, which warns of it', function (): void {
+    expect(comparedConditions('-1, E_ALL, E_STRICT, -2', true))->toBe([2 => 'E_STRICT', 3 => '-2']);
 });
 
 it('leaves a constant of the user to the run', function (): void {
@@ -137,9 +181,37 @@ it('leaves a constant of the user to the run', function (): void {
     expect(comparedConditions('-1, SONDA_FOLDING_USER_CONSTANT, -2', true))->toBe([1 => 'SONDA_FOLDING_USER_CONSTANT', 2 => '-2']);
 });
 
-it('folds the name of a class and the magic constants', function (): void {
-    expect(comparedConditions("'a', Foo::class, \Bar\Baz::CLASS, __CLASS__, __FUNCTION__, 'b'", true))->toBe([0 => "'a'", 5 => "'b'"])
-        ->and(comparedConditions('-1, __LINE__, -2', true))->toBe([]);
+it('folds the name of a class and the magic constants PHP gives a value where the code is, a name or an empty string', function (): void {
+    $scope = [];
+    $scope['__CLASS__'] = true;
+    $scope['__FUNCTION__'] = true;
+    $scope['__NAMESPACE__'] = false;
+
+    expect(comparedConditions("'a', Foo::class, \Bar\Baz::CLASS, __CLASS__, __FUNCTION__, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 5 => "'b'"])
+        ->and(comparedConditions('-1, __LINE__, -2', true))->toBe([])
+        ->and(comparedConditions("__NAMESPACE__ ? 'a' : 'b', __CLASS__ ? 'c' : 'd', 'e'", true, scopeNames: $scope))->toBe([0 => "'b'", 1 => "'c'", 2 => "'e'"])
+        ->and(comparedConditions("'a', __METHOD__, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 1 => '__METHOD__', 2 => "'b'"]);
+});
+
+it('gives the name of a class the one its import or the namespace gives it', function (): void {
+    $kinds = [];
+    $kinds['A'] = 'a';
+    $classes = [];
+    $classes['app\\kinds'] = $kinds;
+
+    expect(comparedConditions("'x', K::A, 'y'", true, 'namespace App; use App\\Kinds as K;', [], $classes))->toBe([0 => "'x'", 2 => "'y'"])
+        ->and(comparedConditions("'x', Kinds::A, 'y'", true, 'namespace App;', [], $classes))->toBe([0 => "'x'", 2 => "'y'"])
+        ->and(comparedConditions("'x', K::A, 'y'", true, 'namespace Other; use App\\Kinds as K;', [], $classes))->toBe([0 => "'x'", 2 => "'y'"])
+        ->and(comparedConditions("'x', K::A, 'y'", true, 'namespace App;', [], $classes))->toBe([0 => "'x'", 1 => 'K::A', 2 => "'y'"])
+        ->and(comparedConditions("K::class, 'App\\Kinds' ? 1 : 2", true, 'namespace App; use App\\Kinds as K;'))->toBe([1 => '1']);
+});
+
+it('folds the class of self:: and parent:: where PHP knows it', function (): void {
+    $scope = [];
+    $scope['self::class'] = true;
+    $scope['parent::class'] = true;
+
+    expect(comparedConditions("'a', self::class, parent::CLASS, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 3 => "'b'"]);
 });
 
 it('folds a constant self:: names with the value PHP folded it to, and leaves another to the run', function (): void {
@@ -177,9 +249,20 @@ it('adds a class constant PHP folds where it is declared, with those declared be
     $withName['LOW'] = 1;
     $withName['NAME'] = 2;
 
-    expect(foldedConstant('self::LOW + 1', '', $constants))->toBe($withName)
-        ->and(foldedConstant('self::HIGH', '', $constants))->toBe($constants)
-        ->and(foldedConstant('PHP_INT_MAX', 'App\\', $constants))->toBe($constants);
+    expect(foldedConstant('self::LOW + 1', '', $constants, $constants))->toBe($withName)
+        ->and(foldedConstant('self::HIGH', '', $constants, $constants))->toBe($constants)
+        ->and(foldedConstant('PHP_INT_MAX', 'namespace App;', $constants, $constants))->toBe($constants);
+});
+
+it('adds a class constant to those before it, which self:: names only where PHP knows the class', function (): void {
+    $constants = [];
+    $constants['LOW'] = 1;
+    $withName = [];
+    $withName['LOW'] = 1;
+    $withName['NAME'] = 2;
+
+    expect(foldedConstant('2', '', $constants))->toBe($withName)
+        ->and(foldedConstant('self::LOW + 1', '', $constants))->toBe($constants);
 });
 
 it('folds a constant of a class the file binds before, by the name the namespace gives it', function (): void {
@@ -189,9 +272,9 @@ it('folds a constant of a class the file binds before, by the name the namespace
     $classes = [];
     $classes['app\\rates'] = $rates;
 
-    expect(comparedConditions('Rates::LOW, \\App\\Rates::LOW, RATES::LOW, -1', true, 'App\\', [], $classes))->toBe([])
-        ->and(comparedConditions('Rates::LOW, Rates::NAME, -1', true, 'App\\', [], $classes))->toBe([2 => '-1'])
-        ->and(comparedConditions('Rates::HIGH, -1', true, 'App\\', [], $classes))->toBe([0 => 'Rates::HIGH', 1 => '-1'])
+    expect(comparedConditions('Rates::LOW, \\App\\Rates::LOW, RATES::LOW, -1', true, 'namespace App;', [], $classes))->toBe([])
+        ->and(comparedConditions('Rates::LOW, Rates::NAME, -1', true, 'namespace App;', [], $classes))->toBe([2 => '-1'])
+        ->and(comparedConditions('Rates::HIGH, -1', true, 'namespace App;', [], $classes))->toBe([0 => 'Rates::HIGH', 1 => '-1'])
         ->and(comparedConditions('Rates::LOW, -1', true, '', [], $classes))->toBe([0 => 'Rates::LOW', 1 => '-1']);
 });
 
@@ -212,10 +295,29 @@ it('adds a class the file binds, with the constants it inherits from one bound b
     $withChild['app\\child'] = $child;
     $withOwn = $classes;
     $withOwn['app\\child'] = $own;
-    $folding = new ConditionFolding('App\\', [], $classes);
+    $folding = new ConditionFolding([], $classes, []);
 
-    expect($folding->withClass('Child', new Name('Rates'), $own))->toBe($withChild)
-        ->and($folding->withClass('Child', new FullyQualified('App\\Rates'), $own))->toBe($withChild)
-        ->and($folding->withClass('Child', null, $own))->toBe($withOwn)
-        ->and($folding->withClass('Child', new Name('Unknown'), $own))->toBe($classes);
+    expect($folding->withClass(declaredClass('<?php namespace App; class Child extends Rates {}'), $own))->toBe($withChild)
+        ->and($folding->withClass(declaredClass('<?php namespace App; class Child extends \\App\\Rates {}'), $own))->toBe($withChild)
+        ->and($folding->withClass(declaredClass('<?php namespace App; use App\\Rates as R; class Child extends R {}'), $own))->toBe($withChild)
+        ->and($folding->withClass(declaredClass('<?php namespace App; class Child {}'), $own))->toBe($withOwn)
+        ->and($folding->withClass(declaredClass('<?php namespace App; interface Child {}'), $own))->toBe($withOwn)
+        ->and($folding->withClass(declaredClass('<?php namespace App; class Child extends Unknown {}'), $own))->toBe($classes);
+});
+
+it('leaves out the constant a class inherits and declares again, though PHP does not fold its own', function (): void {
+    $rates = [];
+    $rates['LOW'] = 1;
+    $rates['NAME'] = 'n';
+    $classes = [];
+    $classes['rates'] = $rates;
+    $own = [];
+    $own['HIGH'] = 2;
+    $child = [];
+    $child['HIGH'] = 2;
+    $child['NAME'] = 'n';
+    $withChild = $classes;
+    $withChild['child'] = $child;
+
+    expect(new ConditionFolding([], $classes, [])->withClass(declaredClass('<?php class Child extends Rates { const LOW = FOO, HIGH = 2; }'), $own))->toBe($withChild);
 });

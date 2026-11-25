@@ -545,22 +545,26 @@ function branchLinesOf(array $probes): array
 /**
  * Expands probe placeholders of an expected instrumented source:
  * {pN} statement probe, {oN} opening of a wrapped expression, {c} its closing,
+ * {a} opening of an expression with a probe after it, {zN} its closing with that probe,
  * {sN:true} or {sN:false} the opening of a short-circuit pass-through (closed by a plain `)`),
  * {lN} statement probe through the local reference, {LN} wrap opening through it,
- * {ref} the local reference binding.
+ * {ZN} closing of a probe after an expression through it, {ref} the local reference binding.
  */
 function expected(string $template): string
 {
     return (string) preg_replace_callback(
-        '/\{(p|o|l|L)(\d+)\}|\{s(\d+):(true|false)\}|\{c\}|\{ref\}/',
+        '/\{(p|o|l|L|z|Z)(\d+)\}|\{s(\d+):(true|false)\}|\{c\}|\{a\}|\{ref\}/',
         static fn (array $match): string => match ($match[0]) {
             '{c}' => ') : null)',
+            '{a}' => '([',
             '{ref}' => '$__sonda = &\\' . Hits::class . '::$current[\'f\'];',
             default => match ($match[1]) {
                 '' => '\\' . Hits::class . "::shortCircuit('f', " . $match[3] . ', ' . $match[4] . ', ',
                 'p' => '\\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1;',
                 'o' => '((\\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1) ? (',
+                'z' => ', \\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1][0] ?? null)',
                 'l' => '$__sonda[' . $match[2] . ']=1;',
+                'Z' => ', $__sonda[' . $match[2] . ']=1][0] ?? null)',
                 default => '(($__sonda[' . $match[2] . ']=1) ? (',
             },
         },

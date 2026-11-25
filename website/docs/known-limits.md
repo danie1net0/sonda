@@ -62,6 +62,19 @@ The limits found so far; an issue is welcome for any other.
   the arrow function would leave out. Inside the closure that variable is null: reading it gives no
   `Undefined variable` warning when the closure is called, and `get_defined_vars()` and `compact()`
   in the expression list it. No rewrite keeps the returned reference and leaves the variable out.
+- **A case that PHP folds by what only the run knows.** PHP computes, while compiling, a `case`
+  or a match condition made of constants and compares it on the line of the `switch` or the
+  `match`: the line of the case has no code then. Sonda reads the file alone and folds the same,
+  but it cannot know what is defined before PHP compiles the file: a constant of the user
+  (`define()`, `const`), a constant of a class of another file already loaded, or of a class of
+  the file that extends a class of PHP or of another file. Nor does it fold a constant that a class
+  names by its own name in place of `self::`. Sonda counts such a condition, and every one after
+  it, on its own line, covered when the switch reaches it, where Xdebug finds no code. It shows the
+  most in views, which compile with the application already up: `@case(MY_CONSTANT)`. The other
+  way round, PHP binds a class while running when one of its methods changes a type of the parent
+  to a class declared further down the file (`function find(): Order` over `function find(): Model`):
+  the conditions that name its constants are compared on their own lines, and Sonda, which takes
+  the class as bound, shows them uncovered.
 - **A php-parser older than PHP.** Sonda reads the code with php-parser, which learns the syntax
   of each PHP after it (the pipe operator `|>` of PHP 8.5 needs php-parser 5.5). A file of the
   target that PHP runs and php-parser does not parse runs without probes: the command says that it

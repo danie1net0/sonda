@@ -63,6 +63,19 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   function deixaria de fora. Dentro da closure essa variável vale null: lê-la não dá o aviso
   `Undefined variable` quando a closure é chamada, e o `get_defined_vars()` e o `compact()` da
   expressão a listam. Nenhuma reescrita mantém a referência devolvida e deixa a variável de fora.
+- **Um case que o PHP dobra pelo que só a execução sabe.** O PHP calcula, ao compilar, uma
+  condição de `case` ou de match feita de constantes e a compara na linha do `switch` ou do
+  `match`: a linha do case fica sem código. O Sonda lê o arquivo sozinho e dobra o mesmo, mas não
+  tem como saber o que está definido antes de o PHP compilar o arquivo: uma constante do usuário
+  (`define()`, `const`), uma constante de uma classe de outro arquivo já carregada, ou de uma
+  classe do arquivo que estende uma classe do PHP ou de outro arquivo. Também não dobra uma
+  constante que uma classe cita pelo próprio nome no lugar de `self::`. O Sonda conta essa condição,
+  e cada uma depois dela, na própria linha, coberta quando o switch chega nela, onde o Xdebug não
+  acha código. Aparece mais nas views, que compilam com a aplicação já de pé: `@case(MINHA_CONSTANTE)`.
+  No sentido contrário, o PHP liga uma classe só ao rodar quando um método dela troca um tipo do pai
+  por uma classe declarada mais abaixo no arquivo (`function find(): Order` sobre
+  `function find(): Model`): as condições que citam as constantes dela são comparadas na própria
+  linha, e o Sonda, que toma a classe por ligada, as mostra descobertas.
 - **Um php-parser mais antigo que o PHP.** O Sonda lê o código com o php-parser, que aprende a
   sintaxe de cada PHP depois dele (o operador pipe `|>` do PHP 8.5 pede o php-parser 5.5). Um
   arquivo do alvo que o PHP roda e o php-parser não lê roda sem sondas: o comando avisa que ele
