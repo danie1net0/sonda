@@ -146,6 +146,29 @@ it('fails to load a directory without runs', function (): void {
         ->toThrow(RuntimeException::class, "The directory {$directory} has no sonda runs.");
 });
 
+it('loads the runs of a directory whose path holds the characters of a glob pattern', function (): void {
+    $directory = TemporaryDirectory::create() . '/runs [ci] *?';
+    new Run('/cache', ['a' => ['/app/A.php', 'ka']], ['a' => [0 => 1]])->saveIn($directory);
+
+    expect(Run::loadDirectory($directory)->hits)->toBe(['a' => [0 => 1]]);
+});
+
+it('loads only the files named as runs, next to the lists and the other files of the directory', function (): void {
+    $directory = TemporaryDirectory::create();
+    new Run('/cache', ['a' => ['/app/A.php', 'ka']], [])->save($directory . '/run-1.ser');
+    file_put_contents($directory . '/loaded-1.ser', 'not a run');
+    file_put_contents($directory . '/run-1.list', 'not a run');
+
+    expect(Run::loadDirectory($directory)->files)->toBe(['a' => ['/app/A.php', 'ka']]);
+});
+
+it('fails to load a directory that is not there', function (): void {
+    $directory = TemporaryDirectory::create() . '/missing';
+
+    expect(fn (): Run => Run::loadDirectory($directory))
+        ->toThrow(RuntimeException::class, "The directory {$directory} has no sonda runs.");
+});
+
 it('keeps the cache directory of the first run when merging', function (): void {
     $merged = Run::merge([new Run('/first', [], []), new Run('/second', [], [])]);
 

@@ -7,6 +7,8 @@ namespace Sonda;
 use RuntimeException;
 use TypeError;
 
+use function str_starts_with;
+
 /**
  * What one test process collected: the instrumented files it loaded and the probes they hit.
  * With --parallel, each ParaTest worker saves its own run in the same directory.
@@ -53,7 +55,7 @@ final readonly class Run
      */
     public static function loadDirectory(string $directory): self
     {
-        $files = glob($directory . '/run-*.ser') ?: [];
+        $files = self::runFilesIn($directory);
 
         if ($files === []) {
             throw new RuntimeException("The directory {$directory} has no sonda runs.");
@@ -126,6 +128,27 @@ final readonly class Run
     public function analysisPathOf(string $cacheKey): string
     {
         return $this->cache()->analysisPath($cacheKey);
+    }
+
+    /**
+     * The run files of a directory, in name order. Listed and picked by name, not with glob(),
+     * which would read a directory such as `runs [ci]` as a pattern and find no runs in it.
+     *
+     * @return list<string>
+     */
+    private static function runFilesIn(string $directory): array
+    {
+        // Listing a missing directory would warn: the check leaves it with no runs.
+        $names = is_dir($directory) ? scandir($directory) : false;
+        $files = [];
+
+        foreach ($names ?: [] as $name) {
+            if (str_starts_with($name, 'run-') && str_ends_with($name, '.ser')) {
+                $files[] = $directory . '/' . $name;
+            }
+        }
+
+        return $files;
     }
 
     private function cache(): InstrumentationCache
