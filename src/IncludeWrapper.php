@@ -397,6 +397,21 @@ final class IncludeWrapper
     }
 
     /**
+     * Puts this wrapper back after an operation that ran with PHP's own, unless it was unregistered
+     * meanwhile: the child of an isolated test lets it go as its test begins, at a class loaded while
+     * a copy is made.
+     */
+    private static function reinstate(): void
+    {
+        if (! self::$registered) {
+            return;
+        }
+
+        stream_wrapper_unregister(self::PROTOCOL);
+        stream_wrapper_register(self::PROTOCOL, self::class);
+    }
+
+    /**
      * Runs a filesystem operation with PHP's own wrapper, then puts this one back.
      *
      * @template T
@@ -413,8 +428,7 @@ final class IncludeWrapper
         try {
             return $operation();
         } finally {
-            stream_wrapper_unregister(self::PROTOCOL);
-            stream_wrapper_register(self::PROTOCOL, self::class);
+            self::reinstate();
         }
     }
 }
