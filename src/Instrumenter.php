@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Sonda;
 
-use PhpParser\{Node, NodeTraverser, Parser, ParserFactory};
+use PhpParser\{Error, Node, NodeFinder, NodeTraverser, Parser, ParserFactory};
 use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\Ternary;
 use PhpParser\NodeVisitor\NameResolver;
 
 /**
@@ -45,6 +47,7 @@ final readonly class Instrumenter
         // The parser of the factory throws on code that does not parse: it never gives null.
         /** @var array<Node> $ast */
         $ast = $this->parser->parse($code);
+        $this->refuseUnparenthesizedTernaries($ast);
         // The names the conditions of a switch or a match fold by, as PHP resolves them: in attributes,
         // the nodes as written. A name PHP refuses, such as an import of a name in use, fails the file
         // when it is compiled, not here.
@@ -96,5 +99,35 @@ final readonly class Instrumenter
         }
 
         return sha1($contents . (int) $this->strict . (int) $this->fast);
+    }
+
+    /**
+     * php-parser takes a ternary right inside the condition of another one, without parentheses,
+     * which PHP refuses to compile unless both are short: the copy must not run where the file does
+     * not, and a probe around the inner one would give it parentheses. It fails as code that does not
+     * parse does, and the file is left to PHP, which gives its own error.
+     *
+     * @param array<Node> $ast
+     *
+     * @throws Error
+     */
+    private function refuseUnparenthesizedTernaries(array $ast): void
+    {
+        foreach (new NodeFinder()->findInstanceOf($ast, Ternary::class) as $ternary) {
+            if ($this->isUnparenthesizedNesting($ternary)) {
+                throw new Error('Unparenthesized nested ternary operators are not supported', $ternary->getAttributes());
+            }
+        }
+    }
+
+    /**
+     * A ternary right in the condition of another, without parentheses, unless both are short: one
+     * in parentheses starts past the ternary around it, which starts on them.
+     */
+    private function isUnparenthesizedNesting(Ternary $ternary): bool
+    {
+        return $ternary->cond instanceof Ternary
+            && $ternary->cond->getStartTokenPos() === $ternary->getStartTokenPos()
+            && ($ternary->if instanceof Expr || $ternary->cond->if instanceof Expr);
     }
 }
