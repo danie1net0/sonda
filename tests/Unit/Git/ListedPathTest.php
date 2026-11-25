@@ -126,6 +126,11 @@ it('compares names under normalization with intl, and by inode alone without it'
         ->and(ListedPath::onDiskNormalizing(false)->of($precomposed))->toBe($isMacOs ? $root . '/a-link.php' : $precomposed);
 });
 
+it('compares names precomposed when it normalizes, and as they are when it does not', function (): void {
+    expect(ListedPath::precomposer(true)("cafe\u{0301}.php"))->toBe("caf\u{00e9}.php")
+        ->and(ListedPath::precomposer(false)("cafe\u{0301}.php"))->toBe("cafe\u{0301}.php");
+});
+
 it('precomposes a name, and keeps one that is no UTF-8 as it is, which Normalizer refuses', function (): void {
     expect(ListedPath::precomposedForm("cafe\u{0301}.php"))->toBe("caf\u{00e9}.php")
         ->and(ListedPath::precomposedForm("\xff.php"))->toBe("\xff.php");

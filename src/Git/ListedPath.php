@@ -43,9 +43,22 @@ final class ListedPath
      */
     public static function onDiskNormalizing(bool $normalizes): self
     {
-        $precomposed = $normalizes ? self::precomposedForm(...) : static fn (string $name): string => $name;
+        return new self(static fn (string $directory): array => scandir($directory) ?: [], fileinode(...), self::precomposer($normalizes));
+    }
 
-        return new self(static fn (string $directory): array => scandir($directory) ?: [], fileinode(...), $precomposed);
+    /**
+     * What turns a name into the form names are compared in: precomposed under Unicode
+     * normalization, or the name as it is.
+     *
+     * @return Closure(string): string
+     */
+    public static function precomposer(bool $normalizes): Closure
+    {
+        if ($normalizes) {
+            return self::precomposedForm(...);
+        }
+
+        return static fn (string $name): string => $name;
     }
 
     /**
