@@ -6,7 +6,7 @@ use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
 use Sonda\Report\ReportCommand;
 
 it('requires the run directory, the source directory and the output file', function (): void {
-    expect(fn (): string => ReportCommand::run(['/runs', 'app']))
+    expect(fn (): string => ReportCommand::run(['/runs', 'app'], '/project'))
         ->toThrow(InvalidArgumentException::class, ReportCommand::USAGE);
 });
 
@@ -19,7 +19,7 @@ it('builds the report of a run directory, leaving out the excluded directories',
     new InstrumentationCache($directory . '/cache')->store('key', new InstrumentationResult('<?php', [0 => new Probe(7, true, 'Order->total', 7, 7)]));
     new Run($directory . '/cache', ['abc' => [$order, 'key']], ['abc' => [0 => 1]])->saveIn($directory . '/runs');
 
-    $message = ReportCommand::run([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov', $directory . '/app/Providers']);
+    $message = ReportCommand::run([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov', $directory . '/app/Providers'], $directory);
 
     [$data] = coverageFile($directory . '/coverage.cov');
     preg_match('/^report built in (\d+\.\d\d)s$/', $message, $duration);
@@ -38,7 +38,7 @@ it('builds the report with the three required arguments only', function (): void
     file_put_contents($provider, "<?php\n\nfinal class AppProvider\n{\n}\n");
     new Run($directory . '/cache', [], [])->saveIn($directory . '/runs');
 
-    ReportCommand::run([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov']);
+    ReportCommand::run([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov'], $directory);
 
     [$data] = coverageFile($directory . '/coverage.cov');
 
@@ -51,7 +51,7 @@ it('tells how long the report took and ends well', function (): void {
     new Run($directory . '/cache', [], [])->saveIn($directory . '/runs');
     $errorOutput = memoryStream();
 
-    $status = ReportCommand::main([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov'], $errorOutput);
+    $status = ReportCommand::main([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov'], $errorOutput, $directory);
 
     expect($status)->toBe(0)
         ->and(streamContents($errorOutput))->toMatch('/^report built in \d+\.\d\ds\n$/');
@@ -60,7 +60,7 @@ it('tells how long the report took and ends well', function (): void {
 it('ends with the usage when an argument is missing', function (): void {
     $errorOutput = memoryStream();
 
-    $status = ReportCommand::main(['/runs'], $errorOutput);
+    $status = ReportCommand::main(['/runs'], $errorOutput, '/project');
 
     expect($status)->toBe(1)
         ->and(streamContents($errorOutput))->toBe(ReportCommand::USAGE . "\n");
@@ -71,8 +71,23 @@ it('ends with the message, not a stack trace, when the runs cannot be read', fun
     mkdir($directory . '/runs');
     $errorOutput = memoryStream();
 
-    $status = ReportCommand::main([$directory . '/runs', $directory, $directory . '/coverage.cov'], $errorOutput);
+    $status = ReportCommand::main([$directory . '/runs', $directory, $directory . '/coverage.cov'], $errorOutput, $directory);
 
     expect($status)->toBe(1)
         ->and(streamContents($errorOutput))->toBe("The directory {$directory}/runs has no sonda runs.\n");
+});
+
+it('warns of each file php-parser cannot read, which the report leaves out, before it tells how long it took', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/app');
+    file_put_contents($directory . '/app/Broken.php', "<?php\n\nfunction broken( {\n");
+    file_put_contents($directory . '/app/Unclosed.php', "<?php\n\n\$value = [1, 2;\n");
+    new Run($directory . '/cache', [], [])->saveIn($directory . '/runs');
+    $errorOutput = memoryStream();
+
+    $status = ReportCommand::main([$directory . '/runs', $directory . '/app', $directory . '/coverage.cov'], $errorOutput, $directory);
+
+    expect($status)->toBe(0)
+        ->and(streamContents($errorOutput))->toMatch('#^Warning: php-parser cannot read app/Broken\.php, so the report leaves it out: Syntax error, [^\n]+ on line 3\n'
+            . 'Warning: php-parser cannot read app/Unclosed\.php, so the report leaves it out: [^\n]+\nreport built in \d+\.\d\ds\n$#');
 });

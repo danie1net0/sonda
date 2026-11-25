@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
-use Sonda\Report\ReportWriter;
+use Sonda\Report\{ReportWriter, UnparsableFiles};
 
 it('writes a php-code-coverage file with the lines and branches of the run', function (): void {
     $directory = TemporaryDirectory::create();
@@ -49,6 +49,24 @@ it('writes a php-code-coverage file with the lines and branches of the run', fun
 });
 
 it('refuses an empty output path', function (): void {
-    expect(fn () => ReportWriter::write(new Run('/cache', [], []), ['/app'], [], ''))
+    expect(fn (): UnparsableFiles => ReportWriter::write(new Run('/cache', [], []), ['/app'], [], ''))
         ->toThrow(InvalidArgumentException::class, 'The report path cannot be empty.');
+});
+
+it('leaves out of the report a file php-parser cannot read, and gives back what it left out', function (): void {
+    $directory = TemporaryDirectory::create();
+    mkdir($directory . '/app');
+    $fine = $directory . '/app/Fine.php';
+    $broken = $directory . '/app/Broken.php';
+    file_put_contents($fine, "<?php\n\nfunction fine(): int\n{\n    return 1;\n}\n");
+    file_put_contents($broken, "<?php\n\nfunction broken( {\n");
+    $output = $directory . '/coverage.cov';
+
+    $unparsable = ReportWriter::write(new Run($directory . '/cache', [], []), [$directory . '/app'], [], $output);
+
+    [$data] = coverageFile($output);
+
+    expect(array_keys($data->lineCoverage()))->toBe([$fine])
+        ->and(array_keys($unparsable->errors))->toBe([$broken])
+        ->and($unparsable->readable)->toBe([$fine]);
 });

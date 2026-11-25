@@ -22,4 +22,4 @@ require __DIR__ . '/autoload.php';
 $arguments = $_SERVER['argv'] ?? null;
 $strings = is_array($arguments) ? array_values(array_filter($arguments, is_string(...))) : [];
 
-exit(ReportCommand::main(array_slice($strings, 1), STDERR));
+exit(ReportCommand::main(array_slice($strings, 1), STDERR, $projectRoot));
