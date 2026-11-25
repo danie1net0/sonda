@@ -2475,6 +2475,7 @@ it('warns of an undefined value around ?-> where PHP does, and only there, insid
     'a variable before ?-> of a call before ?-> in isset' => ['isset($user?->profile()?->address()->street)'],
     'a variable before ?-> in empty' => ['empty($user?->name)'],
     'a variable before ?-> of a call that empty takes as an expression' => ['empty($user?->profile())'],
+    'a variable before ?-> before a call that empty takes as an expression' => ['empty($user?->profile->name())'],
     'a variable before ?-> of a call in empty' => ['empty($user?->profile()->name)'],
     'a key before ?-> on the left of ??' => ["\$data['user']?->name ?? 'none'"],
     'a variable before ?-> of a call on the left of ??' => ["\$user?->profile() ?? 'none'"],
