@@ -104,6 +104,54 @@ it('commits the conclusion of a merge without formatting it', function (array $s
         ->and($output)->toBe('');
 })->with('hook shells');
 
+it('stages the formatted copy of each staged file, whatever its name', function (array $shell): void {
+    $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
+    // A space, a quote, an accent and a glob: xargs splits on the first and stops on the second, git quotes the
+    // third, and as a pathspec the fourth matches a.php, which is not staged.
+    $names = ['my file.php', "it's.php", 'ação.php', '[a].php'];
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/a.php', 'base');
+    commitAll($repository);
+
+    foreach ($names as $name) {
+        file_put_contents($repository . '/' . $name, 'raw');
+        Git::run($repository, ['add', '--', $name]);
+    }
+
+    [$status, $output] = commandStatusAndOutput([...$shell, $hook], $repository, environmentWithFormattingComposer());
+
+    $staged = [];
+
+    foreach ($names as $name) {
+        $staged[$name] = Git::run($repository, ['show', ':' . $name]);
+    }
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('Code formatted successfully!')
+        ->and($staged)->toBe(['my file.php' => 'formatted', "it's.php" => 'formatted', 'ação.php' => 'formatted', '[a].php' => 'formatted'])
+        ->and(Git::run($repository, ['show', ':a.php']))->toBe('base');
+})->with('hook shells');
+
+it('stops the commit when the formatted copy cannot go back to the stage', function (array $shell): void {
+    $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/a.php', 'base');
+    commitAll($repository);
+    file_put_contents($repository . '/b.php', 'raw');
+    Git::run($repository, ['add', 'b.php']);
+    // Another git holds the index while the formatting runs: git add cannot write it.
+    $environment = environmentWithFormattingComposer();
+    file_put_contents($repository . '/.git/index.lock', '');
+
+    [$status, $output] = commandStatusAndOutput([...$shell, $hook], $repository, $environment);
+
+    expect($status)->not->toBe(0, $output)
+        ->and($output)->toContain('index.lock')
+        ->and($output)->not->toContain('Code formatted successfully!');
+})->with('hook shells');
+
 it('leaves ORIG_HEAD where a reset put it', function (array $shell): void {
     $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
     $repository = TemporaryDirectory::create();
