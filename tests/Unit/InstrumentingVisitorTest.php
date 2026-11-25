@@ -1714,6 +1714,22 @@ it('leaves that line alone in an assignment a statement only runs, in a ternary 
     PHP . "\n"));
 });
 
+it('leaves that line alone in a `??=` a statement only runs, which assigns on the line of its variable', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $a ??= $c
+        ? 'c'
+        : 'd';
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$a ??= {o1}$c
+        ? {o2}'c'{c}
+        : {o3}'d'{c}{c};
+    PHP . "\n"));
+});
+
 it('wraps match arms and their non-literal conditions', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php

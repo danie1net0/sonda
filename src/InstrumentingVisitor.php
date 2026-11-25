@@ -894,11 +894,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A value a statement only computes, or only assigns, is used by nothing on the line it ends: an
-     * assignment is compiled on the line of its variable. A destructuring is not, nor a compound one.
+     * assignment is compiled on the line of its variable, `??=` included. A destructuring is not, nor
+     * another compound assignment.
      */
     private function markUnusedValue(Expr $expression): void
     {
-        if ($expression instanceof Assign && ! $expression->var instanceof List_) {
+        if (($expression instanceof Assign && ! $expression->var instanceof List_) || $expression instanceof CoalesceAssignment) {
             $this->markUnusedValue($expression->expr);
         }
 
