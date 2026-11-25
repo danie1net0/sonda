@@ -7,7 +7,7 @@ namespace Sonda;
 use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
+use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
@@ -1171,6 +1171,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $conditions = [...$conditions, ...$arm->conds ?? []];
         }
 
+        $this->continuationProbe($node);
+
         $comparisons = $this->conditionFolding()->matchComparisons($conditions);
         $index = 0;
 
@@ -1182,6 +1184,44 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
             $this->wrapConditional($arm->body, true);
         }
+    }
+
+    /**
+     * The expression around a match goes on past it, whenever the match gives a value: a probe right
+     * after the match, on those lines, runs as the code there does. php-code-coverage counts them with
+     * the first line of the statement, which an arm on that line takes into its own branch.
+     */
+    private function continuationProbe(Match_ $node): void
+    {
+        $lines = array_values(array_filter(
+            $this->evaluatedLines($this->evaluationRoot($node), []),
+            static fn (int $line): bool => $line > $node->getEndLine(),
+        ));
+
+        if ($lines === []) {
+            return;
+        }
+
+        $line = array_shift($lines);
+
+        $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line, $lines)), $node);
+    }
+
+    /**
+     * The part of an expression evaluated whenever a node of it is: up to the statement, the function,
+     * or the operand evaluated only on some paths it is in. Every node but those at the top of the
+     * file, which are statements, has a parent.
+     */
+    private function evaluationRoot(Node $node): Node
+    {
+        /** @var Node $parent */
+        $parent = $node->getAttribute('parent');
+
+        if (isset($this->conditionalOperands[$node]) || $parent instanceof Stmt || $parent instanceof FunctionLike) {
+            return $node;
+        }
+
+        return $this->evaluationRoot($parent);
     }
 
     private function matchCondition(Expr $condition, ?Expr $compared): void
@@ -1702,10 +1742,24 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function ownLines(Expr $expression): array
     {
-        $lines = range($expression->getStartLine(), $expression->getEndLine());
+        return $this->evaluatedLines($expression, [$expression->getEndLine()]);
+    }
+
+    /**
+     * The lines a node runs on whenever it is evaluated: not those of nested functions but the first,
+     * nor those only an operand evaluated on some paths holds, unless a part evaluated whenever the
+     * node is starts there, or the line is one of those given.
+     *
+     * @param list<int> $unconditionalLines
+     *
+     * @return list<int>
+     */
+    private function evaluatedLines(Node $node, array $unconditionalLines): array
+    {
+        $lines = range($node->getStartLine(), $node->getEndLine());
         $functions = new NodeFinder()->find(
-            $expression,
-            static fn (Node $node): bool => $node instanceof Closure || $node instanceof ArrowFunction,
+            $node,
+            static fn (Node $found): bool => $found instanceof Closure || $found instanceof ArrowFunction,
         );
 
         foreach ($functions as $function) {
@@ -1713,8 +1767,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $conditionalLines = [];
-        $unconditionalLines = [$expression->getEndLine()];
-        $this->collectEvaluationLines($expression, false, $conditionalLines, $unconditionalLines);
+        $this->collectEvaluationLines($node, false, $conditionalLines, $unconditionalLines);
 
         return array_values(array_diff($lines, array_diff($conditionalLines, $unconditionalLines)));
     }

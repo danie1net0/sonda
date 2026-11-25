@@ -8,7 +8,7 @@ use PhpParser\{Error, Node, NodeFinder, NodeTraverser, Parser, ParserFactory};
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Ternary;
-use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\NodeVisitor\{NameResolver, ParentConnectingVisitor};
 
 /**
  * Source-level instrumenter: inserts probe text, which holds no newline, at byte offsets of the
@@ -50,8 +50,9 @@ final readonly class Instrumenter
         $this->refuseUnparenthesizedTernaries($ast);
         // The names the conditions of a switch or a match fold by, as PHP resolves them: in attributes,
         // the nodes as written. A name PHP refuses, such as an import of a name in use, fails the file
-        // when it is compiled, not here.
-        new NodeTraverser(new NameResolver(new Collecting(), ['replaceNodes' => false]))->traverse($ast);
+        // when it is compiled, not here. The parent of each node, in an attribute too, tells the
+        // expression a match is part of.
+        new NodeTraverser(new NameResolver(new Collecting(), ['replaceNodes' => false]), new ParentConnectingVisitor())->traverse($ast);
 
         $visitor = new InstrumentingVisitor($this->parser->getTokens(), $code, $fileId, $path, $this->strict, $this->fast, $mainScope);
         $visitor->instrumentTopLevel($ast);

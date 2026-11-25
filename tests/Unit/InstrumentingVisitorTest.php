@@ -1979,6 +1979,7 @@ it('runs the probe of the line a ternary, ?? or match ends on only once what PHP
     'a short ternary' => ["<?php\nreturn intdiv(1, 0)\n    ?: 'q';\n", 3],
     'a ??' => ["<?php\nreturn [intdiv(1, 0)][1]\n    ?? 'q';\n", 3],
     'a match' => ["<?php\nreturn match (intdiv(1, 0)) {\n    1 => 'a',\n    2 => 'b',\n};\n", 4],
+    'what goes on past a match whose arm throws' => ["<?php\nreturn match (1) { 1 => intdiv(1, 0), default => 2 }\n    + 1;\n", 3],
 ]);
 
 it('runs the probe of that line after the value is known, which stays a value, as the reference of a foreach takes it', function (): void {
@@ -2554,6 +2555,53 @@ it('probes every match condition after one that runs code, which PHP compares on
         {o6}-2{c}, {o7}2{c}, {o8}'x' . 'y'{c} => {o9}'after'{c},
     };
     PHP . "\n"));
+});
+
+it('probes right after a match gives its value the lines past it where the expression around it goes on', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $x = match ($a) { 1 => 1, default => 2 }
+        + 1;
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$x = {a}match ({a}$a{z1}) { {o3}1{c} => {o4}1{c}, default => {o5}2{c} }{z2}
+        + 1;
+    PHP . "\n"))
+        ->and($probes[2])->toEqual(new Probe(3, false, '{main}', 3, 3));
+});
+
+it('leaves out of the lines past a match those of the code around the function it is the body of', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $f = g(fn () => match ($a) { 1 => 1, default => 2 },
+        $b);
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$f = g(fn () => {o1}match ({a}$a{z2}) { {o3}1{c} => {o4}1{c}, default => {o5}2{c} }{c},
+        $b);
+    PHP . "\n"));
+});
+
+it('leaves out of the lines past a match those of nested functions but the first, and of operands evaluated on some paths', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return g(match ($a) { 1 => 1, default => 2 },
+        function () {
+            return 1;
+        },
+        $c);
+    $y = match ($a) { 1 => 1, default => 2 }
+        && $b;
+    match ($a) { 1 => 1, default => 2 };
+    PHP . "\n");
+
+    expect($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3, [6]))
+        ->and($code)->toContain(expected("{p1}\$y = match ({a}\$a{z10})"))
+        ->and($code)->toContain(expected("{p2}match ({a}\$a{z14}) { {o15}1{c} => {o16}1{c}, default => {o17}2{c} };"));
 });
 
 it('marks the line of the last arm whenever the match runs', function (): void {
