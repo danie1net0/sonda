@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use Sonda\Pattern;
 use Throwable;
 
-use function max, preg_match, str_contains, str_replace, str_starts_with, substr, trim;
+use function max, preg_match, str_contains, str_replace, substr, trim;
 
 /**
  * Which line of a Blade template each line of its compiled PHP comes from.
@@ -29,7 +29,10 @@ use function max, preg_match, str_contains, str_replace, str_starts_with, substr
  * A component tag gets one marker, at its start, and none inside it: the compiler reads the
  * attributes of the tag, and a marker among them (before `{{ $attributes }}` or `@class`) breaks
  * the tag, which then compiles to other lines. Its own lines end at that line: Blade compiles the
- * tag to lines of its own, not to the lines of its attributes. Only a tag Blade compiles is a
+ * tag to lines of its own, not to the lines of its attributes, and none of them lines up with the
+ * text of the tag, which the compiled component repeats as it stands (a multi-line attribute
+ * value). A comment, which Blade removes with its line breaks, and `@props`, which it expands to
+ * lines of its own, go the same way. Only a tag Blade compiles is a
  * component tag: a namespaced XML element (`<v:roundrect>`) or a prefix without its precompiler
  * stays text once compiled, and the constructs inside it get their own markers, as inside a custom
  * HTML element.
@@ -41,10 +44,10 @@ use function max, preg_match, str_contains, str_replace, str_starts_with, substr
  */
 final class LineMap
 {
-    /** The first and the last line of a construct. */
-    private const string MARKER = '|---SONDA:%d-%d---|';
+    /** The first line of a construct, the last line Blade keeps of it and the line its text lines up after. */
+    private const string MARKER = '|---SONDA:%d-%d-%d---|';
 
-    private const string MARKER_PATTERN = '/\|---SONDA:(\d+)-(\d+)---\|/';
+    private const string MARKER_PATTERN = '/\|---SONDA:(\d+)-(\d+)-(\d+)---\|/';
 
     /** The start of a tag that may be a component, `<x-`, `<x:` or a prefix such as `livewire:`, before its name. */
     private const string COMPONENT_START = '<\s*(?=x[-:]|\w+:)';
@@ -70,8 +73,11 @@ final class LineMap
      * that the real one keeps as text. A directive name may hold a namespace (`@money::sum`), as
      * Blade's own pattern and its custom directives allow.
      */
-    private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
+    private const string CONSTRUCT_PATTERN = '/@?\{\{--.*?--\}\}|@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
         . self::COMPONENT_TAG . '|' . self::TAG_START . '/s';
+
+    /** The constructs Blade compiles to lines of their own: a tag, a comment and `@props`. */
+    private const string OWN_LINES_PATTERN = '/^(?:<|@?\{\{--|@props\b)/';
 
     /** How many lines two lists may differ in before they are no longer lined up by the shortest edit between them. */
     private const int MAX_EDITS = 500;
@@ -145,11 +151,13 @@ final class LineMap
 
     /**
      * For the compiled lines without a marker, the template line with the same text between the
-     * construct marked before them and the next one, both lines included: past the last marker, up
-     * to the end of the template. An empty line has no text to line up.
+     * construct marked before them and the next one: from the line after the first line of the
+     * construct before them (after its last line, for one compiled to lines of its own) to the first
+     * line of the next one, included; past the last marker, up to the end of the template. An empty
+     * line has no text to line up.
      *
      * @param list<string> $compiledLines
-     * @param array<int, array{int, int}> $markers
+     * @param array<int, array{int, int, int}> $markers
      * @param list<string> $templateLines trimmed
      *
      * @return array<int, int> compiled index => template line
@@ -164,7 +172,7 @@ final class LineMap
             if (isset($markers[$index])) {
                 $sameText += self::lineUpText($between, $templateLines, $firstLine, $markers[$index][0]);
                 $between = [];
-                $firstLine = $markers[$index][0] + 1;
+                $firstLine = $markers[$index][2] + 1;
 
                 continue;
             }
@@ -321,13 +329,13 @@ final class LineMap
 
     /**
      * For each compiled line whose matching line of the marked compilation has markers, the template
-     * line the first marker names and the last line of the construct of the last one, which goes on
-     * past the line.
+     * line the first marker names, and the last line of the construct of the last one, which goes on
+     * past the line, with the line after which the text that follows it lines up.
      *
      * @param list<string> $compiledLines
      * @param list<string> $markedLines
      *
-     * @return array<int, array{int, int}> compiled index => [template line, last line of the construct]
+     * @return array<int, array{int, int, int}> compiled index => [template line, last line of the construct, line the text lines up after]
      */
     private static function markers(array $compiledLines, array $markedLines): array
     {
@@ -336,7 +344,7 @@ final class LineMap
 
         foreach (self::lineUp($compiledLines, $unmarkedLines) as $compiledIndex => $markedIndex) {
             if (preg_match_all(self::MARKER_PATTERN, $markedLines[$markedIndex], $matches, PREG_SET_ORDER) > 0) {
-                $markers[$compiledIndex] = [(int) $matches[0][1], (int) $matches[count($matches) - 1][2]];
+                $markers[$compiledIndex] = [(int) $matches[0][1], (int) $matches[count($matches) - 1][2], (int) $matches[count($matches) - 1][3]];
             }
         }
 
@@ -511,25 +519,24 @@ final class LineMap
         return $template;
     }
 
-    /** The marker of a construct at the offset given: its first line and the last line Blade keeps of it. */
+    /**
+     * The marker of a construct at the offset given: its first line, the last line Blade keeps of it
+     * and the line after which the compiled lines line up with the text of the template. Blade keeps
+     * the line breaks of an echo and of the arguments of a directive: the construct goes on to its
+     * last line, and the text after its first line may line up. It compiles a tag, a comment and
+     * `@props` to lines of its own, which keep none of those of the construct: the construct ends on
+     * its first line, and no compiled line lines up with its own text, which the compiled code of a
+     * component repeats as it stands.
+     */
     private static function markerAt(string $template, int $offset, string $construct): string
     {
         $line = substr_count($template, "\n", 0, $offset) + 1;
+        $lastLine = $line + substr_count($construct, "\n");
 
-        return sprintf(self::MARKER, $line, self::lastLine($construct, $line));
-    }
-
-    /**
-     * The last line Blade keeps of a construct that starts on the line given: that of the end of an
-     * echo or of the arguments of a directive, and the first one for a tag, which it compiles to
-     * lines of its own.
-     */
-    private static function lastLine(string $construct, int $line): int
-    {
-        if (str_starts_with($construct, '<')) {
-            return $line;
+        if (preg_match(self::OWN_LINES_PATTERN, $construct) === 1) {
+            return sprintf(self::MARKER, $line, $line, $lastLine);
         }
 
-        return $line + substr_count($construct, "\n");
+        return sprintf(self::MARKER, $line, $lastLine, $line);
     }
 }

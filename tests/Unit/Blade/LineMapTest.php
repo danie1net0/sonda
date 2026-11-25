@@ -196,13 +196,13 @@ it('goes on along the construct that the last marker of a line starts', function
 it('ends an echo without its closing braces at its own line', function (): void {
     $marked = markedTemplate("{{ \$a\n{!! \$b\n@if (\$c\n");
 
-    expect($marked)->toBe("|---SONDA:1-1---|{{ \$a\n|---SONDA:2-2---|{!! \$b\n|---SONDA:3-3---|@if (\$c\n");
+    expect($marked)->toBe("|---SONDA:1-1-1---|{{ \$a\n|---SONDA:2-2-2---|{!! \$b\n|---SONDA:3-3-3---|@if (\$c\n");
 });
 
 it('ends a directive at the parenthesis that closes its arguments, a raw echo at its closing marks', function (): void {
     $marked = markedTemplate("@if (\$a\n    && (\$b\n    || \$c))\n{!! \$d\n!!}\n@endif");
 
-    expect($marked)->toBe("|---SONDA:1-3---|@if (\$a\n    && (\$b\n    || \$c))\n|---SONDA:4-5---|{!! \$d\n!!}\n|---SONDA:6-6---|@endif");
+    expect($marked)->toBe("|---SONDA:1-3-1---|@if (\$a\n    && (\$b\n    || \$c))\n|---SONDA:4-5-4---|{!! \$d\n!!}\n|---SONDA:6-6-6---|@endif");
 });
 
 it('ends the arguments of a directive at their own closing parenthesis, past the parentheses inside strings', function (): void {
@@ -216,10 +216,10 @@ it('ends the arguments of a directive at their own closing parenthesis, past the
     $marked = markedTemplate($template);
 
     expect($marked)->toBe(<<<'MARKED'
-    |---SONDA:1-1---|@if(str_starts_with($a, '('))
-    |---SONDA:2-2---|{{ $b }}
-    |---SONDA:3-3---|@if($c === ")\"" || $c === '\'(')
-    <p>|---SONDA:4-4---|{{ rtrim($d, ')') }}</p>
+    |---SONDA:1-1-1---|@if(str_starts_with($a, '('))
+    |---SONDA:2-2-2---|{{ $b }}
+    |---SONDA:3-3-3---|@if($c === ")\"" || $c === '\'(')
+    <p>|---SONDA:4-4-4---|{{ rtrim($d, ')') }}</p>
     MARKED);
 });
 
@@ -243,14 +243,14 @@ it('marks a namespaced directive with its arguments, as Blade compiles it', func
     $template = "<div>\n@money::sum(\n    \$a,\n    \$b\n)\n<p>{{ \$x }}</p>\n</div>\n";
     $compiled = $compiler->compileString($template);
 
-    expect(markedTemplate("@money::sum(\n    \$a\n)"))->toBe("|---SONDA:1-3---|@money::sum(\n    \$a\n)")
+    expect(markedTemplate("@money::sum(\n    \$a\n)"))->toBe("|---SONDA:1-3-1---|@money::sum(\n    \$a\n)")
         ->and(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 6, 5 => 7, 6 => 7]);
 });
 
 it('marks an escaped directive before both of its at signs, so the marked compilation keeps it as text too', function (): void {
     $marked = markedTemplate("<p>{{ \$a }} uses @@error('email')</p>\n@@verbatim\n");
 
-    expect($marked)->toBe("<p>|---SONDA:1-1---|{{ \$a }} uses |---SONDA:1-1---|@@error('email')</p>\n|---SONDA:2-2---|@@verbatim\n");
+    expect($marked)->toBe("<p>|---SONDA:1-1-1---|{{ \$a }} uses |---SONDA:1-1-1---|@@error('email')</p>\n|---SONDA:2-2-2---|@@verbatim\n");
 });
 
 it('maps the lines after an escaped directive that Blade would compile to several lines', function (): void {
@@ -279,6 +279,39 @@ it('marks a component tag once, at its start, so its attributes still compile an
         ->and(array_unique(array_values(linesContaining($compiled, $map, '$__componentOriginal'))))->toBe([2])
         ->and(array_values(linesContaining($compiled, $map, 'endif')))->toContain(8)
         ->and(array_values(linesContaining($compiled, $map, 'echo e($after)')))->toBe([9]);
+});
+
+it('keeps the compiled lines of a component tag on its line, past the attribute lines the component repeats', function (): void {
+    $container = new Container();
+    $container->instance(Factory::class, test()->createStub(Factory::class));
+    Container::setInstance($container);
+    $compiler = bladeCompiler();
+    $compiler->component(LineMapCard::class, 'card');
+
+    // The compiled component repeats the lines of the match as they stand: none of them is a line of the tag.
+    $template = "<div>\n    <x-card\n        :title=\"match (true) {\n            \$a => 'warning',\n            default => 'danger',\n        }\"\n    />\n</div>\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect(array_values(array_unique($map)))->toBe([1, 2, 8])
+        ->and(array_values(linesContaining($compiled, $map, "default => 'danger',")))->toBe([2])
+        ->and(array_values(linesContaining($compiled, $map, '</div>')))->toBe([8]);
+});
+
+it('maps the lines after a multi-line comment past its last line, not to a line inside it with the same text', function (string $template, array $expected): void {
+    $compiler = bladeCompiler();
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe($expected);
+})->with([
+    'a comment' => ["<h1>{{ \$title }}</h1>\n{{--\n<?php \$total = count(\$items); ?>\n<p>old</p>\n--}}\n<?php \$total = count(\$items); ?>\n<p>{{ \$total }}</p>\n", [1 => 1, 2 => 2, 3 => 6, 4 => 7, 5 => 7]],
+    'a comment with an echo inside it' => ["{{-- {{ \$a }}\n<?php \$b = 1; ?>\n--}}\n<?php \$b = 1; ?>\n", [1 => 1, 2 => 4, 3 => 4]],
+]);
+
+it('marks a comment, escaped or not, up to its own end, past an echo inside it', function (): void {
+    expect(markedTemplate("{{-- {{ \$a }}\nb --}}\n{{ \$c }}"))->toBe("|---SONDA:1-1-2---|{{-- {{ \$a }}\nb --}}\n|---SONDA:3-3-3---|{{ \$c }}")
+        ->and(markedTemplate("@{{-- {{ \$a }}\nb --}}"))->toBe("|---SONDA:1-1-2---|@{{-- {{ \$a }}\nb --}}");
 });
 
 it('keeps the markers inside a custom HTML element, which Blade compiles as text', function (): void {
@@ -367,7 +400,7 @@ it('ends a component tag at its own closing bracket, past quotes, echos and pare
     $template = "<x-a b=\"1 > 0\" c='>' {{ \$d->e }} {!! \$f->g !!} @h(\$i > (1)) { ( >\n{{ \$after }}\n";
 
     $markers = [];
-    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', markedTemplate($template), $markers);
+    preg_match_all('/\\|---SONDA:(\\d+)-\\d+-\\d+---\\|/', markedTemplate($template), $markers);
 
     expect($markers[1])->toBe(['1', '2'])
         ->and(LineMap::of($template, $template, $compile))->toBe([1 => 1, 2 => 2, 3 => 2]);
@@ -377,7 +410,7 @@ it('ends an unclosed component tag at the end of the template', function (): voi
     $template = "<x-a\n{{ \$b }}";
 
     $markers = [];
-    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', markedTemplate($template), $markers);
+    preg_match_all('/\\|---SONDA:(\\d+)-\\d+-\\d+---\\|/', markedTemplate($template), $markers);
 
     expect($markers[1])->toBe(['1']);
 });
@@ -399,7 +432,7 @@ it('looks for the text of a line after a construct past the line of the construc
 it('counts the lines of the marker from the first character of the template', function (): void {
     $marked = markedTemplate("\n{{ \$a }}");
 
-    expect($marked)->toBe("\n|---SONDA:2-2---|{{ \$a }}");
+    expect($marked)->toBe("\n|---SONDA:2-2-2---|{{ \$a }}");
 });
 
 it('lines up only the runs of other lines that have as many lines on both sides', function (): void {
@@ -554,20 +587,21 @@ it('reports the lines of an Alpine object after @props on their own lines', func
 
 it('looks for the text of a compiled line between the construct before it and the next one, not past it', function (): void {
     // The compiled "y" comes before the compiled `@b`: line 3, past `@b`, is no line of it.
-    $compile = static fn (string $template): string => str_contains($template, '|---SONDA:') ? "|---SONDA:1-1---|A\ny\n|---SONDA:2-2---|B\n" : "A\ny\nB\n";
+    $compile = static fn (string $template): string => str_contains($template, '|---SONDA:') ? "|---SONDA:1-1-1---|A\ny\n|---SONDA:2-2-2---|B\n" : "A\ny\nB\n";
 
     expect(LineMap::of("@a\n@b\ny\n", "A\ny\nB\n", $compile))->toBe([1 => 1, 2 => 1, 3 => 2, 4 => 2]);
 });
 
-it('takes no line before the last one mapped for a line of the arguments of @props', function (): void {
+it('keeps the whole expansion of a multi-line @props on its first line, past the lines of its arguments', function (): void {
     $compiler = bladeCompiler();
+    // Blade expands `@props` to lines of its own, the arguments twice among them: none of them is a line of the arguments.
     $template = "@props([\n    'a' => 1,\n    'b' => 2,\n])\n<p>{{ \$a }}</p>\n";
     $compiled = $compiler->compileString($template);
 
     $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
 
-    expect(isMonotonic($map))->toBeTrue()
-        ->and(array_values(linesContaining($compiled, $map, "'a' => 1,")))->toBe([4, 4])
+    expect(array_values(array_unique($map)))->toBe([1, 5])
+        ->and(array_values(linesContaining($compiled, $map, "'a' => 1,")))->toBe([1, 1])
         ->and(array_values(linesContaining($compiled, $map, 'echo e($a)')))->toBe([5]);
 });
 
@@ -599,7 +633,7 @@ it('maps each compiled line to the first line with its text past the last one fo
 
 it('looks for no text between a construct and a construct of an earlier line after it', function (): void {
     // A compiler that moves `@a` after `@b`: the "y" between them takes no line of the template.
-    $compile = static fn (string $template): string => str_contains($template, '|---SONDA:') ? "|---SONDA:3-3---|B\ny\n|---SONDA:1-1---|A\n" : "B\ny\nA\n";
+    $compile = static fn (string $template): string => str_contains($template, '|---SONDA:') ? "|---SONDA:3-3-3---|B\ny\n|---SONDA:1-1-1---|A\n" : "B\ny\nA\n";
 
     expect(LineMap::of("@a\ny\n@b\ny\ny\ny\n", "B\ny\nA\n", $compile))->toBe([1 => 3, 2 => 3, 3 => 1, 4 => 1]);
 });
@@ -612,20 +646,20 @@ function fixedCompiler(string $compiled, string $marked): Closure
 
 it('takes a template line once: a line the construct went on to takes no compiled line by its text', function (): void {
     // "B" takes line 2 as the next line of `@a`: the compiled "x" of line 2 goes on to line 3.
-    $compile = fixedCompiler("A(\nB\nx\n)\n", "|---SONDA:1-3---|A(\nB\nx\n)\n");
+    $compile = fixedCompiler("A(\nB\nx\n)\n", "|---SONDA:1-3-1---|A(\nB\nx\n)\n");
 
     expect(LineMap::of("@a(\nx\n)\n", "A(\nB\nx\n)\n", $compile))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3, 5 => 3]);
 });
 
 it('looks for the text of a compiled line up to the first line of the next construct, not along it', function (): void {
-    $compile = fixedCompiler("A\ny\nB\n", "|---SONDA:1-1---|A\ny\n|---SONDA:2-4---|B\n");
+    $compile = fixedCompiler("A\ny\nB\n", "|---SONDA:1-1-1---|A\ny\n|---SONDA:2-4-2---|B\n");
 
     expect(LineMap::of("@a\n@b(\ny\n)\n", "A\ny\nB\n", $compile))->toBe([1 => 1, 2 => 1, 3 => 2, 4 => 3]);
 });
 
 it('looks for the text of the compiled lines of a construct along its own lines', function (): void {
     // The compiler leaves out the line "x": "y" and ")" take their own lines by their text.
-    $compile = fixedCompiler("A(\ny\n)\n", "|---SONDA:1-4---|A(\ny\n)\n");
+    $compile = fixedCompiler("A(\ny\n)\n", "|---SONDA:1-4-1---|A(\ny\n)\n");
 
     expect(LineMap::of("@a(\nx\ny\n)\n", "A(\ny\n)\n", $compile))->toBe([1 => 1, 2 => 3, 3 => 4, 4 => 4]);
 });
