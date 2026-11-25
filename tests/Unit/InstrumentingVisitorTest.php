@@ -1558,8 +1558,7 @@ it('gives a statement the line PHP runs first when it is not the line of the key
 
     expect($probes[0]->extraLines)->toBe($extraLines);
 })->with([
-    'an if' => ["if (\n    strlen(\$value) > 1\n) {\n    echo 1;\n}", [3]],
-    'an if on one line' => ["if (strlen(\$value) > 1) {\n    echo 1;\n}", []],
+    'an if, which counts on the line of its condition' => ["if (\n    strlen(\$value) > 1\n) {\n    echo 1;\n}", []],
     'a while' => ["while (\n    \$value > 0\n) {\n    \$value--;\n}", [3]],
     'a foreach' => ["foreach (\n    \$items as \$item\n) {\n    echo \$item;\n}", [3]],
     'a for from its first initializer' => ["for (\n    \$index = 0;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3]],
@@ -1693,61 +1692,95 @@ it('probes the left operand deciding alone in strict mode, except for ??', funct
 it('nests the short-circuit pass-through around a chained left operand and its line probe', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    if (
+    $valid =
         $a !== '' &&
         $b &&
-        $c
-    ) {
-        echo 1;
-    }
+        $c;
     PHP . "\n", strict: true);
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if (
-        {s4:false}{s6:false}{o7}$a !== ''{c}) &&
-        {o5}$b{c}) &&
-        {o3}$c{c}
-    ) {
-        {p1}echo 1;
-    } else { {p2} }
+    {p0}$valid =
+        {s2:false}{s4:false}{o5}$a !== ''{c}) &&
+        {o3}$b{c}) &&
+        {o1}$c{c};
     PHP . "\n"))
-        ->and($probes[3])->toEqual(new Probe(5, true, '{main}', 5, 5))
-        ->and($probes[4])->toEqual(new Probe(null, true, '{main}', 3, 4))
-        ->and($probes[5])->toEqual(new Probe(4, true, '{main}', 4, 4))
-        ->and($probes[6])->toEqual(new Probe(null, true, '{main}', 3, 3))
-        ->and($probes[7])->toEqual(new Probe(3, false, '{main}', 3, 3));
+        ->and($probes[1])->toEqual(new Probe(5, true, '{main}', 5, 5))
+        ->and($probes[2])->toEqual(new Probe(null, true, '{main}', 3, 4))
+        ->and($probes[3])->toEqual(new Probe(4, true, '{main}', 4, 4))
+        ->and($probes[4])->toEqual(new Probe(null, true, '{main}', 3, 3))
+        ->and($probes[5])->toEqual(new Probe(3, false, '{main}', 3, 3));
 });
 
 it('probes the leftmost operand when it has a line of its own', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    if (
+    $valid =
         $a !== '' &&
         $b &&
-        $c
-    ) {
-        echo 1;
-    }
+        $c;
     PHP . "\n");
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if (
-        {o4}$a !== ''{c} &&
-        {o3}$b{c} &&
-        {o2}$c{c}
-    ) {
-        {p1}echo 1;
-    }
+    {p0}$valid =
+        {o3}$a !== ''{c} &&
+        {o2}$b{c} &&
+        {o1}$c{c};
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0, [3]),
-            1 => new Probe(7, true, '{main}', 7, 7),
-            2 => new Probe(5, true, '{main}', 5, 5),
-            3 => new Probe(4, true, '{main}', 4, 4),
-            4 => new Probe(3, false, '{main}', 3, 3),
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(5, true, '{main}', 5, 5),
+            2 => new Probe(4, true, '{main}', 4, 4),
+            3 => new Probe(3, false, '{main}', 3, 3),
         ]);
+});
+
+it('counts an if on the line PHP compiles its condition on, which a unary operator or a cast takes from its operand', function (string $condition, int $line): void {
+    [$code, $probes] = instrumentCode("<?php\nif ({$condition}) {\n    echo 1;\n}\n");
+
+    expect($probes[0])->toEqual(new Probe($line, false, '{main}', 0, 0))
+        ->and(array_filter($probes, static fn (Probe $probe): bool => $probe->line < $line))->toBe([])
+        ->and($code)->toStartWith(expected("<?php\n{p0}if ("));
+})->with([
+    'on the line of the keyword' => ['$a && $b', 2],
+    'on a line of its own' => ["\n    \$a\n    && \$b\n", 3],
+    'a not' => ["!\n    \$a", 3],
+    'a bitwise not' => ["~\n    \$a", 3],
+    'a minus' => ["-\n    count(\$a)", 3],
+    'a plus' => ["+\n    count(\$a)", 3],
+    'a cast' => ["(bool)\n    \$a", 3],
+    'a silenced call' => ["@\n    count(\$a)", 3],
+    'a clone' => ["clone\n    \$a", 3],
+    'a print' => ["print\n    \$a", 3],
+    'an increment' => ["++\n    \$a", 3],
+    'a decrement' => ["--\n    \$a", 3],
+    'an include' => ["include\n    \$a", 3],
+    'nested ones' => ["!\n    -\n    \$a", 4],
+    'one on the left of an operation' => ["!\n    \$a && \$b", 3],
+    'one in the condition of a ternary' => ["!\n    \$a ? \$b : \$c", 3],
+    'one in an instanceof' => ["!\n    \$a instanceof Countable", 3],
+    'a property of a value on another line' => ["\$a\n    ->b", 2],
+]);
+
+it('probes on the line PHP compiles it on an elseif and a case PHP compares on its own line, past their operator', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    if ($a) {
+        echo 1;
+    } elseif (!
+        $b) {
+        echo 2;
+    }
+    switch ($c) {
+        case $d:
+        case -
+            $e:
+            echo 3;
+    }
+    PHP . "\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, 8, 3, 5, 6, 9, 11, 12]);
 });
 
 it('probes a left operand on a line whose only probes are in operands evaluated on some paths', function (): void {
@@ -3102,29 +3135,22 @@ it('leaves loud the key PHP fetches as the object of a ?-> method call in isset,
 it('leaves a ?? on the left of && to probe its own line', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    if (
+    $enabled =
         ($settings['enabled'] ?? false)
-        && $ready
-    ) {
-        echo 1;
-    }
+        && $ready;
     PHP . "\n");
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if (
-        ({o4}$settings['enabled'] ?? {o3}false{c}{c})
-        && {o2}$ready{c}
-    ) {
-        {p1}echo 1;
-    }
+    {p0}$enabled =
+        ({o3}$settings['enabled'] ?? {o2}false{c}{c})
+        && {o1}$ready{c};
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0, [3]),
-            1 => new Probe(6, true, '{main}', 6, 6),
-            2 => new Probe(4, true, '{main}', 4, 4),
-            3 => new Probe(3, true, '{main}', 3, 3),
-            4 => new Probe(3, false, '{main}', 3, 3),
+            0 => new Probe(2, false, '{main}', 0, 0),
+            1 => new Probe(4, true, '{main}', 4, 4),
+            2 => new Probe(3, true, '{main}', 3, 3),
+            3 => new Probe(3, false, '{main}', 3, 3),
         ]);
 });
 

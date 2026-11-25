@@ -8,7 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -794,7 +794,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterShortCircuit(BinaryOp $node): void
     {
         $isCoalesce = $node instanceof Coalesce;
-        $leftNeedsLineProbe = ! isset($this->probedLines[$node->left->getStartLine()]) && ! $this->isShortCircuit($node->left);
+        $leftNeedsLineProbe = ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left);
         $probesShortCircuit = $this->strict && ! $isCoalesce;
 
         $this->wrapConditional($node->right, true);
@@ -1172,14 +1172,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The expression PHP evaluates first, whenever the statement runs, when php-code-coverage counts
-     * it on lines of its own and not on the line of the keyword: the condition of an if or a while,
-     * the subject of a switch, the array of a foreach, the first initializer or condition of a for,
-     * and the value a throw throws. Not the condition of a do, which waits for the body.
+     * it on lines of its own and not on the line of the keyword: the condition of a while, the
+     * subject of a switch, the array of a foreach, the first initializer or condition of a for, and
+     * the value a throw throws. Not the condition of a do, which waits for the body, nor that of an
+     * if, which the if counts on.
      */
     private function firstEvaluated(Node $statement): ?Expr
     {
         return match (true) {
-            $statement instanceof If_, $statement instanceof While_, $statement instanceof Switch_ => $statement->cond,
+            $statement instanceof While_, $statement instanceof Switch_ => $statement->cond,
             $statement instanceof Foreach_ => $statement->expr,
             $statement instanceof For_ => [...$statement->init, ...$statement->cond][0] ?? null,
             $statement instanceof Expression && $statement->expr instanceof Throw_ => $statement->expr->expr,
@@ -1205,11 +1206,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line php-code-coverage counts a statement on. Inline HTML spans lines that hold only
-     * whitespace before its text, which it leaves out: the HTML counts on the line its text starts.
+     * The line php-code-coverage counts a statement on. An if is compiled on the line of its
+     * condition: the line of the keyword has no code when the condition is compiled past it, as a
+     * unary operator or a cast is, on the line of its operand. Inline HTML spans lines that hold
+     * only whitespace before its text, which it leaves out: the HTML counts on the line its text starts.
      */
     private function lineOf(Node $statement): int
     {
+        if ($statement instanceof If_) {
+            return $this->compiledLine($statement->cond);
+        }
+
         if (! $statement instanceof InlineHTML || trim($statement->value) === '') {
             return $statement->getStartLine();
         }
@@ -1217,6 +1224,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $blank = substr($statement->value, 0, strlen($statement->value) - strlen(ltrim($statement->value)));
 
         return $statement->getStartLine() + preg_match_all('/\r\n|\r|\n/', $blank);
+    }
+
+    /**
+     * The line PHP compiles an expression on: a unary operator, a cast and the like take the line of
+     * their operand, and a binary operation, a ternary or an instanceof that of its first operand.
+     */
+    private function compiledLine(Expr $expression): int
+    {
+        return match (true) {
+            $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
+            $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Clone_, $expression instanceof Print_,
+            $expression instanceof Include_, $expression instanceof Instanceof_ => $this->compiledLine($expression->expr),
+            $expression instanceof PreInc, $expression instanceof PreDec => $this->compiledLine($expression->var),
+            $expression instanceof BinaryOp => $this->compiledLine($expression->left),
+            $expression instanceof Ternary => $this->compiledLine($expression->cond),
+            default => $expression->getStartLine(),
+        };
     }
 
     /** @param string $prefix code placed before the probe */
@@ -1269,14 +1293,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * A probe that runs right before an expression is evaluated, on the lines of the expression.
+     * A probe that runs right before an expression is evaluated, on the lines of the expression: the
+     * line PHP compiles it on first.
      *
      * @param list<int> $extraLines
      */
     private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
     {
         return $this->probe(new Probe(
-            $expression->getStartLine(),
+            $this->compiledLine($expression),
             $isBranch,
             $this->currentFunction(),
             $expression->getStartLine(),
