@@ -76,7 +76,16 @@ it('has the executable lines of the flat view when its directives are indented',
     'switch' => ["@switch(\$k)\n@case(1)\none\n@break\n@case(2)\ntwo\n@break\n@default\nother\n@endswitch\n", "@switch(\$k)\n    @case(1)\n        one\n        @break\n    @case(2)\n        two\n        @break\n    @default\n        other\n@endswitch\n"],
     'tabs' => ["<div>\n@if(\$x)\n<p>y</p>\n@endif\n</div>\n", "<div>\n\t@if(\$x)\n\t\t<p>y</p>\n\t@endif\n</div>\n"],
     'CRLF' => ["<div>\r\n@if(\$x)\r\n<p>y</p>\r\n@endif\r\n</div>\r\n", "<div>\r\n    @if(\$x)\r\n        <p>y</p>\r\n    @endif\r\n</div>\r\n"],
+    'blanks after the directives' => ["<div>\n@if(\$x)\n<p>y</p>\n<p>z</p>\n@endif\n</div>\n", "<div>\n    @if(\$x) \n        <p>y</p>\n        <p>z</p>\n    @endif  \n</div>\n"],
+    'tabs after the directives' => ["<div>\n@if(\$x)\n<p>y</p>\n<p>z</p>\n@endif\n</div>\n", "<div>\n\t@if(\$x)\t\n\t\t<p>y</p>\n\t\t<p>z</p>\n\t@endif \t\n</div>\n"],
+    'blanks after the directives, CRLF' => ["<div>\r\n@if(\$x)\r\n<p>y</p>\r\n<p>z</p>\r\n@endif\r\n</div>\r\n", "<div>\r\n    @if(\$x) \r\n        <p>y</p>\r\n        <p>z</p>\r\n    @endif \r\n</div>\r\n"],
+    'forelse with blanks after empty' => ["<ul>\n@forelse(\$xs as \$x)\n<li>{{ \$x }}</li>\n@empty\n<li>none</li>\n<li>really none</li>\n@endforelse\n</ul>\n", "<ul>\n    @forelse(\$xs as \$x)\n        <li>{{ \$x }}</li>\n    @empty \n        <li>none</li>\n        <li>really none</li>\n    @endforelse \n</ul>\n"],
 ]);
+
+it('leaves out the blanks inline HTML starts with before a newline, which the closing tag before them then takes', function (): void {
+    expect(AnalysisCopy::of("<?php if(\$x): ?> \t\n<p>y</p>\n<?php endif; ?> \r\n<?php echo 1; ?> <b>x</b>\n", ''))
+        ->toBe("<?php function view() { ?><?php if(\$x): ?>\n<p>y</p><?php ?>\n<?php endif; ?><?php ?>\r\n<?php echo 1; ?> <b>x</b><?php ?><?php } ?>\n");
+});
 
 it('leaves out the blanks inline HTML ends in, with the tag before the newline they follow', function (): void {
     expect(AnalysisCopy::of("<p>a</p>\n \t<?php echo 1; ?> \t<?php echo 2; ?>\r\n\t<?php echo 3; ?>\n", ''))
