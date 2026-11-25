@@ -87,11 +87,11 @@ it('leaves the files the installed PHPUnit does not measure to the mutation jobs
 });
 
 it('names the files that a mutation of the whole of src/ leaves out here, each with the versions that measure it', function (): void {
-    $compat = 'src/Report/Compat/';
+    $compatibility = 'src/Report/Compat/';
     $measuredBy = [];
-    $measuredBy[11] = [$compat . 'V12CoverageApi.php' => '12', $compat . 'V14CoverageApi.php' => '13', $compat . 'ObjectCoverageData.php' => '12 or 13', 'src/Report/ViewSourceAnalyser.php' => '12 or 13'];
-    $measuredBy[12] = [$compat . 'V11CoverageApi.php' => '11', $compat . 'V11ViewFileAnalyser.php' => '11', $compat . 'V14CoverageApi.php' => '13'];
-    $measuredBy[13] = [$compat . 'V11CoverageApi.php' => '11', $compat . 'V11ViewFileAnalyser.php' => '11', $compat . 'V12CoverageApi.php' => '12', $compat . 'Coverage12AndOlder.php' => '11 or 12'];
+    $measuredBy[11] = [$compatibility . 'V12CoverageApi.php' => '12', $compatibility . 'V14CoverageApi.php' => '13', $compatibility . 'ObjectCoverageData.php' => '12 or 13', 'src/Report/ViewSourceAnalyser.php' => '12 or 13'];
+    $measuredBy[12] = [$compatibility . 'V11CoverageApi.php' => '11', $compatibility . 'V11ViewFileAnalyser.php' => '11', $compatibility . 'V14CoverageApi.php' => '13'];
+    $measuredBy[13] = [$compatibility . 'V11CoverageApi.php' => '11', $compatibility . 'V11ViewFileAnalyser.php' => '11', $compatibility . 'V12CoverageApi.php' => '12', $compatibility . 'Coverage12AndOlder.php' => '11 or 12'];
     $version = Version::majorVersionNumber();
     $expected = '';
 
