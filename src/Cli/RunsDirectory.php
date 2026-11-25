@@ -15,7 +15,8 @@ use function str_starts_with;
  * project. Beside it is a lock the run holds until it removes the directory. The system lets go
  * of a lock when its process ends, however it ends: a signal, a fatal error (memory, while the
  * runs are merged), the machine going down. So a directory whose lock nobody holds is one a run
- * left behind, and each new run sweeps those.
+ * left behind, and each new run sweeps those, with the file the run named in its lock: the one
+ * it generated in the project, which a signal leaves there where PHP has no pcntl to hold it off.
  */
 final readonly class RunsDirectory
 {
@@ -43,6 +44,16 @@ final readonly class RunsDirectory
         } while (! self::isOnDisk($path, $lock));
 
         return new self($path, $lock);
+    }
+
+    /**
+     * Names in the lock the file the run generates in the project, before it is written. The run
+     * removes the file itself once done with it; should the run end first, the sweep of a later
+     * run removes it.
+     */
+    public function generates(string $file): void
+    {
+        fwrite($this->lock, $file);
     }
 
     public function remove(): void
@@ -79,14 +90,34 @@ final readonly class RunsDirectory
      */
     private static function removeIfLeft(string $path): void
     {
-        $lock = self::lock($path, 'ce');
+        $lock = self::lock($path, 'c+e');
 
         // A lock another run holds is let go of with the variable, and its directory stays.
         if (! flock($lock, LOCK_EX | LOCK_NB) || ! self::isOnDisk($path, $lock)) {
             return;
         }
 
+        self::removeGenerated($lock);
         self::removeHeld($path, $lock);
+    }
+
+    /**
+     * Removes the file a run left in the project, named in its lock (see generates()).
+     *
+     * @param resource $lock opened for reading too
+     */
+    private static function removeGenerated($lock): void
+    {
+        /** @var string $generated reading an open lock cannot fail */
+        $generated = stream_get_contents($lock);
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            // Gone already when the run removed it, and no name at all when it generated none.
+            unlink($generated);
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**
@@ -134,7 +165,8 @@ final readonly class RunsDirectory
 
     /**
      * The lock file of a run, opened as fopen() does with the mode given, which closes it in the
-     * processes Sonda starts: a runner left alive does not keep it.
+     * processes Sonda starts: a runner left alive does not keep it. It holds the name of the file
+     * the run generates in the project, if any, which the sweep reads.
      *
      * @return resource
      */

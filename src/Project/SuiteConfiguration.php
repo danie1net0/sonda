@@ -20,23 +20,27 @@ use function dirname, preg_match;
 final class SuiteConfiguration
 {
     /**
+     * A file for write(), named anew beside the configuration of the project, for whoever writes it
+     * to know its name before it is there.
+     */
+    public static function beside(string $configurationPath, string $projectRoot): string
+    {
+        return dirname(Filesystem::absolute($configurationPath, $projectRoot)) . '/.sonda-' . bin2hex(random_bytes(4)) . '.phpunit.xml';
+    }
+
+    /**
+     * @param string                 $file     where it goes, as beside() names it
      * @param list<string>           $paths    test files and directories, relative to the project or absolute
      * @param list<non-empty-string> $suffixes those of the test files in the directories, as the runner takes them for the paths of its command line
-     *
-     * @return string the configuration written
      */
-    public static function write(string $configurationPath, array $paths, string $projectRoot, array $suffixes): string
+    public static function write(string $file, string $configurationPath, array $paths, string $projectRoot, array $suffixes): void
     {
-        $configurationPath = Filesystem::absolute($configurationPath, $projectRoot);
-        $document = self::load($configurationPath);
+        $document = self::load(Filesystem::absolute($configurationPath, $projectRoot));
 
         self::replaceSuites($document, self::suite($document, $paths, $projectRoot, $suffixes));
 
-        $file = dirname($configurationPath) . '/.sonda-' . bin2hex(random_bytes(4)) . '.phpunit.xml';
         /** @phpstan-ignore argument.type (saving a whole document that was loaded cannot fail) */
         Filesystem::writeAtomically($file, $document->saveXML());
-
-        return $file;
     }
 
     /** Whether a path is that of a configuration write() generates, by its name: `.sonda-<8 hex digits>.phpunit.xml`. */

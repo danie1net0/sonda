@@ -337,3 +337,57 @@ it('says so when it cannot open the lock of a run', function (): void {
         chmod($work, 0o700);
     }
 })->skip(getmyuid() === 0, 'root writes anywhere');
+
+it('names in its lock the file the run generates in the project, which the run removes itself', function (): void {
+    $work = TemporaryDirectory::create();
+    $project = TemporaryDirectory::create();
+    touch($project . '/.sonda-0123abcd.phpunit.xml');
+
+    $runs = RunsDirectory::claim($work);
+    $runs->generates($project . '/.sonda-0123abcd.phpunit.xml');
+
+    $named = file_get_contents($runs->path . '.lock');
+    $runs->remove();
+
+    expect($named)->toBe($project . '/.sonda-0123abcd.phpunit.xml')
+        ->and(entriesOf($project))->toBe(['.sonda-0123abcd.phpunit.xml'])
+        ->and(entriesOf($work))->toBe([]);
+});
+
+it('sweeps the file that a run a signal ended left in the project, named in its lock, without a warning for one gone already', function (): void {
+    $work = TemporaryDirectory::create();
+    $project = TemporaryDirectory::create();
+    touch($project . '/phpunit.xml');
+    touch($project . '/.sonda-0123abcd.phpunit.xml');
+    mkdir($work . '/runs-0000000a');
+    file_put_contents($work . '/runs-0000000a.lock', $project . '/.sonda-0123abcd.phpunit.xml');
+    file_put_contents($work . '/runs-0000000b.lock', $project . '/.sonda-89abcdef.phpunit.xml');
+    touch($work . '/runs-0000000c.lock');
+    error_clear_last();
+
+    $runs = RunsDirectory::claim($work);
+    $error = error_get_last();
+    $left = entriesOf($project);
+    $runs->remove();
+
+    expect($left)->toBe(['phpunit.xml'])
+        ->and($error)->toBeNull()
+        ->and(entriesOf($work))->toBe([]);
+});
+
+it('leaves the file of a run whose lock a live Sonda holds', function (): void {
+    $work = TemporaryDirectory::create();
+    $project = TemporaryDirectory::create();
+    touch($project . '/.sonda-0123abcd.phpunit.xml');
+    file_put_contents($work . '/runs-0000000a.lock', $project . '/.sonda-0123abcd.phpunit.xml');
+    $live = new LiveRun($work . '/runs-0000000a');
+
+    try {
+        $runs = RunsDirectory::claim($work);
+        $runs->remove();
+    } finally {
+        $live->end();
+    }
+
+    expect(entriesOf($project))->toBe(['.sonda-0123abcd.phpunit.xml']);
+});

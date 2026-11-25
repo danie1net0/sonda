@@ -63,7 +63,8 @@ escreva `--bootstrap` e `--configuration` por extenso, ou o Sonda recusa a abrev
 também a abreviação de uma opção cujo valor vem à parte (`--filt Order` por `--filter Order`), cujo
 valor o Sonda tomaria por caminho de teste; com o valor junto (`--filt=Order`), ela passa. Vários caminhos (`sonda test tests/Unit tests/Feature/Actions`) rodam em
 paralelo do mesmo jeito: o ParaTest só aceita um na linha de comando, então o Sonda os põe num
-`phpunit.xml` gerado ao lado do do projeto, apagado no fim.
+`phpunit.xml` gerado ao lado do do projeto (`.sonda-<8 dígitos hexadecimais>.phpunit.xml`), apagado
+no fim.
 
 ### Sinais
 
@@ -75,8 +76,9 @@ repassa: o terminal manda o Ctrl-C ao runner também, e um segundo faria o PHPUn
 tear-down do teste em que estava. Assim, um `kill -INT <pid>` mandado só ao Sonda deixa o runner
 terminar a suíte, e então o Sonda sai como interrompido. Um sinal que o Sonda já recebe ignorado
 continua ignorado, pelo runner também: sob `nohup`, fechar o terminal não interrompe a execução.
-Isso pede as extensões `pcntl` e `posix` do PHP; sem elas, um sinal encerra o Sonda na hora, e o
-runner segue sozinho.
+Isso pede as extensões `pcntl` e `posix` do PHP; sem elas, um sinal encerra o Sonda na hora: o
+runner segue sozinho, e um `phpunit.xml` gerado para a execução fica no projeto até a próxima
+execução do Sonda apagá-lo.
 
 ## `sonda compare <saída> [opções] [argumentos do runner]`
 

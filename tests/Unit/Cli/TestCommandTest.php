@@ -530,6 +530,20 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
 });
 
+it('names the configuration it generates in the lock of the run, for a later run to remove it should a signal end this one first', function (): void {
+    $root = projectWithGeneratedConfiguration();
+    $named = '';
+    $runner = null;
+    $runner = new FakeRunner(whileRunning: static function () use (&$runner, &$named): void {
+        $named = (string) file_get_contents($runner?->environment['SONDA_OUT'] . '.lock');
+    });
+
+    runTestCommand($runner, $root, TestOptions::parse(['tests/Unit', 'tests/Feature']), TemporaryDirectory::create());
+
+    expect('--configuration=' . $named)->toBe(array_slice($runner->command, -1)[0])
+        ->and($named)->toStartWith($root . '/.sonda-');
+});
+
 it('removes the generated configuration and the runs of a run a signal cuts short, measuring nothing', function (): void {
     $root = fakeProject();
     touch($root . '/vendor/bin/paratest');
