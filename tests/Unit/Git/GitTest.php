@@ -104,9 +104,34 @@ it('runs git in the tests without the global and system configuration of the mac
     $origins = collectOrigins(Git::run($repository, ['config', '--list', '--show-origin']));
 
     // A global commit.gpgsign or core.hooksPath (a signing key, a commit-msg hook) would fail every commit of the suite.
-    expect($origins)->toBe(['file:.git/config'])
+    // The command line is the one of environment(): the ignore and attributes files of the machine turned off.
+    expect($origins)->toBe(['file:.git/config', 'command line:'])
         ->and(getenv('GIT_CONFIG_GLOBAL'))->toBe('/dev/null')
         ->and(getenv('GIT_CONFIG_NOSYSTEM'))->toBe('1');
+});
+
+it('runs git in the tests without the ignore and attributes files of the machine', function (): void {
+    // A configuration home stands for the one of the machine, whose git/ignore and git/attributes git reads by default.
+    $home = TemporaryDirectory::create();
+    mkdir($home . '/git');
+    file_put_contents($home . '/git/ignore', "new.php\n");
+    file_put_contents($home . '/git/attributes', "*.php binary\n");
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/new.php', '<?php');
+    $previous = getenv('XDG_CONFIG_HOME');
+    putenv('XDG_CONFIG_HOME=' . $home);
+
+    try {
+        $status = Git::run($repository, ['status', '--porcelain', '--untracked-files=all']);
+        $attributes = Git::run($repository, ['check-attr', '--all', 'new.php']);
+    } finally {
+        putenv($previous === false ? 'XDG_CONFIG_HOME' : 'XDG_CONFIG_HOME=' . $previous);
+    }
+
+    // Ignored, a new file would leave every change of the suite that adds one; marked binary, its lines would have no diff.
+    expect($status)->toBe("?? new.php\n")
+        ->and($attributes)->toBe('');
 });
 
 it('runs git in the tests without the repository the temporary directory sits in', function (): void {

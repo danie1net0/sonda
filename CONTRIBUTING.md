@@ -10,8 +10,10 @@ vendor/bin/phpstan analyse           # static analysis
 composer check                       # pint, phpstan, rector (dry-run), the suite and the mutation gate
 ```
 
-The CI runs the same checks on pull requests and on master, with one difference: it does not fail
-on the code style, but answers a push with a commit of Pint that fixes it.
+The CI runs the same checks on pull requests and on master, and fails on the code style as the
+rest: run `composer format` (Rector and Pint) before you push. Some rules of `pint.json` are risky,
+strict comparisons among them, and change what the code does: their fix goes through the tests and
+the gates as any other change.
 
 Measure changed code with Sonda in strict mode. The helper creates a temporary copy of the
 instrumenter in a separate namespace, so even Sonda's bootstrap classes can be instrumented

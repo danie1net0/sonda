@@ -6,12 +6,18 @@ on:
       - '**.php'
       - 'bin/sonda'
       - 'phpstan.neon.dist'
+      - 'pint.json'
+      - 'composer.json'
       - '.github/workflows/phpstan.yml'
+  # A push to the branch of a pull request runs under pull_request already.
   push:
+    branches: [master]
     paths:
       - '**.php'
       - 'bin/sonda'
       - 'phpstan.neon.dist'
+      - 'pint.json'
+      - 'composer.json'
       - '.github/workflows/phpstan.yml'
 
 jobs:
@@ -30,6 +36,13 @@ jobs:
 
       - name: Install composer dependencies
         uses: ramsey/composer-install@v4
+
+      # A style fix fails the check instead of coming as a commit of the CI: pint.json turns on risky
+      # rules (strict comparisons and parameters, modernizations) that change what the code does, and a
+      # commit pushed with the GITHUB_TOKEN starts no workflow, so no test, coverage or mutation gate would
+      # see it.
+      - name: Run Pint (test)
+        run: ./vendor/bin/pint --test
 
       - name: Run PHPStan
         run: ./vendor/bin/phpstan --error-format=github

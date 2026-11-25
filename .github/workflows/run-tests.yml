@@ -11,6 +11,10 @@ on:
       - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
       - 'composer.json'
+      # Guarded by tests: ArchiveTest, GitIgnoreTest and GitHooksTest.
+      - '.gitattributes'
+      - '.gitignore'
+      - '.husky/**'
   push:
     branches: [master]
     paths:
@@ -22,6 +26,10 @@ on:
       - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
       - 'composer.json'
+      # Guarded by tests: ArchiveTest, GitIgnoreTest and GitHooksTest.
+      - '.gitattributes'
+      - '.gitignore'
+      - '.husky/**'
 
 # A new push to a pull request replaces its run. Each push to master runs in a group of its own (its run id), as
 # each gates only its own range (event.before..sha), which no other run gates: in a group shared by the pushes, GitHub

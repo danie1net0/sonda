@@ -2,6 +2,6 @@
 . "$(dirname "$0")/common.sh"
 
 echo "Running code checks..."
-run_composer_script check
+run_composer_script check || exit 1
 
 echo "All checks passed!"
