@@ -38,6 +38,11 @@ on:
       - '.husky/**'
       - '.github/workflows/semantic-release.yml'
 
+# The jobs run composer update with no lock and with the plugins of the packages, and read the repository only: the
+# token gets no permission to write. The annotations of Pint, PHPStan and the problem matchers need none.
+permissions:
+  contents: read
+
 # A new push to a pull request replaces its run. Each push to master runs in a group of its own (its run id), and
 # says whether its head passed, which semantic-release looks for: in a group shared by the pushes, GitHub keeps one
 # run pending at most, and a third push would cancel the pending second, cancel-in-progress or not.

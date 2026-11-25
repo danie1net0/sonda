@@ -5,6 +5,11 @@ on:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
+# The suite runs on a composer update with no lock and with the plugins of the packages, and only reads the
+# repository: the token gets no permission to write.
+permissions:
+  contents: read
+
 jobs:
   update:
     runs-on: ubuntu-latest
