@@ -4,6 +4,27 @@ declare(strict_types=1);
 
 use Sonda\{Hits, Probe};
 
+/** Instrumented code with its probes on the file `t`, to run it: the expected sources keep `f`. */
+function withRunnableProbes(string $code): string
+{
+    return str_replace("'f'", "'t'", $code);
+}
+
+/** Runs instrumented code, its probes on the file `t`, and gives what it returns. */
+function runInstrumented(string $code): mixed
+{
+    return eval('?>' . withRunnableProbes($code));
+}
+
+/** What instrumented code prints when it runs, its probes on the file `t`. */
+function outputOfInstrumented(string $code): string
+{
+    ob_start();
+    runInstrumented($code);
+
+    return (string) ob_get_clean();
+}
+
 it('puts a probe before each statement', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -748,7 +769,7 @@ it('runs the initializer of a static variable once, probes included, and keeps a
     Hits::$current['t'] = [];
 
     // The probes of the file, then those of the function, and last the one of the right side of `?:`.
-    expect(eval('?>' . str_replace("'f'", "'t'", $code)))->toBe([1, 11, 12])
+    expect(runInstrumented($code))->toBe([1, 11, 12])
         ->and($probes[5])->toEqual(new Probe(4, true, 'sondaStaticCounter', 4, 4))
         ->and(Hits::$current['t'])->toEqual([0 => 1, 1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1]);
 });
@@ -1372,10 +1393,7 @@ it('keeps the probe of a catch line in PHP mode when its first statement is a <?
     PHP;
     [$code] = instrumentCode($source, $strict, $fast);
 
-    ob_start();
-    eval('?>' . str_replace("'f'", "'t'", $code));
-
-    expect(ob_get_clean())->toBe('boom');
+    expect(outputOfInstrumented($code))->toBe('boom');
 })->with([
     'plain' => [false, false],
     'strict and fast' => [true, true],
@@ -1860,7 +1878,7 @@ it('gives __FILE__ and __DIR__ the original paths in a constant expression when 
     PHP . "\n";
     [$code] = instrumentCode($source, path: '/original/src/Paths.php');
     $copy = TemporaryDirectory::create() . '/Paths.php';
-    file_put_contents($copy, str_replace("'f'", "'t'", $code));
+    file_put_contents($copy, withRunnableProbes($code));
 
     expect((require $copy)->paths())->toBe(['/original/src/config', '/original/src/Paths.php', '/original/src', '/original/src']);
 });
@@ -2100,10 +2118,7 @@ it('closes the braces and the else of an unbraced body that a closing tag ends b
     foreach ([false, true] as $strict) {
         [$code] = instrumentCode($source, $strict);
 
-        ob_start();
-        eval('?>' . str_replace("'f'", "'t'", $code));
-
-        expect(ob_get_clean())->toBe($output);
+        expect(outputOfInstrumented($code))->toBe($output);
     }
 })->with([
     'if' => ['<?php $a = true; if ($a) echo 1 ?>' . "\n<p>x</p>", '1<p>x</p>'],
@@ -2120,11 +2135,10 @@ it('closes the braces and the else of an unbraced body that a closing tag ends b
 it('gives a braced if that ends after the endif of its last statement an else of its own, not one before that endif', function (string $source, string $instrumented, string $output): void {
     [$code] = instrumentCode($source, strict: true);
 
-    ob_start();
-    eval('?>' . str_replace("'f'", "'t'", $code));
+    $printed = outputOfInstrumented($code);
 
     expect($code)->toBe(expected($instrumented))
-        ->and(ob_get_clean())->toBe($output);
+        ->and($printed)->toBe($output);
 })->with([
     'a template' => [
         "<?php \$a = true; \$b = false; ?>\n<?php if (\$a) { ?>\n  <?php if (\$b): ?>\n    x\n  <?php endif ?>\n<?php } ?>\ndone\n",
@@ -2459,7 +2473,7 @@ it('warns of an undefined value around ?-> where PHP does, and only there, insid
     foreach ([false, true] as $strict) {
         [$code] = instrumentCode($source, $strict);
 
-        expect($warnings(str_replace("'f'", "'t'", $code)))->toBe($warnings($source));
+        expect($warnings(withRunnableProbes($code)))->toBe($warnings($source));
     }
 })->with([
     'a key before ?-> in isset' => ["isset(\$data['user']?->name)"],
@@ -2672,7 +2686,7 @@ it('keeps the reference an arrow function returns, probe included', function ():
     PHP . "\n";
     [$code] = instrumentCode($source);
 
-    expect(eval('?>' . str_replace("'f'", "'t'", $code)))->toBe([9, 2])
+    expect(runInstrumented($code))->toBe([9, 2])
         ->and(eval('?>' . $source))->toBe([9, 2]);
 });
 
