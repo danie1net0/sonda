@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Cli;
 
+use Closure;
 use InvalidArgumentException;
 use RuntimeException;
 use Sonda\{ComposerFiles, Filesystem, Run, Scope};
@@ -31,6 +32,7 @@ final readonly class TestCommand
         private ProcessRunner $processes,
         private string $sondaRoot,
         private string $temporaryRoot,
+        private ?Signals $signals = null,
     ) {
     }
 
@@ -184,19 +186,36 @@ final readonly class TestCommand
      */
     private function runTests(TestOptions $options, TestConfiguration $configuration, string $projectRoot, Scope $scope, array $sourceFiles, array $viewDirectories, string $workDirectory, string $runsDirectory, array $affectedTests): int
     {
-        $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $affectedTests);
+        // All the runner needs but its arguments comes before the configuration generated for it, the
+        // scan of includes() too (seconds, on a large project): a signal that comes meanwhile ends
+        // Sonda with nothing in the project to remove.
+        $command = [...Runner::command($projectRoot, $options->parallel), '--no-coverage', '--bootstrap=' . $this->sondaRoot . '/bootstrap.php'];
+        $environment = $this->environment($configuration, $projectRoot, $scope->narrowsToFiles() ? $sourceFiles : [], $viewDirectories, $workDirectory . '/cache', $runsDirectory, $options, $this->includes($options, $sourceFiles, $projectRoot));
 
-        try {
-            return $this->processes->run(
-                [...Runner::command($projectRoot, $options->parallel), '--no-coverage', '--bootstrap=' . $this->sondaRoot . '/bootstrap.php', ...$invocation->arguments],
-                $this->environment($configuration, $projectRoot, $scope->narrowsToFiles() ? $sourceFiles : [], $viewDirectories, $workDirectory . '/cache', $runsDirectory, $options, $this->includes($options, $sourceFiles, $projectRoot)),
-                $projectRoot,
-            );
-        } finally {
-            if ($invocation->generatedConfiguration !== null) {
-                unlink($invocation->generatedConfiguration);
+        return $this->held(function () use ($options, $configuration, $projectRoot, $affectedTests, $command, $environment): int {
+            $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $affectedTests);
+
+            try {
+                return $this->processes->run([...$command, ...$invocation->arguments], $environment, $projectRoot);
+            } finally {
+                if ($invocation->generatedConfiguration !== null) {
+                    unlink($invocation->generatedConfiguration);
+                }
             }
-        }
+        });
+    }
+
+    /**
+     * Runs the work with the signals that end a command held off, where PHP has pcntl: what it
+     * generates in the project goes away whenever a signal comes.
+     *
+     * @param Closure(): int $work
+     *
+     * @throws Interrupted when a signal that ends a command came while the work ran
+     */
+    private function held(Closure $work): int
+    {
+        return $this->signals?->held($work) ?? $work();
     }
 
     /**
