@@ -8,7 +8,7 @@ declare(strict_types=1);
 //
 // php tools/phpunit-for-installed-coverage.php
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/../vendor/autoload.php';
 
 $root = dirname(__DIR__);
 /** @var list<string> $otherVersion */

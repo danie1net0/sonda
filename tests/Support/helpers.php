@@ -50,49 +50,23 @@ function useNativeFileWrapper(): void
 }
 
 /**
- * A `file://` stream wrapper of somebody else (dg/bypass-finals registers one): it opens files with
- * PHP's own wrapper, or refuses to open any.
+ * A `file://` stream wrapper of the tests in place of PHP's own, which passes every operation it
+ * does not change on to PHP's: a stream it opens reads and closes through PHP's handle. It writes
+ * nothing unless a wrapper says how.
  */
-final class ForeignFileWrapper
+abstract class PassThroughFileWrapper
 {
-    public static bool $refuses = false;
-
     /** @var resource|null */
     public mixed $context = null;
 
     /** @var resource */
-    private mixed $handle;
+    protected mixed $handle;
 
-    public static function install(bool $refuses = false): void
-    {
-        self::$refuses = $refuses;
-        stream_wrapper_unregister('file');
-        stream_wrapper_register('file', self::class);
-    }
-
+    /** Puts PHP's own wrapper back. */
     public static function remove(): void
     {
         stream_wrapper_unregister('file');
         stream_wrapper_restore('file');
-    }
-
-    public function stream_open(string $path, string $mode): bool
-    {
-        if (self::$refuses) {
-            return false;
-        }
-
-        self::remove();
-        $handle = fopen($path, $mode);
-        self::install();
-
-        if ($handle === false) {
-            return false;
-        }
-
-        $this->handle = $handle;
-
-        return true;
     }
 
     /** @param int<1, max> $count */
@@ -125,11 +99,72 @@ final class ForeignFileWrapper
     /** @return array<int|string, int>|false */
     public function url_stat(string $path): array|false
     {
-        self::remove();
-        $stat = file_exists($path) ? stat($path) : false;
-        self::install(self::$refuses);
+        return static::natively(static fn (): array|false => file_exists($path) ? stat($path) : false);
+    }
 
-        return $stat;
+    /** Puts the wrapper in place of PHP's own. */
+    protected static function register(): void
+    {
+        stream_wrapper_unregister('file');
+        stream_wrapper_register('file', static::class);
+    }
+
+    /** Puts the wrapper back after an operation that PHP's own wrapper made. */
+    protected static function reinstall(): void
+    {
+        static::register();
+    }
+
+    /**
+     * What an operation gives with PHP's own wrapper, this one put back after it.
+     *
+     * @template TResult
+     *
+     * @param Closure(): TResult $operation
+     *
+     * @return TResult
+     */
+    protected static function natively(Closure $operation): mixed
+    {
+        self::remove();
+
+        try {
+            return $operation();
+        } finally {
+            static::reinstall();
+        }
+    }
+}
+
+/**
+ * A `file://` stream wrapper of somebody else (dg/bypass-finals registers one): it opens files with
+ * PHP's own wrapper, or refuses to open any.
+ */
+final class ForeignFileWrapper extends PassThroughFileWrapper
+{
+    public static bool $refuses = false;
+
+    public static function install(bool $refuses = false): void
+    {
+        self::$refuses = $refuses;
+        self::register();
+    }
+
+    public function stream_open(string $path, string $mode): bool
+    {
+        if (self::$refuses) {
+            return false;
+        }
+
+        $handle = self::natively(static fn (): mixed => fopen($path, $mode));
+
+        if ($handle === false) {
+            return false;
+        }
+
+        $this->handle = $handle;
+
+        return true;
     }
 }
 
@@ -189,7 +224,7 @@ function streamContents($stream): string
 }
 
 /** Stands in for a process runner: records the last command it was given and ends it with a status. */
-final class RecordingRunner implements ProcessRunner
+class RecordingRunner implements ProcessRunner
 {
     /** @var list<string> */
     public array $command = [];
@@ -240,25 +275,27 @@ final class TemporaryDirectory
  * suite makes. gitRepository() gives each repository the author its commits need. It also keeps
  * them away from the repository the suite runs from: git exports GIT_DIR, GIT_WORK_TREE and
  * GIT_INDEX_FILE to the hooks of a linked worktree and to each command of git rebase -x, and with
- * them every git of the suite would commit, branch and configure there. Every GIT_ variable goes
- * away but the two below. The environment reaches the git processes the tests start, and goes
- * back to what it was after each test.
+ * them every git of the suite would commit, branch and configure there. And it keeps them away from
+ * a repository around the temporary directory (a TMPDIR inside a work tree): git stops looking for
+ * one at that directory, where every repository of the suite is made. Every GIT_ variable goes
+ * away but the three of environment(). The environment reaches the git processes the tests start,
+ * and goes back to what it was after each test.
  */
 final class IsolatedGit
 {
-    private const array ENVIRONMENT = ['GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_CONFIG_NOSYSTEM' => '1'];
-
     /** @var array<string, false|string> */
     private static array $previous = [];
 
     public static function begin(): void
     {
-        foreach ([...self::gitVariables(), ...array_keys(self::ENVIRONMENT)] as $name) {
+        $environment = self::environment();
+
+        foreach ([...self::gitVariables(), ...array_keys($environment)] as $name) {
             self::$previous[$name] = getenv($name);
             putenv($name);
         }
 
-        foreach (self::ENVIRONMENT as $name => $value) {
+        foreach ($environment as $name => $value) {
             putenv($name . '=' . $value);
         }
     }
@@ -270,6 +307,21 @@ final class IsolatedGit
         }
 
         self::$previous = [];
+    }
+
+    /**
+     * The variables every git of the suite runs with.
+     *
+     * @return array<string, string>
+     */
+    private static function environment(): array
+    {
+        $environment = [];
+        $environment['GIT_CONFIG_GLOBAL'] = '/dev/null';
+        $environment['GIT_CONFIG_NOSYSTEM'] = '1';
+        $environment['GIT_CEILING_DIRECTORIES'] = (string) realpath(sys_get_temp_dir());
+
+        return $environment;
     }
 
     /**

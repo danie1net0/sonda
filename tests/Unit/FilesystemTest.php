@@ -140,35 +140,20 @@ it('writes a file with the permissions asked for', function (): void {
  * PHP's own `file://` wrapper behind one that takes only the first bytes of a write and none after,
  * as a full disk does.
  */
-final class FullDiskFileWrapper
+final class FullDiskFileWrapper extends PassThroughFileWrapper
 {
     private const int ROOM = 16;
-
-    /** @var resource|null */
-    public mixed $context = null;
-
-    /** @var resource */
-    private mixed $handle;
 
     private bool $full = false;
 
     public static function install(): void
     {
-        stream_wrapper_unregister('file');
-        stream_wrapper_register('file', self::class);
-    }
-
-    public static function remove(): void
-    {
-        stream_wrapper_unregister('file');
-        stream_wrapper_restore('file');
+        self::register();
     }
 
     public function stream_open(string $path, string $mode): bool
     {
-        self::remove();
-        $this->handle = fopen($path, $mode);
-        self::install();
+        $this->handle = self::natively(static fn (): mixed => fopen($path, $mode));
 
         return true;
     }
@@ -184,28 +169,9 @@ final class FullDiskFileWrapper
         return (int) fwrite($this->handle, substr($data, 0, self::ROOM));
     }
 
-    public function stream_close(): void
-    {
-        fclose($this->handle);
-    }
-
-    /** @return array<int|string, int>|false */
-    public function url_stat(string $path): array|false
-    {
-        self::remove();
-        $status = stat($path);
-        self::install();
-
-        return $status;
-    }
-
     public function unlink(string $path): bool
     {
-        self::remove();
-        $removed = unlink($path);
-        self::install();
-
-        return $removed;
+        return self::natively(static fn (): bool => unlink($path));
     }
 }
 

@@ -10,7 +10,7 @@ use Sonda\Filesystem;
 use Sonda\Cli\SystemProcessRunner;
 use Sonda\Report\SourceFiles;
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/../vendor/autoload.php';
 
 $root = dirname(__DIR__);
 $runtime = sys_get_temp_dir() . '/sonda-self-coverage-' . bin2hex(random_bytes(8));
@@ -35,7 +35,10 @@ try {
     $command[] = 'test';
     $command[] = '--no-includes';
 
-    foreach (array_slice($argv, 1) as $argument) {
+    $arguments = $_SERVER['argv'] ?? null;
+    $strings = is_array($arguments) ? array_values(array_filter($arguments, is_string(...))) : [];
+
+    foreach (array_slice($strings, 1) as $argument) {
         $command[] = $argument;
     }
 

@@ -18,6 +18,16 @@ function runCommand(array $command, array $environment = []): string
     return $output;
 }
 
+/** What a result cache of PHPUnit holds, the times of the tests included; null when there is none. */
+function resultCacheOf(string $path): ?string
+{
+    if (! is_file($path)) {
+        return null;
+    }
+
+    return (string) file_get_contents($path);
+}
+
 /**
  * Measures the fixture project with a test runner, writes the report and reads it back.
  *
@@ -29,9 +39,11 @@ function measureFixtureProject(array $runner): array
 {
     $directory = TemporaryDirectory::create();
     $project = __DIR__ . '/../Fixtures/Project';
+    $resultCache = $project . '/.phpunit.result.cache';
+    $cachedBefore = resultCacheOf($resultCache);
 
     $output = runCommand(
-        [...$runner, '-c', $project . '/phpunit.xml', '--bootstrap', 'bootstrap.php'],
+        [...$runner, '-c', $project . '/phpunit.xml', '--bootstrap', 'bootstrap.php', '--cache-directory', $directory . '/phpunit'],
         [
             'SONDA_AUTOLOAD' => $project . '/autoload.php',
             'SONDA_TARGET' => $project . '/src',
@@ -66,7 +78,9 @@ function measureFixtureProject(array $runner): array
         }
     }
 
-    expect($report)->toContain('report built in');
+    // Each run keeps its result cache: under pest --parallel, the runs would race to write the one of the fixture.
+    expect($report)->toContain('report built in')
+        ->and(resultCacheOf($resultCache))->toBe($cachedBefore);
 
     $result = [];
     $result['output'] = $output;

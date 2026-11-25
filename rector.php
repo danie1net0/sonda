@@ -16,6 +16,9 @@ return RectorConfig::configure()
         __DIR__ . '/autoload.php',
         __DIR__ . '/bootstrap.php',
         __DIR__ . '/report.php',
+        __DIR__ . '/prepend.php',
+        __DIR__ . '/bin/sonda',
+        __DIR__ . '/tools',
     ])
     ->withSkip([
         __DIR__ . '/tests/Fixtures',

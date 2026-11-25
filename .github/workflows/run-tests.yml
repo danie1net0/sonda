@@ -23,9 +23,11 @@ on:
       - 'phpunit.xml.dist'
       - 'composer.json'
 
+# A new push to a pull request replaces its run. A push to master never cancels the one before it: each gates only
+# its own range (before..after), which nothing would gate again.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -115,13 +117,19 @@ jobs:
 
   # No mutant may survive in what the change touched (scripts/check-mutations.sh, the same that composer check
   # runs): the mutants of the covered lines of each changed file of src/, and of each file of src/ a changed test
-  # covers. PCOV maps tests to lines; the opcache stays off in the CLI, where it hides lines from that map.
+  # covers. PCOV maps tests to lines; the opcache stays off in the CLI, where it hides lines from that map. Each
+  # PHPUnit version measures its own compatibility classes, as in the coverage job: each job mutates the files its
+  # version measures, and leaves the others to the jobs of their versions (MUTATION_OTHER_VERSIONS=skip).
   mutation:
     runs-on: ubuntu-latest
     # The whole of src/ (no base, or a change to the helpers of tests/) is about 3900 mutants: 16 minutes on 8 cores
     # in Docker, so some 35 to 45 on the 4 vCPUs of a runner. 90 leaves room for src/ to grow and for a slow runner.
     timeout-minutes: 90
-    name: Mutation testing of changed code
+    strategy:
+      fail-fast: false
+      matrix:
+        phpunit: [ '^11.5', '^12.0', '^13.0' ]
+    name: Mutation testing of changed code - PHPUnit ${{ matrix.phpunit }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -133,19 +141,17 @@ jobs:
           coverage: pcov
           ini-values: opcache.enable_cli=0
 
-      - name: Install dependencies
-        run: composer update --prefer-stable --prefer-dist --no-interaction --with-all-dependencies
+      - name: Install dependencies for this PHPUnit version
+        run: |
+          composer require --no-update --no-interaction "phpunit/phpunit:${{ matrix.phpunit }}"
+          composer update --prefer-stable --prefer-dist --no-interaction --with-all-dependencies
 
       - name: Configure source for the installed coverage API
         run: php tools/phpunit-for-installed-coverage.php
 
+      # Without the base (a force-push, a new branch), the script mutates the whole of src/.
       - name: Require no surviving mutant in changed code
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        # Without the base (a force-push, a new branch), the script mutates the whole of src/.
-        run: |
-          export MUTATION_BASE="$BASE_SHA"
-          if ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" >/dev/null; then
-            export MUTATION_SCOPE=all
-          fi
-          scripts/check-mutations.sh
+          MUTATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MUTATION_OTHER_VERSIONS: skip
+        run: scripts/check-mutations.sh

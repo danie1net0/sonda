@@ -20,7 +20,7 @@ require $projectAutoload;
 // After the project's autoloader, which Composer puts ahead of the others: the sonda classes come
 // from this copy even where the project maps the Sonda namespace (a checkout of sonda, or a project
 // with another sonda in its vendor).
-require dirname(__DIR__) . '/autoload.php';
+require __DIR__ . '/../autoload.php';
 
 $arguments = $_SERVER['argv'] ?? null;
 $strings = is_array($arguments) ? array_values(array_filter($arguments, is_string(...))) : [];
