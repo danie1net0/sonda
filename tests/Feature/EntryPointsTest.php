@@ -227,3 +227,31 @@ it('registers the autoloader of the sonda classes once in a process that runs th
     expect($output)->toBe("1 autoloader of sonda\n")
         ->and($status)->toBe(0);
 });
+
+it("runs the project's own bootstrap in a scope of its own, so that its variables leave the run to save alone", function (): void {
+    $directory = TemporaryDirectory::create();
+    $sonda = dirname(__DIR__, 2);
+    mkdir($directory . '/src');
+    file_put_contents($directory . '/autoload.php', "<?php\nreturn require '{$sonda}/vendor/autoload.php';\n");
+    // What a bootstrap often does, `$autoloader = require 'vendor/autoload.php'` for one, under the names that sonda's bootstrap uses.
+    file_put_contents($directory . '/project-bootstrap.php', <<<'PHP'
+    <?php
+    echo isset($autoloader) || isset($settings) || isset($views) ? "the variables of sonda\n" : "a scope of its own\n";
+
+    $autoloader = require __DIR__ . '/autoload.php';
+    $settings = 'the settings of the project';
+    $views = 'the views of the project';
+    PHP);
+
+    [$status, $output] = runEntryPoint('bootstrap.php', [], $directory, [
+        'SONDA_AUTOLOAD' => $directory . '/autoload.php',
+        'SONDA_TARGET' => $directory . '/src',
+        'SONDA_CACHE' => $directory . '/cache',
+        'SONDA_OUT' => $directory . '/runs',
+        'SONDA_CHAIN' => $directory . '/project-bootstrap.php',
+    ]);
+
+    expect($output)->toBe("a scope of its own\n")
+        ->and($status)->toBe(0)
+        ->and(glob($directory . '/runs/run-*.ser'))->toHaveCount(1);
+});

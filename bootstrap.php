@@ -100,10 +100,6 @@ if ($wrapsIncludes && ! IncludeWrapper::register($autoloader->copyFor(...)) && $
     BootstrapWarning::give('another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.', $inIsolation, STDERR);
 }
 
-if ($settings->chainedBootstrap !== null) {
-    require $settings->chainedBootstrap;
-}
-
 // Each process (ParaTest worker included) saves its own run in the output directory.
 register_shutdown_function(static function () use ($autoloader, $settings, $views): void {
     $run = $autoloader->run();
@@ -114,3 +110,11 @@ register_shutdown_function(static function () use ($autoloader, $settings, $view
 
     $run->saveIn($settings->outputDirectory);
 });
+
+// The project's own bootstrap runs in a scope of its own, as PHPUnit runs a bootstrap: a variable
+// it assigns, `$autoloader = require 'vendor/autoload.php'` for one, does not replace one of these.
+if ($settings->chainedBootstrap !== null) {
+    (static function (string $bootstrap): void {
+        require $bootstrap;
+    })($settings->chainedBootstrap);
+}
