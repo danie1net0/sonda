@@ -290,6 +290,15 @@ it('replaces the process with pcntl_exec where PHP has it', function (): void {
     expect(restartParts(Restart::native(true, false))['replace'])->toBe('pcntl_exec');
 })->skip(! function_exists('pcntl_exec'), 'pcntl is not installed.');
 
+it('ends with 128 plus the signal that ended the command it ran as a child, as the shells do, with or without pcntl', function (string $holdsSignals): void {
+    $script = scriptWithSonda(Restart::class . '::native(false, ' . $holdsSignals . ')->run(["/bin/sh", "-c", "sleep 0.1; kill -9 \\$\\$"]);');
+
+    expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(137);
+})->with([
+    'without pcntl' => ['false'],
+    'with pcntl, where PHP has it' => ['\\' . Signals::class . '::available()'],
+]);
+
 describe('started again as a child', function (): void {
     beforeEach(function (): void {
         skipWithoutSignals();

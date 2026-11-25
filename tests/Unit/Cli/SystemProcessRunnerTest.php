@@ -82,12 +82,30 @@ it('runs a command in a directory with the streams and environment given, and re
         ->and(file_get_contents($directory . '/error.txt'))->toBe('err');
 })->with(['not passing signals on' => false, 'passing signals on' => true]);
 
-it('gives 128 plus the signal that ended the process, as the shells do', function (): void {
+it('gives 128 plus the signal that ended the process, as the shells do', function (bool $passesSignalsOn): void {
     $directory = TemporaryDirectory::create();
-    $runner = new SystemProcessRunner(STDIN, stream($directory . '/output.txt', 'w'), STDERR, systemSignals());
+    $runner = new SystemProcessRunner(STDIN, stream($directory . '/output.txt', 'w'), STDERR, $passesSignalsOn ? systemSignals() : null);
 
-    expect($runner->run([PHP_BINARY, '-r', 'posix_kill(getmypid(), 9);'], [], $directory))->toBe(137);
-});
+    // Still running at the first look, as a runner the system kills out of memory is.
+    expect($runner->run(['/bin/sh', '-c', 'sleep 0.1; kill -9 $$'], [], $directory))->toBe(137);
+})->with(['not passing signals on' => false, 'passing signals on' => true]);
+
+it('looks at a process without pcntl every hundredth of a second until it has ended, and gives its exit code or 128 plus its signal', function (array $statuses, int $exitCode): void {
+    $statusOf = static function () use (&$statuses): array {
+        return array_shift($statuses) ?? throw new LogicException('Asked once too often.');
+    };
+    $pauses = [];
+    $pause = static function (int $microseconds) use (&$pauses): void {
+        $pauses[] = $microseconds;
+    };
+
+    expect(new SystemProcessRunner(STDIN, STDOUT, STDERR, null, $statusOf, $pause)->run([PHP_BINARY, '-r', ''], [], TemporaryDirectory::create()))->toBe($exitCode)
+        ->and($pauses)->toBe([10_000, 10_000])
+        ->and($statuses)->toBe([]);
+})->with([
+    'an exit code' => [[processStatus(true), processStatus(true), processStatus(false, 9)], 9],
+    'a signal' => [[processStatus(true), processStatus(true), processStatus(false, -1, 9)], 137],
+]);
 
 it('passes SIGHUP and SIGTERM on to the process, waits for it to end and then says it was interrupted', function (int $signal): void {
     $directory = TemporaryDirectory::create();

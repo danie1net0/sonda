@@ -14,8 +14,9 @@ final readonly class SystemProcessRunner implements ProcessRunner
      * @param resource|array{string, string, string}                                                              $error    where its errors go
      * @param Signals|null                                                                                         $signals  where PHP has pcntl: the signals held off while the process runs, which Sonda passes on to it, but SIGINT
      * @param (Closure(resource): array{running: bool, pid: int, exitcode: int, signaled: bool, termsig: int})|null $statusOf proc_get_status(), unless another is given
+     * @param (Closure(int): mixed)|null                                                                           $pause    usleep(), unless another is given: the pause between two looks at a process, without pcntl
      */
-    public function __construct(private mixed $input, private mixed $output, private mixed $error, private ?Signals $signals = null, private ?Closure $statusOf = null)
+    public function __construct(private mixed $input, private mixed $output, private mixed $error, private ?Signals $signals = null, private ?Closure $statusOf = null, private ?Closure $pause = null)
     {
     }
 
@@ -23,7 +24,7 @@ final readonly class SystemProcessRunner implements ProcessRunner
     public function run(array $command, array $environment, string $directory): int
     {
         if (! $this->signals instanceof Signals) {
-            return proc_close($this->open($command, $environment, $directory));
+            return $this->ended($this->open($command, $environment, $directory));
         }
 
         $signals = $this->signals;
@@ -67,6 +68,26 @@ final readonly class SystemProcessRunner implements ProcessRunner
         // Reaped here, the process leaves its resource nothing to wait for: it goes with the variable.
         /** @phpstan-ignore argument.type (false only on a system without WTERMSIG), argument.type (or WEXITSTATUS, which POSIX requires) */
         return ExitCode::of(pcntl_wifsignaled($waited), pcntl_wtermsig($waited), pcntl_wexitstatus($waited));
+    }
+
+    /**
+     * Without pcntl, waits for the process by looking at it until it has ended; then its exit code,
+     * or for a process a signal ended, 128 plus the signal. proc_close() would give the bare number
+     * of the signal, 9 for a runner the system killed out of memory, where the shells give 137.
+     *
+     * @param resource $process
+     */
+    private function ended($process): int
+    {
+        $status = $this->status($process);
+
+        while ($status['running']) {
+            // A hundredth of a second: a run ends that much later at most.
+            ($this->pause ?? usleep(...))(10_000);
+            $status = $this->status($process);
+        }
+
+        return ExitCode::of($status['signaled'], $status['termsig'], $status['exitcode']);
     }
 
     /**
