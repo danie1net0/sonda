@@ -23,7 +23,7 @@ function systemSignals(): Signals
         test()->markTestSkipped('pcntl or posix is not installed.');
     }
 
-    return Signals::native(true) ?? throw new LogicException('pcntl is installed');
+    return inThisProcessOnly(static fn (): ?Signals => Signals::native(true)) ?? throw new LogicException('pcntl is installed');
 }
 
 /**
@@ -48,7 +48,7 @@ function processStatus(bool $running, int $exitCode = -1, int $signal = 0): arra
  * answer after the other, and what each wait gives.
  *
  * @param list<array{running: bool, pid: int, exitcode: int, signaled: bool, termsig: int}> $statuses
- * @param list<array{0: int, 1: int, 2: int}>                                            $waits
+ * @param list<array{0: int, 1: int}>                                                    $waits
  */
 function runWithAnswers(array $statuses, array $waits): int
 {
@@ -92,6 +92,12 @@ it('gives 128 plus the signal that ended the process, as the shells do', functio
 it('passes SIGHUP and SIGTERM on to the process, waits for it to end and then says it was interrupted', function (int $signal): void {
     $directory = TemporaryDirectory::create();
     $runner = new SystemProcessRunner(STDIN, stream($directory . '/output.txt', 'w'), STDERR, systemSignals());
+
+    // Under nohup the suite ignores SIGHUP, which Sonda then leaves ignored and does not pass on.
+    if (pcntl_signal_get_handler($signal) === SIG_IGN) {
+        $this->markTestSkipped('The suite ignores the signal.');
+    }
+
     $handlers = [1 => pcntl_signal_get_handler(1), 2 => pcntl_signal_get_handler(2), 15 => pcntl_signal_get_handler(15)];
     // The process signals its parent, Sonda here, and ends before it finishes only if the signal is passed on to it.
     $child = 'file_put_contents($argv[1] . "/pid", getmypid()); posix_kill(posix_getppid(), (int) $argv[2]); sleep(20); file_put_contents($argv[1] . "/finished", "");';
@@ -131,13 +137,15 @@ it('gives what the first status of a process that ended before the wait says, si
 ]);
 
 it('gives the exit code of the status the wait got, or 128 plus the signal that ended the process', function (int $waitStatus, int $exitCode): void {
-    expect(runWithAnswers([processStatus(true)], [[42, $waitStatus, 0]]))->toBe($exitCode);
+    expect(runWithAnswers([processStatus(true)], [[42, $waitStatus]]))->toBe($exitCode);
 })->with([
     'an exit code' => [3 << 8, 3],
     'a signal' => [15, 143],
 ]);
 
-it('gives what PHP kept of a process something else reaped, instead of waiting for it again', function (): void {
-    // 10 is ECHILD, the error of a wait for a process that is not there to wait for.
-    expect(runWithAnswers([processStatus(true), processStatus(false, 5)], [[-1, 0, 10]]))->toBe(5);
+it('gives the exit code of a process started with SIGCHLD ignored, which would have the system reap it unwaited', function (): void {
+    systemSignals();
+    $code = 'pcntl_signal(SIGCHLD, SIG_IGN); echo new ' . SystemProcessRunner::class . '(STDIN, STDOUT, STDERR, ' . Signals::class . '::native(true))->run(["/bin/sh", "-c", "sleep 0.2; exit 3"], [], "/");';
+
+    expect(phpWithSignalsIgnored([], $code))->toBe('3');
 });

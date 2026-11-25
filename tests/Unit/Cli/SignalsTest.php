@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\Cli\{Interrupted, Signals};
+use Sonda\Cli\{IgnoredSignals, Interrupted, Signals};
 
 beforeEach(function (): void {
     if (! function_exists('pcntl_signal')) {
@@ -123,7 +123,7 @@ it('forgets the signal of a hold that is over', function (): void {
 
 it('waits for the process until the system gives its status', function (): void {
     $system = new FakeSignalSystem();
-    $system->waits = [[42, 9, 0]];
+    $system->waits = [[42, 9]];
 
     expect($system->signals()->waitFor(42, static fn (int $signal): never => throw new LogicException("passed on {$signal}")))->toBe(9)
         ->and($system->calls)->toBe(['dispatch', 'wait 42']);
@@ -132,7 +132,7 @@ it('waits for the process until the system gives its status', function (): void 
 it('passes SIGTERM and SIGHUP on to the process, not SIGINT, which the terminal sent its whole group, and waits again', function (): void {
     $system = new FakeSignalSystem();
     $signals = $system->signals();
-    $system->waits = [[-1, 0, PCNTL_EINTR], [-1, 0, PCNTL_EINTR], [42, 15, 0]];
+    $system->waits = [[-1, 0], [-1, 0], [42, 15]];
     $system->sendDuringWait = [0 => [2, 15], 1 => [1]];
 
     $passedOn = [];
@@ -152,11 +152,11 @@ it('passes SIGTERM and SIGHUP on to the process, not SIGINT, which the terminal 
 it('passes on a signal that came after the process started, before the wait began', function (): void {
     $system = new FakeSignalSystem();
     $signals = $system->signals();
-    $system->waits = [[42, 0, 0]];
+    $system->waits = [[42, 0]];
     $passedOn = [];
 
     expect(function () use ($signals, $system, &$passedOn): void {
-        $signals->held(function () use ($signals, $system, &$passedOn): ?int {
+        $signals->held(function () use ($signals, $system, &$passedOn): int {
             $system->send(15);
 
             return $signals->waitFor(42, static function (int $signal) use (&$passedOn): void {
@@ -167,16 +167,8 @@ it('passes on a signal that came after the process started, before the wait bega
         ->and($passedOn)->toBe([15]);
 });
 
-it('gives no status for a process the system has none for, instead of waiting again', function (): void {
-    $system = new FakeSignalSystem();
-    $system->waits = [[-1, 0, PCNTL_ECHILD]];
-
-    expect($system->signals()->waitFor(42, static fn (int $signal): never => throw new LogicException("passed on {$signal}")))->toBeNull()
-        ->and($system->calls)->toBe(['dispatch', 'wait 42']);
-});
-
 it('holds the signals of the system where PHP has pcntl, and none without', function (): void {
-    $signals = Signals::native(true);
+    $signals = inThisProcessOnly(static fn (): ?Signals => Signals::native(true));
     $handler = pcntl_signal_get_handler(15);
     $during = null;
 
@@ -190,17 +182,42 @@ it('holds the signals of the system where PHP has pcntl, and none without', func
         ->and(Signals::native(false))->toBeNull();
 });
 
-it('leaves out of the hold the signals the process ignores since it started, which PHP takes for handled by default, ignored', function (): void {
-    // The process ignores SIGHUP from its start, as under nohup: the parent ignores it, and the child inherits that.
-    $child = 'require $argv[1]; $handler = null; ' . Signals::class . '::native(true)?->held(static function () use (&$handler): void { $handler = pcntl_signal_get_handler(1); }); echo var_export($handler, true), " ", var_export(pcntl_signal_get_handler(15) === 0, true);';
+it('makes the signals the process ignores since it started known to PHP as ignored, before it holds them', function (): void {
+    // What this process does with SIGHUP made known first, for the test to give back what it found.
+    inThisProcessOnly(static fn (): null => IgnoredSignals::native()->keep([1]));
     $previous = pcntl_signal_get_handler(1);
-    pcntl_signal(1, SIG_IGN);
+    $mask = [];
+    // Blocked, SIGHUP leaves alive the copy that tells, as one ignored does.
+    pcntl_sigprocmask(SIG_BLOCK, [1], $mask);
 
     try {
-        $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($child) . ' ' . escapeshellarg(dirname(__DIR__, 3) . '/vendor/autoload.php'));
+        inThisProcessOnly(static fn (): ?Signals => Signals::native(true));
+        $handler = pcntl_signal_get_handler(1);
     } finally {
         pcntl_signal(1, $previous);
+        pcntl_sigprocmask(SIG_SETMASK, $mask);
     }
 
-    expect($output)->toBe('1 true');
+    expect($handler)->toBe(SIG_IGN);
+});
+
+it('puts SIGCHLD back to its default, for the system to leave the processes it starts to wait for', function (): void {
+    $previous = pcntl_signal_get_handler(SIGCHLD);
+    pcntl_signal(SIGCHLD, SIG_IGN);
+
+    try {
+        inThisProcessOnly(static fn (): ?Signals => Signals::native(true));
+        $handler = pcntl_signal_get_handler(SIGCHLD);
+    } finally {
+        pcntl_signal(SIGCHLD, $previous);
+    }
+
+    expect($handler)->toBe(SIG_DFL);
+});
+
+it('leaves out of the hold the signals the process ignores since it started, which PHP takes for handled by default, ignored', function (): void {
+    // The process ignores SIGHUP from its start, as under nohup.
+    $code = '$handler = null; ' . Signals::class . '::native(true)?->held(static function () use (&$handler): void { $handler = pcntl_signal_get_handler(1); }); echo var_export($handler, true), " ", var_export(pcntl_signal_get_handler(15) === 0, true);';
+
+    expect(phpWithSignalsIgnored([1], $code))->toBe('1 true');
 });

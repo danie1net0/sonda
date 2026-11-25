@@ -2,7 +2,26 @@
 
 declare(strict_types=1);
 
+use Sonda\Cli\ProcessRunner;
+use Sonda\Cli\{Interrupted, Signals, SystemProcessRunner};
 use Sonda\Restart;
+
+/** A PHP script that runs the code given with Sonda's autoloader. */
+function scriptWithSonda(string $code): string
+{
+    $script = TemporaryDirectory::create() . '/script.php';
+    file_put_contents($script, "<?php\nrequire " . var_export(dirname(__DIR__, 2) . '/autoload.php', true) . ";\n" . $code);
+
+    return $script;
+}
+
+/** Skips the test where PHP lacks what passes signals on, or what the processes that signal need. */
+function skipWithoutSignals(): void
+{
+    if (! function_exists('pcntl_signal') || ! function_exists('posix_kill')) {
+        test()->markTestSkipped('pcntl or posix is not installed.');
+    }
+}
 
 it('starts the process again with the prepend file, keeping its arguments and the options of the interpreter', function (): void {
     $script = TemporaryDirectory::create() . '/runner.php';
@@ -119,7 +138,8 @@ it('starts the process again with the settings its interpreter was given', funct
     }
 
     \$command = Sonda\Restart::command([PHP_BINARY, ...Sonda\Restart::interpreterOptions()], __DIR__ . '/prepend.php', \$argv, (string) ini_get('auto_prepend_file'));
-    Sonda\Restart::native(false, true)->run(\$command);
+    // With -n, PHP may have no pcntl: a PHP where it is a shared extension loads none.
+    Sonda\Restart::native(false, function_exists('pcntl_signal') && function_exists('posix_kill'))->run(\$command);
     PHP);
     $environment = [...getenv(), 'XDEBUG_MODE' => 'off'];
 
@@ -173,101 +193,16 @@ it('keeps a PHP of its own for each PHP binary and prepend file, so concurrent r
         ->and(file_get_contents($launchers[2]))->toContain("exec '/usr/bin/php' -d 'auto_prepend_file=/other/sonda/prepend.php'");
 });
 
-it('runs a command on the streams of the process and gives its status', function (Closure $spawn): void {
-    $witness = TemporaryDirectory::create() . '/ran';
-
-    $status = $spawn([PHP_BINARY, '-r', 'touch($argv[1]); exit(3);', '--', $witness]);
-
-    expect($status)->toBe(3)
-        ->and(is_file($witness))->toBeTrue();
-})->with([
-    'without passing signals on' => [Restart::spawn(...)],
-    'passing signals on' => [Restart::spawnPassingSignalsOn(...)],
-]);
-
-it('gives a failure for a command that cannot start', function (Closure $spawn): void {
-    set_error_handler(static fn (): bool => true);
-
-    try {
-        $status = $spawn([TemporaryDirectory::create() . '/missing-php']);
-    } finally {
-        restore_error_handler();
-    }
-
-    expect($status)->toBe(1);
-})->with([
-    'without passing signals on' => [Restart::spawn(...)],
-    'passing signals on' => [Restart::spawnPassingSignalsOn(...)],
-]);
-
-it('passes on to the command a signal that ends a command, and gives the status of the command it ended', function (int $signal): void {
-    // A handler of this process's own, which keeps a signal that is not passed on from ending the suite.
-    $handler = static function (): void {
-    };
-
-    foreach ([SIGHUP, SIGINT, SIGTERM] as $endingSignal) {
-        pcntl_signal($endingSignal, $handler);
-    }
-
-    // The suite runs with them on: off, they show that the run leaves them as it found them.
-    $asynchronousBefore = pcntl_async_signals(false);
-
-    try {
-        // The command sends the signal to this process, which passes it back on; not passed on, it would sleep and end with 0.
-        $status = Restart::spawnPassingSignalsOn([PHP_BINARY, '-r', 'posix_kill(posix_getppid(), (int) $argv[1]); sleep(5); exit(0);', '--', (string) $signal]);
-        $handlers = array_map(pcntl_signal_get_handler(...), [SIGHUP, SIGINT, SIGTERM]);
-        $asynchronous = pcntl_async_signals();
-    } finally {
-        foreach ([SIGHUP, SIGINT, SIGTERM] as $endingSignal) {
-            pcntl_signal($endingSignal, SIG_DFL);
-        }
-
-        pcntl_async_signals($asynchronousBefore);
-    }
-
-    expect($status)->toBe(128 + $signal)
-        ->and($handlers)->toBe([$handler, $handler, $handler])
-        ->and($asynchronous)->toBeFalse();
-})->with([
-    'SIGHUP' => [SIGHUP],
-    'SIGINT' => [SIGINT],
-    'SIGTERM' => [SIGTERM],
-])->skip(! function_exists('posix_kill'), 'posix is not installed.');
-
-it('leaves ignored a signal that this process ignores, by the command too, and passes on the ones after it', function (): void {
-    pcntl_signal(SIGHUP, SIG_IGN);
-
-    // A handler of this process's own, which keeps a signal that is not passed on from ending the suite.
-    $handler = static function (): void {
-    };
-    pcntl_signal(SIGTERM, $handler);
-
-    try {
-        // Ignored, the SIGHUP the command sends itself leaves it running, until the SIGTERM it sends this process comes back.
-        $status = Restart::spawnPassingSignalsOn([PHP_BINARY, '-r', 'posix_kill(getmypid(), SIGHUP); posix_kill(posix_getppid(), SIGTERM); sleep(5); exit(4);']);
-        $handlers = array_map(pcntl_signal_get_handler(...), [SIGHUP, SIGTERM]);
-    } finally {
-        pcntl_signal(SIGHUP, SIG_DFL);
-        pcntl_signal(SIGTERM, SIG_DFL);
-    }
-
-    expect($status)->toBe(128 + SIGTERM)
-        ->and($handlers)->toBe([SIG_IGN, $handler]);
-})->skip(! function_exists('posix_kill'), 'posix is not installed.');
-
 it('replaces the process, and runs the command as a child when it could not', function (): void {
     $calls = [];
+    $runner = new RecordingRunner(5);
     $restart = new Restart(
         static function (string $binary, array $arguments) use (&$calls): bool {
             $calls[] = ['replace', $binary, $arguments];
 
             return false;
         },
-        static function (array $command) use (&$calls): int {
-            $calls[] = ['spawn', $command];
-
-            return 5;
-        },
+        $runner,
         static function (int $status) use (&$calls): void {
             $calls[] = ['terminate', $status];
         },
@@ -275,61 +210,126 @@ it('replaces the process, and runs the command as a child when it could not', fu
 
     $restart->run(['/usr/bin/php', '-d', 'x=1', 'runner.php']);
 
-    expect($calls)->toBe([
-        ['replace', '/usr/bin/php', ['-d', 'x=1', 'runner.php']],
-        ['spawn', ['/usr/bin/php', '-d', 'x=1', 'runner.php']],
-        ['terminate', 5],
-    ]);
+    expect($calls)->toBe([['replace', '/usr/bin/php', ['-d', 'x=1', 'runner.php']], ['terminate', 5]])
+        ->and($runner->command)->toBe(['/usr/bin/php', '-d', 'x=1', 'runner.php'])
+        ->and($runner->environment)->toBe([])
+        ->and($runner->directory)->toBe('.');
 });
 
 it('runs the command as a child where PHP cannot replace the process', function (): void {
-    $calls = [];
-    $restart = new Restart(
-        null,
-        static function (array $command) use (&$calls): int {
-            $calls[] = ['spawn', $command];
+    $statuses = [];
+    $runner = new RecordingRunner();
 
-            return 0;
-        },
-        static function (int $status) use (&$calls): void {
-            $calls[] = ['terminate', $status];
-        },
-    );
+    new Restart(null, $runner, static function (int $status) use (&$statuses): void {
+        $statuses[] = $status;
+    })->run(['/usr/bin/php', 'runner.php']);
 
-    $restart->run(['/usr/bin/php', 'runner.php']);
+    expect($runner->command)->toBe(['/usr/bin/php', 'runner.php'])
+        ->and($statuses)->toBe([0]);
+});
 
-    expect($calls)->toBe([['spawn', ['/usr/bin/php', 'runner.php']], ['terminate', 0]]);
+it('ends as interrupted by a signal that came while the command ran', function (): void {
+    $statuses = [];
+    $interrupting = new class() implements ProcessRunner {
+        public function run(array $command, array $environment, string $directory): int
+        {
+            throw new Interrupted(15);
+        }
+    };
+
+    new Restart(null, $interrupting, static function (int $status) use (&$statuses): void {
+        $statuses[] = $status;
+    })->run(['/usr/bin/php', 'runner.php']);
+
+    expect($statuses)->toBe([143]);
 });
 
 /**
- * The names of the functions a restart replaces the process with, spawns a child with and exits
- * with, null for one it lacks.
+ * What a restart replaces the process with and exits with, by the names of the functions (null
+ * for one it lacks), and the runner of its child: the streams, and whether it holds the signals.
  *
- * @return list<string|null>
+ * @return array{replace: string|null, terminate: string, streams: list<mixed>, signals: bool}
  */
-function restartFunctions(Restart $restart): array
+function restartParts(Restart $restart): array
 {
-    $names = [];
+    $parts = [];
 
-    foreach (['replace', 'spawn', 'terminate'] as $property) {
+    foreach (['replace', 'terminate'] as $property) {
         $function = new ReflectionProperty($restart, $property)->getValue($restart);
-        $names[] = $function instanceof Closure ? new ReflectionFunction($function)->getName() : null;
+        $parts[$property] = $function instanceof Closure ? new ReflectionFunction($function)->getName() : null;
     }
 
-    return $names;
+    $runner = new ReflectionProperty($restart, 'runner')->getValue($restart);
+    $parts['streams'] = [];
+
+    foreach (['input', 'output', 'error'] as $stream) {
+        $parts['streams'][] = new ReflectionProperty(SystemProcessRunner::class, $stream)->getValue($runner);
+    }
+
+    $parts['signals'] = new ReflectionProperty(SystemProcessRunner::class, 'signals')->getValue($runner) instanceof Signals;
+
+    return $parts;
 }
 
-it('uses the functions of PHP, without replacing the process or passing signals on where it cannot', function (): void {
-    expect(restartFunctions(Restart::native(false, false)))->toBe([null, 'spawn', 'exit']);
+it('runs the child on the descriptors of this process, without replacing the process or holding signals where it cannot', function (): void {
+    expect(restartParts(Restart::native(false, false)))->toBe([
+        'replace' => null,
+        'terminate' => 'exit',
+        'streams' => [['file', 'php://fd/0', 'r'], ['file', 'php://fd/1', 'w'], ['file', 'php://fd/2', 'w']],
+        'signals' => false,
+    ]);
 });
 
-it('passes signals on to the child where PHP can', function (): void {
-    expect(restartFunctions(Restart::native(false, true)))->toBe([null, 'spawnPassingSignalsOn', 'exit']);
+it('holds the signals while the child runs where PHP can', function (): void {
+    skipWithoutSignals();
+
+    expect(restartParts(inThisProcessOnly(static fn (): Restart => Restart::native(false, true)))['signals'])->toBeTrue();
 });
 
 it('replaces the process with pcntl_exec where PHP has it', function (): void {
-    expect(restartFunctions(Restart::native(true, false)))->toBe(['pcntl_exec', 'spawn', 'exit']);
+    expect(restartParts(Restart::native(true, false))['replace'])->toBe('pcntl_exec');
 })->skip(! function_exists('pcntl_exec'), 'pcntl is not installed.');
+
+describe('started again as a child', function (): void {
+    beforeEach(function (): void {
+        skipWithoutSignals();
+    });
+
+    it('passes SIGTERM on to the command, and ends with the status of the command it ended', function (): void {
+        // The command sends the signal to the process that runs it, which passes it back on; not passed on, it would sleep and end with 0.
+        $script = scriptWithSonda(Restart::class . '::native(false, true)->run([PHP_BINARY, "-r", "posix_kill(posix_getppid(), 15); sleep(5); exit(0);"]);');
+
+        expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(143);
+    });
+
+    it('leaves to the command the SIGINT the terminal sent its whole group, and ends as interrupted once the command ended', function (): void {
+        $count = TemporaryDirectory::create() . '/count';
+        // The command counts the SIGINTs it gets, from the group it shares with the process that runs it, as Ctrl-C sends them.
+        $command = 'pcntl_async_signals(true); $count = 0; pcntl_signal(2, static function () use (&$count): void { $count++; }); usleep(200000); posix_kill(0, 2); usleep(500000); file_put_contents($argv[1], (string) $count); exit(0);';
+        // A group of its own, which the SIGINT of the command does not take this process out of.
+        $script = scriptWithSonda('posix_setpgid(0, 0); ' . Restart::class . '::native(false, true)->run([PHP_BINARY, "-r", ' . var_export($command, true) . ', "--", ' . var_export($count, true) . ']);');
+
+        [$status] = commandStatusAndOutput([PHP_BINARY, $script]);
+
+        expect(file_get_contents($count))->toBe('1')
+            ->and($status)->toBe(130);
+    });
+
+    it('waits for the command where SIGCHLD was ignored, which would have the system reap it unwaited', function (): void {
+        $script = scriptWithSonda('pcntl_signal(SIGCHLD, SIG_IGN); ' . Restart::class . '::native(false, true)->run(["/bin/sh", "-c", "sleep 0.2; exit 3"]);');
+
+        expect(commandStatusAndOutput([PHP_BINARY, $script])[0])->toBe(3);
+    });
+
+    it('keeps ignored for the command the signals this process ignores since it started, as under nohup', function (bool $canReplace): void {
+        $code = Restart::class . '::native(' . var_export($canReplace, true) . ', true)->run(["/bin/sh", "-c", "kill -1 \\$\\$; echo alive"]);';
+
+        expect(phpWithSignalsIgnored([1], $code))->toBe("alive\n");
+    })->with([
+        'replacing the process' => [true],
+        'as a child' => [false],
+    ]);
+});
 
 it('keeps the prepend file and the binary of PHPUnit out of what the child of an isolated test requires again', function (): void {
     // Started again, the process has the prepend file second, where PHPUnit only skips the binary.

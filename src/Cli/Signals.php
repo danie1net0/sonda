@@ -37,7 +37,6 @@ final class Signals
      * @param Closure(int, callable|int, bool): bool $setHandler pcntl_signal()
      * @param Closure(): bool                        $dispatch   pcntl_signal_dispatch(), which runs the handlers of the signals that came
      * @param Closure(int): array{int, int}          $waitpid    pcntl_waitpid(): what it gives, and the status it sets
-     * @param Closure(): int                         $lastError  pcntl_get_last_error()
      */
     public function __construct(
         private readonly array $ending,
@@ -45,14 +44,15 @@ final class Signals
         private readonly Closure $setHandler,
         private readonly Closure $dispatch,
         private readonly Closure $waitpid,
-        private readonly Closure $lastError,
     ) {
     }
 
     /**
      * The signals of the system, where PHP has the pcntl and posix functions to hold them: none
-     * without. Those the process ignores since it started are made known to PHP as ignored first,
-     * so that the hold leaves them alone.
+     * without. SIGCHLD goes back to its default first: ignored (a parent may leave it so), it has
+     * the system reap the processes Sonda starts, which leaves no status to wait for, of a copy
+     * either. Then those the process ignores since it started are made known to PHP as ignored, so
+     * that the hold leaves them alone.
      */
     public static function native(bool $available): ?self
     {
@@ -60,7 +60,11 @@ final class Signals
             return null;
         }
 
-        return new self(IgnoredSignals::kept([SIGHUP, SIGINT, SIGTERM]), pcntl_signal_get_handler(...), pcntl_signal(...), pcntl_signal_dispatch(...), self::waitpid(...), pcntl_get_last_error(...));
+        pcntl_signal(SIGCHLD, SIG_DFL);
+        $ending = [SIGHUP, SIGINT, SIGTERM];
+        IgnoredSignals::native()->keep($ending);
+
+        return new self($ending, pcntl_signal_get_handler(...), pcntl_signal(...), pcntl_signal_dispatch(...), self::waitpid(...));
     }
 
     /**
@@ -100,8 +104,7 @@ final class Signals
     }
 
     /**
-     * Waits for a process, for which a signal held ends the wait early: the status the system gave,
-     * or null when it had none to give, the process not being one to wait for (reaped already).
+     * Waits for a process, for which a signal held ends the wait early: the status the system gave.
      * Each signal that comes meanwhile is passed to $passOn, but SIGINT.
      *
      * Ctrl-C makes the terminal send SIGINT to its whole foreground process group, and the runner,
@@ -117,21 +120,14 @@ final class Signals
      *
      * @param Closure(int): mixed $passOn
      */
-    public function waitFor(int $pid, Closure $passOn): ?int
+    public function waitFor(int $pid, Closure $passOn): int
     {
-        // A signal can come after the process started and before the wait begins, which it would not end.
-        $this->passOn($passOn);
-
-        [$waited, $status] = ($this->waitpid)($pid);
-
-        while ($waited === -1) {
-            if (($this->lastError)() !== PCNTL_EINTR) {
-                return null;
-            }
-
+        // First for a signal that came after the process started, before the wait began, which it would not end.
+        // With SIGCHLD at its default the process is there to wait for: only a signal ends the wait early.
+        do {
             $this->passOn($passOn);
             [$waited, $status] = ($this->waitpid)($pid);
-        }
+        } while ($waited === -1);
 
         return $status;
     }

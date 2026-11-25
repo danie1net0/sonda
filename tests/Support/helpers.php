@@ -264,6 +264,59 @@ class RecordingRunner implements ProcessRunner
 }
 
 /**
+ * What the work gives, in this process only. The work forks copies of this process that end at
+ * once (Sonda\Cli\IgnoredSignals), but a mutant of that code may leave one alive, which would
+ * come back here and run the rest of the suite beside this process: it ends here instead.
+ *
+ * @template TResult
+ *
+ * @param Closure(): TResult $work
+ *
+ * @return TResult
+ */
+function inThisProcessOnly(Closure $work): mixed
+{
+    $process = getmypid();
+    $result = $work();
+
+    if (getmypid() !== $process) {
+        posix_kill((int) getmypid(), 9);
+    }
+
+    return $result;
+}
+
+/**
+ * What a PHP says after the code given ran with the autoloader, started with the signals given
+ * ignored, as nohup starts it, and the other signals that end a command (SIGHUP, SIGINT, SIGTERM)
+ * with their default action, whatever this process does with them: a test that changes the
+ * signals of this process could not tell what an ignore inherited is, and giving it back would
+ * lose it.
+ *
+ * @param list<int> $ignored
+ */
+function phpWithSignalsIgnored(array $ignored, string $code): string
+{
+    // A shell that traps a signal with nothing to run ignores it, for the PHP it runs too.
+    $traps = '';
+
+    foreach ($ignored as $signal) {
+        $traps .= "trap '' {$signal}; ";
+    }
+
+    // Set to its default by PHP code, a signal is: one the shell had inherited ignored would stay so.
+    $defaults = '';
+
+    foreach (array_diff([1, 2, 15], $ignored) as $signal) {
+        $defaults .= "pcntl_signal({$signal}, SIG_DFL); ";
+    }
+
+    $php = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($defaults . 'require $argv[1]; ' . $code) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/vendor/autoload.php');
+
+    return (string) shell_exec($traps . 'exec ' . $php);
+}
+
+/**
  * Stands in for the signals of the system, for Sonda\Cli\Signals: the test sends a signal with
  * send(), and says what each wait for a process gives. The numbers are those of the signals,
  * which pcntl may not be there to name.
@@ -273,7 +326,7 @@ final class FakeSignalSystem
     /** @var list<string> the calls Signals made, in order */
     public array $calls = [];
 
-    /** @var list<array{0: int, 1: int, 2: int}> what each wait gives: its result, the status it sets, the last error after it */
+    /** @var list<array{0: int, 1: int}> what each wait gives: its result (-1 when a signal ended it early), and the status it sets */
     public array $waits = [];
 
     /** @var array<int, list<int>> signals to send as the wait of that index begins */
@@ -281,8 +334,6 @@ final class FakeSignalSystem
 
     /** @var list<int> signals that come as soon as Signals sets their handler */
     public array $sendOnSet = [];
-
-    private int $lastError = 0;
 
     /** @param array<int, callable|int> $handlers */
     public function __construct(public array $handlers = [])
@@ -314,14 +365,8 @@ final class FakeSignalSystem
                     $this->send($signal);
                 }
 
-                [$result, $status, $this->lastError] = $this->waits[$index];
-                $waited = [];
-                $waited[] = $result;
-                $waited[] = $status;
-
-                return $waited;
+                return $this->waits[$index];
             },
-            fn (): int => $this->lastError,
         );
     }
 

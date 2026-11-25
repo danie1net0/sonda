@@ -34,9 +34,13 @@ final readonly class RunsDirectory
 
         // The lock comes before the directory, for a sweep never to find the directory of a live run
         // without its lock held. Where the filesystem has no locks, nothing is swept: no lock is had.
-        $path = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
-        $lock = self::lock($path, 'xe');
-        flock($lock, LOCK_EX);
+        // A sweep that took the lock between its creation and the flock() deleted it: held then, it
+        // keeps nobody from the directory, and the run claims another.
+        do {
+            $path = $workDirectory . '/runs-' . bin2hex(random_bytes(4));
+            $lock = self::lock($path, 'xe');
+            flock($lock, LOCK_EX);
+        } while (! self::isOnDisk($path, $lock));
 
         return new self($path, $lock);
     }
@@ -46,6 +50,7 @@ final readonly class RunsDirectory
         self::removeHeld($this->path, $this->lock);
     }
 
+    /** At best: what cannot be opened or read is someone else's to remove (another user's, say), and stays. */
     private static function sweep(string $workDirectory): void
     {
         $left = [];
@@ -59,17 +64,25 @@ final readonly class RunsDirectory
 
         // A run its directory and its lock both stand for is looked at twice: the second time finds nothing to remove.
         foreach ($left as $path) {
-            self::removeIfLeft($path);
+            try {
+                self::removeIfLeft($path);
+            } catch (RuntimeException) {
+                // Someone else's, it stays.
+            }
         }
     }
 
-    /** Removes the directory of a run, unless the run still holds its lock. */
+    /**
+     * Removes the directory of a run, unless the run still holds its lock. A lock another sweep
+     * deleted, or put another in place of, while this one waited for it, is no longer the lock of
+     * the directory: the sweep that deleted it removed the directory, or a run claims it anew.
+     */
     private static function removeIfLeft(string $path): void
     {
         $lock = self::lock($path, 'ce');
 
         // A lock another run holds is let go of with the variable, and its directory stays.
-        if (! flock($lock, LOCK_EX | LOCK_NB)) {
+        if (! flock($lock, LOCK_EX | LOCK_NB) || ! self::isOnDisk($path, $lock)) {
             return;
         }
 
@@ -77,23 +90,46 @@ final readonly class RunsDirectory
     }
 
     /**
+     * Whether the lock held is the file of the run's lock on disk, not one deleted.
+     *
+     * @param resource $lock
+     */
+    private static function isOnDisk(string $path, $lock): bool
+    {
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            $onDisk = stat($path . '.lock');
+        } finally {
+            restore_error_handler();
+        }
+
+        /** @var array{ino: int} $held an open file has a status */
+        $held = fstat($lock);
+
+        return $onDisk !== false && $onDisk['ino'] === $held['ino'];
+    }
+
+    /**
      * The directory first, then the lock, for a sweep that finds the directory to find its lock
-     * held. The lock is closed before it goes, as Windows asks of a file it deletes: a sweep may
-     * take it in between and delete it first, which leaves this one nothing to delete.
+     * held. The lock is deleted while held, for a run or a sweep that waits for it to find it gone,
+     * and not to hold a lock that nobody else can see.
      *
      * @param resource $lock
      */
     private static function removeHeld(string $path, $lock): void
     {
         Filesystem::removeDirectory($path);
-        fclose($lock);
         set_error_handler(static fn (): bool => true);
 
         try {
+            // Gone already when something else removed the work directory.
             unlink($path . '.lock');
         } finally {
             restore_error_handler();
         }
+
+        fclose($lock);
     }
 
     /**
