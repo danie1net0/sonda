@@ -110,10 +110,22 @@ it('runs git in the tests without the global and system configuration of the mac
 });
 
 it('runs git in the tests without the repository the temporary directory sits in', function (): void {
+    // A repository stands for one that TMPDIR sits in, a directory of it for TMPDIR, and one of that for a test's.
+    $outer = TemporaryDirectory::create();
+    gitRepository($outer);
+    $temporary = $outer . '/tmp';
+    $directory = $temporary . '/test';
+    mkdir($directory, 0o700, true);
+    $command = ['git', 'rev-parse', '--show-toplevel'];
+
+    [$statusAbove, $found] = commandStatusAndOutput($command, $directory, getenv());
+    [$statusBelow] = commandStatusAndOutput($command, $directory, [...getenv(), 'GIT_CEILING_DIRECTORIES' => (string) realpath($temporary)]);
+
     // With TMPDIR inside a work tree, a directory of the suite that is no repository would be part of that one.
     expect(getenv('GIT_CEILING_DIRECTORIES'))->toBe(realpath(sys_get_temp_dir()))
-        ->and(fn (): string => Git::run(TemporaryDirectory::create(), ['rev-parse', '--show-toplevel']))
-        ->toThrow(RuntimeException::class, 'not a git repository');
+        ->and($statusAbove)->toBe(0, $found)
+        ->and($found)->toBe(realpath($outer) . "\n")
+        ->and($statusBelow)->toBe(128);
 });
 
 it('runs git in the tests on their own repositories, though the suite runs from a hook of another repository', function (): void {
