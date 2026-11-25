@@ -12,7 +12,9 @@ composer check                       # pint, phpstan, rector (dry-run), the suit
 
 Measure changed code with Sonda in strict mode. The helper creates a temporary copy of the
 instrumenter in a separate namespace, so even Sonda's bootstrap classes can be instrumented
-and the tests can reset their own probe state without erasing the measurement:
+and the tests can reset their own probe state without erasing the measurement. Its caches, the
+map of the tests that `--affected` reads among them, stay in `build/self-coverage` from one run
+to the next:
 
 ```bash
 composer test:coverage

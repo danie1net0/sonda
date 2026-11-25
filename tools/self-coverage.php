@@ -44,7 +44,9 @@ try {
 
     $environment = [];
     $environment['XDEBUG_MODE'] = 'off';
-    $environment['XDG_CACHE_HOME'] = $runtime . '/cache';
+    // Out of the copy, which goes at the end: the map that --affected reads and the instrumented
+    // files (their keys hold the code of the instrumenter) outlive the run.
+    $environment['XDG_CACHE_HOME'] = $root . '/build/self-coverage';
     $status = new SystemProcessRunner(STDIN, STDOUT, STDERR)->run($command, $environment, $root);
 } finally {
     Filesystem::removeDirectory($runtime);

@@ -105,7 +105,10 @@ jobs:
       - name: Configure source for the installed coverage API
         run: php tools/phpunit-for-installed-coverage.php
 
-      # Without the base (a force-push, a new branch), the whole of src/ must be covered.
+      # Without the base (a force-push, a new branch), the whole of src/ must be covered. No --affected: a runner
+      # starts with no map of the tests, so --affected would run the whole suite anyway, instrument the whole of src/
+      # for the map to learn it, and lose that map with the runner. Without it, the whole suite runs with the changed
+      # files alone instrumented.
       - name: Require full line and branch coverage of changed code
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -114,7 +117,7 @@ jobs:
             php tools/self-coverage.php --min-lines=100 --min-branches=100 -- --ci
             exit
           fi
-          php tools/self-coverage.php --changed="$BASE_SHA" --affected -- --ci
+          php tools/self-coverage.php --changed="$BASE_SHA" -- --ci
 
   # No mutant may survive in what the change touched (scripts/check-mutations.sh, the same that composer check
   # runs): the mutants of the covered lines of each changed file of src/, and of each file of src/ a changed test
