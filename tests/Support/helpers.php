@@ -22,7 +22,7 @@ require_once __DIR__ . '/../Fixtures/RevivalWitness.php';
 require_once __DIR__ . '/compat.php';
 
 /**
- * Starts a test with PHP's own `file://` wrapper.
+ * Starts and ends a test with PHP's own `file://` wrapper.
  *
  * Under `pest --mutate`, the plugin hands the mutated code of one file through a wrapper of its own,
  * which puts itself back after each file it opens. Sonda gives way to any other wrapper
