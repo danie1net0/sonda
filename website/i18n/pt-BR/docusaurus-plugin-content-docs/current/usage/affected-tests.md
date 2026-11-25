@@ -57,15 +57,18 @@ Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
 - Com os testes a rodar já dados ao runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
 
-Um mapa desatualizado nunca deixa um teste afetado de fora: cada rodada acrescenta o que os arquivos
-de teste que rodaram executam, e nunca tira nada, já que uma rodada com `--filter`, `--group` ou
-parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
+Um mapa desatualizado nunca deixa um teste afetado de fora: cada rodada que instrumenta o
+`<source>` inteiro acrescenta o que os arquivos de teste que rodaram executam, e só tira os arquivos
+de teste que sumiram, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
+`--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
 não conhece faz a suíte inteira rodar, e também um de cujos testes conhecidos algum foi renomeado ou
 apagado desde então. O que ele pode fazer é rodar testes a mais.
 
 ## `--map=<arquivo>`
 
-O mapa fica fora do projeto, no diretório de trabalho do Sonda, e é refeito a cada rodada.
+O mapa fica fora do projeto, no diretório de trabalho do Sonda. Ele nunca é refeito: cada rodada
+que instrumenta o `<source>` inteiro acrescenta a ele, e uma rodada estreitada só por `--changed` ou
+`--files` o deixa como estava.
 `--map=<arquivo>` o guarda em outro lugar, por exemplo dentro do projeto, para o cache do CI levá-lo
 de um job ao outro. O arquivo guarda caminhos relativos ao projeto, então serve a um checkout em
 outro diretório, e ele próprio não conta como mudança:
