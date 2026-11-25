@@ -47,7 +47,6 @@
     }
   },
   "scripts": {
-    "prepare-husky": "npx husky install",
     "test": "pest",
     "test:coverage": "@php tools/self-coverage.php --changed=origin/master --affected",
     "test:mutation": [
