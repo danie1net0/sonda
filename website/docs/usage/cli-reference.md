@@ -65,6 +65,19 @@ whose value Sonda would take for a test path; inline (`--filt=Order`), it goes. 
 parallel just the same: ParaTest only takes one on the command line, so Sonda puts them in a
 `phpunit.xml` generated next to the project's, deleted at the end.
 
+### Signals
+
+Ctrl-C, `kill` or a cancelled CI job ends `sonda test` as it would end the runner alone, with the
+exit code the shells give a command a signal ended, 128 plus the signal (130 for Ctrl-C, 143 for
+SIGTERM, 129 for SIGHUP), once the runner has ended and Sonda has removed what it generated in the
+project. Sonda passes SIGTERM and SIGHUP on to the runner and waits for it. It does not pass SIGINT
+on: the terminal sends Ctrl-C to the runner too, and a second one would make PHPUnit stop without
+the tear-down of the test it was in. So a `kill -INT <pid>` sent to Sonda alone lets the runner
+finish the suite, and then Sonda ends as interrupted. A signal Sonda starts with ignored stays
+ignored, by the runner too: under `nohup`, closing the terminal leaves the run going. This takes
+PHP's `pcntl` and `posix` extensions; without them a signal ends Sonda at once, and the runner goes
+on by itself.
+
 ## `sonda compare <output> [options] [runner arguments]`
 
 Measures the project with Sonda and with Xdebug (path coverage) and compares the two, writing
