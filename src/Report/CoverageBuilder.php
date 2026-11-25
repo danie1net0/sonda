@@ -9,6 +9,8 @@ use Sonda\Run;
 use Sonda\Report\Compat\{CoverageApi, CoverageApis};
 use SebastianBergmann\CodeCoverage\{CodeCoverage, Filter};
 
+use function max, min;
+
 /**
  * A php-code-coverage object holding a run, ready for any of its reports.
  *
@@ -257,8 +259,9 @@ final class CoverageBuilder
     }
 
     /**
-     * The branches of a compiled view on the lines of its template. The line map never shrinks
-     * the order of lines, so a branch keeps its ends.
+     * The branches of a compiled view on the lines of its template. The line map may go back to an
+     * earlier line (the layout `@extends` renders at the end of the compiled code is on its line), so
+     * a branch spans from the lower template line of its ends to the higher one.
      *
      * @param array<string, mixed> $functions the processed data of each function
      * @param array<int, int>                              $lineMap
@@ -273,8 +276,10 @@ final class CoverageBuilder
             $branches = $api->branches($function);
 
             foreach ($branches as $id => $branch) {
-                $branches[$id]['line_start'] = $lineMap[$branch['line_start']];
-                $branches[$id]['line_end'] = $lineMap[$branch['line_end']];
+                $start = $lineMap[$branch['line_start']];
+                $end = $lineMap[$branch['line_end']];
+                $branches[$id]['line_start'] = min($start, $end);
+                $branches[$id]['line_end'] = max($start, $end);
             }
 
             $mapped[$name] = $api->withBranches($function, $branches);

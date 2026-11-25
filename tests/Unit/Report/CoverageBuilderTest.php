@@ -342,6 +342,24 @@ it('counts a branch of unreachable code as never covered, as php-code-coverage 1
         ->and(Uncovered::of($coverage))->toBe([$order => ['lines' => onCoverage14() ? [] : [6], 'branches' => [[6, 6]]]]);
 });
 
+it('spans a branch of a view from the lower template line of its ends to the higher one, whether the line map goes back or not', function (array $lineMap): void {
+    $root = TemporaryDirectory::create();
+    $view = $root . '/home.blade.php';
+    file_put_contents($view, "@if (\$a)\n    <p>{{ \$x }}</p>\n    <p>{{ \$y }}</p>\n@endif\n");
+    $compiler = new BladeCompiler(new Filesystem(), $root . '/compiled');
+    $result = new ViewInstrumenter(new Instrumenter(strict: true))->instrument($view, $root . '/compiled/home.php', 'v', static fn (string $template): string => $compiler->compileString($template));
+    // The body of the @if is one branch, over compiled lines 2 and 3.
+    new InstrumentationCache($root . '/cache')->store('view', new InstrumentationResult($result->code, $result->probes, $lineMap, $result->analysisCode));
+
+    $coverage = CoverageBuilder::build(new Run($root . '/cache', ['v' => [$view, 'view']], ['v' => []]), [$view]);
+    $branches = branchesOf($coverage->getData()->functionCoverage()[$view][ViewInstrumenter::FUNCTION], $coverage->getData());
+
+    expect(array_map(static fn (array $branch): array => [$branch['line_start'], $branch['line_end']], array_values($branches)))->toBe([[2, 3], [4, 4]]);
+})->with([
+    'in order' => [[1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 4]],
+    'going back' => [[1 => 1, 2 => 3, 3 => 2, 4 => 4, 5 => 4]],
+]);
+
 it('maps the unreachable lines of a view, a template line staying null only when all its compiled lines are', function (): void {
     $root = TemporaryDirectory::create();
     mkdir($root . '/resources/views', 0777, true);

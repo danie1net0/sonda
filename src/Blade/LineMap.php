@@ -24,7 +24,8 @@ use function max, preg_match, str_contains, str_replace, substr, trim;
  * is still a line of the last construct marked, it takes the line after it: Blade keeps the line
  * breaks of an echo and of the arguments of a directive, so the compiled lines of the construct
  * go line by line as the same code written in PHP would. Past the construct it takes the last
- * line mapped. The map never goes back to an earlier line.
+ * line mapped. Only a marker takes the map back to an earlier line: one that names the line of a
+ * construct Blade compiled out of the order of the template.
  *
  * A component tag gets one marker, at its start, and none inside it: the compiler reads the
  * attributes of the tag, and a marker among them (before `{{ $attributes }}` or `@class`) breaks
