@@ -72,7 +72,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<string, array<string, mixed>> the classes declared so far that PHP binds while compiling the file, by lowercase name, with their constants so */
     private array $fileClasses = [];
 
-    /** @var SplObjectStorage<ClassLike, ClassLike> the classes at the top of the file PHP may bind while compiling it; each holds itself */
+    /** @var SplObjectStorage<Class_|Interface_, Class_|Interface_> the classes at the top of the file PHP may bind while compiling it; each holds itself */
     private SplObjectStorage $topLevelClasses;
 
     /** @var array{name: string, local: bool, node: ?Node} local: holds a `$__sonda` reference (fast mode); node: the function-like node, none at the top of the file */
@@ -342,7 +342,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /** A class PHP may bind while compiling the file, whose constants are all declared now. */
-    private function bindClass(ClassLike $node): void
+    private function bindClass(Class_|Interface_ $node): void
     {
         $this->fileClasses = $this->conditionFolding()->withClass($node, $this->classConstants);
     }

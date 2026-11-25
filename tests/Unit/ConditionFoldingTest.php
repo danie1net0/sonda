@@ -7,7 +7,7 @@ use PhpParser\{NodeFinder, NodeTraverser, ParserFactory};
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node;
 use PhpParser\Node\Expr\Array_;
-use PhpParser\Node\Stmt\{ClassLike, Expression};
+use PhpParser\Node\Stmt\{Class_, Expression, Interface_};
 use PhpParser\NodeVisitor\NameResolver;
 use Sonda\ConditionFolding;
 
@@ -83,10 +83,10 @@ function foldedConstant(string $value, string $prelude = '', array $constants = 
 }
 
 /** The class a piece of code declares first, its names resolved. */
-function declaredClass(string $code): ClassLike
+function declaredClass(string $code): Class_|Interface_
 {
-    /** @var ClassLike $class */
-    $class = new NodeFinder()->findFirstInstanceOf(resolvedStatements($code), ClassLike::class);
+    /** @var Class_|Interface_ $class */
+    $class = new NodeFinder()->findFirst(resolvedStatements($code), static fn (Node $node): bool => $node instanceof Class_ || $node instanceof Interface_);
 
     return $class;
 }

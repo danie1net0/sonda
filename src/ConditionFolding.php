@@ -12,7 +12,7 @@ use PhpParser\Node\Expr\BinaryOp\{Coalesce, Concat};
 use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
-use PhpParser\Node\Stmt\{Class_, ClassLike};
+use PhpParser\Node\Stmt\{Class_, Interface_};
 use ReflectionConstant;
 use TypeError;
 
@@ -101,11 +101,11 @@ final readonly class ConditionFolding
      *
      * @return array<string, array<string, mixed>>
      */
-    public function withClass(ClassLike $class, array $constants): array
+    public function withClass(Class_|Interface_ $class, array $constants): array
     {
         $classes = $this->fileClasses;
-        $parent = $class instanceof Class_ ? $class->extends : null;
-        $inherited = $parent instanceof Name ? $this->fileClasses[$this->resolvedClass($parent)->toLowerString()] ?? null : [];
+        // An interface extends a list, none where PHP binds it.
+        $inherited = $class->extends instanceof Name ? $this->fileClasses[$this->resolvedClass($class->extends)->toLowerString()] ?? null : [];
 
         if ($inherited === null) {
             return $classes;
@@ -152,7 +152,7 @@ final readonly class ConditionFolding
      *
      * @return array<string, string>
      */
-    private function declaredConstants(ClassLike $class): array
+    private function declaredConstants(Class_|Interface_ $class): array
     {
         $names = [];
 
