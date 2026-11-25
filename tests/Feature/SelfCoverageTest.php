@@ -57,9 +57,10 @@ it('keeps a restricted self-coverage scope out of the fixture subprocesses', fun
         ->toContain('The changed files are 100% covered.');
 });
 
-it('keeps the map of --affected and the instrumented files for the next run, and no launcher of the copy', function (): void {
+it('keeps the map of --affected and the instrumented files for the next run, and no launcher of the copy', function (string $cacheName): void {
     $root = dirname(__DIR__, 2);
-    $cache = TemporaryDirectory::create();
+    $cache = TemporaryDirectory::create() . $cacheName;
+    Filesystem::privateDirectory($cache);
     $command = [];
     $command[] = PHP_BINARY;
     $command[] = $root . '/tools/self-coverage.php';
@@ -73,8 +74,10 @@ it('keeps the map of --affected and the instrumented files for the next run, and
     $environment['SONDA_SELF_COVERAGE_CACHE'] = $cache;
 
     [$status, $text] = commandStatusAndOutput($command, $root, $environment);
-    // The work directory of the project, as sonda names it from the real path of its root.
+    // The work directory of the project, as sonda names it from the real path of its root. Its cache
+    // listed, not globbed: the path may hold [, * or ?.
     $workDirectory = $cache . '/sonda/' . substr(sha1((string) realpath($root)), 0, 12);
+    $cached = scandir($workDirectory . '/cache') ?: [];
 
     // The cache starts empty: what is in it, this run left. Started again (without the warning of
     // the classes loaded before the instrumentation), the run wrote a launcher in the cache, which
@@ -82,6 +85,10 @@ it('keeps the map of --affected and the instrumented files for the next run, and
     expect($status)->toBe(0, $text)
         ->and($text)->not->toContain('loaded before the instrumentation')
         ->and(Filesystem::read($workDirectory . '/tests.map'))->toContain('tests/Unit/EditTest.php')
-        ->and(glob($workDirectory . '/cache/*.php'))->not->toBe([])
-        ->and(glob($workDirectory . '/cache/php-with-prepend-*'))->toBe([]);
-});
+        ->and(array_filter($cached, static fn (string $name): bool => str_ends_with($name, '.php')))->not->toBe([])
+        ->and(array_filter($cached, static fn (string $name): bool => str_starts_with($name, 'php-with-prepend-')))->toBe([]);
+})->with([
+    'in a plain directory' => [''],
+    // As a pattern, the path of the cache would match nothing: the launcher would stay.
+    'in a directory a glob reads as a pattern' => ['/cache [ci]*?'],
+]);

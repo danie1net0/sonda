@@ -28,8 +28,10 @@ function removeLaunchersOf(string $runtime, string $cacheHome): void
     }
 
     $prepend = escapeshellarg('auto_prepend_file=' . $copy . '/prepend.php');
+    // glob() reads the whole path as a pattern: escaped, a cache home such as `build [ci]` is a name.
+    $pattern = preg_replace('/[\\\\*?[]/', '\\\\$0', $cacheHome) . '/sonda/*/cache/php-with-prepend-*';
 
-    foreach (glob($cacheHome . '/sonda/*/cache/php-with-prepend-*') ?: [] as $launcher) {
+    foreach (glob($pattern) ?: [] as $launcher) {
         // A run that ends at the same time may remove its own launcher meanwhile.
         $script = @file_get_contents($launcher);
 
