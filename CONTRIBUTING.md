@@ -7,8 +7,11 @@ composer install
 vendor/bin/pest                      # the suite
 vendor/bin/pint --test               # code style
 vendor/bin/phpstan analyse           # static analysis
-composer check                       # pint, phpstan, rector (dry-run), the suite and the mutation gate, as CI runs them
+composer check                       # pint, phpstan, rector (dry-run), the suite and the mutation gate
 ```
+
+The CI runs the same checks on pull requests and on master, with one difference: it does not fail
+on the code style, but answers a push with a commit of Pint that fixes it.
 
 Measure changed code with Sonda in strict mode. The helper creates a temporary copy of the
 instrumenter in a separate namespace, so even Sonda's bootstrap classes can be instrumented

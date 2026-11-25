@@ -1,6 +1,12 @@
 name: PHPStan
 
 on:
+  pull_request:
+    paths:
+      - '**.php'
+      - 'bin/sonda'
+      - 'phpstan.neon.dist'
+      - '.github/workflows/phpstan.yml'
   push:
     paths:
       - '**.php'
@@ -27,3 +33,7 @@ jobs:
 
       - name: Run PHPStan
         run: ./vendor/bin/phpstan --error-format=github
+
+      # As composer check runs it: a change Rector would make fails the check.
+      - name: Run Rector (dry-run)
+        run: ./vendor/bin/rector process --dry-run --no-progress-bar
