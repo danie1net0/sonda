@@ -203,9 +203,11 @@ final class SweptLockWrapper
 it('claims another directory when a sweep deleted the lock it made before it held it, which keeps nobody away', function (): void {
     $work = TemporaryDirectory::create();
     SweptLockWrapper::install(null);
+    error_clear_last();
 
     try {
         $runs = RunsDirectory::claim('swept://' . $work);
+        $error = error_get_last();
         $whileClaimed = entriesOf($work);
         // Another handle of the lock on disk, which gets no lock while the run holds it.
         $probe = fopen($work . '/' . basename($runs->path) . '.lock', 'r') ?: throw new RuntimeException('The lock is not on disk.');
@@ -219,6 +221,7 @@ it('claims another directory when a sweep deleted the lock it made before it hel
         ->and(basename(SweptLockWrapper::$deleted[0]))->not->toBe(basename($runs->path) . '.lock')
         ->and($whileClaimed)->toBe([basename($runs->path) . '.lock'])
         ->and($free)->toBeFalse()
+        ->and($error)->toBeNull()
         ->and(entriesOf($work))->toBe([]);
 });
 

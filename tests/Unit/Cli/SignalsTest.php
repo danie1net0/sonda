@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\Cli\{Interrupted, Signals};
+use Sonda\Cli\{IgnoredSignals, Interrupted, Signals};
 
 beforeEach(function (): void {
     if (! function_exists('pcntl_signal')) {
@@ -180,6 +180,25 @@ it('holds the signals of the system where PHP has pcntl, and none without', func
         ->and($during)->toBeInstanceOf(Closure::class)
         ->and(pcntl_signal_get_handler(15))->toBe($handler)
         ->and(Signals::native(false))->toBeNull();
+});
+
+it('makes the signals the process ignores since it started known to PHP as ignored, before it holds them', function (): void {
+    // What this process does with SIGHUP made known first, for the test to give back what it found.
+    inThisProcessOnly(static fn (): null => IgnoredSignals::native()->keep([1]));
+    $previous = pcntl_signal_get_handler(1);
+    $mask = [];
+    // Blocked, SIGHUP leaves alive the copy that tells, as one ignored does.
+    pcntl_sigprocmask(SIG_BLOCK, [1], $mask);
+
+    try {
+        inThisProcessOnly(static fn (): ?Signals => Signals::native(true));
+        $handler = pcntl_signal_get_handler(1);
+    } finally {
+        pcntl_signal(1, $previous);
+        pcntl_sigprocmask(SIG_SETMASK, $mask);
+    }
+
+    expect($handler)->toBe(SIG_IGN);
 });
 
 it('puts SIGCHLD back to its default, for the system to leave the processes it starts to wait for', function (): void {

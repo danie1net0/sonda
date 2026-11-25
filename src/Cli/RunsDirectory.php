@@ -67,7 +67,7 @@ final readonly class RunsDirectory
             try {
                 self::removeIfLeft($path);
             } catch (RuntimeException) {
-                continue;
+                // Someone else's, it stays.
             }
         }
     }

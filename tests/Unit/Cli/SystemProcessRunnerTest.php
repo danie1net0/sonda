@@ -92,6 +92,12 @@ it('gives 128 plus the signal that ended the process, as the shells do', functio
 it('passes SIGHUP and SIGTERM on to the process, waits for it to end and then says it was interrupted', function (int $signal): void {
     $directory = TemporaryDirectory::create();
     $runner = new SystemProcessRunner(STDIN, stream($directory . '/output.txt', 'w'), STDERR, systemSignals());
+
+    // Under nohup the suite ignores SIGHUP, which Sonda then leaves ignored and does not pass on.
+    if (pcntl_signal_get_handler($signal) === SIG_IGN) {
+        $this->markTestSkipped('The suite ignores the signal.');
+    }
+
     $handlers = [1 => pcntl_signal_get_handler(1), 2 => pcntl_signal_get_handler(2), 15 => pcntl_signal_get_handler(15)];
     // The process signals its parent, Sonda here, and ends before it finishes only if the signal is passed on to it.
     $child = 'file_put_contents($argv[1] . "/pid", getmypid()); posix_kill(posix_getppid(), (int) $argv[2]); sleep(20); file_put_contents($argv[1] . "/finished", "");';
