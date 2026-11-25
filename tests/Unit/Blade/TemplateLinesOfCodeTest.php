@@ -14,4 +14,7 @@ it('counts the lines of a template, those of its Blade comments and the others',
     'carriage returns' => ["<p>\r\n{{-- a\rb --}}\r\n<p>", ['linesOfCode' => 4, 'commentLinesOfCode' => 2, 'nonCommentLinesOfCode' => 2]],
     'an empty template' => ['', ['linesOfCode' => 1, 'commentLinesOfCode' => 0, 'nonCommentLinesOfCode' => 1]],
     'an unclosed comment' => ["{{-- a\n<p>", ['linesOfCode' => 2, 'commentLinesOfCode' => 0, 'nonCommentLinesOfCode' => 2]],
+    'a comment inside @verbatim, which Blade keeps as text, and one after it' => ["@verbatim\n{{-- a\nb --}}\n@endverbatim\n{{-- c --}}", ['linesOfCode' => 5, 'commentLinesOfCode' => 1, 'nonCommentLinesOfCode' => 4]],
+    'a comment inside a @php block, which Blade keeps as code' => ["@php\n\$a = '{{-- b --}}';\n@endphp\n", ['linesOfCode' => 4, 'commentLinesOfCode' => 0, 'nonCommentLinesOfCode' => 4]],
+    'a comment after an escaped @@verbatim and an escaped @@php' => ["@@verbatim @@php {{-- a --}} @endverbatim @endphp", ['linesOfCode' => 1, 'commentLinesOfCode' => 1, 'nonCommentLinesOfCode' => 0]],
 ]);
