@@ -7,13 +7,17 @@ on:
       - 'bin/sonda'
       - 'phpstan.neon.dist'
       - 'pint.json'
+      - 'composer.json'
       - '.github/workflows/phpstan.yml'
+  # A push to the branch of a pull request runs under pull_request already.
   push:
+    branches: [master]
     paths:
       - '**.php'
       - 'bin/sonda'
       - 'phpstan.neon.dist'
       - 'pint.json'
+      - 'composer.json'
       - '.github/workflows/phpstan.yml'
 
 jobs:
