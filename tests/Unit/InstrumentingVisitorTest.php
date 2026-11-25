@@ -2401,6 +2401,18 @@ it('folds a constant and a class by the name their imports give them, and not a 
     'a deprecated constant of PHP' => ["<?php\n" . switchOn('E_STRICT'), '«E_STRICT»'],
 ]);
 
+it('folds by name the public constants of a class declared before, and by self:: its own, but no deprecated one', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with([
+    'a public constant' => ["<?php\nclass A { public const X = 'x'; }\n" . switchOn('A::X'), 'A::X'],
+    'a private constant' => ["<?php\nclass A { private const X = 'x'; }\n" . switchOn('A::X'), '«A::X»'],
+    'a protected constant' => ["<?php\nclass A { protected const X = 'x'; }\n" . switchOn('A::X'), '«A::X»'],
+    'a private constant a child does not inherit' => ["<?php\nclass A { private const X = 'x'; }\nclass B extends A {}\n" . switchOn('B::X'), '«B::X»'],
+    'a deprecated constant' => ["<?php\nclass A { #[\\Deprecated] const X = 'x'; }\n" . switchOn('A::X'), '«A::X»'],
+    'a private constant by self::' => ["<?php\nclass A { private const X = 'x'; function f(\$x) { " . switchOn('self::X') . ' } }', 'self::X'],
+    'a deprecated constant by self::' => ["<?php\nclass A { #[\\Deprecated] const X = 'x'; function f(\$x) { " . switchOn('self::X') . ' } }', '«self::X»'],
+]);
+
 it('keeps the constants of an anonymous class a closure makes, which its methods fold, though its own declarations do not', function (): void {
     expect(firstCaseOf("<?php\n\$make = function () { return new class { const A = 'a'; const B = 'b'; function f(\$x) { " . switchOn('self::A') . ' } }; };'))->toBe('self::A')
         ->and(firstCaseOf("<?php\n\$make = function () { return new class { const A = 'a'; const C = self::A; function f(\$x) { " . switchOn('self::C') . ' } }; };'))->toBe('«self::C»');

@@ -12,7 +12,7 @@ use PhpParser\Node\Expr\BinaryOp\{Coalesce, Concat};
 use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
-use PhpParser\Node\Stmt\{Class_, Interface_};
+use PhpParser\Node\Stmt\{ClassConst, Class_, Interface_};
 use ReflectionConstant;
 use TypeError;
 
@@ -33,16 +33,16 @@ use function is_numeric;
  *
  * PHP folds what the evaluator of php-parser does, with the scalar casts (not of a float to a
  * string) and the constants it knows while compiling: `true`, `false` and `null`; its own constants,
- * but the deprecated ones and those holding a resource, by a name that no namespace makes it look up at run time (`\PHP_INT_MAX`,
- * `PHP_INT_MAX` in the global namespace or imported by `use const`); `Name::class`, by the name
- * the imports and the namespace give the class; `self::class` and `parent::class` where it knows
- * the class, as for its constants; the magic constants, empty or a name where the code is, but
- * `__CLASS__` in a trait, which names the class that uses it; and the class constants it folded
- * where they are declared, before the code: by `self::` in a class (not in a trait, nor in a
- * closure), and by name for a class the file declares before, which PHP binds while compiling it
- * (at the top of the file or of a namespace, implementing no interface, using no trait, extending
- * none or one bound so). It never folds `static::`, `parent::` but its class, an enum case, nor an
- * operation that warns or throws. It folds a constant of the user, or of a class of another file,
+ * but the deprecated ones and those holding a resource, by a name that no namespace makes it look
+ * up at run time (`\PHP_INT_MAX`, `PHP_INT_MAX` in the global namespace or imported by `use const`);
+ * `Name::class`, by the name the imports and the namespace give the class; `self::class` and
+ * `parent::class` where it knows the class, as for its constants; the magic constants, empty or a
+ * name where the code is, but `__CLASS__` in a trait, which names the class that uses it; and the
+ * class constants it folded where they are declared, before the code, but the deprecated ones: by
+ * `self::` in a class (not in a trait, nor in a closure), and by name, the public ones, for a class
+ * the file declares before, which PHP binds while compiling it (at the top of the file or of a
+ * namespace, implementing no interface, using no trait, extending none or one bound so). It never
+ * folds `static::`, `parent::` but its class, an enum case, nor an operation that warns or throws. It folds a constant of the user, or of a class of another file,
  * only when it is defined before PHP compiles the file, which only the run knows: such a constant
  * counts as not folded, as an enum case.
  *
@@ -73,29 +73,32 @@ final readonly class ConditionFolding
     }
 
     /**
-     * The constants of a class with one more, if PHP folds it where it is declared: in the order of
-     * the declarations, a constant folds with those before it only, which `self::` names where PHP
-     * knows the class.
+     * The constants of a class with those of a declaration PHP folds where it is declared: in the
+     * order of the declarations, a constant folds with those before it only, which `self::` names
+     * where PHP knows the class. PHP folds no deprecated one, whose use warns.
      *
      * @param array<string, mixed> $constants those declared before it
      *
      * @return array<string, mixed>
      */
-    public function withConstant(array $constants, string $name, Expr $value): array
+    public function withConstants(array $constants, ClassConst $declaration): array
     {
-        try {
-            $constants[$name] = $this->value($value);
-        } catch (ConstExprEvaluationException) {
+        if ($this->isDeprecated($declaration)) {
             return $constants;
+        }
+
+        foreach ($declaration->consts as $constant) {
+            $constants = $this->withConstant($constants, $constant->name->toString(), $constant->value);
         }
 
         return $constants;
     }
 
     /**
-     * The classes PHP binds while compiling the file, with one more: its constants, those it inherits
-     * and does not declare again included. A class whose parent PHP does not know yet is bound when
-     * the code runs: it is left out.
+     * The classes PHP binds while compiling the file, with one more: the constants a name of it folds
+     * in the code after it, outside it, which are the public ones, those it inherits and does not
+     * declare again included. A class whose parent PHP does not know yet is bound when the code
+     * runs: it is left out.
      *
      * @param array<string, mixed> $constants those of its own PHP folds
      *
@@ -114,7 +117,9 @@ final readonly class ConditionFolding
         // NameResolver names every class it declares.
         /** @var Name $name */
         $name = $class->namespacedName;
-        $classes[$name->toLowerString()] = $constants + array_diff_key($inherited, $this->declaredConstants($class));
+        $declared = $this->declaredConstants($class);
+        $public = array_filter($declared, static fn (ClassConst $declaration): bool => $declaration->isPublic());
+        $classes[$name->toLowerString()] = array_intersect_key($constants, $public) + array_diff_key($inherited, $declared);
 
         return $classes;
     }
@@ -148,21 +153,53 @@ final readonly class ConditionFolding
     }
 
     /**
-     * Every constant a class declares, folded or not, by name.
+     * The constants of a class with one more, if PHP folds it.
      *
-     * @return array<string, string>
+     * @param array<string, mixed> $constants
+     *
+     * @return array<string, mixed>
      */
-    private function declaredConstants(Class_|Interface_ $class): array
+    private function withConstant(array $constants, string $name, Expr $value): array
     {
-        $names = [];
+        try {
+            $constants[$name] = $this->value($value);
+        } catch (ConstExprEvaluationException) {
+            return $constants;
+        }
 
-        foreach ($class->getConstants() as $declaration) {
-            foreach ($declaration->consts as $constant) {
-                $names[$constant->name->toString()] = $constant->name->toString();
+        return $constants;
+    }
+
+    /** Whether `#[\Deprecated]` marks a declaration, by the name NameResolver resolved for its attribute. */
+    private function isDeprecated(ClassConst $declaration): bool
+    {
+        foreach ($declaration->attrGroups as $group) {
+            foreach ($group->attrs as $attribute) {
+                if ($this->resolvedClass($attribute->name)->toLowerString() === 'deprecated') {
+                    return true;
+                }
             }
         }
 
-        return $names;
+        return false;
+    }
+
+    /**
+     * Every constant a class declares, folded or not, by name, with its declaration.
+     *
+     * @return array<string, ClassConst>
+     */
+    private function declaredConstants(Class_|Interface_ $class): array
+    {
+        $declarations = [];
+
+        foreach ($class->getConstants() as $declaration) {
+            foreach ($declaration->consts as $constant) {
+                $declarations[$constant->name->toString()] = $declaration;
+            }
+        }
+
+        return $declarations;
     }
 
     /**
