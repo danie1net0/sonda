@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use Sonda\Pattern;
 use Throwable;
 
-use function str_replace, str_starts_with, substr, trim;
+use function max, str_replace, str_starts_with, substr, trim;
 
 /**
  * Which line of a Blade template each line of its compiled PHP comes from.
@@ -16,12 +16,15 @@ use function str_replace, str_starts_with, substr, trim;
  * component tag) by PHP, sometimes several lines of it, so the compiled line numbers drift. A
  * marker inserted before every construct survives compilation as text: compiling the marked
  * template once more tells, for each compiled line, the line of the construct on it. A compiled
- * line without a marker is literal text or the rest of a multi-line construct: it takes the
- * next template line with the same text, each line once. Otherwise, while the last line mapped
+ * line without a marker is literal text or the rest of a multi-line construct. The compiled lines
+ * between two markers line up by their text with the template lines between the two constructs,
+ * by the shortest edit between them, so a line of the PHP a directive expands to (the `}` of
+ * `@props`) takes no line of the text after it that only reads the same; a line lined up takes
+ * its template line while that is past the last line mapped. Otherwise, while the last line mapped
  * is still a line of the last construct marked, it takes the line after it: Blade keeps the line
  * breaks of an echo and of the arguments of a directive, so the compiled lines of the construct
  * go line by line as the same code written in PHP would. Past the construct it takes the last
- * line mapped.
+ * line mapped. The map never goes back to an earlier line.
  *
  * A component tag gets one marker, at its start, and none inside it: the compiler reads the
  * attributes of the tag, and a marker among them (before `{{ $attributes }}` or `@class`) breaks
@@ -61,7 +64,7 @@ final class LineMap
     private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
         . self::COMPONENT_TAG . '|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/s';
 
-    /** How many lines the markers may add or change before the compilations are no longer lined up by text. */
+    /** How many lines two lists may differ in before they are no longer lined up by the shortest edit between them. */
     private const int MAX_EDITS = 500;
 
     /**
@@ -73,28 +76,22 @@ final class LineMap
     {
         $compiledLines = self::lines($compiled);
         $markers = self::markers($compiledLines, self::markedCompilation($template, $compile));
-        $templateLines = array_map(trim(...), explode("\n", $template));
+        $sameText = self::sameTextLines($compiledLines, $markers, array_map(trim(...), explode("\n", $template)));
         $map = [];
         $templateLine = 1;
         $constructEnd = $templateLine;
-        $floor = 1;
 
-        foreach ($compiledLines as $index => $line) {
+        foreach (array_keys($compiledLines) as $index) {
             $number = $index + 1;
 
             if (isset($markers[$index])) {
                 [$templateLine, $constructEnd] = $markers[$index];
-                $floor = $templateLine + 1;
                 $map[$number] = $templateLine;
 
                 continue;
             }
 
-            if (($found = self::sameTextFrom($templateLines, $floor, trim($line)) ?? self::nextOf($templateLine, $constructEnd)) !== null) {
-                $templateLine = $found;
-                $floor = $found + 1;
-            }
-
+            $templateLine = self::sameTextFrom($sameText, $index, $templateLine) ?? self::nextOf($templateLine, $constructEnd) ?? $templateLine;
             $map[$number] = $templateLine;
         }
 
@@ -123,23 +120,106 @@ final class LineMap
     }
 
     /**
-     * The first template line, from one on, with the text given; none for an empty text.
+     * The template line with the same text as the compiled line, while it is past the last line
+     * mapped; none otherwise.
      *
-     * @param list<string> $templateLines trimmed
+     * @param array<int, int> $sameText compiled index => template line
      */
-    private static function sameTextFrom(array $templateLines, int $from, string $text): ?int
+    private static function sameTextFrom(array $sameText, int $index, int $lastLine): ?int
     {
-        if ($text === '') {
+        if (! isset($sameText[$index]) || $sameText[$index] <= $lastLine) {
             return null;
         }
 
-        foreach (array_slice($templateLines, $from - 1, null, true) as $index => $templateText) {
-            if ($templateText === $text) {
-                return $index + 1;
+        return $sameText[$index];
+    }
+
+    /**
+     * For the compiled lines without a marker, the template line with the same text between the
+     * construct marked before them and the next one, both lines included: past the last marker, up
+     * to the end of the template. An empty line has no text to line up.
+     *
+     * @param list<string> $compiledLines
+     * @param array<int, array{int, int}> $markers
+     * @param list<string> $templateLines trimmed
+     *
+     * @return array<int, int> compiled index => template line
+     */
+    private static function sameTextLines(array $compiledLines, array $markers, array $templateLines): array
+    {
+        $sameText = [];
+        $between = [];
+        $firstLine = 1;
+
+        foreach ($compiledLines as $index => $line) {
+            if (isset($markers[$index])) {
+                $sameText += self::lineUpText($between, $templateLines, $firstLine, $markers[$index][0]);
+                $between = [];
+                $firstLine = $markers[$index][0] + 1;
+
+                continue;
+            }
+
+            $text = trim($line);
+
+            if ($text !== '') {
+                $between[$index] = $text;
             }
         }
 
-        return null;
+        return $sameText + self::lineUpText($between, $templateLines, $firstLine, count($templateLines));
+    }
+
+    /**
+     * The template line, from the first line given to the last one, with the text of each compiled
+     * line: the lines both share by the shortest edit between them or, when they differ in more lines
+     * than it compares, the first line with the same text past the last one found.
+     *
+     * @param array<int, string> $between compiled index => trimmed text
+     * @param list<string> $templateLines trimmed
+     *
+     * @return array<int, int> compiled index => template line
+     */
+    private static function lineUpText(array $between, array $templateLines, int $firstLine, int $lastLine): array
+    {
+        $texts = array_values($between);
+        $window = array_slice($templateLines, $firstLine - 1, max(0, $lastLine - $firstLine + 1));
+        $compiledIndexes = array_keys($between);
+        $lined = [];
+
+        foreach (self::sharedLines($texts, $window) ?: self::firstSameText($texts, $window) as $textIndex => $windowIndex) {
+            $lined[$compiledIndexes[$textIndex]] = $firstLine + $windowIndex;
+        }
+
+        return $lined;
+    }
+
+    /**
+     * For each text of the first list, the first line of the second one with the same text past
+     * the last one found.
+     *
+     * @param list<string> $texts
+     * @param list<string> $lines
+     *
+     * @return array<int, int> index in the first list => index in the second
+     */
+    private static function firstSameText(array $texts, array $lines): array
+    {
+        $found = [];
+        $next = 0;
+
+        foreach ($texts as $index => $text) {
+            $line = array_search($text, array_slice($lines, $next, null, true), true);
+
+            if ($line === false) {
+                continue;
+            }
+
+            $found[$index] = $line;
+            $next = $line + 1;
+        }
+
+        return $found;
     }
 
     /**

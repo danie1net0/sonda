@@ -442,3 +442,111 @@ it('counts a carriage return and a newline as one compiled line', function (): v
     expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))
         ->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 4]);
 });
+
+/** @param array<int, int> $map */
+function isMonotonic(array $map): bool
+{
+    $lines = array_values($map);
+    $sorted = $lines;
+    sort($sorted);
+
+    return $lines === $sorted;
+}
+
+it('keeps the lines of a multi-line directive on it, past a closing brace further down the template', function (string $template, array $expected): void {
+    $compiler = bladeCompiler();
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect(array_values(array_unique(array_values(linesContaining($compiled, $map, '$__')))))->toBe([1])
+        ->and(isMonotonic($map))->toBeTrue()
+        ->and(array_slice($map, -count($expected), preserve_keys: false))->toBe($expected);
+})->with([
+    'an Alpine object after @props' => ["@props(['open' => false])\n<div x-data=\"{\n    open: false,\n    toggle() {\n        this.open = !this.open\n    }\n}\">\n    {{ \$slot }}\n</div>\n", [1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 9]],
+    'a style block after @props' => ["@props(['type' => 'info'])\n<div class=\"alert\">\n    {{ \$slot }}\n</div>\n<style>\n.alert {\n    color: red;\n}\n</style>\n", [1, 2, 3, 3, 4, 5, 6, 7, 8, 9, 9]],
+]);
+
+it('reports the lines of an Alpine object after @props on their own lines', function (): void {
+    $template = "@props(['open' => false])\n<div x-data=\"{\n    open: false,\n    toggle() {\n        this.open = !this.open\n    }\n}\">\n    {{ \$slot }}\n</div>\n";
+
+    expect(array_keys(renderedCoverage($template, ['slot' => 'x'])['lines']))->toBe([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+it('looks for the text of a compiled line between the construct before it and the next one, not past it', function (): void {
+    // The compiled "y" comes before the compiled `@b`: line 3, past `@b`, is no line of it.
+    $compile = static fn (string $template): string => str_contains($template, '|---SONDA:') ? "|---SONDA:1-1---|A\ny\n|---SONDA:2-2---|B\n" : "A\ny\nB\n";
+
+    expect(LineMap::of("@a\n@b\ny\n", "A\ny\nB\n", $compile))->toBe([1 => 1, 2 => 1, 3 => 2, 4 => 2]);
+});
+
+it('takes no line before the last one mapped for a line of the arguments of @props', function (): void {
+    $compiler = bladeCompiler();
+    $template = "@props([\n    'a' => 1,\n    'b' => 2,\n])\n<p>{{ \$a }}</p>\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect(isMonotonic($map))->toBeTrue()
+        ->and(array_values(linesContaining($compiled, $map, "'a' => 1,")))->toBe([4, 4])
+        ->and(array_values(linesContaining($compiled, $map, 'echo e($a)')))->toBe([5]);
+});
+
+it('maps each compiled line to the first line with its text past the last one found when the texts differ in more lines than it compares', function (): void {
+    // No marker, and 601 lines only in one of the two texts: past the edits it compares.
+    $template = str_repeat("<p>\n<p>\n@a\n", 300);
+    $compiled = str_replace('@a', 'A', $template);
+
+    $map = LineMap::of($template, $compiled, static function (string $template): string {
+        if (str_contains($template, '|---SONDA:')) {
+            throw new RuntimeException('marked');
+        }
+
+        return str_replace('@a', 'A', $template);
+    });
+
+    $expected = [];
+
+    foreach (range(0, 299) as $group) {
+        $expected[3 * $group + 1] = 3 * $group + 1;
+        $expected[3 * $group + 2] = 3 * $group + 2;
+        $expected[3 * $group + 3] = 3 * $group + 2;
+    }
+
+    $expected[901] = 899;
+
+    expect($map)->toBe($expected);
+});
+
+it('looks for no text between a construct and a construct of an earlier line after it', function (): void {
+    // A compiler that moves `@a` after `@b`: the "y" between them takes no line of the template.
+    $compile = static fn (string $template): string => str_contains($template, '|---SONDA:') ? "|---SONDA:3-3---|B\ny\n|---SONDA:1-1---|A\n" : "B\ny\nA\n";
+
+    expect(LineMap::of("@a\ny\n@b\ny\ny\ny\n", "B\ny\nA\n", $compile))->toBe([1 => 3, 2 => 3, 3 => 1, 4 => 1]);
+});
+
+/** A compiler of one fixed text, and another one with markers for the marked template. */
+function fixedCompiler(string $compiled, string $marked): Closure
+{
+    return static fn (string $template): string => str_contains($template, '|---SONDA:') ? $marked : $compiled;
+}
+
+it('takes a template line once: a line the construct went on to takes no compiled line by its text', function (): void {
+    // "B" takes line 2 as the next line of `@a`: the compiled "x" of line 2 goes on to line 3.
+    $compile = fixedCompiler("A(\nB\nx\n)\n", "|---SONDA:1-3---|A(\nB\nx\n)\n");
+
+    expect(LineMap::of("@a(\nx\n)\n", "A(\nB\nx\n)\n", $compile))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3, 5 => 3]);
+});
+
+it('looks for the text of a compiled line up to the first line of the next construct, not along it', function (): void {
+    $compile = fixedCompiler("A\ny\nB\n", "|---SONDA:1-1---|A\ny\n|---SONDA:2-4---|B\n");
+
+    expect(LineMap::of("@a\n@b(\ny\n)\n", "A\ny\nB\n", $compile))->toBe([1 => 1, 2 => 1, 3 => 2, 4 => 3]);
+});
+
+it('looks for the text of the compiled lines of a construct along its own lines', function (): void {
+    // The compiler leaves out the line "x": "y" and ")" take their own lines by their text.
+    $compile = fixedCompiler("A(\ny\n)\n", "|---SONDA:1-4---|A(\ny\n)\n");
+
+    expect(LineMap::of("@a(\nx\ny\n)\n", "A(\ny\n)\n", $compile))->toBe([1 => 1, 2 => 3, 3 => 4, 4 => 4]);
+});
