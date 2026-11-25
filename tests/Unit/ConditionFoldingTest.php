@@ -186,15 +186,16 @@ it('leaves a constant of the user to the run', function (): void {
     expect(comparedConditions('-1, SONDA_FOLDING_USER_CONSTANT, -2', true))->toBe([1 => 'SONDA_FOLDING_USER_CONSTANT', 2 => '-2']);
 });
 
-it('folds the name of a class and the magic constants PHP gives a value where the code is, a name or an empty string', function (): void {
+it('folds the name of a class and the magic constants to the values PHP gives them where the code is', function (): void {
     $scope = [];
-    $scope['__CLASS__'] = true;
-    $scope['__FUNCTION__'] = true;
-    $scope['__NAMESPACE__'] = false;
+    $scope['__CLASS__'] = 'App\\Order';
+    $scope['__FUNCTION__'] = 'total';
+    $scope['__NAMESPACE__'] = '';
 
-    expect(comparedConditions("'a', Foo::class, \Bar\Baz::CLASS, __CLASS__, __FUNCTION__, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 5 => "'b'"])
+    expect(comparedConditions("'a', Foo::class, \\Bar\\Baz::CLASS, __CLASS__, __FUNCTION__, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 5 => "'b'"])
         ->and(comparedConditions('-1, __LINE__, -2', true))->toBe([])
         ->and(comparedConditions("__NAMESPACE__ ? 'a' : 'b', __CLASS__ ? 'c' : 'd', 'e'", true, scopeNames: $scope))->toBe([0 => "'b'", 1 => "'c'", 2 => "'e'"])
+        ->and(comparedConditions("__CLASS__ === 'App\\Order' ? 'a' : 'b', __FUNCTION__ === 'Order' ? 'c' : 'd', 'e'", true, scopeNames: $scope))->toBe([0 => "'a'", 1 => "'d'", 2 => "'e'"])
         ->and(comparedConditions("'a', __METHOD__, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 1 => '__METHOD__', 2 => "'b'"]);
 });
 
@@ -213,10 +214,11 @@ it('gives the name of a class the one its import or the namespace gives it', fun
 
 it('folds the class of self:: and parent:: where PHP knows it', function (): void {
     $scope = [];
-    $scope['self::class'] = true;
-    $scope['parent::class'] = true;
+    $scope['self::class'] = 'App\\Child';
+    $scope['parent::class'] = 'App\\Rates';
 
-    expect(comparedConditions("'a', self::class, parent::CLASS, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 3 => "'b'"]);
+    expect(comparedConditions("'a', self::class, parent::CLASS, 'b'", true, scopeNames: $scope))->toBe([0 => "'a'", 3 => "'b'"])
+        ->and(comparedConditions("self::class === 'App\\Child' ? 'a' : 'b', parent::class === 'App\\Child' ? 'c' : 'd'", true, scopeNames: $scope))->toBe([0 => "'a'", 1 => "'d'"]);
 });
 
 it('folds a constant self:: names with the value PHP folded it to, and leaves another to the run', function (): void {

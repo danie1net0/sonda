@@ -2364,8 +2364,9 @@ it('folds the magic constants PHP gives a value where the code is, and tells a n
     'the function in a closure' => ["<?php\n\$f = function (\$x) { " . switchOn("__FUNCTION__ ? 'a' : 'b'") . ' };', "__FUNCTION__ ? «'a'» : 'b'"],
     'the method at the top of the file' => ["<?php\n" . switchOn("__METHOD__ ? 'a' : 'b'"), "__METHOD__ ? 'a' : «'b'»"],
     'the method in a function' => ["<?php\nfunction f(\$x) { " . switchOn("__METHOD__ ? 'a' : 'b'") . ' }', "__METHOD__ ? «'a'» : 'b'"],
-    'the method beside a method, in a class' => ["<?php\nclass A { const M = __METHOD__ ? 'a' : FOO; function f(\$x) { " . switchOn('self::M') . ' } }', 'self::M'],
-    'no method beside a function, in a class' => ["<?php\nfunction f() { return new class { const M = __METHOD__ ? FOO : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }; }', '«self::M»'],
+    'no method right in a class' => ["<?php\nclass A { const M = __METHOD__ ? FOO : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }', 'self::M'],
+    'no method right in a class a function declares' => ["<?php\nfunction f() { return new class { const M = __METHOD__ ? FOO : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }; }', 'self::M'],
+    'the method right in a class a method declares' => ["<?php\nclass O { function m() { return new class { const M = __METHOD__ ? 'a' : FOO; function f(\$x) { " . switchOn('self::M') . ' } }; } }', 'self::M'],
     'the property in a hook' => ["<?php\nclass A { public int \$p { get { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' return 1; } } }', "__PROPERTY__ ? «'a'» : 'b'"],
     'no property in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' } }', "__PROPERTY__ ? 'a' : «'b'»"],
     'the trait in a trait' => ["<?php\ntrait T { function f(\$x) { " . switchOn("__TRAIT__ ? 'a' : 'b'") . ' } }', "__TRAIT__ ? «'a'» : 'b'"],
@@ -2374,7 +2375,63 @@ it('folds the magic constants PHP gives a value where the code is, and tells a n
     'the global namespace' => ["<?php\n" . switchOn("__NAMESPACE__ ? 'a' : 'b'"), "__NAMESPACE__ ? 'a' : «'b'»"],
     'the file' => ["<?php\n" . switchOn("__FILE__ ? 'a' : 'b'"), "'/project/src/File.php' ? «'a'» : 'b'"],
     'the directory' => ["<?php\n" . switchOn("__DIR__ ? 'a' : 'b'"), "'/project/src' ? «'a'» : 'b'"],
+    'the file, by its path' => ["<?php\n" . switchOn("__FILE__ === '/project/src/File.php' ? 'a' : 'b'"), "'/project/src/File.php' === '/project/src/File.php' ? «'a'» : 'b'"],
+    'the directory, by its path' => ["<?php\n" . switchOn("__DIR__ === '/project/src' ? 'a' : 'b'"), "'/project/src' === '/project/src' ? «'a'» : 'b'"],
 ]);
+
+/**
+ * A switch on `$x` whose first case compares a name of where the code is to a value, and that case
+ * as Sonda probes it when they are equal.
+ *
+ * @return list<string>
+ */
+function comparingCase(string $name, string $value): array
+{
+    $condition = "{$name} === " . var_export($value, true) . " ? 'a' : 'b'";
+    $parts = [];
+    $parts[] = switchOn($condition);
+    $parts[] = str_replace("? 'a'", "? «'a'»", $condition);
+
+    return $parts;
+}
+
+it('folds the names of where the code is to the values PHP gives them', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with(function (): array {
+    $cases = [];
+    $cases['the namespace'] = ['namespace App;', '__NAMESPACE__', 'App', ''];
+    $cases['the global namespace'] = ['', '__NAMESPACE__', '', ''];
+    $cases['the class in a method'] = ['namespace App;', '__CLASS__', 'App\\A', 'class A { function f($x) { %s } }'];
+    $cases['the class in a closure of a method'] = ['', '__CLASS__', 'A', 'class A { function f() { return function ($x) { %s }; } }'];
+    $cases['an anonymous class'] = ['', '__CLASS__', 'class@anonymous', '$a = new class { function f($x) { %s } };'];
+    $cases['the trait'] = ['namespace App;', '__TRAIT__', 'App\\T', 'trait T { function f($x) { %s } }'];
+    $cases['a function of a namespace'] = ['namespace App;', '__FUNCTION__', 'App\\f', 'function f($x) { %s }'];
+    $cases['the method of a function'] = ['namespace App;', '__METHOD__', 'App\\f', 'function f($x) { %s }'];
+    $cases['a method'] = ['namespace App;', '__FUNCTION__', 'f', 'class A { function f($x) { %s } }'];
+    $cases['the method of a method'] = ['namespace App;', '__METHOD__', 'App\\A::f', 'class A { function f($x) { %s } }'];
+    $cases['a hook'] = ['', '__FUNCTION__', '$p::get', 'class A { public int $p { get { %s return 1; } } }'];
+    $cases['the method of a hook'] = ['', '__METHOD__', 'A::$p::get', 'class A { public int $p { get { %s return 1; } } }'];
+    $cases['the property of a hook'] = ['', '__PROPERTY__', 'p', 'class A { public int $p { get { %s return 1; } } }'];
+    $cases['the property of a promoted hook'] = ['', '__PROPERTY__', 'q', 'class A { function __construct(public int $q { set { %s } }) {} }'];
+    $cases['a closure of the file'] = ['', '__FUNCTION__', '{closure:/project/src/File.php:2}', '$f = function ($x) { %s };'];
+    $cases['the method of a closure'] = ['', '__METHOD__', '{closure:/project/src/File.php:2}', '$f = function ($x) { %s };'];
+    $cases['a closure of a function'] = ['namespace App;', '__FUNCTION__', '{closure:App\\f():3}', 'function f() { return function ($x) { %s }; }'];
+    $cases['a closure of a method'] = ['namespace App;', '__FUNCTION__', '{closure:App\\A::f():3}', 'class A { function f() { return function ($x) { %s }; } }'];
+    $cases['a closure of a closure'] = ['', '__FUNCTION__', '{closure:{closure:/project/src/File.php:2}:3}', "\$f = function () {\nreturn function (\$x) { %s }; };"];
+    $cases['a closure of an arrow function'] = ['', '__FUNCTION__', '{closure:{closure:/project/src/File.php:2}:2}', '$f = fn () => function ($x) { %s };'];
+    $cases['a closure on the line of its keyword'] = ['', '__FUNCTION__', '{closure:/project/src/File.php:3}', "\$f = static\nfunction (\$x) { %s };"];
+    $cases['self'] = ['namespace App;', 'self::class', 'App\\A', 'class A { function f($x) { %s } }'];
+    $cases['parent'] = ['namespace App; use Lib\\Base;', 'parent::class', 'Lib\\Base', 'class A extends Base { function f($x) { %s } }'];
+    $data = [];
+
+    foreach ($cases as $description => [$prelude, $name, $value, $around]) {
+        [$switch, $case] = comparingCase($name, $value);
+        $code = $around === '' ? $switch : str_replace('%s', $switch, $around);
+        $data[$description] = ["<?php\n" . ($prelude === '' ? '' : $prelude . "\n") . $code, $case];
+    }
+
+    return $data;
+});
 
 it('folds self::class and parent::class where PHP knows the class, as for its constants', function (string $code, string $case): void {
     expect(firstCaseOf($code))->toBe($case);

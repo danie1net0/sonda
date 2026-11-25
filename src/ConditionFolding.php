@@ -36,8 +36,8 @@ use function is_numeric;
  * but the deprecated ones and those holding a resource, by a name that no namespace makes it look
  * up at run time (`\PHP_INT_MAX`, `PHP_INT_MAX` in the global namespace or imported by `use const`);
  * `Name::class`, by the name the imports and the namespace give the class; `self::class` and
- * `parent::class` where it knows the class, as for its constants; the magic constants, empty or a
- * name where the code is, but `__CLASS__` in a trait, which names the class that uses it; and the
+ * `parent::class` where it knows the class, as for its constants; the magic constants, by the names
+ * of where the code is, but `__CLASS__` in a trait, which names the class that uses it; and the
  * class constants it folded where they are declared, before the code, but the deprecated ones: by
  * `self::` in a class (not in a trait, nor in a closure), and by name, the public ones, for a class
  * the file declares before, which PHP binds while compiling it (at the top of the file or of a
@@ -62,10 +62,10 @@ final readonly class ConditionFolding
      *                                                            the class
      * @param array<string, array<string, mixed>> $fileClasses    the classes declared before that PHP binds while compiling the
      *                                                            file, by lowercase name, with their constants so
-     * @param array<string, bool>                 $scopeNames     the magic constants but `__LINE__`, and `self::class` and
+     * @param array<string, string>               $scopeNames     the magic constants but `__LINE__`, and `self::class` and
      *                                                            `parent::class`, PHP gives a value while compiling the code, by
-     *                                                            how they are written, and whether that value is a name or empty:
-     *                                                            none for those it leaves to the run
+     *                                                            how they are written, with that value: none for those it leaves
+     *                                                            to the run
      */
     public function __construct(private array $classConstants, private array $fileClasses, private array $scopeNames)
     {
@@ -438,8 +438,7 @@ final readonly class ConditionFolding
     }
 
     /**
-     * The value PHP gives a name of where the code is: an empty string, or a name, which no condition
-     * tells apart from another, as no name is a number: it stands for itself, by how it is written.
+     * The value PHP gives a name of where the code is.
      *
      * @throws ConstExprEvaluationException where PHP leaves the value to the run
      */
@@ -449,7 +448,7 @@ final readonly class ConditionFolding
             throw new ConstExprEvaluationException();
         }
 
-        return $this->scopeNames[$name] ? $name : '';
+        return $this->scopeNames[$name];
     }
 
     /**
