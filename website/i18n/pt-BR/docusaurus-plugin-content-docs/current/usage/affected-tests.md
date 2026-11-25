@@ -48,6 +48,7 @@ Os motivos:
 | `no known test runs <path>` | mudou um arquivo do `<source>` que nenhum teste conhecido executa: um arquivo novo, ou um nunca executado |
 | `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
 | `<path> changed and is neither a <source> file nor a test` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo |
+| `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido |
 
 Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
 

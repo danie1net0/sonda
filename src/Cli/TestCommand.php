@@ -597,7 +597,7 @@ final readonly class TestCommand
 
         $testMap = TestMap::load($mapPath, $projectRoot);
         $changes = $this->changedPaths($options, $selection, $mapPath, $projectRoot);
-        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), $configuration->testPaths);
+        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), $configuration->testPaths, $projectRoot);
 
         if ($affected->tests === null) {
             fwrite($output, "Running the whole suite and measuring the whole project: {$affected->reason}.\n");

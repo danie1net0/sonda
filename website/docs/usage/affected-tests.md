@@ -48,6 +48,7 @@ The reasons:
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
 | `<path> changed and is neither a <source> file nor a test` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it |
+| `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it |
 
 Two other cases set `--affected` aside without a map lookup:
 
