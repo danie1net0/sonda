@@ -51,8 +51,11 @@ final class Hits
     /** What each finished test hit, created the first time it is asked for. */
     private ?TestRecords $tests = null;
 
-    /** When the running test started (hrtime), or null between tests. */
-    private ?int $startedAt = null;
+    /** The id of the test that started last, until it finishes: the window is that test's; null once it finished. */
+    private ?string $runningTest = null;
+
+    /** When the window of the running test opened (hrtime). */
+    private int $startedAt = 0;
 
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
@@ -60,7 +63,7 @@ final class Hits
         return self::instance()->tests ??= new TestRecords();
     }
 
-    public static function startTest(): void
+    public static function startTest(string $testId): void
     {
         self::emptyWindow();
 
@@ -71,7 +74,9 @@ final class Hits
         self::$failed[self::OUT_OF_BACKUP] = $outOfBackup;
         self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
 
-        self::instance()->startedAt = hrtime(true);
+        $instance = self::instance();
+        $instance->runningTest = $testId;
+        $instance->startedAt = hrtime(true);
     }
 
     /** Records that a test failed or errored, before it finishes. */
@@ -83,10 +88,13 @@ final class Hits
     /**
      * Adds the probes of the test that finished to the accumulated ones and keeps which probes it hit.
      *
-     * A test can finish without having started: the child of an isolated test that crashed (exit,
-     * a fatal error, the memory exhausted) sends none of its events, and the parent reports the
-     * test errored and finished. What ran since the last test, setUpBeforeClass() for one, is not
-     * that test's: it gets no probes and no time, and those probes stay out, as outside any test.
+     * A test gets the probes of its own window only. A test can finish without having started: the
+     * child of an isolated test that crashed (exit, a fatal error, the memory exhausted) sends none
+     * of its events, and the parent reports the test errored and finished. And a test can start
+     * without finishing: PHPUnit does not finish a test it did not prepare, one skipped or missing a
+     * requirement in setUp(), or whose setUp() threw. A test that finishes with no window of its own
+     * gets no probes and no time: what ran since the last test that finished, setUpBeforeClass()
+     * or the setUp() of a test that never finished, stays out, as outside any test.
      *
      * @param 'small'|'medium'|'large'|'unknown' $size
      */
@@ -97,10 +105,10 @@ final class Hits
         $packedHits = [];
         $seconds = 0.0;
 
-        $startedAt = self::instance()->startedAt;
+        $instance = self::instance();
 
-        if ($startedAt !== null) {
-            $seconds = (hrtime(true) - $startedAt) / 1e9;
+        if ($instance->runningTest === $testId) {
+            $seconds = (hrtime(true) - $instance->startedAt) / 1e9;
             $packedHits = self::closeWindow();
         }
 
@@ -169,7 +177,8 @@ final class Hits
 
     /**
      * What the run could not measure or read, each in a sentence. A test that started and never
-     * finished, its process ended by a fatal error or an exit, leaves the closure of OUT_OF_BACKUP.
+     * finished, one that PHPUnit did not prepare or whose process ended by a fatal error or an exit,
+     * leaves the closure of OUT_OF_BACKUP.
      *
      * @return list<string>
      */
@@ -204,7 +213,7 @@ final class Hits
         }
 
         self::emptyWindow();
-        $instance->startedAt = null;
+        $instance->runningTest = null;
 
         return $packedHits;
     }

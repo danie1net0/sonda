@@ -10,7 +10,7 @@ it('starts a test with an empty window, emptying the probes of each file in plac
     // What a function of the fast mode binds once per call, and keeps writing to after the window changes.
     $reference = &Hits::$current['a'];
 
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
     $reference[2] = 1;
     $window = Hits::$current;
     unset($window['']);
@@ -29,10 +29,10 @@ it('keeps the probes, the failure and the problems of a test, and what the earli
         }
     }
 
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_first');
     Hits::$current['a'][2] = 1;
     Hits::finishTest('Tests\\OrderTest::test_first', '/tests/OrderTest.php', 'unknown');
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
     $backup = new Snapshot($hitsAlone, false, true, false, false, false, false, false, false, false);
     Hits::$current['a'][1] = 1;
     Hits::failTest('Tests\\OrderTest::test_total');
@@ -48,7 +48,7 @@ it('keeps the probes, the failure and the problems of a test, and what the earli
 });
 
 it('keeps nothing of a running test in the properties once it finishes', function (): void {
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
     Hits::$current['a'][1] = 1;
 
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
@@ -60,7 +60,7 @@ it('keeps nothing of a running test in the properties once it finishes', functio
 
 it('gives the problems as sentences, also when a test started and never finished', function (): void {
     Hits::$problems['Sonda could not instrument a file.'] = true;
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
 
     expect(Hits::problems())->toBe(['Sonda could not instrument a file.']);
 });
@@ -73,10 +73,10 @@ it('keeps the same test records from the first test to the last', function (): v
 });
 
 it('adds the probes of a finished test to the accumulated ones', function (): void {
-    Hits::startTest();
+    Hits::startTest('T::first');
     Hits::$current['a'] = [1 => 1];
     Hits::finishTest('T::first', '/tests/T.php', 'unknown');
-    Hits::startTest();
+    Hits::startTest('T::t');
     Hits::$current['a'] = [2 => 1];
     Hits::$current['b'] = [0 => 1];
 
@@ -87,7 +87,7 @@ it('adds the probes of a finished test to the accumulated ones', function (): vo
 });
 
 it('collects only the probes of the finished tests, not those hit outside a test', function (): void {
-    Hits::startTest();
+    Hits::startTest('T::t');
     Hits::$current['a'] = [1 => 1];
     Hits::finishTest('T::t', '/tests/T.php', 'unknown');
     Hits::$current['b'] = [0 => 1];
@@ -103,11 +103,12 @@ it('starts empty', function (): void {
         ->and($default('tests'))->toBeNull()
         ->and($default('failed'))->toBe([])
         ->and($default('problems'))->toBe([])
-        ->and($default('startedAt'))->toBeNull();
+        ->and($default('runningTest'))->toBeNull()
+        ->and($default('startedAt'))->toBe(0);
 });
 
 it('keeps the probes each test hit, with its file, size, outcome and duration', function (): void {
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
     Hits::$current['a'] = [3 => 1, 1 => 1];
     Hits::$current['b'] = [0 => 1];
     usleep(1000);
@@ -124,7 +125,7 @@ it('keeps the probes each test hit, with its file, size, outcome and duration', 
 });
 
 it('keeps a test that hit nothing, with no probes', function (): void {
-    Hits::startTest();
+    Hits::startTest('Tests\\EmptyTest::test_it');
 
     Hits::finishTest('Tests\\EmptyTest::test_it', '/project/tests/EmptyTest.php', 'unknown');
 
@@ -133,11 +134,11 @@ it('keeps a test that hit nothing, with no probes', function (): void {
 });
 
 it('marks a test that failed, and forgets the failure once it finishes', function (): void {
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
     Hits::failTest('Tests\\OrderTest::test_total');
     $failed = Hits::$failed;
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_other');
     Hits::finishTest('Tests\\OrderTest::test_other', '/tests/OrderTest.php', 'unknown');
 
     expect(Hits::tests()->records['Tests\\OrderTest::test_total'][2])->toBeFalse()
@@ -148,7 +149,7 @@ it('marks a test that failed, and forgets the failure once it finishes', functio
 });
 
 it('measures the duration of a test in seconds', function (): void {
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
     // A start a billion seconds back: a divisor off by one nanosecond moves the duration by a whole second.
     $hits = hitsOfTheRun();
     $startedAt = new ReflectionProperty(Hits::class, 'startedAt');
@@ -160,10 +161,10 @@ it('measures the duration of a test in seconds', function (): void {
 });
 
 it('keeps once the probes of a file that several tests hit', function (): void {
-    Hits::startTest();
+    Hits::startTest('first');
     Hits::$current['a'] = [1 => 1, 2 => 1];
     Hits::finishTest('first', '/tests/A.php', 'unknown');
-    Hits::startTest();
+    Hits::startTest('second');
     Hits::$current['a'] = [1 => 1, 2 => 1];
     Hits::finishTest('second', '/tests/A.php', 'unknown');
 
@@ -172,7 +173,7 @@ it('keeps once the probes of a file that several tests hit', function (): void {
 });
 
 it('gives a test that finishes without having started, as a crashed isolated test does, no probes and no time', function (): void {
-    Hits::startTest();
+    Hits::startTest('Tests\\OrderTest::test_total');
     Hits::$current['a'] = [1 => 1];
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
     // setUpBeforeClass() of the next class, then a child of an isolated test that crashed.
@@ -192,6 +193,27 @@ it('gives a test that finishes without having started, as a crashed isolated tes
         ->and(Hits::$failed)->toBe([]);
 });
 
+it('gives a test that finishes after one that started and never finished, as a crashed isolated test after one skipped in its setUp(), no probes and no time', function (): void {
+    // PHPUnit does not finish a test it did not prepare.
+    Hits::startTest('Tests\\SkippedTest::test_it');
+    Hits::$current['a'] = [1 => 1];
+    Hits::failTest('Tests\\CrashTest::test_it');
+
+    Hits::finishTest('Tests\\CrashTest::test_it', '/tests/CrashTest.php', 'unknown');
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::$current['b'] = [0 => 1];
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    [, , $passed, $seconds, $hits] = recordsOf(Hits::tests())['Tests\\CrashTest::test_it'];
+
+    expect($passed)->toBeFalse()
+        ->and($seconds)->toBe(0.0)
+        ->and($hits)->toBe([])
+        ->and(recordsOf(Hits::tests())['Tests\\OrderTest::test_total'][4])->toBe(['b' => pack('V', 0)])
+        ->and(Hits::collected())->toBe(['b' => [0 => 1]])
+        ->and(Hits::tests()->records)->not->toHaveKey('Tests\\SkippedTest::test_it');
+});
+
 it('counts for the test that resumes it a generator of the fast mode started in an earlier test', function (): void {
     $source = TemporaryDirectory::create() . '/rows.php';
     $code = "<?php\nreturn static function (): Generator {\n    yield 1;\n    yield 2;\n};\n";
@@ -199,11 +221,11 @@ it('counts for the test that resumes it a generator of the fast mode started in 
     file_put_contents($instrumented, new Instrumenter(fast: true)->instrumentCode($code, $source, 'rows')->code);
     $rows = require $instrumented;
 
-    Hits::startTest();
+    Hits::startTest('Tests\\A::test_it');
     $generator = $rows();
     $generator->current();
     Hits::finishTest('Tests\\A::test_it', '/tests/A.php', 'unknown');
-    Hits::startTest();
+    Hits::startTest('Tests\\B::test_it');
     $generator->next();
     $resumed = Hits::$current['rows'];
     Hits::finishTest('Tests\\B::test_it', '/tests/B.php', 'unknown');
@@ -216,10 +238,10 @@ it('counts for the test that resumes it a generator of the fast mode started in 
 });
 
 it('keeps no probes for a file that the test did not hit, though an earlier one did', function (): void {
-    Hits::startTest();
+    Hits::startTest('Tests\\A::test_it');
     Hits::$current['a'] = [1 => 1];
     Hits::finishTest('Tests\\A::test_it', '/tests/A.php', 'unknown');
-    Hits::startTest();
+    Hits::startTest('Tests\\B::test_it');
     Hits::$current['b'] = [2 => 1];
     Hits::finishTest('Tests\\B::test_it', '/tests/B.php', 'unknown');
 
