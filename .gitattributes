@@ -18,4 +18,7 @@
 /tools/phpstan-for-installed-coverage.php export-ignore
 /tools/files-of-other-coverage-versions.php export-ignore
 /tools/self-coverage.php export-ignore
+/tools/mutation-scope.php export-ignore
+/tools/files-left-out-by-phpunit-version.php export-ignore
 /scripts            export-ignore
+/website            export-ignore
