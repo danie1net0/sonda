@@ -291,7 +291,7 @@ final class FakeSignalSystem
 
                 return true;
             },
-            function (int $pid, int &$status): int {
+            function (int $pid): array {
                 $index = count(array_filter($this->calls, static fn (string $call): bool => str_starts_with($call, 'wait ')));
                 $this->calls[] = 'wait ' . $pid;
 
@@ -300,8 +300,11 @@ final class FakeSignalSystem
                 }
 
                 [$result, $status, $this->lastError] = $this->waits[$index];
+                $waited = [];
+                $waited[] = $result;
+                $waited[] = $status;
 
-                return $result;
+                return $waited;
             },
             fn (): int => $this->lastError,
         );

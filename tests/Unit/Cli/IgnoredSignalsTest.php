@@ -36,13 +36,13 @@ function runIgnoring(array $ignored, string $code): string
 }
 
 it('makes the signals the process ignores since it started known to PHP as ignored, and to the processes it starts', function (): void {
-    $code = '$before = pcntl_signal_get_handler(1); ' . IgnoredSignals::class . '::keep([1, 15]); $shell = proc_open(["/bin/sh", "-c", "kill -1 \$\$"], [], $pipes); echo $before, " ", pcntl_signal_get_handler(1), " ", pcntl_signal_get_handler(15), " ", proc_close($shell);';
+    $code = '$before = pcntl_signal_get_handler(1); ' . IgnoredSignals::class . '::kept([1, 15]); $shell = proc_open(["/bin/sh", "-c", "kill -1 \$\$"], [], $pipes); echo $before, " ", pcntl_signal_get_handler(1), " ", pcntl_signal_get_handler(15), " ", proc_close($shell);';
 
     expect(runIgnoring([1], $code))->toBe('0 1 0 0');
 });
 
 it('leaves the signals the process does not ignore with their default action', function (): void {
-    $code = IgnoredSignals::class . '::keep([1]); echo pcntl_signal_get_handler(1); posix_kill(getmypid(), 1); echo " alive";';
+    $code = IgnoredSignals::class . '::kept([1]); echo pcntl_signal_get_handler(1); posix_kill(getmypid(), 1); echo " alive";';
 
     expect(runIgnoring([], $code))->toBe('0');
 });
@@ -55,7 +55,7 @@ it('leaves alone a signal PHP code handles, or set to be ignored', function (): 
     pcntl_signal(15, $handler);
 
     try {
-        IgnoredSignals::keep([1, 15]);
+        IgnoredSignals::kept([1, 15]);
         $kept = [1 => pcntl_signal_get_handler(1), 15 => pcntl_signal_get_handler(15)];
     } finally {
         pcntl_signal(1, $previous[1]);
@@ -69,11 +69,28 @@ it('finds a signal handled by default not ignored, in this process too', functio
     $previous = pcntl_signal_get_handler(1);
 
     try {
-        IgnoredSignals::keep([1]);
+        IgnoredSignals::kept([1]);
         $kept = pcntl_signal_get_handler(1);
     } finally {
         pcntl_signal(1, $previous);
     }
 
     expect($kept)->toBe(SIG_DFL);
+});
+
+it('takes a signal that does not end a copy of the process, as one blocked does not, for one it ignores', function (): void {
+    $previous = pcntl_signal_get_handler(1);
+    $mask = [];
+    pcntl_sigprocmask(SIG_BLOCK, [1], $mask);
+
+    try {
+        $kept = IgnoredSignals::kept([1]);
+        $handler = pcntl_signal_get_handler(1);
+    } finally {
+        pcntl_signal(1, $previous);
+        pcntl_sigprocmask(SIG_SETMASK, $mask);
+    }
+
+    expect($kept)->toBe([1])
+        ->and($handler)->toBe(SIG_IGN);
 });

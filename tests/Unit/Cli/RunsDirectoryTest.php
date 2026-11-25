@@ -90,6 +90,24 @@ it('leaves the directory of a run whose lock a live Sonda holds', function (): v
     expect($left)->toContain('runs-0000000a', 'runs-0000000a.lock');
 });
 
+it('lets go of its lock as it removes the directory', function (): void {
+    $runs = RunsDirectory::claim(TemporaryDirectory::create());
+
+    $runs->remove();
+
+    expect(is_resource(new ReflectionProperty(RunsDirectory::class, 'lock')->getValue($runs)))->toBeFalse();
+});
+
+it('removes without a warning a lock another sweep deleted first', function (): void {
+    $runs = RunsDirectory::claim(TemporaryDirectory::create());
+    unlink($runs->path . '.lock');
+    error_clear_last();
+
+    $runs->remove();
+
+    expect(error_get_last())->toBeNull();
+});
+
 it('says so when it cannot open the lock of a run', function (): void {
     $work = TemporaryDirectory::create();
     chmod($work, 0o500);

@@ -36,7 +36,7 @@ final class Signals
      * @param Closure(int): (callable|int)           $handlerOf  pcntl_signal_get_handler()
      * @param Closure(int, callable|int, bool): bool $setHandler pcntl_signal()
      * @param Closure(): bool                        $dispatch   pcntl_signal_dispatch(), which runs the handlers of the signals that came
-     * @param Closure(int, int): int                 $waitpid    pcntl_waitpid(), which sets the status it is given
+     * @param Closure(int): array{int, int}          $waitpid    pcntl_waitpid(): what it gives, and the status it sets
      * @param Closure(): int                         $lastError  pcntl_get_last_error()
      */
     public function __construct(
@@ -60,10 +60,7 @@ final class Signals
             return null;
         }
 
-        $ending = [SIGHUP, SIGINT, SIGTERM];
-        IgnoredSignals::keep($ending);
-
-        return new self($ending, pcntl_signal_get_handler(...), pcntl_signal(...), pcntl_signal_dispatch(...), pcntl_waitpid(...), pcntl_get_last_error(...));
+        return new self(IgnoredSignals::kept([SIGHUP, SIGINT, SIGTERM]), pcntl_signal_get_handler(...), pcntl_signal(...), pcntl_signal_dispatch(...), self::waitpid(...), pcntl_get_last_error(...));
     }
 
     /**
@@ -122,19 +119,36 @@ final class Signals
      */
     public function waitFor(int $pid, Closure $passOn): ?int
     {
-        $status = 0;
         // A signal can come after the process started and before the wait begins, which it would not end.
         $this->passOn($passOn);
 
-        while (($this->waitpid)($pid, $status) === -1) {
+        [$waited, $status] = ($this->waitpid)($pid);
+
+        while ($waited === -1) {
             if (($this->lastError)() !== PCNTL_EINTR) {
                 return null;
             }
 
             $this->passOn($passOn);
+            [$waited, $status] = ($this->waitpid)($pid);
         }
 
         return $status;
+    }
+
+    /**
+     * What pcntl_waitpid() gives, and the status it sets.
+     *
+     * @return array{int, int}
+     */
+    private static function waitpid(int $pid): array
+    {
+        $waited = [];
+        $waited[] = pcntl_waitpid($pid, $status);
+        /** @var int $status pcntl_waitpid() always sets it */
+        $waited[] = $status;
+
+        return $waited;
     }
 
     /** @param Closure(int): mixed $passOn */

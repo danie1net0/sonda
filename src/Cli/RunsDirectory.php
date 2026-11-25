@@ -53,11 +53,12 @@ final readonly class RunsDirectory
         // The directory and its lock both stand for the run: either may be all that is left.
         foreach (new FilesystemIterator($workDirectory, FilesystemIterator::KEY_AS_FILENAME | FilesystemIterator::SKIP_DOTS) as $name => $entry) {
             if (str_starts_with($name, 'runs-')) {
-                $left[$workDirectory . '/' . basename($name, '.lock')] = true;
+                $left[] = $workDirectory . '/' . basename($name, '.lock');
             }
         }
 
-        foreach (array_keys($left) as $path) {
+        // A run its directory and its lock both stand for is looked at twice: the second time finds nothing to remove.
+        foreach ($left as $path) {
             self::removeIfLeft($path);
         }
     }
@@ -67,9 +68,8 @@ final readonly class RunsDirectory
     {
         $lock = self::lock($path, 'ce');
 
+        // A lock another run holds is let go of with the variable, and its directory stays.
         if (! flock($lock, LOCK_EX | LOCK_NB)) {
-            fclose($lock);
-
             return;
         }
 
