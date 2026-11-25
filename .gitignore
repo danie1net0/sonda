@@ -40,3 +40,4 @@ npm-debug.log
 /website/.docusaurus
 !/website/package-lock.json
 /.claude/launch.json
+/*.list

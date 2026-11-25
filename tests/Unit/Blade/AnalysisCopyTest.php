@@ -189,6 +189,19 @@ it('pads the copy inside PHP, so no executable line falls past the lines of the 
     'HTML after a comment, CRLF' => ["{{--\r\n  c\r\n--}}\r\n<p>x</p>\r\n</div>"],
 ]);
 
-it('gives an empty view an empty copy, with no line to cover', function (): void {
-    expect(AnalysisCopy::of('', ''))->toBe('');
-});
+it('gives a view that runs nothing an empty copy, with no line to cover', function (string $compiled): void {
+    expect(AnalysisCopy::of($compiled, $compiled . "\n\n"))->toBe('');
+})->with([
+    'an empty view' => [''],
+    'blank lines' => ["\n\n"],
+    'blanks' => [" \t\n "],
+    'a PHP comment' => ['<?php // c ?>'],
+    'an empty PHP block over lines' => ["<?php\n/** doc */\n# note\n?>\n"],
+]);
+
+it('keeps the copy of a view that prints anything but blanks', function (string $compiled): void {
+    expect(AnalysisCopy::of($compiled, $compiled))->not->toBe('');
+})->with([
+    'a character of HTML' => ["\n x\n"],
+    'a statement' => ['<?php $a = 1; ?>'],
+]);

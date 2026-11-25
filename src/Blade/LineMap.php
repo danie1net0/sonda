@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use Sonda\Pattern;
 use Throwable;
 
-use function preg_match, substr, trim;
+use function str_replace, str_starts_with, substr, trim;
 
 /**
  * Which line of a Blade template each line of its compiled PHP comes from.
@@ -17,11 +17,16 @@ use function preg_match, substr, trim;
  * marker inserted before every construct survives compilation as text: compiling the marked
  * template once more tells, for each compiled line, the line of the construct on it. A compiled
  * line without a marker is literal text or the rest of a multi-line construct: it takes the
- * next template line with the same text, each line once, and the last line mapped otherwise.
+ * next template line with the same text, each line once. Otherwise, while the last line mapped
+ * is still a line of the last construct marked, it takes the line after it: Blade keeps the line
+ * breaks of an echo and of the arguments of a directive, so the compiled lines of the construct
+ * go line by line as the same code written in PHP would. Past the construct it takes the last
+ * line mapped.
  *
  * A component tag gets one marker, at its start, and none inside it: the compiler reads the
  * attributes of the tag, and a marker among them (before `{{ $attributes }}` or `@class`) breaks
- * the tag, which then compiles to other lines.
+ * the tag, which then compiles to other lines. Its own lines end at that line: Blade compiles the
+ * tag to lines of its own, not to the lines of its attributes.
  *
  * The two compilations are lined up by their text without the markers, not by line number: a
  * construct that a marker still changes moves no line around it. Its own compiled lines take no
@@ -30,9 +35,10 @@ use function preg_match, substr, trim;
  */
 final class LineMap
 {
-    private const string MARKER = '|---SONDA:%d---|';
+    /** The first and the last line of a construct. */
+    private const string MARKER = '|---SONDA:%d-%d---|';
 
-    private const string MARKER_PATTERN = '/\|---SONDA:(\d+)---\|/';
+    private const string MARKER_PATTERN = '/\|---SONDA:(\d+)-(\d+)---\|/';
 
     /**
      * An opening component tag (`<x-`, `<x:` or a prefix such as `livewire:`) up to its `>`, which a
@@ -43,10 +49,12 @@ final class LineMap
         . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:[^()]++|(?&parentheses))*\))|[^>"\'{(]++|[{(])*+>?';
 
     /**
-     * An echo, a directive, a whole component tag or the start of another tag with a prefix: matching
-     * the component tag whole leaves its attributes without a construct of their own.
+     * An echo up to its end, a directive and its arguments, a whole component tag or the start of
+     * another tag with a prefix: matching the component tag whole leaves its attributes without a
+     * construct of their own. Only the tags start with `<`.
      */
-    private const string CONSTRUCT_PATTERN = '/@?\{\{|@?\{!!|\B@\w|' . self::COMPONENT_TAG . '|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/s';
+    private const string CONSTRUCT_PATTERN = '/@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@\w+(?:[ \t]*(?&parentheses))?|'
+        . self::COMPONENT_TAG . '|<\s*\/?\s*[a-zA-Z]\w*[-:][\w\-:.]*/s';
 
     /** How many lines the markers may add or change before the compilations are no longer lined up by text. */
     private const int MAX_EDITS = 500;
@@ -58,25 +66,26 @@ final class LineMap
      */
     public static function of(string $template, string $compiled, callable $compile): array
     {
-        $compiledLines = explode("\n", $compiled);
+        $compiledLines = self::lines($compiled);
         $markers = self::markers($compiledLines, self::markedCompilation($template, $compile));
         $templateLines = array_map(trim(...), explode("\n", $template));
         $map = [];
         $templateLine = 1;
+        $constructEnd = $templateLine;
         $floor = 1;
 
         foreach ($compiledLines as $index => $line) {
             $number = $index + 1;
 
             if (isset($markers[$index])) {
-                $templateLine = $markers[$index];
+                [$templateLine, $constructEnd] = $markers[$index];
                 $floor = $templateLine + 1;
                 $map[$number] = $templateLine;
 
                 continue;
             }
 
-            if (($found = self::sameTextFrom($templateLines, $floor, trim($line))) !== null) {
+            if (($found = self::sameTextFrom($templateLines, $floor, trim($line)) ?? self::nextOf($templateLine, $constructEnd)) !== null) {
                 $templateLine = $found;
                 $floor = $found + 1;
             }
@@ -85,6 +94,27 @@ final class LineMap
         }
 
         return $map;
+    }
+
+    /**
+     * The lines of compiled PHP as PHP counts them: a lone carriage return ends a line too, so the
+     * line numbers of the probes and of the analysis are those of the list.
+     *
+     * @return list<string>
+     */
+    private static function lines(string $code): array
+    {
+        return explode("\n", str_replace(["\r\n", "\r"], "\n", $code));
+    }
+
+    /** The line after the one given while it is still a line of the construct; none past its last line. */
+    private static function nextOf(int $templateLine, int $constructEnd): ?int
+    {
+        if ($templateLine >= $constructEnd) {
+            return null;
+        }
+
+        return $templateLine + 1;
     }
 
     /**
@@ -117,20 +147,21 @@ final class LineMap
     private static function markedCompilation(string $template, callable $compile): array
     {
         try {
-            return explode("\n", $compile(self::mark($template)));
+            return self::lines($compile(self::mark($template)));
         } catch (Throwable) {
             return [];
         }
     }
 
     /**
-     * The template line that the marker on the matching line of the marked compilation names, for
-     * each compiled line that has one.
+     * For each compiled line whose matching line of the marked compilation has markers, the template
+     * line the first marker names and the last line of the construct of the last one, which goes on
+     * past the line.
      *
      * @param list<string> $compiledLines
      * @param list<string> $markedLines
      *
-     * @return array<int, int> compiled index => template line
+     * @return array<int, array{int, int}> compiled index => [template line, last line of the construct]
      */
     private static function markers(array $compiledLines, array $markedLines): array
     {
@@ -138,8 +169,8 @@ final class LineMap
         $markers = [];
 
         foreach (self::lineUp($compiledLines, $unmarkedLines) as $compiledIndex => $markedIndex) {
-            if (preg_match(self::MARKER_PATTERN, $markedLines[$markedIndex], $match) === 1) {
-                $markers[$compiledIndex] = (int) $match[1];
+            if (preg_match_all(self::MARKER_PATTERN, $markedLines[$markedIndex], $matches, PREG_SET_ORDER) > 0) {
+                $markers[$compiledIndex] = [(int) $matches[0][1], (int) $matches[count($matches) - 1][2]];
             }
         }
 
@@ -300,16 +331,33 @@ final class LineMap
         return $diagonal === -$edits || ($diagonal !== $edits && $furthest[$diagonal - 1] < $furthest[$diagonal + 1]);
     }
 
-    /** The template with a marker naming the line before each construct, from the end so offsets hold. */
+    /**
+     * The template with a marker before each construct, naming its first line and the last line Blade
+     * keeps of it, from the end so offsets hold.
+     */
     private static function mark(string $template): string
     {
         preg_match_all(self::CONSTRUCT_PATTERN, $template, $matches, PREG_OFFSET_CAPTURE);
 
-        foreach (array_reverse($matches[0]) as [, $offset]) {
+        foreach (array_reverse($matches[0]) as [$construct, $offset]) {
             $line = substr_count($template, "\n", 0, $offset) + 1;
-            $template = substr($template, 0, $offset) . sprintf(self::MARKER, $line) . substr($template, $offset);
+            $template = substr($template, 0, $offset) . sprintf(self::MARKER, $line, self::lastLine($construct, $line)) . substr($template, $offset);
         }
 
         return $template;
+    }
+
+    /**
+     * The last line Blade keeps of a construct that starts on the line given: that of the end of an
+     * echo or of the arguments of a directive, and the first one for a tag, which it compiles to
+     * lines of its own.
+     */
+    private static function lastLine(string $construct, int $line): int
+    {
+        if (str_starts_with($construct, '<')) {
+            return $line;
+        }
+
+        return $line + substr_count($construct, "\n");
     }
 }

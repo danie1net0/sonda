@@ -5,9 +5,12 @@ declare(strict_types=1);
 use Illuminate\Container\Container;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Support\Arr;
 use Illuminate\View\Compilers\BladeCompiler;
 use Illuminate\View\Component;
-use Sonda\Blade\LineMap;
+use Sonda\Blade\{LineMap, ViewInstrumenter};
+use Sonda\{Hits, InstrumentationCache, Instrumenter, Run};
+use Sonda\Report\{CoverageBuilder, Uncovered};
 
 /** A class component for the component tags of the templates. */
 final class LineMapCard extends Component
@@ -157,7 +160,41 @@ it('marks a template once per construct, including escaped echos, raw echos and 
 
     expect($map)->toBe([1 => 1, 2 => 2]);
     expect(LineMap::of("plain\n@if (\n    \$a\n)\nx\n@endif\n", "plain\n<?php if(\n    \$a\n): ?>\nx\n<?php endif; ?>\n", static fn (string $template): string => str_replace(['@if (', '@endif'], ['<?php if(', '<?php endif; ?>'], str_replace(")\nx", "): ?>\nx", $template))))
-        ->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3, 5 => 5, 6 => 6, 7 => 6]);
+        ->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 6, 7 => 6]);
+});
+
+it('maps the lines of a multi-line construct one by one, up to its last line and no further', function (): void {
+    $compiler = bladeCompiler();
+    // The echo keeps its line breaks and adds an empty line after it; the empty line stays on the last line of the echo.
+    $template = "<div>\n{{ \$records\n    ->count() }}\n</div>\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect($compiled)->toBe("<div>\n<?php echo e(\$records\n    ->count()); ?>\n\n</div>\n")
+        ->and($map)->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3, 5 => 4, 6 => 4]);
+});
+
+it('goes on along the construct that the last marker of a line starts', function (): void {
+    $compiler = bladeCompiler();
+    $template = "<p>{{ \$a }} {{ \$b\n    ? 1\n    : 2 }}</p>\n";
+    $compiled = $compiler->compileString($template);
+
+    $map = LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template));
+
+    expect($map)->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3]);
+});
+
+it('ends an echo without its closing braces at its own line', function (): void {
+    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "{{ \$a\n{!! \$b\n@if (\$c\n");
+
+    expect($marked)->toBe("|---SONDA:1-1---|{{ \$a\n|---SONDA:2-2---|{!! \$b\n|---SONDA:3-3---|@if (\$c\n");
+});
+
+it('ends a directive at the parenthesis that closes its arguments, a raw echo at its closing marks', function (): void {
+    $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "@if (\$a\n    && (\$b\n    || \$c))\n{!! \$d\n!!}\n@endif");
+
+    expect($marked)->toBe("|---SONDA:1-3---|@if (\$a\n    && (\$b\n    || \$c))\n|---SONDA:4-5---|{!! \$d\n!!}\n|---SONDA:6-6---|@endif");
 });
 
 it('marks a component tag once, at its start, so its attributes still compile and no line passes the template', function (): void {
@@ -194,7 +231,7 @@ it('ends a component tag at its own closing bracket, past quotes, echos and pare
     $template = "<x-a b=\"1 > 0\" c='>' {{ \$d->e }} {!! \$f->g !!} @h(\$i > (1)) { ( >\n{{ \$after }}\n";
 
     $markers = [];
-    preg_match_all('/\\|---SONDA:(\\d+)---\\|/', new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template), $markers);
+    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template), $markers);
 
     expect($markers[1])->toBe(['1', '2'])
         ->and(LineMap::of($template, $template, $compile))->toBe([1 => 1, 2 => 2, 3 => 2]);
@@ -204,7 +241,7 @@ it('ends an unclosed component tag at the end of the template', function (): voi
     $template = "<x-a\n{{ \$b }}";
 
     $markers = [];
-    preg_match_all('/\\|---SONDA:(\\d+)---\\|/', new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template), $markers);
+    preg_match_all('/\\|---SONDA:(\\d+)-\\d+---\\|/', new ReflectionMethod(LineMap::class, 'mark')->invoke(null, $template), $markers);
 
     expect($markers[1])->toBe(['1']);
 });
@@ -226,7 +263,7 @@ it('looks for the text of a line after a construct past the line of the construc
 it('counts the lines of the marker from the first character of the template', function (): void {
     $marked = new ReflectionMethod(LineMap::class, 'mark')->invoke(null, "\n{{ \$a }}");
 
-    expect($marked)->toBe("\n|---SONDA:2---|{{ \$a }}");
+    expect($marked)->toBe("\n|---SONDA:2-2---|{{ \$a }}");
 });
 
 it('lines up only the runs of other lines that have as many lines on both sides', function (): void {
@@ -260,4 +297,90 @@ it('finds the line both lists share past a line only in each of them', function 
     $shared = new ReflectionMethod(LineMap::class, 'sharedLines')->invoke(null, ['a', 'b'], ['c', 'a']);
 
     expect($shared)->toBe([0 => 1]);
+});
+
+/**
+ * The lines and branches a template reports once compiled, instrumented and run with the data given,
+ * the same as the report gives them.
+ *
+ * @param array<string, mixed> $data
+ *
+ * @return array{lines: array<int, ?list<string>>, uncovered: array<string, mixed>}
+ */
+function renderedCoverage(string $template, array $data): array
+{
+    $root = TemporaryDirectory::create();
+    $view = $root . '/view.blade.php';
+    file_put_contents($view, $template);
+    $compiler = bladeCompiler();
+    $result = new ViewInstrumenter(new Instrumenter(strict: true))->instrument($view, $root . '/view.php', 'view', static fn (string $source): string => $compiler->compileString($source));
+    file_put_contents($root . '/view.php', $result->code);
+    new InstrumentationCache($root . '/cache')->store('view', $result);
+    $hitsBefore = Hits::$current;
+    Hits::$current = [];
+    renderCompiled($root . '/view.php', $data);
+    $run = new Run($root . '/cache', ['view' => [$view, 'view']], Hits::$current);
+    Hits::$current = $hitsBefore;
+    $coverage = CoverageBuilder::build($run, [$view]);
+    $rendered = [];
+    $rendered['lines'] = lineTestsOf($coverage->getData())[$view];
+    $rendered['uncovered'] = Uncovered::of($coverage)[$view] ?? [];
+
+    return $rendered;
+}
+
+/** @param array<string, mixed> $data */
+function renderCompiled(string $path, array $data): void
+{
+    ob_start();
+
+    try {
+        (static function (string $path, array $data): void {
+            extract($data);
+
+            require $path;
+        })($path, $data);
+    } finally {
+        ob_end_clean();
+    }
+}
+
+it('reports a multi-line construct on the lines the same code written in PHP has', function (string $template, string $php, array $data): void {
+    expect(renderedCoverage($template, $data))->toBe(renderedCoverage($php, $data));
+})->with([
+    'an echo, its ternary false' => ["<p>\n{{ \$flag\n    ? 'yes'\n    : 'no' }}\n</p>\n", "<p>\n<?php echo e(\$flag\n    ? 'yes'\n    : 'no'); ?>\n</p>\n", ['flag' => false]],
+    'an echo, its ternary true' => ["<p>\n{{ \$flag\n    ? 'yes'\n    : 'no' }}\n</p>\n", "<p>\n<?php echo e(\$flag\n    ? 'yes'\n    : 'no'); ?>\n</p>\n", ['flag' => true]],
+    'a raw echo' => ["<p>\n{!! \$flag\n    ? 'yes'\n    : 'no' !!}\n</p>\n", "<p>\n<?php echo \$flag\n    ? 'yes'\n    : 'no'; ?>\n</p>\n", ['flag' => false]],
+    'an @if over two lines, its first operand false' => ["<p>start</p>\n@if (\$flag\n    && \$other)\n    <b>in</b>\n@endif\n<p>end</p>\n", "<p>start</p>\n<?php if(\$flag\n    && \$other): ?>\n    <b>in</b>\n<?php endif; ?>\n<p>end</p>\n", ['flag' => false, 'other' => true]],
+    'an @if over two lines, both operands true' => ["<p>start</p>\n@if (\$flag\n    && \$other)\n    <b>in</b>\n@endif\n<p>end</p>\n", "<p>start</p>\n<?php if(\$flag\n    && \$other): ?>\n    <b>in</b>\n<?php endif; ?>\n<p>end</p>\n", ['flag' => true, 'other' => true]],
+    'an @php() over two lines' => ["@php(\$double = fn (\$value)\n    => \$value * 2)\n{{ \$double(1) }}\n", "<?php (\$double = fn (\$value)\n    => \$value * 2); ?>\n<?php echo e(\$double(1)); ?>\n", []],
+    'an @php block' => ["@php\n    \$double = fn (\$value)\n        => \$flag ? \$value * 2 : \$value;\n@endphp\n{{ \$double(1) }}\n", "<?php\n    \$double = fn (\$value)\n        => \$flag ? \$value * 2 : \$value;\n?>\n<?php echo e(\$double(1)); ?>\n", ['flag' => true]],
+    'a directive argument over four lines' => ["<p @class([\n    'wide' => \$flag,\n    'tall' => \$flag ? false : \$other,\n])></p>\n", "<p class=\"<?php echo \\" . Arr::class . "::toCssClasses([\n    'wide' => \$flag,\n    'tall' => \$flag ? false : \$other,\n]); ?>\"></p>\n", ['flag' => false, 'other' => true]],
+]);
+
+it('reports the last line of a multi-line echo on its own line, not on the line above', function (): void {
+    // The second operand of the ternary, on line 4, ran; the first, on line 3, did not.
+    expect(renderedCoverage("<p>\n{{ \$flag\n    ? 'yes'\n    : 'no' }}\n</p>\n", ['flag' => false]))->toBe([
+        'lines' => [1 => ['sonda'], 2 => ['sonda'], 3 => [], 4 => ['sonda'], 5 => ['sonda']],
+        'uncovered' => ['lines' => [3], 'branches' => [[3, 3]]],
+    ]);
+});
+
+it('counts a lone carriage return as a compiled line, as PHP does, on the template line it is part of', function (): void {
+    $compiler = bladeCompiler();
+    $template = "<p>a\rb</p>\n@if(\$x)\n    yes\n@endif\n<p>end</p>\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))
+        ->toBe([1 => 1, 2 => 1, 3 => 2, 4 => 3, 5 => 4, 6 => 5, 7 => 5])
+        ->and(renderedCoverage($template, ['x' => false])['uncovered'])->toBe(['lines' => [3], 'branches' => [[3, 3]]]);
+});
+
+it('counts a carriage return and a newline as one compiled line', function (): void {
+    $compiler = bladeCompiler();
+    $template = "<p>a</p>\r\n@if(\$x)\r\n    yes\r\n@endif\r\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))
+        ->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 4]);
 });

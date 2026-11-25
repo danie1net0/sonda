@@ -8,6 +8,8 @@ use InvalidArgumentException;
 use RuntimeException;
 use Sonda\Run;
 
+use function implode;
+
 /** `report.php <runs directory> <source directory> <output .cov file> [excluded directory]...`. */
 final class ReportCommand
 {
@@ -19,13 +21,14 @@ final class ReportCommand
      *
      * @param list<string> $arguments   the command-line arguments, without the script name
      * @param resource     $errorOutput
+     * @param string       $projectRoot where the command runs, which the paths it tells of are relative to
      *
      * @return int the exit code
      */
-    public static function main(array $arguments, mixed $errorOutput): int
+    public static function main(array $arguments, mixed $errorOutput, string $projectRoot): int
     {
         try {
-            $message = self::run($arguments);
+            $message = self::run($arguments, $projectRoot);
         } catch (InvalidArgumentException|RuntimeException $exception) {
             fwrite($errorOutput, $exception->getMessage() . "\n");
 
@@ -38,11 +41,12 @@ final class ReportCommand
     }
 
     /**
-     * @param list<string> $arguments the command-line arguments, without the script name
+     * @param list<string> $arguments   the command-line arguments, without the script name
+     * @param string       $projectRoot which the paths it tells of are relative to
      *
-     * @return string what to tell the user
+     * @return string what to tell the user: a warning for each file left out, then how long the report took
      */
-    public static function run(array $arguments): string
+    public static function run(array $arguments, string $projectRoot): string
     {
         if (count($arguments) < 3) {
             throw new InvalidArgumentException(self::USAGE);
@@ -53,8 +57,15 @@ final class ReportCommand
         [$runDirectory, $sourceDirectory, $outputFile] = array_splice($excluded, 0, 3);
 
         $startedAt = microtime(true);
-        ReportWriter::write(Run::loadDirectory($runDirectory), [$sourceDirectory], $excluded, $outputFile);
+        $unparsable = ReportWriter::write(Run::loadDirectory($runDirectory), [$sourceDirectory], $excluded, $outputFile);
+        $lines = [];
 
-        return sprintf('report built in %.2fs', microtime(true) - $startedAt);
+        foreach ($unparsable->warnings($projectRoot) as $warning) {
+            $lines[] = "Warning: {$warning}";
+        }
+
+        $lines[] = sprintf('report built in %.2fs', microtime(true) - $startedAt);
+
+        return implode("\n", $lines);
     }
 }
