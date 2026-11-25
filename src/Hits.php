@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Sonda;
 
+use Closure;
+
 /**
  * Runtime storage written by the probes of the instrumented code.
  *
@@ -12,16 +14,27 @@ namespace Sonda;
  */
 final class Hits
 {
-    /** @var array<string, array<int, int>> probes hit in the current collection window */
+    /**
+     * The key under which each property that a running test changes holds a closure, from the
+     * start of the test to its end. With static properties backed up (`backupStaticProperties`,
+     * `--static-backup`, `#[BackupStaticProperties(true)]`), PHPUnit copies the static properties
+     * it can serialize as the test starts, and puts the copies back once the test has run, before
+     * it finishes: the probes the test hit, whether it failed and what could not be measured
+     * meanwhile would be gone by then. PHP serializes no closure, and PHPUnit leaves alone a
+     * property that holds one. No file id, test id or sentence is empty.
+     */
+    private const string OUT_OF_BACKUP = '';
+
+    /** @var array<string, array<int, int>> probes hit in the current collection window; also, while a test runs, the closure of OUT_OF_BACKUP */
     public static array $current = [];
 
     /** @var array<string, array<int, int>> probes hit across all finished tests */
     public static array $accumulated = [];
 
-    /** @var array<string, true> what the run could not measure or read, each in a sentence of its own, by sentence */
+    /** @var array<string, true|Closure> what the run could not measure or read, each in a sentence of its own, by sentence, and the closure of OUT_OF_BACKUP */
     public static array $problems = [];
 
-    /** @var array<string, true> tests that failed or errored, until they finish */
+    /** @var array<string, true|Closure> tests that failed or errored, until they finish, and the closure of OUT_OF_BACKUP */
     public static array $failed = [];
 
     /** What each finished test hit, created the first time it is asked for. */
@@ -39,6 +52,14 @@ final class Hits
     public static function startTest(): void
     {
         self::emptyWindow();
+
+        // Until the test finishes, out of PHPUnit's backup of static properties (see OUT_OF_BACKUP).
+        $outOfBackup = static fn (): null => null;
+        /** @phpstan-ignore assign.propertyType (no probe reads it, and closeWindow() takes it out first) */
+        self::$current[self::OUT_OF_BACKUP] = $outOfBackup;
+        self::$failed[self::OUT_OF_BACKUP] = $outOfBackup;
+        self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
+
         self::$startedAt = hrtime(true);
     }
 
@@ -60,6 +81,8 @@ final class Hits
      */
     public static function finishTest(string $testId, string $testFile, string $size): void
     {
+        unset(self::$failed[self::OUT_OF_BACKUP], self::$problems[self::OUT_OF_BACKUP]);
+
         $packedHits = [];
         $seconds = 0.0;
 
@@ -132,12 +155,28 @@ final class Hits
     }
 
     /**
+     * What the run could not measure or read, each in a sentence. A test that started and never
+     * finished, its process ended by a fatal error or an exit, leaves the closure of OUT_OF_BACKUP.
+     *
+     * @return list<string>
+     */
+    public static function problems(): array
+    {
+        $problems = self::$problems;
+        unset($problems[self::OUT_OF_BACKUP]);
+
+        return array_keys($problems);
+    }
+
+    /**
      * Ends the window of the running test: its probes join the accumulated ones.
      *
      * @return array<string, string> file id => the probes the test hit, packed
      */
     private static function closeWindow(): array
     {
+        unset(self::$current[self::OUT_OF_BACKUP]);
+
         $packedHits = [];
 
         foreach (self::$current as $fileId => $hits) {
