@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use Sonda\Pattern;
 use Throwable;
 
-use function str_starts_with, substr, trim;
+use function str_replace, str_starts_with, substr, trim;
 
 /**
  * Which line of a Blade template each line of its compiled PHP comes from.
@@ -66,7 +66,7 @@ final class LineMap
      */
     public static function of(string $template, string $compiled, callable $compile): array
     {
-        $compiledLines = explode("\n", $compiled);
+        $compiledLines = self::lines($compiled);
         $markers = self::markers($compiledLines, self::markedCompilation($template, $compile));
         $templateLines = array_map(trim(...), explode("\n", $template));
         $map = [];
@@ -94,6 +94,17 @@ final class LineMap
         }
 
         return $map;
+    }
+
+    /**
+     * The lines of compiled PHP as PHP counts them: a lone carriage return ends a line too, so the
+     * line numbers of the probes and of the analysis are those of the list.
+     *
+     * @return list<string>
+     */
+    private static function lines(string $code): array
+    {
+        return explode("\n", str_replace(["\r\n", "\r"], "\n", $code));
     }
 
     /** The line after the one given while it is still a line of the construct; none past its last line. */
@@ -136,7 +147,7 @@ final class LineMap
     private static function markedCompilation(string $template, callable $compile): array
     {
         try {
-            return explode("\n", $compile(self::mark($template)));
+            return self::lines($compile(self::mark($template)));
         } catch (Throwable) {
             return [];
         }

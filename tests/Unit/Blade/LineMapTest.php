@@ -365,3 +365,22 @@ it('reports the last line of a multi-line echo on its own line, not on the line 
         'uncovered' => ['lines' => [3], 'branches' => [[3, 3]]],
     ]);
 });
+
+it('counts a lone carriage return as a compiled line, as PHP does, on the template line it is part of', function (): void {
+    $compiler = bladeCompiler();
+    $template = "<p>a\rb</p>\n@if(\$x)\n    yes\n@endif\n<p>end</p>\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))
+        ->toBe([1 => 1, 2 => 1, 3 => 2, 4 => 3, 5 => 4, 6 => 5, 7 => 5])
+        ->and(renderedCoverage($template, ['x' => false])['uncovered'])->toBe(['lines' => [3], 'branches' => [[3, 3]]]);
+});
+
+it('counts a carriage return and a newline as one compiled line', function (): void {
+    $compiler = bladeCompiler();
+    $template = "<p>a</p>\r\n@if(\$x)\r\n    yes\r\n@endif\r\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))
+        ->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 4]);
+});
