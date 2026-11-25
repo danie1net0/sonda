@@ -17,8 +17,15 @@ use function substr;
  */
 final class InstrumentingAutoloader
 {
-    /** The autoloader of the process: the prepend file may need it before the bootstrap does. */
-    private static ?self $shared = null;
+    /**
+     * The autoloader of the process, which the prepend file may need before the bootstrap does,
+     * given by a closure, which PHPUnit leaves alone (see Hits::OUT_OF_BACKUP). With static
+     * properties backed up, PHPUnit would walk, before and after every test, the autoloader, its
+     * parser and each file it loaded.
+     *
+     * @var (Closure(): self)|null
+     */
+    private static ?Closure $shared = null;
 
     private readonly InstrumentationCache $cache;
 
@@ -50,13 +57,16 @@ final class InstrumentingAutoloader
      */
     public static function shared(Settings $settings): self
     {
-        if (self::$shared instanceof self) {
-            return self::$shared;
+        if (self::$shared instanceof Closure) {
+            return (self::$shared)();
         }
 
         Filesystem::privateDirectory($settings->cacheDirectory);
 
-        return self::$shared = new self($settings->scope(), $settings->cacheDirectory, new Instrumenter($settings->strict, $settings->fast));
+        $shared = new self($settings->scope(), $settings->cacheDirectory, new Instrumenter($settings->strict, $settings->fast));
+        self::$shared = static fn (): self => $shared;
+
+        return $shared;
     }
 
     /**

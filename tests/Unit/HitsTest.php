@@ -18,7 +18,7 @@ it('starts a test with an empty window, emptying the probes of each file in plac
     expect($window)->toBe(['a' => [2 => 1]]);
 });
 
-it('keeps the probes, the failure and the problems of a test from the backup of static properties that PHPUnit puts back before the test finishes', function (): void {
+it('keeps the probes, the failure and the problems of a test, and what the earlier tests hit, out of the backup of static properties that PHPUnit puts back before the test finishes', function (): void {
     // What PHPUnit does with backupStaticProperties, --static-backup or #[BackupStaticProperties(true)],
     // here to Hits alone: the classes of the suite itself, its coverage among them, keep their state.
     $hitsAlone = new ExcludeList();
@@ -29,7 +29,9 @@ it('keeps the probes, the failure and the problems of a test from the backup of 
         }
     }
 
-    Hits::$current['a'] = [];
+    Hits::startTest();
+    Hits::$current['a'][2] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_first', '/tests/OrderTest.php', 'unknown');
     Hits::startTest();
     $backup = new Snapshot($hitsAlone, false, true, false, false, false, false, false, false, false);
     Hits::$current['a'][1] = 1;
@@ -39,10 +41,10 @@ it('keeps the probes, the failure and the problems of a test from the backup of 
 
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
 
-    expect(Hits::$accumulated)->toBe(['a' => [1 => 1]])
+    expect(Hits::collected())->toBe(['a' => [2 => 1, 1 => 1]])
         ->and(Hits::tests()->records['Tests\\OrderTest::test_total'][2])->toBeFalse()
         ->and(Hits::problems())->toBe(['Sonda could not instrument a file.'])
-        ->and($backup->staticProperties()[Hits::class])->toHaveKey('accumulated')->not->toHaveKeys(['current', 'failed', 'problems']);
+        ->and($backup->staticProperties())->not->toHaveKey(Hits::class);
 });
 
 it('keeps nothing of a running test in the properties once it finishes', function (): void {
@@ -72,18 +74,22 @@ it('keeps the same test records from the first test to the last', function (): v
 
 it('adds the probes of a finished test to the accumulated ones', function (): void {
     Hits::startTest();
-    Hits::$accumulated['a'] = [1 => 1];
+    Hits::$current['a'] = [1 => 1];
+    Hits::finishTest('T::first', '/tests/T.php', 'unknown');
+    Hits::startTest();
     Hits::$current['a'] = [2 => 1];
     Hits::$current['b'] = [0 => 1];
 
     Hits::finishTest('T::t', '/tests/T.php', 'unknown');
 
-    expect(Hits::$accumulated)->toBe(['a' => [1 => 1, 2 => 1], 'b' => [0 => 1]])
+    expect(Hits::collected())->toBe(['a' => [1 => 1, 2 => 1], 'b' => [0 => 1]])
         ->and(Hits::$current)->toBe(['a' => [], 'b' => []]);
 });
 
 it('collects only the probes of the finished tests, not those hit outside a test', function (): void {
-    Hits::$accumulated['a'] = [1 => 1];
+    Hits::startTest();
+    Hits::$current['a'] = [1 => 1];
+    Hits::finishTest('T::t', '/tests/T.php', 'unknown');
     Hits::$current['b'] = [0 => 1];
 
     expect(Hits::collected())->toBe(['a' => [1 => 1]]);
@@ -144,8 +150,9 @@ it('marks a test that failed, and forgets the failure once it finishes', functio
 it('measures the duration of a test in seconds', function (): void {
     Hits::startTest();
     // A start a billion seconds back: a divisor off by one nanosecond moves the duration by a whole second.
+    $hits = hitsOfTheRun();
     $startedAt = new ReflectionProperty(Hits::class, 'startedAt');
-    $startedAt->setValue(null, $startedAt->getValue() - 1_000_000_000_000_000_000);
+    $startedAt->setValue($hits, $startedAt->getValue($hits) - 1_000_000_000_000_000_000);
 
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
 
@@ -180,7 +187,7 @@ it('gives a test that finishes without having started, as a crashed isolated tes
         ->and($passed)->toBeFalse()
         ->and($seconds)->toBe(0.0)
         ->and($hits)->toBe([])
-        ->and(Hits::$accumulated)->toBe(['a' => [1 => 1]])
+        ->and(Hits::collected())->toBe(['a' => [1 => 1]])
         ->and(Hits::$current)->toBe(['a' => [], 'b' => [0 => 1]])
         ->and(Hits::$failed)->toBe([]);
 });
@@ -205,7 +212,7 @@ it('counts for the test that resumes it a generator of the fast mode started in 
     expect($resumed)->toBe([2 => 1])
         ->and(recordsOf(Hits::tests())['Tests\\A::test_it'][4])->toBe(['rows' => pack('V', 1)])
         ->and(recordsOf(Hits::tests())['Tests\\B::test_it'][4])->toBe(['rows' => pack('V', 2)])
-        ->and(Hits::$accumulated)->toBe(['rows' => [1 => 1, 2 => 1]]);
+        ->and(Hits::collected())->toBe(['rows' => [1 => 1, 2 => 1]]);
 });
 
 it('keeps no probes for a file that the test did not hit, though an earlier one did', function (): void {

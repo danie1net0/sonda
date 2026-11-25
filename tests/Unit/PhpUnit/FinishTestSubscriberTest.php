@@ -15,7 +15,7 @@ it('keeps the probes hit by a finished test, under its id and file', function ()
 
     new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
 
-    expect(Hits::$accumulated)->toBe(['abc' => [1 => 1]])
+    expect(Hits::collected())->toBe(['abc' => [1 => 1]])
         ->and(Hits::$current)->toBe(['abc' => []])
         ->and(Hits::tests()->records)->toHaveKey($test->id())
         ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/UnsizedTest.php')
@@ -77,7 +77,7 @@ it('keeps the probes of a test whose details cannot be read, and says what went 
 
     new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
 
-    expect(Hits::$accumulated)->toBe(['abc' => [2 => 1]])
+    expect(Hits::collected())->toBe(['abc' => [2 => 1]])
         ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/GoneTest.php')
         ->and(recordsOf(Hits::tests())[$test->id()][1])->toBe('unknown')
         // What PHPUnit says of a class it cannot load depends on whether assertions run.

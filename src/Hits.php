@@ -9,8 +9,9 @@ use Closure;
 /**
  * Runtime storage written by the probes of the instrumented code.
  *
- * The instrumented code writes `Hits::$current[<file id>][<probe id>] = 1`, so these
- * properties stay public and static: any other access path would cost more per probe.
+ * The instrumented code writes `Hits::$current[<file id>][<probe id>] = 1`, so that property
+ * stays public and static: any other access path would cost more per probe. What lasts from the
+ * first test of the process to its last is kept apart (see $instance).
  */
 final class Hits
 {
@@ -28,25 +29,35 @@ final class Hits
     /** @var array<string, array<int, int>> probes hit in the current collection window; also, while a test runs, the closure of OUT_OF_BACKUP */
     public static array $current = [];
 
-    /** @var array<string, array<int, int>> probes hit across all finished tests */
-    public static array $accumulated = [];
-
     /** @var array<string, true|Closure> what the run could not measure or read, each in a sentence of its own, by sentence, and the closure of OUT_OF_BACKUP */
     public static array $problems = [];
 
     /** @var array<string, true|Closure> tests that failed or errored, until they finish, and the closure of OUT_OF_BACKUP */
     public static array $failed = [];
 
+    /**
+     * What lasts from the first test of the process to its last, given by a closure, which PHPUnit
+     * leaves alone (see OUT_OF_BACKUP). With static properties backed up, PHPUnit walks, serializes
+     * and unserializes the rest before and after every test: the probes of the finished tests and
+     * their records grow with each test, and each test would take longer than the one before.
+     *
+     * @var (Closure(): self)|null
+     */
+    private static ?Closure $instance = null;
+
+    /** @var array<string, array<int, int>> probes hit across all finished tests */
+    private array $accumulated = [];
+
     /** What each finished test hit, created the first time it is asked for. */
-    private static ?TestRecords $tests = null;
+    private ?TestRecords $tests = null;
 
     /** When the running test started (hrtime), or null between tests. */
-    private static ?int $startedAt = null;
+    private ?int $startedAt = null;
 
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
     {
-        return self::$tests ??= new TestRecords();
+        return self::instance()->tests ??= new TestRecords();
     }
 
     public static function startTest(): void
@@ -60,7 +71,7 @@ final class Hits
         self::$failed[self::OUT_OF_BACKUP] = $outOfBackup;
         self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
 
-        self::$startedAt = hrtime(true);
+        self::instance()->startedAt = hrtime(true);
     }
 
     /** Records that a test failed or errored, before it finishes. */
@@ -86,8 +97,10 @@ final class Hits
         $packedHits = [];
         $seconds = 0.0;
 
-        if (self::$startedAt !== null) {
-            $seconds = (hrtime(true) - self::$startedAt) / 1e9;
+        $startedAt = self::instance()->startedAt;
+
+        if ($startedAt !== null) {
+            $seconds = (hrtime(true) - $startedAt) / 1e9;
             $packedHits = self::closeWindow();
         }
 
@@ -151,7 +164,7 @@ final class Hits
      */
     public static function collected(): array
     {
-        return self::$accumulated;
+        return self::instance()->accumulated;
     }
 
     /**
@@ -177,6 +190,7 @@ final class Hits
     {
         unset(self::$current[self::OUT_OF_BACKUP]);
 
+        $instance = self::instance();
         $packedHits = [];
 
         foreach (self::$current as $fileId => $hits) {
@@ -185,14 +199,27 @@ final class Hits
                 continue;
             }
 
-            self::$accumulated[$fileId] = (self::$accumulated[$fileId] ?? []) + $hits;
+            $instance->accumulated[$fileId] = ($instance->accumulated[$fileId] ?? []) + $hits;
             $packedHits[$fileId] = pack('V*', ...array_keys($hits));
         }
 
         self::emptyWindow();
-        self::$startedAt = null;
+        $instance->startedAt = null;
 
         return $packedHits;
+    }
+
+    /** What lasts from the first test of the process to its last, created the first time it is asked for (see $instance). */
+    private static function instance(): self
+    {
+        if (self::$instance instanceof Closure) {
+            return (self::$instance)();
+        }
+
+        $instance = new self();
+        self::$instance = static fn (): self => $instance;
+
+        return $instance;
     }
 
     /**

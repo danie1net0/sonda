@@ -21,6 +21,21 @@ foreach (glob(__DIR__ . '/../Fixtures/Sizes/*.php') ?: [] as $sizedTest) {
 require_once __DIR__ . '/../Fixtures/RevivalWitness.php';
 require_once __DIR__ . '/compat.php';
 
+/** Gives the runtime storage the state of a process that has run no test. */
+function resetHits(): void
+{
+    Hits::$current = [];
+    Hits::$failed = [];
+    Hits::$problems = [];
+    new ReflectionProperty(Hits::class, 'instance')->setValue(null, null);
+}
+
+/** The object of the runtime storage that keeps what lasts from the first test of the process to its last. */
+function hitsOfTheRun(): Hits
+{
+    return new ReflectionMethod(Hits::class, 'instance')->invoke(null);
+}
+
 /**
  * Starts a test with PHP's own `file://` wrapper.
  *
