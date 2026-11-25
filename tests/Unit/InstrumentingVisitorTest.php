@@ -1226,6 +1226,42 @@ it('probes case bodies and the line of non-constant cases', function (): void {
         ]);
 });
 
+it('leaves alone the cases PHP folds while compiling, whose comparison may go on the line of the switch', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    switch ($value) {
+        case -1:
+        case 2 * 3:
+        case 'x' . 'y':
+        case __LINE__:
+        case [1, 2]:
+            break;
+        case 1.5:
+        case 'text':
+        case "a{$value}":
+        case \strlen($value):
+            break;
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}switch ($value) {
+        case -1:
+        case 2 * 3:
+        case 'x' . 'y':
+        case __LINE__:
+        case [1, 2]:
+            {p1}break;
+        case {o2}1.5{c}:
+        case {o3}'text'{c}:
+        case {o4}"a{$value}"{c}:
+        case {o5}\strlen($value){c}:
+            {p6}break;
+    }
+    PHP_WRAP . "\n"));
+});
+
 it('probes catch lines, empty catches and finally', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -1528,6 +1564,30 @@ it('wraps match arms and their non-literal conditions', function (): void {
             6 => new Probe(5, true, '{main}', 5, 5),
             7 => new Probe(6, true, '{main}', 6, 6),
         ]);
+});
+
+it('leaves alone the match conditions PHP folds while compiling, and probes constants, enum cases included', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $label = match ($status) {
+        -1
+            => 'negative',
+        2 * 3, 'x' . 'y', __LINE__, "a{$status}" => 'folded',
+        PHP_INT_MAX, Status::Active => 'constant',
+        default => 'other',
+    };
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$label = match ({o1}$status{c}) {
+        -1
+            => {o2}'negative'{c},
+        2 * 3, 'x' . 'y', __LINE__, {o3}"a{$status}"{c} => {o4}'folded'{c},
+        {o5}PHP_INT_MAX{c}, {o6}Status::Active{c} => {o7}'constant'{c},
+        default => {o8}'other'{c},
+    };
+    PHP . "\n"));
 });
 
 it('marks the line of the last arm whenever the match runs', function (): void {
