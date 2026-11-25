@@ -105,6 +105,16 @@ it('looks at a process without pcntl every hundredth of a second until it has en
     'a signal' => [[processStatus(true), processStatus(true), processStatus(false, -1, 9)], 137],
 ]);
 
+it('says, without pcntl, that the exit code of a process the system reaped itself is lost, as with SIGCHLD ignored', function (): void {
+    $statuses = [processStatus(true), processStatus(false)];
+    $statusOf = static function () use (&$statuses): array {
+        return array_shift($statuses) ?? throw new LogicException('Asked once too often.');
+    };
+
+    expect(fn (): int => new SystemProcessRunner(STDIN, STDOUT, STDERR, null, $statusOf, static fn (): null => null)->run([PHP_BINARY, '-r', ''], [], TemporaryDirectory::create()))
+        ->toThrow(new RuntimeException('The system reaped the process before Sonda could read its exit code: Sonda runs with SIGCHLD ignored, as a parent left it, and without pcntl cannot set it back to its default. Start sonda with SIGCHLD at its default, or with the pcntl and posix extensions of PHP.'));
+});
+
 it('passes SIGHUP and SIGTERM on to the process, waits for it to end and then says it was interrupted', function (int $signal): void {
     $directory = TemporaryDirectory::create();
     $runner = new SystemProcessRunner(STDIN, stream($directory . '/output.txt', 'w'), STDERR, systemSignals());

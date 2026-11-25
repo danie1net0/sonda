@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sonda\Cli;
 
 use Closure;
+use RuntimeException;
 
 final readonly class SystemProcessRunner implements ProcessRunner
 {
@@ -75,7 +76,13 @@ final readonly class SystemProcessRunner implements ProcessRunner
      * or for a process a signal ended, 128 plus the signal. proc_close() would give the bare number
      * of the signal, 9 for a runner the system killed out of memory, where the shells give 137.
      *
+     * With SIGCHLD ignored, which a parent may leave so and exec() keeps, the system reaps the
+     * process itself: ended, but by no signal and with no exit code, it leaves nothing to tell how
+     * it ended, and only pcntl sets SIGCHLD back to its default (see Signals::native()).
+     *
      * @param resource $process
+     *
+     * @throws RuntimeException when the system reaped the process itself
      */
     private function ended($process): int
     {
@@ -85,6 +92,10 @@ final readonly class SystemProcessRunner implements ProcessRunner
             // A hundredth of a second: a run ends that much later at most.
             ($this->pause ?? usleep(...))(10_000);
             $status = $this->status($process);
+        }
+
+        if (! $status['signaled'] && $status['exitcode'] === -1) {
+            throw new RuntimeException('The system reaped the process before Sonda could read its exit code: Sonda runs with SIGCHLD ignored, as a parent left it, and without pcntl cannot set it back to its default. Start sonda with SIGCHLD at its default, or with the pcntl and posix extensions of PHP.');
         }
 
         return ExitCode::of($status['signaled'], $status['termsig'], $status['exitcode']);
