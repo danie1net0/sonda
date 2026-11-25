@@ -1093,7 +1093,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The `endif` of an alternative-syntax if, which ends with it after its last statement. An
-     * unbraced if whose statement is itself an alternative-syntax if ends together with it, and has none.
+     * unbraced if whose statement is itself an alternative-syntax if ends together with it, and has
+     * none; nor has a braced if, which ends with its `}`, even right after the `endif ?>` of an inner if.
      */
     private function endifToken(If_ $node): ?Token
     {
@@ -1101,7 +1102,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lastChild = $children[array_key_last($children)];
         $end = $node->getEndTokenPos();
 
-        if ($lastChild->getEndTokenPos() === $end) {
+        if ($lastChild->getEndTokenPos() === $end || $this->tokens[$end]->text === '}') {
             return null;
         }
 

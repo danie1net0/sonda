@@ -1908,6 +1908,27 @@ it('closes the braces and the else of an unbraced body that a closing tag ends b
     'foreach' => ['<?php foreach ([1, 2] as $item) echo $item ?>' . "\n<p>x</p>", '12<p>x</p>'],
 ]);
 
+it('gives a braced if that ends after the endif of its last statement an else of its own, not one before that endif', function (string $source, string $instrumented, string $output): void {
+    [$code] = instrumentCode($source, strict: true);
+
+    ob_start();
+    eval('?>' . str_replace("'f'", "'t'", $code));
+
+    expect($code)->toBe(expected($instrumented))
+        ->and(ob_get_clean())->toBe($output);
+})->with([
+    'a template' => [
+        "<?php \$a = true; \$b = false; ?>\n<?php if (\$a) { ?>\n  <?php if (\$b): ?>\n    x\n  <?php endif ?>\n<?php } ?>\ndone\n",
+        "<?php {p0}\$a = true; {p1}\$b = false; ?>\n<?php {p2}if (\$a) { ?>\n<?php {p4} ?>  <?php {p5}if (\$b): ?>\n<?php {p7} ?>    x\n  <?php else: {p8} endif ?>\n<?php } else { {p6} } ?>\n<?php {p3} ?>done\n",
+        "  done\n",
+    ],
+    'a closing tag before the brace' => [
+        "<?php\n\$a = true; \$b = true;\nif (\$a) {\n    if (\$b): echo 1; endif ?>\n<?php }\necho 2;\n",
+        "<?php\n{p0}\$a = true; {p1}\$b = true;\n{p2}if (\$a) {\n    {p4}if (\$b): {p6}echo 1; else: {p7} endif ?>\n<?php } else { {p5} }\n{p3}echo 2;\n",
+        '12',
+    ],
+]);
+
 it('writes the ; that a closing tag stood for before the braces and the else it closes', function (): void {
     [$code, $probes] = instrumentCode("<?php if (\$a) echo 1 ?>\n<?php if (\$b) ?>\n", strict: true);
 
