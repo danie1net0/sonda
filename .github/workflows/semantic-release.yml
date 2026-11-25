@@ -1,21 +1,37 @@
 name: Semantic Release
 
+# After the gates: a run of run-tests for a push to master that passed, for the commit it tested. A
+# push that run-tests skips by its path filters (a change of the site or of the README alone) starts
+# no release: its commits go out with the next push that runs the tests, or with a dispatch.
 on:
-  push:
-    branches:
-      - master
+  workflow_run:
+    workflows: [run-tests]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: write
   issues: write
   pull-requests: write
 
+# One release at a time: a newer one waiting takes the place of an older, and releases its commits too.
+concurrency:
+  group: semantic-release
+  cancel-in-progress: false
+
 jobs:
   release:
+    # The branches filter matches the name of the head branch, which a pull request from a fork can share.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
+      # The commit the tests passed on, not the head of master at the time this run starts. When master
+      # moved on meanwhile, semantic-release sees the local HEAD behind the remote branch and publishes
+      # nothing: the run of the newer push releases it all.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
