@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
-use PhpParser\Error;
+use PhpParser\{Error, NodeFinder, NodeTraverser, ParserFactory};
+use PhpParser\Node\Name;
+use PhpParser\NodeVisitor\NameResolver;
 use Sonda\{Hits, InstrumentationResult, Instrumenter, Probe};
 
 function writeSource(string $code): string
@@ -178,10 +180,31 @@ it('takes as sources the files that decide its output', function (): void {
         $directory . '/SourceEditor.php',
         $directory . '/Edit.php',
         $directory . '/Probe.php',
+        $directory . '/Pattern.php',
         $directory . '/Blade/AnalysisCopy.php',
         $directory . '/Blade/LineMap.php',
         $directory . '/Blade/ViewInstrumenter.php',
     ]);
+});
+
+it('takes as sources every class of Sonda they use, but the runtime the output calls, the reading of files and the result that carries it', function (): void {
+    $parser = new ParserFactory()->createForHostVersion();
+    $classFiles = [];
+
+    foreach (Instrumenter::sources() as $source) {
+        $statements = new NodeTraverser(new NameResolver())->traverse($parser->parse(file_get_contents($source)));
+
+        foreach (new NodeFinder()->findInstanceOf($statements, Name::class) as $name) {
+            if (str_starts_with($name->toString(), 'Sonda\\') && class_exists($name->toString())) {
+                $classFiles[] = new ReflectionClass($name->toString())->getFileName();
+            }
+        }
+    }
+
+    $directory = dirname(__DIR__, 2) . '/src';
+
+    expect(array_values(array_unique(array_diff($classFiles, Instrumenter::sources()))))
+        ->toEqualCanonicalizing([$directory . '/Hits.php', $directory . '/Filesystem.php', $directory . '/InstrumentationResult.php']);
 });
 
 it('changes its fingerprint with the mode and keeps it otherwise', function (): void {
@@ -232,6 +255,26 @@ it('reads the data after __halt_compiler through constant expressions as the ori
 
     expect(instrumentedClosure($code, new Instrumenter())())->toBe('DATA|DATA');
 });
+
+it('runs up to __halt_compiler, probing its line, and reads the data after it as the original does', function (bool $strict, bool $fast): void {
+    $code = "<?php\necho substr(file_get_contents(__FILE__), __COMPILER_HALT_OFFSET__);\n__halt_compiler();DATA";
+    $result = new Instrumenter($strict, $fast)->instrument(writeSource($code), 'file');
+    $path = TemporaryDirectory::create() . '/Instrumented.php';
+    file_put_contents($path, $result->code);
+
+    ob_start();
+    require $path;
+    $output = ob_get_clean();
+
+    expect($output)->toBe('DATA')
+        ->and($result->probes[1]->lines())->toBe([3])
+        ->and(array_keys(Hits::$current['file']))->toBe([0, 1]);
+})->with([
+    'plain' => [false, false],
+    'strict' => [true, false],
+    'fast' => [false, true],
+    'strict and fast' => [true, true],
+]);
 
 it('keeps the output and the lines of a template whose inline HTML starts with a newline', function (string $newline): void {
     $template = "{$newline}<p>x</p>{$newline}<?php echo __LINE__; ?>{$newline}{$newline}<p>y</p><?php echo __LINE__;";

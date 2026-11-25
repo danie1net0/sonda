@@ -58,7 +58,9 @@ final readonly class Instrumenter
     }
 
     /**
-     * The files whose code decides the instrumented output and the probe maps.
+     * The files whose code decides the instrumented output, the probe maps, and for a view its line
+     * map and analysis copy: every class of Sonda they use but Hits, which the output calls without
+     * shaping it, and Filesystem and InstrumentationResult, which only read and carry.
      *
      * @return list<string>
      */
@@ -70,6 +72,7 @@ final readonly class Instrumenter
         $sources[] = __DIR__ . '/SourceEditor.php';
         $sources[] = __DIR__ . '/Edit.php';
         $sources[] = __DIR__ . '/Probe.php';
+        $sources[] = __DIR__ . '/Pattern.php';
         $sources[] = __DIR__ . '/Blade/AnalysisCopy.php';
         $sources[] = __DIR__ . '/Blade/LineMap.php';
         $sources[] = __DIR__ . '/Blade/ViewInstrumenter.php';
