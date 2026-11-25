@@ -22,7 +22,9 @@ it('reads again neither a file the run instrumented nor a Blade view', function 
     $directory = TemporaryDirectory::create();
     file_put_contents($directory . '/Instrumented.php', "<?php\n\nfunction broken( {\n");
     file_put_contents($directory . '/home.blade.php', "<h1>{{ \$title }</h1>\n<?php if ( ?>\n");
+    file_put_contents($directory . '/Broken.php', "<?php\n\nfunction broken( {\n");
     $run = new Run('', ['i' => [$directory . '/Instrumented.php', 'key']], []);
 
-    expect(UnparsableFiles::among($run, [$directory . '/Instrumented.php', $directory . '/home.blade.php']))->toBe([]);
+    expect(UnparsableFiles::among($run, [$directory . '/Instrumented.php', $directory . '/home.blade.php']))->toBe([])
+        ->and(array_keys(UnparsableFiles::among($run, [$directory . '/home.blade.php', $directory . '/Instrumented.php', $directory . '/Broken.php'])))->toBe([$directory . '/Broken.php']);
 });

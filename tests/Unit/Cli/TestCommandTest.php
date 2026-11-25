@@ -192,6 +192,14 @@ it('refuses a bootstrap to chain that does not exist, given or from the configur
     'from the configuration, a directory' => [[], 'tests/bootstrap.php'],
 ]);
 
+it('chains no bootstrap when neither the runner nor the configuration names one', function (): void {
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, fakeProject('<phpunit><source><include><directory>app</directory></include></source></phpunit>'), TestOptions::parse(['--no-parallel']), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', '');
+});
+
 it('chains no bootstrap given to the runner that is the autoload', function (): void {
     $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
     $runner = new FakeRunner();
@@ -1138,6 +1146,22 @@ it('leaves out of what changed the reports asked for and the configurations gene
     expect($status)->toBe(0)
         ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
 });
+
+it('leaves out of what changed each report asked for alone', function (string $option, string $report): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root);
+    file_put_contents($root . '/' . $report, 'from the run before');
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', $option . '=' . $report]), $temporaryRoot);
+
+    expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
+})->with([
+    ['--clover', 'clover.xml'],
+    ['--cov', 'coverage.cov'],
+    ['--cobertura', 'cobertura.xml'],
+    ['--code-quality', 'gl-code-quality.json'],
+]);
 
 it('still takes as changed a file beside a report, or a configuration of the project named like a generated one', function (string $changed): void {
     $root = affectedFakeProject();

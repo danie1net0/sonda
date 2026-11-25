@@ -47,11 +47,11 @@ final class IncludedFiles
     {
         $tokens = array_values(array_filter(token_get_all(Filesystem::read($file)), static fn (array|string $token): bool => ! is_array($token) || ! in_array($token[0], self::IGNORED, true)));
 
-        return array_any($tokens, static fn (array|string $token, int $index): bool => is_array($token) && in_array($token[0], self::DECLARATIONS, true) && self::isName($tokens[$index + 1] ?? ''));
+        return array_any($tokens, static fn (array|string $token, int $index): bool => is_array($token) && in_array($token[0], self::DECLARATIONS, true) && self::isName($tokens[$index + 1] ?? null));
     }
 
-    /** @param array{int, string, int}|string $token */
-    private static function isName(array|string $token): bool
+    /** @param array{int, string, int}|string|null $token null past the last token */
+    private static function isName(array|string|null $token): bool
     {
         return is_array($token) && $token[0] === T_STRING;
     }

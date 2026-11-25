@@ -44,8 +44,9 @@ it('passes on a signal it gets while it waits, waits for the process to end and 
     $runner = new SystemProcessRunner(STDIN, stream($directory . '/output.txt', 'w'), STDERR, true);
     $handlers = [SIGHUP => pcntl_signal_get_handler(SIGHUP), SIGINT => pcntl_signal_get_handler(SIGINT), SIGTERM => pcntl_signal_get_handler(SIGTERM)];
     $asynchronous = pcntl_async_signals(false);
-    // The process signals its parent, Sonda here, and stops only if the signal is passed on to it.
-    $child = 'file_put_contents($argv[1] . "/pid", getmypid()); posix_kill(posix_getppid(), (int) $argv[2]); sleep(2); file_put_contents($argv[1] . "/finished", "");';
+    // The process signals its parent, Sonda here, and stops only if the signal is passed on to it. It
+    // signals again and again, for one at least to come while the parent waits, however busy the machine.
+    $child = 'file_put_contents($argv[1] . "/pid", getmypid()); for ($signals = 0; $signals < 40; $signals++) { posix_kill(posix_getppid(), (int) $argv[2]); usleep(50000); } file_put_contents($argv[1] . "/finished", "");';
 
     try {
         expect(fn (): int => $runner->run([PHP_BINARY, '-r', $child, $directory, (string) $signal], [], $directory))->toThrow(new Interrupted($signal));

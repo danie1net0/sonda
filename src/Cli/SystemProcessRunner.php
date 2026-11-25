@@ -22,11 +22,7 @@ final readonly class SystemProcessRunner implements ProcessRunner
     /** @throws Interrupted when a signal that ends a command came while the process ran */
     public function run(array $command, array $environment, string $directory): int
     {
-        if (! $this->passesSignalsOn) {
-            return proc_close($this->open($command, $environment, $directory));
-        }
-
-        return $this->runPassingSignalsOn($command, $environment, $directory);
+        return $this->passesSignalsOn ? $this->runPassingSignalsOn($command, $environment, $directory) : proc_close($this->open($command, $environment, $directory));
     }
 
     /**
@@ -92,7 +88,6 @@ final readonly class SystemProcessRunner implements ProcessRunner
     private function wait($process, ?int &$received): int
     {
         $pid = proc_get_status($process)['pid'];
-        $status = 0;
 
         while (pcntl_waitpid($pid, $status) === -1) {
             /** @var int $received the wait ends early only on a signal, of which the handler took note */

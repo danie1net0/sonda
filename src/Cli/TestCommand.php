@@ -215,7 +215,7 @@ final readonly class TestCommand
             MemoryLimit::raiseTo($configuration->memoryLimit);
             $run = Run::loadDirectory($runsDirectory);
             $unparsable = UnparsableFiles::among($run, $sourceFiles);
-            $coverage = CoverageBuilder::build($run, array_values(array_diff($sourceFiles, array_keys($unparsable))), $options->coveredBy);
+            $coverage = CoverageBuilder::build($run, $this->readable($sourceFiles, $unparsable), $options->coveredBy);
 
             $measured = [];
             $measured[] = $run;
@@ -226,6 +226,27 @@ final readonly class TestCommand
         } finally {
             Filesystem::removeDirectory($runsDirectory);
         }
+    }
+
+    /**
+     * The files php-parser can read, of those given.
+     *
+     * @param list<string>          $files
+     * @param array<string, string> $unparsable
+     *
+     * @return list<string>
+     */
+    private function readable(array $files, array $unparsable): array
+    {
+        $readable = [];
+
+        foreach ($files as $file) {
+            if (! isset($unparsable[$file])) {
+                $readable[] = $file;
+            }
+        }
+
+        return $readable;
     }
 
     /**
@@ -328,9 +349,21 @@ final readonly class TestCommand
             fwrite($output, "Uncovered:\n" . Uncovered::describe($change->uncovered, $projectRoot) . "\n");
         }
 
-        $unreadable = array_values(array_filter($change->unmeasured, static fn (string $file): bool => isset($unparsable[$file])));
+        $unreadable = [];
+        $unrendered = [];
+
+        foreach ($change->unmeasured as $file) {
+            if (isset($unparsable[$file])) {
+                $unreadable[] = $file;
+
+                continue;
+            }
+
+            $unrendered[] = $file;
+        }
+
         $this->listUnmeasured('Not measured, as php-parser cannot read them', $unreadable, $projectRoot, $output);
-        $this->listUnmeasured('Not measured, as no test rendered them', array_values(array_diff($change->unmeasured, $unreadable)), $projectRoot, $output);
+        $this->listUnmeasured('Not measured, as no test rendered them', $unrendered, $projectRoot, $output);
     }
 
     /**
