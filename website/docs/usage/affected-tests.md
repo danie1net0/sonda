@@ -48,6 +48,7 @@ The reasons:
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
 | `<path> changed and is neither a <source> file nor a test` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it |
+| `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it |
 
 Two other cases set `--affected` aside without a map lookup:
 
@@ -56,15 +57,18 @@ Two other cases set `--affected` aside without a map lookup:
 - With the tests to run already given to the runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
 
-A stale map never leaves an affected test out: every run adds what the test files that ran
-execute, and never takes anything away, since a run with `--filter`, `--group` or a stop at the
-first failure runs only some tests of a file. A file of the `<source>` the map does not know makes
+A stale map never leaves an affected test out: every run that instruments the whole `<source>`
+adds what the test files that ran execute, and takes away only the test files that are gone, never
+what a test file executes, since a run with `--filter`, `--group` or a stop at the first failure
+runs only some tests of a file. A file of the `<source>` the map does not know makes
 the whole suite run, and so does one any of whose known tests was renamed or deleted since. What it
 can do is run extra tests.
 
 ## `--map=<file>`
 
-The map lives outside the project, in Sonda's work directory, and is refreshed on every run.
+The map lives outside the project, in Sonda's work directory. It is never rebuilt: each run that
+instruments the whole `<source>` adds to it, and a run narrowed by `--changed` or `--files` alone
+leaves it as it was.
 `--map=<file>` keeps it elsewhere, for example inside the project, so the CI cache carries it from
 one job to the next. The file stores paths relative to the project, so it serves a checkout in
 another directory, and it does not count as a change itself:

@@ -103,6 +103,10 @@ final readonly class Application
             }
 
             return $this->testCommand->run(TestOptions::parse(array_slice($arguments, 1)), $projectRoot, $output);
+        } catch (Interrupted $interrupted) {
+            fwrite($error, $interrupted->getMessage() . "\n");
+
+            return $interrupted->exitCode();
         } catch (InvalidArgumentException|RuntimeException $exception) {
             fwrite($error, $exception->getMessage() . "\n");
 

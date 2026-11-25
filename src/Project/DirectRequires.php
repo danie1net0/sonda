@@ -15,8 +15,11 @@ use Sonda\{Filesystem, Scope};
 use function dirname, str_contains;
 
 /**
- * The files of the scope that other files of the scope `require` or `include` directly. Only the
- * autoloader instruments: such a file runs from its original, uninstrumented, and shows no coverage.
+ * The files of the scope that other files of the scope `require` or `include` directly. Such a file
+ * is measured too, through the include wrapper; but one Composer also loads from its `files` would
+ * be declared twice, from the instrumented copy Composer loads and from its own path the require
+ * names, which require_once cannot tell for the same file. `sonda test` looks among these for such
+ * a file, and refuses to run when it finds one.
  */
 final class DirectRequires
 {

@@ -32,7 +32,7 @@ final class Uncovered
      * The gaps within what a change touched. In a file with changed lines, only those lines and
      * the methods and functions they fall in are checked; a file mapped to null (a new one) or
      * absent from the changes is checked whole. A file checked that the report has no node for,
-     * a view no test rendered, is unmeasured.
+     * a view no test rendered or a file php-parser cannot read, is unmeasured.
      *
      * @param array<string, list<int>|null> $changes changed lines by real path
      * @param list<string>|null             $files   the only files of the report checked, or all of them when null

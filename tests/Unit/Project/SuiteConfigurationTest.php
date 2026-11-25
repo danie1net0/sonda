@@ -108,3 +108,15 @@ it('leaves out the default suite of the project, which would filter out the gene
         ->and((string) $xml['colors'])->toBe('true')
         ->and((string) $xml->testsuites->testsuite['name'])->toBe('sonda');
 });
+
+it('tells a configuration it generates by its name, wherever it lies', function (): void {
+    ['root' => $root] = configuredProject();
+
+    expect(SuiteConfiguration::isGenerated(SuiteConfiguration::write('phpunit.xml', ['tests/Unit'], $root, ['Test.php'])))->toBeTrue()
+        ->and(SuiteConfiguration::isGenerated('.sonda-0123abcd.phpunit.xml'))->toBeTrue()
+        ->and(SuiteConfiguration::isGenerated('/project/tests/.sonda-89abcdef.phpunit.xml'))->toBeTrue();
+});
+
+it('tells no other file for a configuration it generates', function (string $path): void {
+    expect(SuiteConfiguration::isGenerated($path))->toBeFalse();
+})->with(['phpunit.xml', 'a.sonda-0123abcd.phpunit.xml', '.sonda-0123abcd.phpunit.xml.dist', '.sonda-0123abc.phpunit.xml', '.sonda-0123abcde.phpunit.xml', '.sonda-0123abcg.phpunit.xml', '.sonda-0123abcdXphpunit.xml', '/project/.sonda-0123abcd.phpunit.xml/inner']);

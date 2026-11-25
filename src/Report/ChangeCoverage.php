@@ -15,7 +15,8 @@ final readonly class ChangeCoverage
     /**
      * @param array<string, Gaps> $uncovered  by file, only the files with gaps
      * @param list<string>        $unmeasured the files checked that the report has nothing of: a view no
-     *                                        test rendered, whose lines sonda cannot tell
+     *                                        test rendered, whose lines sonda cannot tell, or a file
+     *                                        php-parser cannot read
      */
     public function __construct(
         public array $uncovered,

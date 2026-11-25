@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
 use Sonda\Project\TestMap;
 use Sonda\Git\Git;
-use Sonda\Cli\{TestCommand, TestOptions};
+use Sonda\Cli\{Interrupted, TestCommand, TestOptions};
 
 /**
  * Stands in for the test runner: records the call and, like the bootstrap would, saves a run
@@ -21,8 +21,9 @@ final class FakeRunner extends RecordingRunner
     /**
      * @param array<int, int>                                                                                    $hits  probes of Order.php to report as hit
      * @param array<string, array{0: string, 1: 'small'|'medium'|'large'|'unknown', 2: bool, 3: float, 4: array<string, string>}> $tests what each test hit
+     * @param int|null $interruptedBy a signal that cuts the run short, after the run is saved
      */
-    public function __construct(int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [])
+    public function __construct(int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [], private readonly ?int $interruptedBy = null)
     {
         parent::__construct($status);
     }
@@ -43,6 +44,10 @@ final class FakeRunner extends RecordingRunner
             $probes = [0 => new Probe(7, true, 'Order->total', 7, 11), 1 => new Probe(8, true, 'Order->total', 8, 8), 2 => new Probe(11, false, 'Order->total', 0, 0)];
             new InstrumentationCache($environment['SONDA_CACHE'])->store('order', new InstrumentationResult('<?php', $probes));
             new Run($environment['SONDA_CACHE'], ['o' => [$order, 'order']], ['o' => $this->hits], testRecords($this->tests), $this->problems)->saveIn($environment['SONDA_OUT']);
+        }
+
+        if ($this->interruptedBy !== null) {
+            throw new Interrupted($this->interruptedBy);
         }
 
         return $status;
@@ -165,6 +170,27 @@ it('chains the bootstrap given to the runner in place of the configuration one, 
     'after the separator' => [['--', '--filter=Order', '--bootstrap', 'tests/ci.php']],
 ]);
 
+it('refuses a bootstrap to chain that does not exist, given or from the configuration, before running anything', function (array $arguments, string $bootstrap): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    mkdir($root . '/tests/bootstrap.php', 0777, true);
+    $runner = new FakeRunner();
+
+    expect(fn (): array => runTestCommand($runner, $root, TestOptions::parse(['--no-parallel', ...$arguments]), TemporaryDirectory::create()))
+        ->toThrow(InvalidArgumentException::class, "The bootstrap {$bootstrap} does not exist.")
+        ->and($runner->calls)->toBe(0);
+})->with([
+    'given' => [['--bootstrap=tests/missing.php'], 'tests/missing.php'],
+    'from the configuration, a directory' => [[], 'tests/bootstrap.php'],
+]);
+
+it('chains no bootstrap when neither the runner nor the configuration names one', function (): void {
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, fakeProject('<phpunit><source><include><directory>app</directory></include></source></phpunit>'), TestOptions::parse(['--no-parallel']), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', '');
+});
+
 it('chains no bootstrap given to the runner that is the autoload', function (): void {
     $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
     $runner = new FakeRunner();
@@ -204,6 +230,14 @@ it('reads the configuration file of a directory given as the configuration, as t
     'short' => [['-c', 'conf']],
     'long, with a slash' => [['--configuration', 'conf/']],
 ]);
+
+it('refuses before running anything an abbreviation the runner would expand, taking its value for a test path', function (): void {
+    $runner = new FakeRunner();
+
+    expect(fn (): array => runTestCommand($runner, fakeProject(), TestOptions::parse(['--filt', 'Short']), TemporaryDirectory::create()))
+        ->toThrow(InvalidArgumentException::class, 'The option --filt may stand for --filter, whose value Sonda must tell apart from the test paths: write the option in full.')
+        ->and($runner->calls)->toBe(0);
+});
 
 it('reads the configuration as the runner does when -c is the value of another option', function (): void {
     $root = fakeProject();
@@ -476,6 +510,22 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
 });
 
+it('removes the generated configuration and the runs of a run a signal cuts short, measuring nothing', function (): void {
+    $root = fakeProject();
+    touch($root . '/vendor/bin/paratest');
+    mkdir($root . '/tests/Unit', 0777, true);
+    mkdir($root . '/tests/Feature');
+    $runner = new FakeRunner(interruptedBy: SIGINT);
+    $output = memoryStream();
+
+    expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, $output))
+        ->toThrow(new Interrupted(SIGINT))
+        ->and($runner->generatedConfiguration)->not->toBe('')
+        ->and(glob($root . '/.sonda-*'))->toBe([])
+        ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
+        ->and(streamContents($output))->toBe('');
+});
+
 it('looks in the directories given in parallel for the test files of the suffixes given to the runner, as it would', function (): void {
     $root = fakeProject('<phpunit><testsuites><testsuite name="Unit"><directory suffix=".php">tests/Unit</directory></testsuite></testsuites><source><include><directory>app</directory></include></source></phpunit>');
     touch($root . '/vendor/bin/paratest');
@@ -568,6 +618,27 @@ it('fails on a checked view no test rendered, which it cannot measure, and names
         ->and($viewOutput)->toEndWith("Not measured, as no test rendered them:\nresources/views/home.blade.php\n")
         ->and($bothStatus)->toBe(1)
         ->and($bothOutput)->toEndWith("Uncovered:\napp/Order.php: lines 8; branches 8\nNot measured, as no test rendered them:\nresources/views/home.blade.php\n");
+});
+
+it('fails on a checked file php-parser cannot read, which nothing measures, and names it apart from the views no test rendered', function (): void {
+    $root = laravelProject();
+    file_put_contents($root . '/app/Broken.php', "<?php\n\nfunction broken( {\n");
+
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--files=app/Order.php,app/Broken.php,resources/views/home.blade.php']), TemporaryDirectory::create());
+
+    expect($status)->toBe(1)
+        ->and($output)->toMatch('#^\nCoverage: lines 3/3 \(100\.00%\), branches 2/2 \(100\.00%\)\nWarning: php-parser cannot read app/Broken\.php, so the report leaves it out: Syntax error, [^\n]+ on line 3\n#')
+        ->and($output)->toEndWith("Not measured, as php-parser cannot read them:\napp/Broken.php\nNot measured, as no test rendered them:\nresources/views/home.blade.php\n");
+});
+
+it('leaves out of the whole-project report a file php-parser cannot read, saying so, as the analysis of the report cannot read it either', function (): void {
+    $root = fakeProject();
+    file_put_contents($root . '/app/Broken.php', "<?php\n\nfunction broken( {\n");
+
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([]), TemporaryDirectory::create());
+
+    expect($status)->toBe(0)
+        ->and($output)->toMatch('#^\nCoverage: lines 3/3 \(100\.00%\), branches 2/2 \(100\.00%\)\nWarning: php-parser cannot read app/Broken\.php, so the report leaves it out: Syntax error, [^\n]+ on line 3\n$#');
 });
 
 it('measures the views of the packages and modules kept in the project, not of its dependencies', function (): void {
@@ -1049,6 +1120,50 @@ it('leaves the map out of what changed even when --map reaches it through anothe
 
     expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
 });
+
+it('leaves out of what changed the reports asked for and the configurations generated for ParaTest, which Sonda writes into the project', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root);
+    mkdir($root . '/reports/html/js', 0777, true);
+
+    foreach (['reports/cobertura.xml', 'reports/html/index.html', 'reports/html/js/file.js', 'clover.xml', 'coverage.cov', 'gl-code-quality.json', '.sonda-0123abcd.phpunit.xml', 'tests/.sonda-89abcdef.phpunit.xml'] as $report) {
+        file_put_contents($root . '/' . $report, 'from the run before');
+    }
+
+    $reports = ['--cobertura=reports/cobertura.xml', '--html=reports/html', '--clover=clover.xml', '--cov=coverage.cov', '--code-quality=' . $root . '/gl-code-quality.json'];
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$reports]), $temporaryRoot);
+
+    expect($status)->toBe(0)
+        ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
+});
+
+it('leaves out of what changed each report asked for alone', function (string $option, string $report): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root);
+    file_put_contents($root . '/' . $report, 'from the run before');
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', $option . '=' . $report]), $temporaryRoot);
+
+    expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
+})->with([
+    ['--clover', 'clover.xml'],
+    ['--cov', 'coverage.cov'],
+    ['--cobertura', 'cobertura.xml'],
+    ['--code-quality', 'gl-code-quality.json'],
+]);
+
+it('still takes as changed a file beside a report, or a configuration of the project named like a generated one', function (string $changed): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root);
+    file_put_contents($root . '/' . $changed, 'changed');
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--html=reports', '--clover=clover.xml']), $temporaryRoot);
+
+    expect($output)->toStartWith("Running the whole suite and measuring the whole project: {$changed} changed and is neither a <source> file nor a test.\n");
+})->with(['reports.html', 'clover.xml.old', '.sonda-0123abcd.phpunit.xml.dist', 'sonda-0123abcd.phpunit.xml', '.sonda-0123abcg.phpunit.xml']);
 
 it('warns when the details of some test could not be read, keeping the coverage', function (): void {
     [$status, $output] = runTestCommand(new FakeRunner(problems: ['Sonda could not read the file or the size of some test: Cannot access private property', 'Sonda could not instrument app/Order.php']), fakeProject(), new TestOptions(), TemporaryDirectory::create());

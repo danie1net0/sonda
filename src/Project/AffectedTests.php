@@ -4,20 +4,23 @@ declare(strict_types=1);
 
 namespace Sonda\Project;
 
+use Sonda\Filesystem;
+
 use function str_starts_with;
 
 /**
  * The test files a change affects, by the test map: those whose tests ran a changed source file,
  * plus the test files that changed. Whatever the map cannot answer for runs the whole suite: a
  * source file no test is known to run (new, or never run), one a known test of which is gone (its
- * new name runs it, unknown to the map), a deleted source file, a test support file, and any other
- * file (configuration, routes, migrations, dependencies), since any test may read it.
+ * new name runs it, unknown to the map), a test support file, and any other file (configuration,
+ * routes, migrations, dependencies), since any test may read it, or a file of these deleted, which
+ * a test may have read.
  */
 final readonly class AffectedTests
 {
     /**
      * @param list<string>|null $tests  the test files to run, or null for the whole suite
-     * @param string            $reason why the whole suite runs, empty otherwise
+     * @param string            $reason why the whole suite runs, with the paths relative to the project, empty otherwise
      */
     public function __construct(
         public ?array $tests,
@@ -30,7 +33,7 @@ final readonly class AffectedTests
      * @param list<string>                $sourceFiles every source file of the project
      * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites, as TestConfiguration reads them
      */
-    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths): self
+    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths, string $projectRoot): self
     {
         if ($map->sources === []) {
             return new self(null, 'this project has no test map yet; this run creates it');
@@ -42,7 +45,7 @@ final readonly class AffectedTests
 
         foreach ($changedSources as $source) {
             $runners = $map->testsOf([$source]);
-            $unknown = self::unknownRunners($source, $runners);
+            $unknown = self::unknownRunners($source, $runners, $projectRoot);
 
             if ($unknown !== '') {
                 return new self(null, $unknown);
@@ -53,7 +56,7 @@ final readonly class AffectedTests
 
         foreach (array_diff($changed, $changedSources) as $path) {
             if (! isset($map->sources[$path]) && ! self::isTest($path, $testPaths)) {
-                return new self(null, "{$path} changed and is neither a <source> file nor a test");
+                return new self(null, self::unknownChange($path, $projectRoot));
             }
 
             // A test file deleted since has nothing left to run.
@@ -74,19 +77,33 @@ final readonly class AffectedTests
      *
      * @param list<string> $runners the test files the map knows run it
      */
-    private static function unknownRunners(string $source, array $runners): string
+    private static function unknownRunners(string $source, array $runners, string $projectRoot): string
     {
+        $relativeSource = Filesystem::relative($source, $projectRoot);
+
         if ($runners === []) {
-            return "no known test runs {$source}";
+            return "no known test runs {$relativeSource}";
         }
 
         foreach ($runners as $runner) {
             if (! is_file($runner)) {
-                return "{$runner}, which ran {$source}, is gone";
+                return Filesystem::relative($runner, $projectRoot) . ", which ran {$relativeSource}, is gone";
             }
         }
 
         return '';
+    }
+
+    /** Why a path that is neither a <source> file nor a test runs the whole suite. */
+    private static function unknownChange(string $path, string $projectRoot): string
+    {
+        $relative = Filesystem::relative($path, $projectRoot);
+
+        if (! file_exists($path)) {
+            return "{$relative} was deleted";
+        }
+
+        return "{$relative} changed and is neither a <source> file nor a test";
     }
 
     /**

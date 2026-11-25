@@ -59,7 +59,9 @@ the runner (`php artisan test`, `pest`, `paratest` or `phpunit`, whichever the p
 Everything after `--` goes to the runner too, even what looks like an option of Sonda, but
 `--bootstrap`, which still gives way to Sonda's; after a second `--`, everything goes untouched.
 PHPUnit takes an abbreviation of its options (`--boot=x` for `--bootstrap=x`), which Sonda would not
-see: write `--bootstrap` and `--configuration` in full, or Sonda refuses the abbreviation. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
+see: write `--bootstrap` and `--configuration` in full, or Sonda refuses the abbreviation. So it does
+with the abbreviation of an option whose value comes apart (`--filt Order` for `--filter Order`),
+whose value Sonda would take for a test path; inline (`--filt=Order`), it goes. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
 parallel just the same: ParaTest only takes one on the command line, so Sonda puts them in a
 `phpunit.xml` generated next to the project's, deleted at the end.
 

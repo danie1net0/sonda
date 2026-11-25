@@ -10,7 +10,7 @@ use InvalidArgumentException;
 use RuntimeException;
 use Sonda\Filesystem;
 
-use function dirname;
+use function dirname, preg_match;
 
 /**
  * A PHPUnit configuration like the project's, whose only test suite is the paths given: ParaTest
@@ -37,6 +37,12 @@ final class SuiteConfiguration
         Filesystem::writeAtomically($file, $document->saveXML());
 
         return $file;
+    }
+
+    /** Whether a path is that of a configuration write() generates, by its name: `.sonda-<8 hex digits>.phpunit.xml`. */
+    public static function isGenerated(string $path): bool
+    {
+        return preg_match('/^\.sonda-[0-9a-f]{8}\.phpunit\.xml$/', basename($path)) === 1;
     }
 
     /**
