@@ -60,7 +60,11 @@ $__sondaChainedBootstrap = (static function (): ?string {
         putenv('SONDA_PREPEND_CHAIN=' . $prepended);
         // The parallel workers that this process starts come with the prepend file from their first line.
         putenv('PHP_BINARY=' . Restart::launcher($settings->cacheDirectory, PHP_BINARY, $prepend));
-        Restart::native(function_exists('pcntl_exec'), function_exists('pcntl_signal') && function_exists('pcntl_waitpid'))->run($restart);
+        // The second argument is whether PHP has what Signals::native() needs, as in bin/sonda.
+        Restart::native(
+            function_exists('pcntl_exec'),
+            function_exists('pcntl_signal') && function_exists('pcntl_waitpid') && function_exists('pcntl_fork') && function_exists('posix_kill'),
+        )->run($restart);
     }
 
     // PHPUnit 11 starts the child of an isolated test without the prepend file, which then loads the
