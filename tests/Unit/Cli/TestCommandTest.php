@@ -122,9 +122,24 @@ it('runs the project tests instrumented and reports the coverage of its source',
         ])
         ->and($runner->environment['SONDA_OUT'])->toMatch('#^' . preg_quote($work . '/runs-', '#') . '[0-9a-f]{8}$#')
         ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
+        ->and(glob($work . '/runs-*'))->toBe([])
         ->and(fileperms($temporary . '/sonda') & 0o777)->toBe(0o700)
         ->and(fileperms($work) & 0o777)->toBe(0o700)
         ->and($output)->toBe("\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n");
+});
+
+it('sweeps the runs a Sonda that ended before it removed them left', function (): void {
+    $root = fakeProject();
+    $temporary = TemporaryDirectory::create();
+    $work = $temporary . '/sonda/' . substr(sha1($root), 0, 12);
+    mkdir($work . '/runs-0000000a', 0o700, true);
+    chmod($temporary . '/sonda', 0o700);
+    touch($work . '/runs-0000000a/run-1.ser');
+
+    [$status] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([]), $temporary);
+
+    expect($status)->toBe(0)
+        ->and(glob($work . '/runs-*'))->toBe([]);
 });
 
 it('merges the runs with the memory_limit the project gives its tests', function (): void {
