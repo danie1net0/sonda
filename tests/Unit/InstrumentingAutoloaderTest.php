@@ -294,6 +294,19 @@ it('says that a file of the scope php-parser does not parse is not measured, for
         ->toEndWith(' on line 3');
 });
 
+it('does not take for uninstrumented a file php-parser does not parse, which the run already says is not measured', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    $path = $directory . '/app/broken.php';
+    file_put_contents($path, "<?php\n\nreturn [1, 2;\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+
+    $before = $autoloader->uninstrumented([$path, $directory . '/app/Order.php']);
+    $autoloader->copyFor($path);
+
+    expect($before)->toBe([$path, $directory . '/app/Order.php'])
+        ->and($autoloader->uninstrumented([$path, $directory . '/app/Order.php']))->toBe([$directory . '/app/Order.php']);
+});
+
 it('leaves a Blade template of the scope to the views, which instrument its compiled code', function (): void {
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
     file_put_contents($directory . '/app/home.blade.php', '<?php echo 1;');

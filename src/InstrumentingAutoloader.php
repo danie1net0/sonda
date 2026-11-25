@@ -24,6 +24,9 @@ final class InstrumentingAutoloader
     /** @var array<string, array{0: string, 1: string}> file id => [source path, cache key] */
     private array $loadedFiles = [];
 
+    /** @var array<string, true> real path => true, for the files of the scope that php-parser did not parse */
+    private array $unparsed = [];
+
     private bool $registered = false;
 
     public function __construct(
@@ -123,7 +126,8 @@ final class InstrumentingAutoloader
     /**
      * The files of the scope among the ones PHP has included that this autoloader did not load:
      * they came without probes, before the instrumentation was there (a helper of Composer's
-     * `files`, a class that the test runner loaded while it started).
+     * `files`, a class that the test runner loaded while it started). A file that php-parser did
+     * not parse came without probes too, and the run already says that it is not measured.
      *
      * @param list<string> $includedFiles get_included_files()
      *
@@ -132,13 +136,13 @@ final class InstrumentingAutoloader
     public function uninstrumented(array $includedFiles): array
     {
         // The paths as keys, for isset().
-        $instrumented = array_flip(array_column($this->loadedFiles, 0));
+        $accountedFor = array_flip(array_column($this->loadedFiles, 0)) + $this->unparsed;
         $uninstrumented = [];
 
         foreach ($includedFiles as $file) {
             $sourcePath = $this->sourcePath($file);
 
-            if ($sourcePath !== null && ! isset($instrumented[$sourcePath])) {
+            if ($sourcePath !== null && ! isset($accountedFor[$sourcePath])) {
                 $uninstrumented[] = $sourcePath;
             }
         }
@@ -195,6 +199,7 @@ final class InstrumentingAutoloader
         try {
             return $this->instrumented($path);
         } catch (Error $error) {
+            $this->unparsed[$path] = true;
             Hits::$problems["Sonda could not instrument {$path}, so it is not measured: {$error->getMessage()}"] = true;
 
             return null;
