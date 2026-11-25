@@ -64,6 +64,10 @@ if ($uninstrumented !== []) {
     BootstrapWarning::give("loaded before the instrumentation, in a process that cannot be started again, and not measured in it:\n  " . implode("\n  ", $uninstrumented), $inIsolation, STDERR);
 }
 
+// The child of an isolated test with #[PreserveGlobalState(true)] requires again the files the
+// parent had included, but for these (see Sonda\Restart::isolationExcludeList).
+$GLOBALS['__PHPUNIT_ISOLATION_EXCLUDE_LIST'] = Restart::isolationExcludeList((array) ($GLOBALS['__PHPUNIT_ISOLATION_EXCLUDE_LIST'] ?? []), get_included_files(), $prepend);
+
 $autoloader->register($composer);
 
 $views = Views::configure($settings, $autoloader->instrumenter());
@@ -78,6 +82,18 @@ $views = Views::configure($settings, $autoloader->instrumenter());
 $whenTestBegins = $settings->includes ? static fn (): null => null : IncludeWrapper::unregister(...);
 $runsTests = CollectionWindow::open($inIsolation, $whenTestBegins);
 $wrapsIncludes = $runsTests && ($settings->includes || $inIsolation);
+
+// Where the scope does not need the wrapper, it hands there only the files that the parent loaded
+// instrumented, which the parent lists for it: the test itself, which the child requires by its
+// path too, and a file that a bootstrap requires so have no probes in the parent, and the test
+// measures the same files in a process of its own as in the parent.
+if ($runsTests && ! $inIsolation && ! $settings->includes) {
+    putenv('SONDA_LOADED_LIST=' . $autoloader->listLoadedFilesIn($settings->outputDirectory));
+}
+
+if ($inIsolation && ! $settings->includes) {
+    $autoloader->copyOnlyFilesListedIn((string) getenv('SONDA_LOADED_LIST'));
+}
 
 // Another stream wrapper for files keeps its place (see Sonda\IncludeWrapper::register).
 if ($wrapsIncludes && ! IncludeWrapper::register($autoloader->copyFor(...)) && $settings->includes) {

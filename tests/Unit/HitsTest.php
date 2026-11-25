@@ -34,26 +34,17 @@ it('adds the probes of a finished test to the accumulated ones', function (): vo
         ->and(Hits::$current)->toBe(['a' => [], 'b' => []]);
 });
 
-it('collects only the accumulated probes when collecting per test', function (): void {
-    Hits::$perTest = true;
+it('collects only the probes of the finished tests, not those hit outside a test', function (): void {
     Hits::$accumulated['a'] = [1 => 1];
     Hits::$current['b'] = [0 => 1];
 
     expect(Hits::collected())->toBe(['a' => [1 => 1]]);
 });
 
-it('collects every probe hit when not collecting per test', function (): void {
-    Hits::$accumulated['a'] = [1 => 1];
-    Hits::$current['b'] = [0 => 1];
-
-    expect(Hits::collected())->toBe(['b' => [0 => 1]]);
-});
-
-it('starts empty and collecting every probe', function (): void {
+it('starts empty', function (): void {
     $default = static fn (string $property): mixed => new ReflectionProperty(Hits::class, $property)->getDefaultValue();
 
-    expect($default('perTest'))->toBeFalse()
-        ->and($default('current'))->toBe([])
+    expect($default('current'))->toBe([])
         ->and($default('accumulated'))->toBe([])
         ->and($default('tests'))->toBeNull()
         ->and($default('failed'))->toBe([])

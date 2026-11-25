@@ -446,6 +446,25 @@ it("opens files with its own stream while registered and with PHP's after it is 
         ->and($plainType)->toBe('plainfile');
 });
 
+it('stays unregistered when it is unregistered while it hands an operation to PHP', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/included.php', '<?php return "included";');
+    // What the child of an isolated test does as the test begins, at a class loaded while the copy is made.
+    wrapping(static function (): ?string {
+        IncludeWrapper::unregister();
+
+        return null;
+    });
+
+    $included = include $directory . '/included.php';
+    $handle = fopen($directory . '/included.php', 'r');
+    $type = stream_get_meta_data($handle)['wrapper_type'];
+    fclose($handle);
+
+    expect($included)->toBe('included')
+        ->and($type)->toBe('plainfile');
+});
+
 it('frees each wrapper PHP drops when it hands an operation to PHP, and when it is registered again', function (): void {
     $path = TemporaryDirectory::create() . '/file.txt';
     file_put_contents($path, 'x');

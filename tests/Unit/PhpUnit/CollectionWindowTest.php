@@ -107,8 +107,7 @@ function isolatedSubscribers(object $collecting): array
 it('collects per test and subscribes to the start, the preparation, the failure and the end of each test', function (): void {
     $subscribers = subscribersRegisteredByOpeningTheWindow();
 
-    expect(Hits::$perTest)->toBeTrue()
-        ->and($subscribers)->toHaveKeys([PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
+    expect($subscribers)->toHaveKeys([PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
         ->and($subscribers[Failed::class])->toHaveCount(1)
         ->and($subscribers[Failed::class][0])->toBeInstanceOf(FailedTestSubscriber::class)
         ->and($subscribers[Errored::class])->toHaveCount(1)
@@ -125,8 +124,7 @@ it('subscribes, in the child of an isolated test, to the events PHPUnit sets up 
     [$waitingBefore, $after, $stillWatching, $onTheFacade, $began] = subscribersOfAnIsolatedChild();
 
     // A class loaded before PHPUnit sets up the events of the child leaves the watch waiting.
-    expect(Hits::$perTest)->toBeTrue()
-        ->and($waitingBefore)->toBeTrue()
+    expect($waitingBefore)->toBeTrue()
         ->and($after)->toHaveKeys([PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
         ->and($after[PreparationStarted::class][0])->toBeInstanceOf(StartTestSubscriber::class)
         ->and($after[Prepared::class][0])->toBeInstanceOf(PreparedSubscriber::class)
@@ -144,6 +142,5 @@ it('counts nothing in a process whose events are already sealed, which runs no t
     Hits::$current['f'] = [0 => 1];
 
     expect(CollectionWindow::open(false, static fn (): null => null))->toBeFalse()
-        ->and(Hits::$perTest)->toBeTrue()
         ->and(Hits::collected())->toBe([]);
 });

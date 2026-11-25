@@ -7,6 +7,7 @@ namespace Sonda;
 use Closure;
 use Composer\Autoload\ClassLoader;
 use PhpParser\Error;
+use SplFileObject;
 
 use function substr;
 
@@ -23,6 +24,15 @@ final class InstrumentingAutoloader
 
     /** @var array<string, array{0: string, 1: string}> file id => [source path, cache key] */
     private array $loadedFiles = [];
+
+    /** @var list<string> the real paths of the files of the scope that php-parser did not parse */
+    private array $unparsed = [];
+
+    /** The file where this process lists each file it loads instrumented, for the children of its isolated tests. */
+    private ?SplFileObject $loadedList = null;
+
+    /** @var array<string, int>|null real path => its place in the list, for the only files copyFor() gives copies of; null for all */
+    private ?array $copiesOnlyFor = null;
 
     private bool $registered = false;
 
@@ -113,7 +123,7 @@ final class InstrumentingAutoloader
     {
         $sourcePath = $this->sourcePath($path);
 
-        if ($sourcePath === null) {
+        if ($sourcePath === null || ! $this->givesCopyOf($sourcePath)) {
             return null;
         }
 
@@ -121,9 +131,42 @@ final class InstrumentingAutoloader
     }
 
     /**
+     * Lists in a file of the directory each file this process loads instrumented, the ones so far
+     * and each one after, and gives the path of that list. The child of an isolated test starts
+     * at any moment of the run, and reads the list as it stands then (see copyOnlyFilesListedIn()).
+     */
+    public function listLoadedFilesIn(string $directory): string
+    {
+        Filesystem::privateDirectory($directory);
+
+        // Kept open: the list grows by a write of its own for each file loaded, a few microseconds.
+        $list = new SplFileObject($directory . '/loaded-' . getmypid() . '-' . bin2hex(random_bytes(4)) . '.list', 'x');
+        $this->loadedList = $list;
+
+        foreach ($this->loadedFiles as [$path]) {
+            $this->addToLoadedList($path);
+        }
+
+        return $list->getPathname();
+    }
+
+    /**
+     * Gives copies, in copyFor(), only of the files that the list of the parent process names: the
+     * child of an isolated test requires by their paths, before its test begins, files that the
+     * parent may have loaded with or without probes (the test itself, what a bootstrap requires,
+     * with `#[PreserveGlobalState(true)]` what the parent had included), and measures the ones the
+     * parent measures. Every process that runs tests lists them, from its bootstrap on.
+     */
+    public function copyOnlyFilesListedIn(string $list): void
+    {
+        $this->copiesOnlyFor = array_flip(explode("\0", Filesystem::read($list)));
+    }
+
+    /**
      * The files of the scope among the ones PHP has included that this autoloader did not load:
      * they came without probes, before the instrumentation was there (a helper of Composer's
-     * `files`, a class that the test runner loaded while it started).
+     * `files`, a class that the test runner loaded while it started). A file that php-parser did
+     * not parse came without probes too, and the run already says that it is not measured.
      *
      * @param list<string> $includedFiles get_included_files()
      *
@@ -132,13 +175,13 @@ final class InstrumentingAutoloader
     public function uninstrumented(array $includedFiles): array
     {
         // The paths as keys, for isset().
-        $instrumented = array_flip(array_column($this->loadedFiles, 0));
+        $accountedFor = array_flip([...array_column($this->loadedFiles, 0), ...$this->unparsed]);
         $uninstrumented = [];
 
         foreach ($includedFiles as $file) {
             $sourcePath = $this->sourcePath($file);
 
-            if ($sourcePath !== null && ! isset($instrumented[$sourcePath])) {
+            if ($sourcePath !== null && ! isset($accountedFor[$sourcePath])) {
                 $uninstrumented[] = $sourcePath;
             }
         }
@@ -179,6 +222,7 @@ final class InstrumentingAutoloader
         }
 
         $this->loadedFiles[$fileId] = [$path, $key];
+        $this->addToLoadedList($path);
 
         return $this->cache->codePath($key);
     }
@@ -195,10 +239,23 @@ final class InstrumentingAutoloader
         try {
             return $this->instrumented($path);
         } catch (Error $error) {
+            $this->unparsed[] = $path;
             Hits::$problems["Sonda could not instrument {$path}, so it is not measured: {$error->getMessage()}"] = true;
 
             return null;
         }
+    }
+
+    /** Lists a file loaded instrumented, where this process keeps the list (see listLoadedFilesIn()); NUL ends each path, which no path has. */
+    private function addToLoadedList(string $path): void
+    {
+        $this->loadedList?->fwrite($path . "\0");
+    }
+
+    /** Whether copyFor() gives a copy of a file of the scope: of any, or of the ones the parent of an isolated test listed. */
+    private function givesCopyOf(string $sourcePath): bool
+    {
+        return $this->copiesOnlyFor === null || isset($this->copiesOnlyFor[$sourcePath]);
     }
 
     /** The real path of a PHP file of the scope that is not a Blade template; null for any other path. */

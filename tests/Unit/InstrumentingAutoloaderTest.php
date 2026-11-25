@@ -163,7 +163,6 @@ it('refuses to register over a cache directory open to other users', function ()
 });
 
 it('reports a run with the probes collected so far', function (): void {
-    Hits::$perTest = true;
     Hits::$accumulated = ['abc' => [1 => 1]];
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
 
@@ -222,7 +221,7 @@ it("loads a file of the scope by its path from its instrumented copy, as one of 
 
     expect($result)->toBe(2)
         ->and($run->files)->toBe([$fileId => [$directory . '/app/helpers.php', $run->files[$fileId][1]]])
-        ->and($run->hits[$fileId])->not->toBe([]);
+        ->and(Hits::$current[$fileId])->not->toBe([]);
 });
 
 it('hands the instrumented copy of a PHP file of the scope that code includes by its path, and counts it as loaded', function (): void {
@@ -244,6 +243,41 @@ it('hands the instrumented copy of a PHP file of the scope that code includes by
         ->and($autoloader->copyFor($directory . '/app/notes.txt'))->toBeNull()
         ->and($autoloader->copyFor($directory . '/app/views/home.blade.php'))->toBeNull()
         ->and($autoloader->copyFor($directory . '/app/missing.php'))->toBeNull();
+});
+
+it('lists in a private directory the files it loads instrumented, the ones so far and each one after', function (): void {
+    ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
+    file_put_contents($directory . '/app/routes.php', "<?php\n\nreturn 'routes';\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $autoloader->load($loader, $namespace . '\App\Order');
+
+    $list = $autoloader->listLoadedFilesIn($directory . '/runs');
+    $before = file_get_contents($list);
+    $autoloader->copyFor($directory . '/app/routes.php');
+
+    expect(dirname($list))->toBe($directory . '/runs')
+        ->and(basename($list))->toMatch('/^loaded-' . getmypid() . '-[0-9a-f]{8}\.list$/')
+        ->and(fileperms($directory . '/runs') & 0o777)->toBe(0o700)
+        ->and($before)->toBe($directory . "/app/Order.php\0")
+        ->and(file_get_contents($list))->toBe($directory . "/app/Order.php\0" . $directory . "/app/routes.php\0")
+        ->and($autoloader->listLoadedFilesIn($directory . '/runs'))->not->toBe($list);
+});
+
+it('gives copies only of the files that the list of its parent names', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    file_put_contents($directory . '/app/listed.php', "<?php\n\nreturn 'listed';\n");
+    file_put_contents($directory . '/app/unlisted.php', "<?php\n\nreturn 'unlisted';\n");
+    file_put_contents($directory . '/parent.list', $directory . "/app/listed.php\0" . $directory . "/lib/Helper.php\0");
+    $child = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $child->copyOnlyFilesListedIn($directory . '/parent.list');
+
+    $copy = $child->copyFor($directory . '/app/../app/listed.php');
+
+    expect($copy)->toStartWith($directory . '/cache/')
+        ->and(include (string) $copy)->toBe('listed')
+        ->and($child->copyFor($directory . '/app/unlisted.php'))->toBeNull()
+        ->and($child->copyFor($directory . '/lib/Helper.php'))->toBeNull()
+        ->and(array_column($child->run()->files, 0))->toBe([$directory . '/app/listed.php']);
 });
 
 it('instruments a file again when its code changes and its modification time does not', function (): void {
@@ -293,6 +327,19 @@ it('says that a file of the scope php-parser does not parse is not measured, for
         ->and(array_values(Hits::$problems))->toBe([true])
         ->and($problems[0])->toStartWith("Sonda could not instrument {$path}, so it is not measured: Syntax error, unexpected ';'")
         ->toEndWith(' on line 3');
+});
+
+it('does not take for uninstrumented a file php-parser does not parse, which the run already says is not measured', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    $path = $directory . '/app/broken.php';
+    file_put_contents($path, "<?php\n\nreturn [1, 2;\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+
+    $before = $autoloader->uninstrumented([$path, $directory . '/app/Order.php']);
+    $autoloader->copyFor($path);
+
+    expect($before)->toBe([$path, $directory . '/app/Order.php'])
+        ->and($autoloader->uninstrumented([$path, $directory . '/app/Order.php']))->toBe([$directory . '/app/Order.php']);
 });
 
 it('leaves a Blade template of the scope to the views, which instrument its compiled code', function (): void {

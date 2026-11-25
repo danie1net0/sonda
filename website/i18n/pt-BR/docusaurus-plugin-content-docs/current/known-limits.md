@@ -44,8 +44,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   E o include de um arquivo que não existe dá os dois avisos do PHP, o primeiro com o `stream_open`
   do wrapper no lugar do motivo do sistema. Um arquivo aberto ali mantém o buffer de leitura, que
   o PHP nunca tira de um stream wrapper escrito em PHP: o `stream_set_read_buffer($arquivo, 0)` dá
-  -1, e o arquivo segue com buffer. O `--no-includes` deixa o wrapper fora dos testes, mas o
-  processo de um teste isolado o tem até o teste começar.
+  -1, e o arquivo segue com buffer. O `--no-includes` deixa o wrapper fora dos testes, como um
+  alvo cujos arquivos o autoloader carrega, mas o processo de um teste isolado o tem até o teste
+  começar. Ali ele só entrega instrumentados os arquivos que o pai carregou assim: o arquivo do
+  teste, que aquele processo carrega pelo caminho, e um arquivo que um bootstrap carrega não são
+  medidos em nenhum dos dois.
 - **OPcache nos processos dos testes.** O OPcache guarda o código compilado pelo caminho do
   arquivo, e o código instrumentado é lido com o caminho do original: um tomaria o lugar do outro,
   na execução e nos processos seguintes que dividem o cache em arquivo dela. O Sonda desliga o
