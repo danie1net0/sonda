@@ -16,12 +16,10 @@ function stream(string $path, string $mode)
     return $stream;
 }
 
-/** The signals of the system, or the test skipped where pcntl, or posix for the processes that signal, is missing. */
+/** The signals of the system, or the test skipped where pcntl or posix is missing. */
 function systemSignals(): Signals
 {
-    if (! function_exists('pcntl_signal') || ! function_exists('posix_kill')) {
-        test()->markTestSkipped('pcntl or posix is not installed.');
-    }
+    skipWithoutSignals();
 
     return inThisProcessOnly(static fn (): ?Signals => Signals::native(true)) ?? throw new LogicException('pcntl is installed');
 }

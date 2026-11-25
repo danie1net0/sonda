@@ -5,9 +5,7 @@ declare(strict_types=1);
 use Sonda\Cli\{IgnoredSignals, Interrupted, Signals};
 
 beforeEach(function (): void {
-    if (! function_exists('pcntl_signal')) {
-        $this->markTestSkipped('pcntl is not installed.');
-    }
+    skipWithoutSignals();
 });
 
 it('runs the work with a handler that only takes note on each signal that ends a command, then gives the old ones back', function (): void {

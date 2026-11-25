@@ -6,9 +6,7 @@ use Sonda\Cli\IgnoredSignals;
 
 // The signals, by name, come with pcntl, and the copy signals itself with posix.
 beforeEach(function (): void {
-    if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')) {
-        $this->markTestSkipped('pcntl or posix is not installed.');
-    }
+    skipWithoutSignals();
 });
 
 /**

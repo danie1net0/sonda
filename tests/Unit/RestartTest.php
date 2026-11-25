@@ -15,14 +15,6 @@ function scriptWithSonda(string $code): string
     return $script;
 }
 
-/** Skips the test where PHP lacks what passes signals on, or what the processes that signal need. */
-function skipWithoutSignals(): void
-{
-    if (! function_exists('pcntl_signal') || ! function_exists('posix_kill')) {
-        test()->markTestSkipped('pcntl or posix is not installed.');
-    }
-}
-
 it('starts the process again with the prepend file, keeping its arguments and the options of the interpreter', function (): void {
     $script = TemporaryDirectory::create() . '/runner.php';
     file_put_contents($script, '<?php');
@@ -139,7 +131,7 @@ it('starts the process again with the settings its interpreter was given', funct
 
     \$command = Sonda\Restart::command([PHP_BINARY, ...Sonda\Restart::interpreterOptions()], __DIR__ . '/prepend.php', \$argv, (string) ini_get('auto_prepend_file'));
     // With -n, PHP may have no pcntl: a PHP where it is a shared extension loads none.
-    Sonda\Restart::native(false, function_exists('pcntl_signal') && function_exists('posix_kill'))->run(\$command);
+    Sonda\Restart::native(false, function_exists('pcntl_signal') && function_exists('pcntl_waitpid') && function_exists('pcntl_fork') && function_exists('posix_kill'))->run(\$command);
     PHP);
     $environment = [...getenv(), 'XDEBUG_MODE' => 'off'];
 

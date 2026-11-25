@@ -287,6 +287,21 @@ function inThisProcessOnly(Closure $work): mixed
 }
 
 /**
+ * Skips the test where PHP lacks one of the functions that bin/sonda looks for before it holds the
+ * signals (Sonda\Cli\Signals::native()): pcntl for the handlers, the waits and the copies that
+ * tell what a process ignores (Sonda\Cli\IgnoredSignals), posix for those copies to signal
+ * themselves. A PHP may have pcntl without posix (Alpine).
+ */
+function skipWithoutSignals(): void
+{
+    if (function_exists('pcntl_signal') && function_exists('pcntl_waitpid') && function_exists('pcntl_fork') && function_exists('posix_kill')) {
+        return;
+    }
+
+    test()->markTestSkipped('pcntl or posix is not installed.');
+}
+
+/**
  * What a PHP says after the code given ran with the autoloader, started with the signals given
  * ignored, as nohup starts it, and the other signals that end a command (SIGHUP, SIGINT, SIGTERM)
  * with their default action, whatever this process does with them: a test that changes the
