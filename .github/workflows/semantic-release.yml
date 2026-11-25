@@ -1,8 +1,10 @@
 name: Semantic Release
 
-# After the gates: a run of run-tests for a push to master that passed, for the commit it tested. A
-# push that run-tests skips by its path filters (a change of the site or of the README alone) starts
-# no release: its commits go out with the next push that runs the tests, or with a dispatch.
+# After the gates: each run of run-tests for master that ends, or a dispatch, looks at master as it is then, and
+# releases it when a run of run-tests for a push passed on what master holds of the paths run-tests looks at. Which
+# run ended does not count, only master and the runs that passed: a push that run-tests skips by its path filters (a
+# change of the site or of the README alone) goes out with the run before it, or with the next one, whichever ends
+# last; and runs that end out of order, or a run waiting here that a newer one replaces, lose no release.
 on:
   workflow_run:
     workflows: [run-tests]
@@ -11,38 +13,68 @@ on:
   workflow_dispatch:
 
 permissions:
+  # To list the runs of run-tests that passed.
+  actions: read
   contents: write
   issues: write
   pull-requests: write
 
-# One release at a time: a newer one waiting takes the place of an older, and releases its commits too.
+# One release at a time. GitHub keeps one run waiting in the group: a newer one replaces it, which loses nothing, as
+# each decides from master and the runs that passed, not from the run that started it.
 concurrency:
   group: semantic-release
   cancel-in-progress: false
 
 jobs:
+  # No condition on the run that started it: one skipped here would still have taken the place of the run waiting in
+  # the group. A run for a pull request from a fork, whose branch is also named master, starts one too, and it looks
+  # at the master of this repository all the same.
   release:
-    # The branches filter matches the name of the head branch, which a pull request from a fork can share.
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
-      # The commit the tests passed on, not the head of master at the time this run starts. When master
-      # moved on meanwhile, semantic-release sees the local HEAD behind the remote branch and publishes
-      # nothing: the run of the newer push releases it all.
+      # The head of master when this run starts, not the commit of the run that ended: semantic-release publishes only
+      # when the local HEAD is the head of the remote branch.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: master
           fetch-depth: 0
           persist-credentials: false
 
+      # The paths of the filters of run-tests.yml, as git pathspecs (a * of git crosses directories): what master holds
+      # anywhere else, the tests have nothing to say about. The run must be of an ancestor of master, not of a commit a
+      # force-push took away.
+      - name: Find a run of run-tests that passed on what master holds
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gated=('*.php' bin/sonda scripts tools tests/Fixtures .github/workflows/run-tests.yml phpunit.xml.dist
+            phpstan.neon.dist pint.json composer.json .gitattributes .gitignore .husky)
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow run-tests.yml --branch master --event push \
+            --status success --limit 20 --json headSha --jq '.[].headSha')
+
+          for sha in $passed; do
+            if git merge-base --is-ancestor "$sha" HEAD && git diff --quiet "$sha" HEAD -- "${gated[@]}"; then
+              echo "run-tests passed on $sha, which holds what master holds of its paths."
+              echo "release=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+
+          echo "Master holds changes no run of run-tests passed yet: the run that passes them releases them."
+
       - uses: actions/setup-node@v7
+        if: steps.gate.outputs.release == 'true'
         with:
           node-version: 20
 
       - name: Install dependencies
+        if: steps.gate.outputs.release == 'true'
         run: npm install
 
       - name: Release
+        if: steps.gate.outputs.release == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HUSKY: 0
