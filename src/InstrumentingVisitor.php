@@ -8,11 +8,11 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, ShellExec, StaticCall, Ternary, UnaryMinus, UnaryPlus, Variable};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, Switch_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
-use PhpParser\Node\Scalar\InterpolatedString;
+use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
 use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
@@ -79,6 +79,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> bodies Blade wrote around the template: lines, not outcomes; each holds itself */
     private SplObjectStorage $plainBodies;
 
+    /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on their own line, with their condition */
+    private SplObjectStorage $casesOnTheirLine;
+
     /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
     private SplObjectStorage $constantExpressions;
 
@@ -90,6 +93,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
+
+    /** @var array<int, int> object ids of expressions whose value nothing uses on the line they end */
+    private array $unusedValues = [];
 
     /** @var array<int, int> file positions where an expression interpolated in a string starts */
     private array $interpolationStarts = [];
@@ -110,6 +116,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
         $this->constantExpressions = new SplObjectStorage();
+        $this->casesOnTheirLine = new SplObjectStorage();
         $this->enclosingClassNames = new SplObjectStorage();
         $this->enclosingScopes = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
@@ -175,6 +182,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Foreach_ => $this->body($node, $node->stmts, ! $this->isBladeLoop($node)),
             $node instanceof While_,
             $node instanceof For_ => $this->body($node, $node->stmts),
+            $node instanceof Switch_ => $this->enterSwitch($node),
             $node instanceof Case_ => $this->enterCase($node),
             $node instanceof TryCatch,
             $node instanceof Block => $this->statementList($node->stmts, false),
@@ -187,9 +195,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof InterpolatedString,
             $node instanceof ShellExec => $this->enterInterpolation($node->parts),
             $this->isCallTo($node, 'get_defined_vars') => $this->enterDefinedVariables($node),
-            $node instanceof Isset_ => $this->silence($node->vars),
-            $node instanceof Empty_ => $this->silence([$node->expr]),
+            $node instanceof Isset_ => $this->silenceIsset($node->vars),
+            $node instanceof Empty_ => $this->silenceEmpty($node->expr),
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
+            $node instanceof Expression => $this->markUnusedValue($node->expr),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
             default => null,
@@ -312,7 +321,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * the keyword and the arrow are replaced, so the line breaks of the signature stay where they are.
      *
      * The arrow function skips a variable its scope lacks, where `use` warns: `@` keeps the creation
-     * of the closure silent. The body runs later, out of its reach.
+     * of the closure silent. The body runs later, out of its reach. The closure holds that variable
+     * as null, though: reading it gives no warning, and `get_defined_vars()` lists it. No rewrite
+     * keeps the reference and leaves the variable out; the known limits say so.
      */
     private function rewriteByReferenceArrowFunction(ArrowFunction $node): void
     {
@@ -523,6 +534,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $found instanceof Node;
     }
 
+    /** A number or a string as written: the parser gives PHP its value, on its own line. */
+    private function isLiteral(Expr $expression): bool
+    {
+        return $expression instanceof Int_ || $expression instanceof Float_ || $expression instanceof String_;
+    }
+
+    /** A constant by its name, of a class or not: an enum case among them. */
+    private function isConstant(Expr $expression): bool
+    {
+        return $expression instanceof ConstFetch || $expression instanceof ClassConstFetch;
+    }
+
     private function enterScope(Node $function, string $name, bool $local): void
     {
         $this->enclosingScopes[$function] = $this->scope;
@@ -592,16 +615,62 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->body($owner, $statements);
     }
 
+    /**
+     * A case line holds only its condition. A literal keeps its comparison on that line, even when the
+     * cases make a jump table, which falls back to the comparisons for a subject of another type. What
+     * PHP folds while compiling (`-1`, `2 * 3`, `__LINE__`, `self::` constants, `PHP_INT_MAX`), when it
+     * comes before every case PHP cannot fold, has its comparison on the line of the switch: its own
+     * line has no code. An enum case is never folded, but nothing tells it from a class constant: no
+     * constant is probed there, so no case line counts without code. After a case that runs code,
+     * PHP compares every case on its own line.
+     */
+    private function enterSwitch(Switch_ $node): void
+    {
+        $conditions = [];
+
+        foreach ($node->cases as $case) {
+            if ($case->cond instanceof Expr) {
+                $conditions[] = $case->cond;
+            }
+        }
+
+        $onTheirLine = $this->conditionsOnTheirLine($conditions, true);
+
+        foreach ($node->cases as $case) {
+            if (in_array($case->cond, $onTheirLine, true)) {
+                $this->casesOnTheirLine[$case] = $case->cond;
+            }
+        }
+    }
+
+    /**
+     * The conditions PHP compares on their own line: one that runs code, every one after it, and, when
+     * asked, a literal anywhere.
+     *
+     * @param list<Expr> $conditions in the order PHP compares them
+     *
+     * @return list<Expr>
+     */
+    private function conditionsOnTheirLine(array $conditions, bool $withLiterals): array
+    {
+        $onTheirLine = [];
+        $isAfterCode = false;
+
+        foreach ($conditions as $condition) {
+            $isAfterCode = $isAfterCode || $this->runsCode($condition);
+
+            if ($isAfterCode || ($withLiterals && $this->isLiteral($condition))) {
+                $onTheirLine[] = $condition;
+            }
+        }
+
+        return $onTheirLine;
+    }
+
     private function enterCase(Case_ $node): void
     {
-        // A case line holds only its condition. A literal keeps its comparison on that line, even
-        // when the cases make a jump table, which falls back to the comparisons for a subject of
-        // another type. A constant PHP resolves while compiling (`self::` constants, `PHP_INT_MAX`)
-        // is folded, and when it comes before every case PHP cannot fold, its comparison goes on the
-        // line of the switch: its own line has no code. An enum case is never folded, but nothing
-        // tells it from a class constant: no constant is probed, so no case line counts without code.
-        if ($node->cond instanceof Expr && ! $node->cond instanceof ClassConstFetch && ! $node->cond instanceof ConstFetch) {
-            $this->wrapExpression($node->cond, false);
+        if (isset($this->casesOnTheirLine[$node])) {
+            $this->wrapExpression($this->casesOnTheirLine[$node], false);
         }
 
         $this->statementList($node->stmts, true);
@@ -619,6 +688,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->currentFunction(),
             $node->getStartLine(),
             $node->getEndLine(),
+            $this->laterStartLines($node->getStartLine(), $node->types[0]),
         ));
         $brace = $this->tokens[$this->nextTokenOfKind($node->getStartTokenPos(), '{')];
 
@@ -627,7 +697,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterCoalesce(Coalesce $node): void
     {
-        $this->silence([$node->left]);
+        $this->silence($node->left, true, false);
+        $this->valueUseProbe($node, $node->getEndLine());
         $this->enterShortCircuit($node);
     }
 
@@ -723,19 +794,71 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
     }
 
-    /**
-     * Inside isset(), empty() and the left side of `??`, an undefined variable, key or property
-     * gives no warning. Passed to a function it would: `?? null` keeps it silent.
-     *
-     * @param array<Node> $nodes
-     */
-    private function silence(array $nodes): void
+    /** @param array<Expr> $variables */
+    private function silenceIsset(array $variables): void
     {
-        foreach (new NodeFinder()->find($nodes, static fn (): bool => true) as $node) {
-            $id = spl_object_id($node);
-
-            $this->silentNodes[$id] = $id;
+        foreach ($variables as $variable) {
+            $this->silence($variable, true, true);
         }
+    }
+
+    /** empty() of a call takes it as an expression, which PHP evaluates as anywhere else. */
+    private function silenceEmpty(Expr $expression): void
+    {
+        if ($expression instanceof MethodCall || $expression instanceof NullsafeMethodCall) {
+            return;
+        }
+
+        $this->silence($expression, true, true);
+    }
+
+    /**
+     * Inside isset(), empty() and the left side of `??`, PHP fetches the chain of keys and properties
+     * without warning of an undefined one; not the keys themselves, the arguments of a call, nor the
+     * object of a call, which it fetches as anywhere else. Before a `?->`, an undefined variable gives
+     * no warning either when the access is fetched so, or anywhere in the chain of isset() and empty().
+     * Passed to a function the value would warn: `?? null` keeps it silent where PHP is.
+     *
+     * @param bool $isFetchedSilently whether PHP fetches the expression without warning
+     * @param bool $isIssetChain      whether the expression is in the chain of an isset() or empty()
+     */
+    private function silence(Expr $expression, bool $isFetchedSilently, bool $isIssetChain): void
+    {
+        if ($expression instanceof NullsafePropertyFetch || $expression instanceof NullsafeMethodCall) {
+            $this->silenceNullsafe($expression, $isFetchedSilently, $isIssetChain);
+        }
+
+        if ($expression instanceof PropertyFetch || $expression instanceof NullsafePropertyFetch || $expression instanceof ArrayDimFetch) {
+            $this->silence($expression->var, $isFetchedSilently, $isIssetChain);
+        }
+
+        if ($expression instanceof MethodCall || $expression instanceof NullsafeMethodCall) {
+            $this->silence($expression->var, false, $isIssetChain);
+        }
+    }
+
+    /**
+     * The value before `?->` is silent when PHP fetches it so, as the object of a property, or when
+     * it is a variable, which `?->` itself reads without warning in a silent fetch or chain.
+     */
+    private function silenceNullsafe(NullsafeMethodCall|NullsafePropertyFetch $node, bool $isFetchedSilently, bool $isIssetChain): void
+    {
+        if (! $this->isReadSilently($node, $isFetchedSilently, $isIssetChain)) {
+            return;
+        }
+
+        $id = spl_object_id($node);
+
+        $this->silentNodes[$id] = $id;
+    }
+
+    private function isReadSilently(NullsafeMethodCall|NullsafePropertyFetch $node, bool $isFetchedSilently, bool $isIssetChain): bool
+    {
+        if ($isFetchedSilently && $node instanceof NullsafePropertyFetch) {
+            return true;
+        }
+
+        return $node->var instanceof Variable && is_string($node->var->name) && ($isFetchedSilently || $isIssetChain);
     }
 
     private function enterTernary(Ternary $node): void
@@ -746,6 +869,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
+        $this->valueUseProbe($node, $node->else->getEndLine());
+
         if ($node->if instanceof Expr) {
             $this->wrapExpression($node->if, true);
         }
@@ -753,8 +878,40 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->wrapExpression($node->else, true);
     }
 
+    /**
+     * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
+     * compiled on the line its last operand ends, which runs whenever the expression is evaluated,
+     * whichever operand is taken: a line probe there runs with it, as the one of a match on its last arm.
+     */
+    private function valueUseProbe(Ternary|Coalesce $node, int $line): void
+    {
+        if ($line === $node->getStartLine() || isset($this->unusedValues[spl_object_id($node)])) {
+            return;
+        }
+
+        $this->wrap($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node);
+    }
+
+    /**
+     * A value a statement only computes, or only assigns, is used by nothing on the line it ends: an
+     * assignment is compiled on the line of its variable. A destructuring is not, nor a compound one.
+     */
+    private function markUnusedValue(Expr $expression): void
+    {
+        if ($expression instanceof Assign && ! $expression->var instanceof List_) {
+            $this->markUnusedValue($expression->expr);
+        }
+
+        $id = spl_object_id($expression);
+
+        $this->unusedValues[$id] = $id;
+    }
+
     private function enterMatch(Match_ $node): void
     {
+        // The subject is compared on the lines of the arms.
+        $this->markUnusedValue($node->cond);
+
         // The end of a match is compiled on the line of its last arm: that line runs whenever
         // the match does, whichever arm is taken.
         if ($node->arms !== []) {
@@ -764,15 +921,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->wrap($id, $node->cond);
         }
 
+        // The line of an arm holds its body, already probed: a probe on a condition only makes the line
+        // count as run also when the arm is reached but not taken, as a comparison of PHP's own on that
+        // line would. Literal conditions have none: with literals alone the arms make a jump table, a
+        // single MATCH on the line of the match. Nor has what PHP folds while compiling (`-1`, `2 * 3`,
+        // `__LINE__`) before every condition it cannot fold: it is compared on the line of the match.
+        // A condition that runs code, and every one after it, is compared on its own line; a constant
+        // too, enum cases included, which PHP never folds: only a constant it folds before every
+        // condition it cannot fold is compared on the line of the match instead, but nothing tells an
+        // enum case from a class constant.
+        $conditions = [];
+
         foreach ($node->arms as $arm) {
-            // The line of an arm holds its body, already probed: a probe on a condition only makes the
-            // line count as run also when the arm is reached but not taken, as a comparison of PHP's
-            // own on that line would. Literal conditions have none: with literals alone the arms make
-            // a jump table, a single MATCH on the line of the match. Other conditions are compared on
-            // their own line, enum cases included, which PHP never folds; only a constant it folds
-            // before every condition it cannot fold is compared on the line of the match instead.
+            $conditions = [...$conditions, ...$arm->conds ?? []];
+        }
+
+        $onTheirLine = $this->conditionsOnTheirLine($conditions, false);
+
+        foreach ($node->arms as $arm) {
             foreach ($arm->conds ?? [] as $condition) {
-                if (! $condition instanceof Scalar) {
+                if ($this->isConstant($condition) || in_array($condition, $onTheirLine, true)) {
                     $this->wrapExpression($condition, false);
                 }
             }
@@ -901,10 +1069,45 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
                 $isOutcome && $isFirst ? $lastLine : 0,
+                $this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
             ));
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
         }
+    }
+
+    /**
+     * The expression PHP evaluates first, whenever the statement runs, when php-code-coverage counts
+     * it on lines of its own and not on the line of the keyword: the condition of an if or a while,
+     * the subject of a switch, the array of a foreach, the first initializer or condition of a for,
+     * and the value a throw throws. Not the condition of a do, which waits for the body.
+     */
+    private function firstEvaluated(Node $statement): ?Expr
+    {
+        return match (true) {
+            $statement instanceof If_, $statement instanceof While_, $statement instanceof Switch_ => $statement->cond,
+            $statement instanceof Foreach_ => $statement->expr,
+            $statement instanceof For_ => [...$statement->init, ...$statement->cond][0] ?? null,
+            $statement instanceof Expression && $statement->expr instanceof Throw_ => $statement->expr->expr,
+            default => null,
+        };
+    }
+
+    /**
+     * The line a part of a node starts on, when it is past the line the node starts on: it runs
+     * whenever the node does, and php-code-coverage counts it as not executed unless told otherwise.
+     *
+     * @return list<int>
+     */
+    private function laterStartLines(int $line, ?Node $part): array
+    {
+        $lines = [];
+
+        if ($part instanceof Node && $part->getStartLine() > $line) {
+            $lines[] = $part->getStartLine();
+        }
+
+        return $lines;
     }
 
     /**
@@ -1093,7 +1296,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The `endif` of an alternative-syntax if, which ends with it after its last statement. An
-     * unbraced if whose statement is itself an alternative-syntax if ends together with it, and has none.
+     * unbraced if whose statement is itself an alternative-syntax if ends together with it, and has
+     * none; nor has a braced if, which ends with its `}`, even right after the `endif ?>` of an inner if.
      */
     private function endifToken(If_ $node): ?Token
     {
@@ -1101,7 +1305,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lastChild = $children[array_key_last($children)];
         $end = $node->getEndTokenPos();
 
-        if ($lastChild->getEndTokenPos() === $end) {
+        if ($lastChild->getEndTokenPos() === $end || $this->tokens[$end]->text === '}') {
             return null;
         }
 

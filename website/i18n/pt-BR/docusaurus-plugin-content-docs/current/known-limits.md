@@ -57,6 +57,12 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 - **`get_defined_vars()` chamado por outro nome.** No modo rápido (o padrão), cada função tem uma
   referência local chamada `$__sonda`. A chamada direta a `get_defined_vars()` não a vê; a que
   chega a ela por outro caminho (`compact('__sonda')`, variável variável) vê.
+- **Variável que uma arrow function por referência não acha.** O `fn&(...) => expr` vira a
+  closure que abrevia, que recebe as variáveis da expressão por `use` (veja a semântica de
+  branches), e um `@` cala o aviso que o `use` dá de uma variável que o escopo não tem, que a arrow
+  function deixaria de fora. Dentro da closure essa variável vale null: lê-la não dá o aviso
+  `Undefined variable` quando a closure é chamada, e o `get_defined_vars()` e o `compact()` da
+  expressão a listam. Nenhuma reescrita mantém a referência devolvida e deixa a variável de fora.
 - **Um php-parser mais antigo que o PHP.** O Sonda lê o código com o php-parser, que aprende a
   sintaxe de cada PHP depois dele (o operador pipe `|>` do PHP 8.5 pede o php-parser 5.5). Um
   arquivo do alvo que o PHP roda e o php-parser não lê roda sem sondas: o comando avisa que ele

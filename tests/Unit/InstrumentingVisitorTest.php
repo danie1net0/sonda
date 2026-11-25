@@ -1226,6 +1226,70 @@ it('probes case bodies and the line of non-constant cases', function (): void {
         ]);
 });
 
+it('leaves alone the cases PHP folds while compiling, whose comparison may go on the line of the switch', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    switch ($value) {
+        case -1:
+        case 2 * 3:
+        case 'x' . 'y':
+        case __LINE__:
+        case [1, 2]:
+            break;
+        case 1.5:
+        case 'text':
+        case "a{$value}":
+        case \strlen($value):
+            break;
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}switch ($value) {
+        case -1:
+        case 2 * 3:
+        case 'x' . 'y':
+        case __LINE__:
+        case [1, 2]:
+            {p1}break;
+        case {o2}1.5{c}:
+        case {o3}'text'{c}:
+        case {o4}"a{$value}"{c}:
+        case {o5}\strlen($value){c}:
+            {p6}break;
+    }
+    PHP_WRAP . "\n"));
+});
+
+it('probes every case after one that runs code, which PHP compares on its own line, constants included', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    switch ($value) {
+        case -1:
+        case $other:
+        case 2 * 3:
+        case PHP_INT_MAX:
+        case self::TWO:
+            break;
+        default:
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}switch ($value) {
+        case -1:
+        case {o1}$other{c}:
+        case {o2}2 * 3{c}:
+        case {o3}PHP_INT_MAX{c}:
+        case {o4}self::TWO{c}:
+            {p5}break;
+        default:
+    }
+    PHP_WRAP . "\n"));
+});
+
 it('probes catch lines, empty catches and finally', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -1263,6 +1327,41 @@ it('probes catch lines, empty catches and finally', function (): void {
             5 => new Probe(8, true, '{main}', 8, 9),
             6 => new Probe(10, true, '{main}', 10, 10),
         ]);
+});
+
+it('gives a statement the line PHP runs first when it is not the line of the keyword', function (string $source, array $extraLines): void {
+    [, $probes] = instrumentCode("<?php\n" . $source . "\n");
+
+    expect($probes[0]->extraLines)->toBe($extraLines);
+})->with([
+    'an if' => ["if (\n    strlen(\$value) > 1\n) {\n    echo 1;\n}", [3]],
+    'an if on one line' => ["if (strlen(\$value) > 1) {\n    echo 1;\n}", []],
+    'a while' => ["while (\n    \$value > 0\n) {\n    \$value--;\n}", [3]],
+    'a foreach' => ["foreach (\n    \$items as \$item\n) {\n    echo \$item;\n}", [3]],
+    'a for from its first initializer' => ["for (\n    \$index = 0;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3]],
+    'a for without initializer from its first condition' => ["for (;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3]],
+    'a for with its loop expression alone' => ["for (;;\n    \$index++\n) {\n    break;\n}", []],
+    'a switch' => ["switch (\n    strlen(\$value)\n) {\n    case 2:\n        echo 2;\n}", [3]],
+    'a throw' => ["throw\n    new RuntimeException('x');", [3]],
+    'an echo' => ["echo\n    strlen(\$value);", []],
+    'a do-while, whose condition waits for its body' => ["do {\n    \$value--;\n} while (\n    \$value > 0\n);", []],
+]);
+
+it('gives a catch the line its types start on when it is not the line of the keyword', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    try {
+        run();
+    } catch (
+        RuntimeException $exception
+    ) {
+        report($exception);
+    } catch (LogicException) {
+    }
+    PHP . "\n");
+
+    expect($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 8, [5]))
+        ->and($probes[4])->toEqual(new Probe(8, true, '{main}', 8, 9));
 });
 
 it('keeps the probe of a catch line in PHP mode when its first statement is a <?= echo', function (bool $strict, bool $fast): void {
@@ -1422,7 +1521,7 @@ it('probes the leftmost operand when it has a line of its own', function (): voi
     }
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            0 => new Probe(2, false, '{main}', 0, 0, [3]),
             1 => new Probe(7, true, '{main}', 7, 7),
             2 => new Probe(5, true, '{main}', 5, 5),
             3 => new Probe(4, true, '{main}', 4, 4),
@@ -1445,20 +1544,21 @@ it('wraps the whole ?? when its left side has a line of its own, keeping that si
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$tone = $overrides['tone']
-        ?? {o2}$defaults['tone']
-        ?? {o3}'neutral'{c}{c};
+        ?? {o2}{o3}$defaults['tone']
+        ?? {o4}'neutral'{c}{c}{c};
     {p1}$label = (
-        {o5}$names[$id]
-        ?? {o4}'none'{c}{c}
+        {o6}$names[$id]
+        ?? {o5}'none'{c}{c}
     );
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(5, false, '{main}', 0, 0),
             2 => new Probe(3, true, '{main}', 3, 4),
-            3 => new Probe(4, true, '{main}', 4, 4),
-            4 => new Probe(7, true, '{main}', 7, 7),
-            5 => new Probe(6, false, '{main}', 6, 7),
+            3 => new Probe(4, false, '{main}', 4, 4),
+            4 => new Probe(4, true, '{main}', 4, 4),
+            5 => new Probe(7, true, '{main}', 7, 7),
+            6 => new Probe(6, false, '{main}', 6, 7),
         ]);
 });
 it('wraps the right side of ??=', function (): void {
@@ -1498,6 +1598,71 @@ it('wraps both arms of ternaries', function (): void {
         ]);
 });
 
+it('probes the line where a ternary or ?? ends over several, on which PHP uses its value whichever operand it takes', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return $a
+        ? 'a'
+        : 'b';
+    echo g($c
+        ?: 'c');
+    return $d
+        ?? 'd';
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return {o3}$a
+        ? {o4}'a'{c}
+        : {o5}'b'{c}{c};
+    {p1}echo g({o6}$c
+        ?: {o7}'c'{c}{c});
+    {p2}return {o8}$d
+        ?? {o9}'d'{c}{c};
+    PHP . "\n"))
+        ->and($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and($probes[6])->toEqual(new Probe(6, false, '{main}', 6, 6))
+        ->and($probes[8])->toEqual(new Probe(8, false, '{main}', 8, 8));
+});
+
+it('leaves that line alone in an assignment a statement only runs, in a ternary that is a statement and in the subject of a match, not in a destructuring', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $a = $b = $c
+        ? 'c'
+        : 'd';
+    $e
+        ? f()
+        : g();
+    $h = $i
+        ?? 'i';
+    $j = match ($k
+        ?: 'k') {
+        default => 1,
+    };
+    [$l] = $m
+        ?: [1];
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$a = $b = $c
+        ? {o5}'c'{c}
+        : {o6}'d'{c};
+    {p1}$e
+        ? {o7}f(){c}
+        : {o8}g(){c};
+    {p2}$h = $i
+        ?? {o9}'i'{c};
+    {p3}$j = match ({o10}$k
+        ?: {o12}'k'{c}{c}) {
+        default => {o11}1{c},
+    };
+    {p4}[$l] = {o13}$m
+        ?: {o14}[1]{c}{c};
+    PHP . "\n"));
+});
+
 it('wraps match arms and their non-literal conditions', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -1528,6 +1693,50 @@ it('wraps match arms and their non-literal conditions', function (): void {
             6 => new Probe(5, true, '{main}', 5, 5),
             7 => new Probe(6, true, '{main}', 6, 6),
         ]);
+});
+
+it('leaves alone the match conditions PHP folds while compiling, and probes constants, enum cases included', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    $label = match ($status) {
+        -1
+            => 'negative',
+        PHP_INT_MAX, Status::Active => 'constant',
+        2 * 3, 'x' . 'y', __LINE__, "a{$status}" => 'folded',
+        default => 'other',
+    };
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}$label = match ({o1}$status{c}) {
+        -1
+            => {o2}'negative'{c},
+        {o3}PHP_INT_MAX{c}, {o4}Status::Active{c} => {o5}'constant'{c},
+        2 * 3, 'x' . 'y', __LINE__, {o6}"a{$status}"{c} => {o7}'folded'{c},
+        default => {o8}'other'{c},
+    };
+    PHP_WRAP . "\n"));
+});
+
+it('probes every match condition after one that runs code, which PHP compares on its own line', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $label = match ($status) {
+        -1, 1 => 'before',
+        $limit => 'limit',
+        -2, 2, 'x' . 'y' => 'after',
+    };
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$label = match ({o1}$status{c}) {
+        -1, 1 => {o2}'before'{c},
+        {o3}$limit{c} => {o4}'limit'{c},
+        {o5}-2{c}, {o6}2{c}, {o7}'x' . 'y'{c} => {o8}'after'{c},
+    };
+    PHP . "\n"));
 });
 
 it('marks the line of the last arm whenever the match runs', function (): void {
@@ -1908,6 +2117,27 @@ it('closes the braces and the else of an unbraced body that a closing tag ends b
     'foreach' => ['<?php foreach ([1, 2] as $item) echo $item ?>' . "\n<p>x</p>", '12<p>x</p>'],
 ]);
 
+it('gives a braced if that ends after the endif of its last statement an else of its own, not one before that endif', function (string $source, string $instrumented, string $output): void {
+    [$code] = instrumentCode($source, strict: true);
+
+    ob_start();
+    eval('?>' . str_replace("'f'", "'t'", $code));
+
+    expect($code)->toBe(expected($instrumented))
+        ->and(ob_get_clean())->toBe($output);
+})->with([
+    'a template' => [
+        "<?php \$a = true; \$b = false; ?>\n<?php if (\$a) { ?>\n  <?php if (\$b): ?>\n    x\n  <?php endif ?>\n<?php } ?>\ndone\n",
+        "<?php {p0}\$a = true; {p1}\$b = false; ?>\n<?php {p2}if (\$a) { ?>\n<?php {p4} ?>  <?php {p5}if (\$b): ?>\n<?php {p7} ?>    x\n  <?php else: {p8} endif ?>\n<?php } else { {p6} } ?>\n<?php {p3} ?>done\n",
+        "  done\n",
+    ],
+    'a closing tag before the brace' => [
+        "<?php\n\$a = true; \$b = true;\nif (\$a) {\n    if (\$b): echo 1; endif ?>\n<?php }\necho 2;\n",
+        "<?php\n{p0}\$a = true; {p1}\$b = true;\n{p2}if (\$a) {\n    {p4}if (\$b): {p6}echo 1; else: {p7} endif ?>\n<?php } else { {p5} }\n{p3}echo 2;\n",
+        '12',
+    ],
+]);
+
 it('writes the ; that a closing tag stood for before the braces and the else it closes', function (): void {
     [$code, $probes] = instrumentCode("<?php if (\$a) echo 1 ?>\n<?php if (\$b) ?>\n", strict: true);
 
@@ -2180,7 +2410,7 @@ it('keeps an undefined left side of ?-> silent inside isset, empty and ??', func
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     $a = isset($data['user']?->name);
-    $b = empty($user?->email);
+    $b = empty($users['a']?->email);
     $c = $payload['customer']?->name ?? 'none';
     $d = $fallback ?? $user?->name;
     PHP . "\n");
@@ -2188,7 +2418,7 @@ it('keeps an undefined left side of ?-> silent inside isset, empty and ??', func
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$a = isset(\Sonda\Hits::nullsafe('f', 4, null, $data['user'] ?? null)?->name);
-    {p1}$b = empty(\Sonda\Hits::nullsafe('f', 5, null, $user ?? null)?->email);
+    {p1}$b = empty(\Sonda\Hits::nullsafe('f', 5, null, $users['a'] ?? null)?->email);
     {p2}$c = \Sonda\Hits::nullsafe('f', 7, null, $payload['customer'] ?? null)?->name ?? {o6}'none'{c};
     {p3}$d = $fallback ?? {o8}\Sonda\Hits::nullsafe('f', 9, null, $user)?->name{c};
     PHP . "\n"))
@@ -2205,7 +2435,61 @@ it('keeps an undefined left side of ?-> silent inside isset, empty and ??', func
             9 => new Probe(null, true, '{main}', 5, 5),
         ]);
 });
-it('silences ?-> method calls in isset, but not the operands of &&', function (): void {
+it('warns of an undefined value around ?-> where PHP does, and only there, inside isset, empty and ??', function (string $expression): void {
+    $warnings = static function (string $code): array {
+        $messages = [];
+        set_error_handler(static function (int $level, string $message) use (&$messages): bool {
+            $messages[] = $message;
+
+            return true;
+        });
+
+        try {
+            (static function (string $__code): void {
+                eval('?>' . $__code);
+            })($code);
+        } finally {
+            restore_error_handler();
+        }
+
+        return $messages;
+    };
+    $source = "<?php\n\$result = {$expression};\n";
+
+    foreach ([false, true] as $strict) {
+        [$code] = instrumentCode($source, $strict);
+
+        expect($warnings(str_replace("'f'", "'t'", $code)))->toBe($warnings($source));
+    }
+})->with([
+    'a key before ?-> in isset' => ["isset(\$data['user']?->name)"],
+    'a key before ?-> of a call in isset' => ["isset(\$data['user']?->profile()->name)"],
+    'a variable before ?-> of a call in isset' => ['isset($user?->profile()->name)'],
+    'a variable before ?-> of a call before a call in isset' => ['isset($user?->profile()->address()->street)'],
+    'a variable before ?-> before a call in isset' => ['isset($user?->profile->address()->street)'],
+    'a variable before ?-> inside a key in isset' => ['isset($list[$user?->id])'],
+    'a variable before ?-> inside the key of a call in isset' => ['isset($list[$user?->id()])'],
+    'a variable before ?-> in an argument in isset' => ['isset(\array_filter([$user?->id])[0])'],
+    'a variable before ?-> in a closure in isset' => ['isset($list[(fn () => $user?->id)()])'],
+    'a property before ?-> in isset' => ['isset($user->profile?->name)'],
+    'a variable before ?-> of a call before ?-> in isset' => ['isset($user?->profile()?->address()->street)'],
+    'a variable before ?-> in empty' => ['empty($user?->name)'],
+    'a key before ?-> in empty' => ["empty(\$data['user']?->name)"],
+    'a variable before ?-> before ?-> in isset' => ['isset($user?->profile?->name)'],
+    'a variable before ?-> before a key in isset' => ['isset($user?->names[0])'],
+    'a variable before ?-> of a call that empty takes as an expression' => ['empty($user?->profile())'],
+    'a variable before ?-> before a call that empty takes as an expression' => ['empty($user?->profile->name())'],
+    'a variable before ?-> of a call in empty' => ['empty($user?->profile()->name)'],
+    'a variable before ?-> before a call in empty' => ['empty($user?->profile->name()->first)'],
+    'a key before ?-> on the left of ??' => ["\$data['user']?->name ?? 'none'"],
+    'a variable before ?-> of a call on the left of ??' => ["\$user?->profile() ?? 'none'"],
+    'a key before ?-> of a call on the left of ??' => ["\$data['user']?->profile() ?? 'none'"],
+    'a variable before ?-> before a call on the left of ??' => ["\$user?->profile->address() ?? 'none'"],
+    'a variable before ?-> of a call before ?-> of a call on the left of ??' => ["\$user?->profile()?->address() ?? 'none'"],
+    'a variable before ?-> on the right of ??' => ["\$fallback ?? \$user?->name"],
+]);
+
+it('leaves loud the key PHP fetches as the object of a ?-> method call in isset, and the operands of &&', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     $a = isset($data['user']?->profile()->name);
@@ -2214,7 +2498,7 @@ it('silences ?-> method calls in isset, but not the operands of &&', function ()
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$a = isset(\Sonda\Hits::nullsafe('f', 2, null, $data['user'] ?? null)?->profile()->name);
+    {p0}$a = isset(\Sonda\Hits::nullsafe('f', 2, null, $data['user'])?->profile()->name);
     {p1}$b = \Sonda\Hits::nullsafe('f', 4, null, $user)?->name && {o3}$active{c};
     PHP . "\n"))
         ->and($probes)->toEqual([
@@ -2246,7 +2530,7 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
     }
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            0 => new Probe(2, false, '{main}', 0, 0, [3]),
             1 => new Probe(6, true, '{main}', 6, 6),
             2 => new Probe(4, true, '{main}', 4, 4),
             3 => new Probe(3, true, '{main}', 3, 3),
