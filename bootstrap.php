@@ -83,9 +83,9 @@ $whenTestBegins = $settings->includes ? static fn (): null => null : IncludeWrap
 $runsTests = CollectionWindow::open($inIsolation, $whenTestBegins);
 $wrapsIncludes = $runsTests && ($settings->includes || $inIsolation);
 
-// Where the scope does not need the wrapper, it hands there only the files that the parent loaded
-// instrumented, which the parent lists for it: the test itself, which the child requires by its
-// path too, and a file that a bootstrap requires so have no probes in the parent, and the test
+// Where the scope does not need the wrapper, the child of an isolated test copies only the files
+// that the parent lists as loaded instrumented. A file that the parent included without probes
+// (the test itself, what a bootstrap requires) stays without probes in the child too, and the test
 // measures the same files in a process of its own as in the parent.
 if ($runsTests && ! $inIsolation && ! $settings->includes) {
     putenv('SONDA_LOADED_LIST=' . $autoloader->listLoadedFilesIn($settings->outputDirectory));
