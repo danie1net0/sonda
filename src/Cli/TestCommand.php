@@ -15,7 +15,7 @@ use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Report\{Clover, Cobertura};
 use SebastianBergmann\CodeCoverage\Report\Html\Facade;
 
-use function dirname, implode, substr, trim;
+use function dirname, implode, str_starts_with, substr, trim;
 
 /**
  * `sonda test`: runs the project's tests instrumented, then reports the coverage of the
@@ -609,23 +609,61 @@ final readonly class TestCommand
 
     /**
      * What changed for `--affected`: the paths changed since the reference and the files given,
-     * apart from the map itself, which the project keeps for CI to cache.
+     * apart from those Sonda writes into the project itself, which a run before this one left there:
+     * the map, which the project keeps for CI to cache, the reports asked for, and the configurations
+     * generated for ParaTest that an interrupted run could not remove.
      *
      * @return list<string>
      */
     private function changedPaths(TestOptions $options, SourceSelection $selection, string $mapPath, string $projectRoot): array
     {
         $changed = $options->changed !== null ? [...ChangedPaths::since($projectRoot, $options->changed), ...$selection->explicitFiles] : $selection->explicitFiles;
-        $map = realpath($mapPath) ?: $mapPath;
+        $written = $this->writtenBySonda($options, $mapPath, $projectRoot);
         $paths = [];
 
         foreach ($changed as $path) {
-            if ($path !== $map) {
+            if (! $this->isWrittenBySonda($path, $written)) {
                 $paths[] = $path;
             }
         }
 
         return $paths;
+    }
+
+    /**
+     * The map and the reports asked for, as the real paths the changes are listed by.
+     *
+     * @return list<string>
+     */
+    private function writtenBySonda(TestOptions $options, string $mapPath, string $projectRoot): array
+    {
+        $written = [];
+
+        foreach ([$mapPath, $options->html, $options->clover, $options->phpReport, $options->cobertura, $options->codeQuality] as $path) {
+            if ($path === null) {
+                continue;
+            }
+
+            $absolute = Filesystem::absolute($path, $projectRoot);
+            $written[] = realpath($absolute) ?: $absolute;
+        }
+
+        return $written;
+    }
+
+    /**
+     * Whether Sonda wrote a path: one of the files it was asked for, one under the directory of the
+     * HTML report, or a configuration generated for ParaTest.
+     *
+     * @param list<string> $written
+     */
+    private function isWrittenBySonda(string $path, array $written): bool
+    {
+        if (SuiteConfiguration::isGenerated($path)) {
+            return true;
+        }
+
+        return array_any($written, static fn (string $file): bool => $path === $file || str_starts_with($path, $file . '/'));
     }
 
     /**

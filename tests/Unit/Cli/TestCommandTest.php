@@ -1080,6 +1080,34 @@ it('leaves the map out of what changed even when --map reaches it through anothe
     expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
 });
 
+it('leaves out of what changed the reports asked for and the configurations generated for ParaTest, which Sonda writes into the project', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root);
+    mkdir($root . '/reports/html/js', 0777, true);
+
+    foreach (['reports/cobertura.xml', 'reports/html/index.html', 'reports/html/js/file.js', 'clover.xml', 'coverage.cov', 'gl-code-quality.json', '.sonda-0123abcd.phpunit.xml', 'tests/.sonda-89abcdef.phpunit.xml'] as $report) {
+        file_put_contents($root . '/' . $report, 'from the run before');
+    }
+
+    $reports = ['--cobertura=reports/cobertura.xml', '--html=reports/html', '--clover=clover.xml', '--cov=coverage.cov', '--code-quality=' . $root . '/gl-code-quality.json'];
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$reports]), $temporaryRoot);
+
+    expect($status)->toBe(0)
+        ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
+});
+
+it('still takes as changed a file beside a report, or a configuration of the project named like a generated one', function (string $changed): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root);
+    file_put_contents($root . '/' . $changed, 'changed');
+
+    [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--html=reports', '--clover=clover.xml']), $temporaryRoot);
+
+    expect($output)->toStartWith("Running the whole suite and measuring the whole project: {$root}/{$changed} changed and is neither a <source> file nor a test.\n");
+})->with(['reports.html', 'clover.xml.old', '.sonda-0123abcd.phpunit.xml.dist', 'sonda-0123abcd.phpunit.xml', '.sonda-0123abcg.phpunit.xml']);
+
 it('warns when the details of some test could not be read, keeping the coverage', function (): void {
     [$status, $output] = runTestCommand(new FakeRunner(problems: ['Sonda could not read the file or the size of some test: Cannot access private property', 'Sonda could not instrument app/Order.php']), fakeProject(), new TestOptions(), TemporaryDirectory::create());
 
