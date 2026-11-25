@@ -79,6 +79,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> bodies Blade wrote around the template: lines, not outcomes; each holds itself */
     private SplObjectStorage $plainBodies;
 
+    /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on their own line, with their condition */
+    private SplObjectStorage $casesOnTheirLine;
+
     /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
     private SplObjectStorage $constantExpressions;
 
@@ -113,6 +116,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
         $this->constantExpressions = new SplObjectStorage();
+        $this->casesOnTheirLine = new SplObjectStorage();
         $this->enclosingClassNames = new SplObjectStorage();
         $this->enclosingScopes = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
@@ -178,6 +182,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Foreach_ => $this->body($node, $node->stmts, ! $this->isBladeLoop($node)),
             $node instanceof While_,
             $node instanceof For_ => $this->body($node, $node->stmts),
+            $node instanceof Switch_ => $this->enterSwitch($node),
             $node instanceof Case_ => $this->enterCase($node),
             $node instanceof TryCatch,
             $node instanceof Block => $this->statementList($node->stmts, false),
@@ -610,16 +615,62 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->body($owner, $statements);
     }
 
+    /**
+     * A case line holds only its condition. A literal keeps its comparison on that line, even when the
+     * cases make a jump table, which falls back to the comparisons for a subject of another type. What
+     * PHP folds while compiling (`-1`, `2 * 3`, `__LINE__`, `self::` constants, `PHP_INT_MAX`), when it
+     * comes before every case PHP cannot fold, has its comparison on the line of the switch: its own
+     * line has no code. An enum case is never folded, but nothing tells it from a class constant: no
+     * constant is probed there, so no case line counts without code. After a case that runs code,
+     * PHP compares every case on its own line.
+     */
+    private function enterSwitch(Switch_ $node): void
+    {
+        $conditions = [];
+
+        foreach ($node->cases as $case) {
+            if ($case->cond instanceof Expr) {
+                $conditions[] = $case->cond;
+            }
+        }
+
+        $onTheirLine = $this->conditionsOnTheirLine($conditions, true);
+
+        foreach ($node->cases as $case) {
+            if (in_array($case->cond, $onTheirLine, true)) {
+                $this->casesOnTheirLine[$case] = $case->cond;
+            }
+        }
+    }
+
+    /**
+     * The conditions PHP compares on their own line: one that runs code, every one after it, and, when
+     * asked, a literal anywhere.
+     *
+     * @param list<Expr> $conditions in the order PHP compares them
+     *
+     * @return list<Expr>
+     */
+    private function conditionsOnTheirLine(array $conditions, bool $withLiterals): array
+    {
+        $onTheirLine = [];
+        $isAfterCode = false;
+
+        foreach ($conditions as $condition) {
+            $isAfterCode = $isAfterCode || $this->runsCode($condition);
+
+            if ($isAfterCode || ($withLiterals && $this->isLiteral($condition))) {
+                $onTheirLine[] = $condition;
+            }
+        }
+
+        return $onTheirLine;
+    }
+
     private function enterCase(Case_ $node): void
     {
-        // A case line holds only its condition. A literal keeps its comparison on that line, even
-        // when the cases make a jump table, which falls back to the comparisons for a subject of
-        // another type. What PHP folds while compiling (`-1`, `2 * 3`, `__LINE__`, `self::` constants,
-        // `PHP_INT_MAX`), when it comes before every case PHP cannot fold, has its comparison on the
-        // line of the switch: its own line has no code. An enum case is never folded, but nothing
-        // tells it from a class constant: no constant is probed, so no case line counts without code.
-        if ($node->cond instanceof Expr && ($this->isLiteral($node->cond) || $this->runsCode($node->cond))) {
-            $this->wrapExpression($node->cond, false);
+        if (isset($this->casesOnTheirLine[$node])) {
+            $this->wrapExpression($this->casesOnTheirLine[$node], false);
         }
 
         $this->statementList($node->stmts, true);
@@ -866,18 +917,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->wrap($id, $node->cond);
         }
 
+        // The line of an arm holds its body, already probed: a probe on a condition only makes the line
+        // count as run also when the arm is reached but not taken, as a comparison of PHP's own on that
+        // line would. Literal conditions have none: with literals alone the arms make a jump table, a
+        // single MATCH on the line of the match. Nor has what PHP folds while compiling (`-1`, `2 * 3`,
+        // `__LINE__`) before every condition it cannot fold: it is compared on the line of the match.
+        // A condition that runs code, and every one after it, is compared on its own line; a constant
+        // too, enum cases included, which PHP never folds: only a constant it folds before every
+        // condition it cannot fold is compared on the line of the match instead, but nothing tells an
+        // enum case from a class constant.
+        $conditions = [];
+
         foreach ($node->arms as $arm) {
-            // The line of an arm holds its body, already probed: a probe on a condition only makes the
-            // line count as run also when the arm is reached but not taken, as a comparison of PHP's
-            // own on that line would. Literal conditions have none: with literals alone the arms make
-            // a jump table, a single MATCH on the line of the match. Nor has what PHP folds while
-            // compiling (`-1`, `2 * 3`, `__LINE__`) before every condition it cannot fold: it is
-            // compared on the line of the match. Other conditions are compared on their own line, enum
-            // cases included, which PHP never folds; only a constant it folds before every condition
-            // it cannot fold is compared on the line of the match instead, but nothing tells an enum
-            // case from a class constant.
+            $conditions = [...$conditions, ...$arm->conds ?? []];
+        }
+
+        $onTheirLine = $this->conditionsOnTheirLine($conditions, false);
+
+        foreach ($node->arms as $arm) {
             foreach ($arm->conds ?? [] as $condition) {
-                if ($this->isConstant($condition) || $this->runsCode($condition)) {
+                if ($this->isConstant($condition) || in_array($condition, $onTheirLine, true)) {
                     $this->wrapExpression($condition, false);
                 }
             }

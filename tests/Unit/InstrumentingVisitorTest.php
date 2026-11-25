@@ -1262,6 +1262,34 @@ it('leaves alone the cases PHP folds while compiling, whose comparison may go on
     PHP_WRAP . "\n"));
 });
 
+it('probes every case after one that runs code, which PHP compares on its own line, constants included', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    switch ($value) {
+        case -1:
+        case $other:
+        case 2 * 3:
+        case PHP_INT_MAX:
+        case self::TWO:
+            break;
+        default:
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}switch ($value) {
+        case -1:
+        case {o1}$other{c}:
+        case {o2}2 * 3{c}:
+        case {o3}PHP_INT_MAX{c}:
+        case {o4}self::TWO{c}:
+            {p5}break;
+        default:
+    }
+    PHP_WRAP . "\n"));
+});
+
 it('probes catch lines, empty catches and finally', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -1668,7 +1696,7 @@ it('wraps match arms and their non-literal conditions', function (): void {
 });
 
 it('leaves alone the match conditions PHP folds while compiling, and probes constants, enum cases included', function (): void {
-    [$code] = instrumentCode(<<<'PHP'
+    [$code] = instrumentCode(<<<'PHP_WRAP'
     <?php
     $label = match ($status) {
         -1
@@ -1677,9 +1705,9 @@ it('leaves alone the match conditions PHP folds while compiling, and probes cons
         PHP_INT_MAX, Status::Active => 'constant',
         default => 'other',
     };
-    PHP . "\n");
+    PHP_WRAP . "\n");
 
-    expect($code)->toBe(expected(<<<'PHP'
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
     {p0}$label = match ({o1}$status{c}) {
         -1
@@ -1687,6 +1715,26 @@ it('leaves alone the match conditions PHP folds while compiling, and probes cons
         2 * 3, 'x' . 'y', __LINE__, {o3}"a{$status}"{c} => {o4}'folded'{c},
         {o5}PHP_INT_MAX{c}, {o6}Status::Active{c} => {o7}'constant'{c},
         default => {o8}'other'{c},
+    };
+    PHP_WRAP . "\n"));
+});
+
+it('probes every match condition after one that runs code, which PHP compares on its own line', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $label = match ($status) {
+        -1, 1 => 'before',
+        $limit => 'limit',
+        -2, 2, 'x' . 'y' => 'after',
+    };
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$label = match ({o1}$status{c}) {
+        -1, 1 => {o2}'before'{c},
+        {o3}$limit{c} => {o4}'limit'{c},
+        {o5}-2{c}, {o6}2{c}, {o7}'x' . 'y'{c} => {o8}'after'{c},
     };
     PHP . "\n"));
 });
