@@ -440,6 +440,22 @@ it('looks for the text of a line after a construct past the line of the construc
     expect(LineMap::of($template, $compile($template), $compile))->toBe([1 => 1, 2 => 2, 3 => 2, 4 => 2]);
 });
 
+it('maps the layout that @extends renders at the end of the compiled code to the line of the @extends', function (string $template, array $expected): void {
+    $compiler = bladeCompiler();
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe($expected);
+})->with([
+    '@extends' => ["@extends('layout')\n\n@section('content')\n    <p>{{ \$x }}</p>\n@endsection\n", [1 => 3, 2 => 4, 3 => 5, 4 => 5, 5 => 1]],
+    '@extendsFirst over two lines' => ["@extendsFirst (['a',\n    'b'])\n@section('content')\n    <p>{{ \$x }}</p>\n@endsection\n", [1 => 3, 2 => 4, 3 => 5, 4 => 5, 5 => 1, 6 => 2]],
+]);
+
+it('marks the arguments of @extends and @extendsFirst too, as a PHP comment, and of no other directive', function (): void {
+    expect(markedTemplate("@extends ('a')"))->toBe("|---SONDA:1-1-1---|@extends (/*|---SONDA:1-1-1---|*/'a')")
+        ->and(markedTemplate("@extendsFirst(['a'])"))->toBe("|---SONDA:1-1-1---|@extendsFirst(/*|---SONDA:1-1-1---|*/['a'])")
+        ->and(markedTemplate("@@extends('a') @extendsLayout('a')"))->toBe("|---SONDA:1-1-1---|@@extends('a') |---SONDA:1-1-1---|@extendsLayout('a')");
+});
+
 it('counts the lines of the marker from the first character of the template', function (): void {
     $marked = markedTemplate("\n{{ \$a }}");
 

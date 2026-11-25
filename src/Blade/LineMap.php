@@ -25,7 +25,9 @@ use function max, preg_match, str_contains, str_replace, substr, trim;
  * breaks of an echo and of the arguments of a directive, so the compiled lines of the construct
  * go line by line as the same code written in PHP would. Past the construct it takes the last
  * line mapped. Only a marker takes the map back to an earlier line: one that names the line of a
- * construct Blade compiled out of the order of the template.
+ * construct Blade compiled out of the order of the template, as `@extends`, whose layout renders in
+ * a footer at the end of the compiled code. A marker inside its arguments, as a PHP comment, goes
+ * along with them to the footer.
  *
  * A component tag gets one marker, at its start, and none inside it: the compiler reads the
  * attributes of the tag, and a marker among them (before `{{ $attributes }}` or `@class`) breaks
@@ -514,10 +516,21 @@ final class LineMap
     private static function mark(string $template, array $constructs): string
     {
         foreach (array_reverse($constructs, true) as $offset => $construct) {
-            $template = substr($template, 0, $offset) . self::markerAt($template, $offset, $construct) . substr($template, $offset);
+            $marker = self::markerAt($template, $offset, $construct);
+            $template = substr($template, 0, $offset) . $marker . self::withFooterMarker($construct, $marker) . substr($template, $offset + strlen($construct));
         }
 
         return $template;
+    }
+
+    /**
+     * The construct with its marker inside its arguments too, as a PHP comment, when it is `@extends`
+     * or `@extendsFirst`: Blade compiles those to a footer at the end of the compiled code, which only
+     * a marker inside their arguments goes along with.
+     */
+    private static function withFooterMarker(string $construct, string $marker): string
+    {
+        return Pattern::replace('/^@extends(?:First)?[ \t]*\(\K/', '/*' . $marker . '*/', $construct);
     }
 
     /**
