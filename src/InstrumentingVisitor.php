@@ -9,10 +9,10 @@ use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, Switch_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
-use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
+use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
 use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
@@ -62,7 +62,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private string $namespace = '';
 
-    private string $className = '';
+    /** The class, interface, trait or enum the traversal is in, if any. */
+    private ?ClassLike $class = null;
+
+    /** @var array<string, mixed> the constants of that class declared so far, by name, with the value PHP folds them to: one it cannot fold is left out */
+    private array $classConstants = [];
+
+    /** @var array<string, array<string, mixed>> the classes declared so far that PHP binds while compiling the file, by lowercase name, with their constants so */
+    private array $fileClasses = [];
+
+    /** @var SplObjectStorage<ClassLike, ClassLike> the classes at the top of the file PHP may bind while compiling it; each holds itself */
+    private SplObjectStorage $topLevelClasses;
 
     /**
      * @var array{name: string, local: bool, probedLines: array<int, int>} local: holds a `$__sonda` reference
@@ -72,8 +82,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private array $scope;
 
-    /** @var SplObjectStorage<Node, string> the class name in force before each class node */
-    private SplObjectStorage $enclosingClassNames;
+    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>}> the class in force before each class node */
+    private SplObjectStorage $enclosingClasses;
 
     /** @var SplObjectStorage<Node, array{name: string, local: bool, probedLines: array<int, int>}> the scope in force before each function-like node */
     private SplObjectStorage $enclosingScopes;
@@ -87,7 +97,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> bodies Blade wrote around the template: lines, not outcomes; each holds itself */
     private SplObjectStorage $plainBodies;
 
-    /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on their own line, with their condition */
+    /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on a line of their own, with what it compares there */
     private SplObjectStorage $casesOnTheirLine;
 
     /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
@@ -127,7 +137,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->casesOnTheirLine = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
         $this->enclosingProbedLines = new SplObjectStorage();
-        $this->enclosingClassNames = new SplObjectStorage();
+        $this->enclosingClasses = new SplObjectStorage();
+        $this->topLevelClasses = new SplObjectStorage();
         $this->enclosingScopes = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
     }
@@ -151,6 +162,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->haltOffset = strlen($this->code) - strlen($halt->remaining);
         }
 
+        $this->registerTopLevelClasses($statements);
         $this->statementList($statements, false);
     }
 
@@ -183,7 +195,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Namespace_ => $this->enterNamespace($node),
             $node instanceof Declare_ => $this->statementList($node->stmts ?? [], false),
             $node instanceof ClassLike => $this->enterClass($node),
-            $node instanceof ClassMethod => $this->enterFunction($node, $this->className . '->' . $node->name->toString(), $node->stmts),
+            $node instanceof ClassConst => $this->declareClassConstants($node),
+            $node instanceof ClassMethod => $this->enterFunction($node, $this->className() . '->' . $node->name->toString(), $node->stmts),
             $node instanceof Function_ => $this->enterFunction($node, $this->namespace . $node->name->toString(), $node->stmts),
             $node instanceof ArrowFunction => $this->enterArrowFunction($node),
             $node instanceof PropertyHook => $this->enterPropertyHook($node),
@@ -232,9 +245,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             unset($this->enclosingLeftAlone[$node]);
         }
 
-        if (isset($this->enclosingClassNames[$node])) {
-            $this->className = $this->enclosingClassNames[$node];
-            unset($this->enclosingClassNames[$node]);
+        if (isset($this->topLevelClasses[$node])) {
+            $this->bindClass($this->topLevelClasses[$node]);
+        }
+
+        if (isset($this->enclosingClasses[$node])) {
+            $this->class = $this->enclosingClasses[$node]['class'];
+            $this->classConstants = $this->enclosingClasses[$node]['constants'];
+            unset($this->enclosingClasses[$node]);
         }
 
         if (isset($this->enclosingScopes[$node])) {
@@ -276,13 +294,63 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->namespace = $node->name instanceof Name ? $node->name->toString() . '\\' : '';
 
+        $this->registerTopLevelClasses($node->stmts);
         $this->statementList($node->stmts, false);
     }
 
     private function enterClass(ClassLike $node): void
     {
-        $this->enclosingClassNames[$node] = $this->className;
-        $this->className = $node->name instanceof Identifier ? $this->namespace . $node->name->toString() : 'class@anonymous';
+        $enclosing = [];
+        $enclosing['class'] = $this->class;
+        $enclosing['constants'] = $this->classConstants;
+
+        $this->enclosingClasses[$node] = $enclosing;
+        $this->class = $node;
+        $this->classConstants = [];
+    }
+
+    /**
+     * PHP binds while compiling the file a class declared at its top, or at the top of a namespace,
+     * that implements no interface and uses no trait, and an interface that extends none: their
+     * constants fold in the code after them. Not an enum, nor a trait.
+     *
+     * @param array<Node> $statements
+     */
+    private function registerTopLevelClasses(array $statements): void
+    {
+        foreach ($statements as $statement) {
+            if (($statement instanceof Class_ && $statement->implements === [] && $statement->getTraitUses() === []) || ($statement instanceof Interface_ && $statement->extends === [])) {
+                $this->topLevelClasses[$statement] = $statement;
+            }
+        }
+    }
+
+    /** A class PHP may bind while compiling the file, whose constants are all declared now. */
+    private function bindClass(ClassLike $node): void
+    {
+        // A class statement always has a name.
+        /** @var Identifier $name */
+        $name = $node->name;
+        $parent = $node instanceof Class_ ? $node->extends : null;
+
+        $this->fileClasses = $this->conditionFolding()->withClass($name->toString(), $parent, $this->classConstants);
+    }
+
+    /** PHP folds a class constant where it is declared, with those declared before it: `self::` gives that value after it. */
+    private function declareClassConstants(ClassConst $node): void
+    {
+        foreach ($node->consts as $constant) {
+            $this->classConstants = $this->conditionFolding()->withConstant($constant->name->toString(), $constant->value);
+        }
+    }
+
+    /** The name of the class a method is in, which a method always is. */
+    private function className(): string
+    {
+        /** @var ClassLike $class */
+        $class = $this->class;
+
+        return $class->name instanceof Identifier ? $this->namespace . $class->name->toString() : 'class@anonymous';
     }
 
     /** @param array<Node>|null $statements null for abstract and interface methods */
@@ -554,18 +622,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $found instanceof Node;
     }
 
-    /** A number or a string as written: the parser gives PHP its value, on its own line. */
-    private function isLiteral(Expr $expression): bool
-    {
-        return $expression instanceof Int_ || $expression instanceof Float_ || $expression instanceof String_;
-    }
-
-    /** A constant by its name, of a class or not: an enum case among them. */
-    private function isConstant(Expr $expression): bool
-    {
-        return $expression instanceof ConstFetch || $expression instanceof ClassConstFetch;
-    }
-
     private function enterScope(Node $function, string $name, bool $local): void
     {
         $this->enclosingScopes[$function] = $this->scope;
@@ -636,55 +692,55 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * A case line holds only its condition. A literal keeps its comparison on that line, even when the
-     * cases make a jump table, which falls back to the comparisons for a subject of another type. What
-     * PHP folds while compiling (`-1`, `2 * 3`, `__LINE__`, `self::` constants, `PHP_INT_MAX`), when it
-     * comes before every case PHP cannot fold, has its comparison on the line of the switch: its own
-     * line has no code. An enum case is never folded, but nothing tells it from a class constant: no
-     * constant is probed there, so no case line counts without code. After a case that runs code,
-     * PHP compares every case on its own line.
+     * A case line holds only its condition: it has code where PHP compares the case on a line of its
+     * own, as ConditionFolding tells, and that is the expression to probe.
      */
     private function enterSwitch(Switch_ $node): void
     {
+        $cases = [];
         $conditions = [];
 
         foreach ($node->cases as $case) {
             if ($case->cond instanceof Expr) {
+                $cases[] = $case;
                 $conditions[] = $case->cond;
             }
         }
 
-        $onTheirLine = $this->conditionsOnTheirLine($conditions, true);
+        $comparisons = $this->conditionFolding()->switchComparisons($conditions);
 
-        foreach ($node->cases as $case) {
-            if (in_array($case->cond, $onTheirLine, true)) {
-                $this->casesOnTheirLine[$case] = $case->cond;
+        foreach ($cases as $index => $case) {
+            $this->leaveFoldedAlone($conditions[$index], $comparisons[$index] ?? null);
+
+            if (isset($comparisons[$index])) {
+                $this->casesOnTheirLine[$case] = $comparisons[$index];
             }
         }
     }
 
     /**
-     * The conditions PHP compares on their own line: one that runs code, every one after it, and, when
-     * asked, a literal anywhere.
-     *
-     * @param list<Expr> $conditions in the order PHP compares them
-     *
-     * @return list<Expr>
+     * A condition PHP folds is left alone, its operands included: it runs on the line of the switch
+     * or match, which has a probe of its own, but for the literal it may come down to.
      */
-    private function conditionsOnTheirLine(array $conditions, bool $withLiterals): array
+    private function leaveFoldedAlone(Expr $condition, ?Expr $compared): void
     {
-        $onTheirLine = [];
-        $isAfterCode = false;
-
-        foreach ($conditions as $condition) {
-            $isAfterCode = $isAfterCode || $this->runsCode($condition);
-
-            if ($isAfterCode || ($withLiterals && $this->isLiteral($condition))) {
-                $onTheirLine[] = $condition;
-            }
+        if ($compared === $condition) {
+            return;
         }
 
-        return $onTheirLine;
+        $this->leaveAlone($condition);
+    }
+
+    /**
+     * What PHP folds in the conditions of a switch or a match here: `self::` names the class only in
+     * its own methods, not in those of a trait, which PHP compiles for every class that uses it, nor in
+     * a closure, whose scope it binds at run time.
+     */
+    private function conditionFolding(): ConditionFolding
+    {
+        $isScopeKnown = ! $this->class instanceof Trait_ && $this->currentFunction() !== '{closure}';
+
+        return new ConditionFolding($this->namespace, $isScopeKnown ? $this->classConstants : [], $this->fileClasses);
     }
 
     private function enterCase(Case_ $node): void
@@ -950,29 +1006,32 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         // The line of an arm holds its body, already probed: a probe on a condition only makes the line
         // count as run also when the arm is reached but not taken, as a comparison of PHP's own on that
-        // line would. Literal conditions have none: with literals alone the arms make a jump table, a
-        // single MATCH on the line of the match. Nor has what PHP folds while compiling (`-1`, `2 * 3`,
-        // `__LINE__`) before every condition it cannot fold: it is compared on the line of the match.
-        // A condition that runs code, and every one after it, is compared on its own line; a constant
-        // too, enum cases included, which PHP never folds: only a constant it folds before every
-        // condition it cannot fold is compared on the line of the match instead, but nothing tells an
-        // enum case from a class constant.
+        // line would, where PHP compares the condition on a line of its own (ConditionFolding tells).
         $conditions = [];
 
         foreach ($node->arms as $arm) {
             $conditions = [...$conditions, ...$arm->conds ?? []];
         }
 
-        $onTheirLine = $this->conditionsOnTheirLine($conditions, false);
+        $comparisons = $this->conditionFolding()->matchComparisons($conditions);
+        $index = 0;
 
         foreach ($node->arms as $arm) {
             foreach ($arm->conds ?? [] as $condition) {
-                if ($this->isConstant($condition) || in_array($condition, $onTheirLine, true)) {
-                    $this->wrapConditional($condition, false);
-                }
+                $this->matchCondition($condition, $comparisons[$index] ?? null);
+                $index++;
             }
 
             $this->wrapConditional($arm->body, true);
+        }
+    }
+
+    private function matchCondition(Expr $condition, ?Expr $compared): void
+    {
+        $this->leaveFoldedAlone($condition, $compared);
+
+        if ($compared instanceof Expr) {
+            $this->wrapConditional($compared, false);
         }
     }
 

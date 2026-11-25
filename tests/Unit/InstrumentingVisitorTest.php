@@ -780,7 +780,7 @@ it('probes a static variable that starts from what PHP runs with the statement',
 it('probes a static variable that matches, throws or exits as it starts', function (): void {
     [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$name = match (PHP_OS_FAMILY) {\n        'Darwin' => 'mac',\n        default => 'other',\n    };\n    static \$limit = LIMIT ?: throw new Error();\n    static \$exit = LIMIT ?: exit(1);\n}\n");
 
-    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$name = match ({o3}PHP_OS_FAMILY{c}) {\n        'Darwin' => {o4}'mac'{c},\n        default => {o5}'other'{c},\n    };\n    {p1}static \$limit = LIMIT ?: {o6}throw new Error(){c};\n    {p2}static \$exit = LIMIT ?: {o7}exit(1){c};\n}\n"));
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$name = match ({o3}PHP_OS_FAMILY{c}) {\n        {o4}'Darwin'{c} => {o5}'mac'{c},\n        default => {o6}'other'{c},\n    };\n    {p1}static \$limit = LIMIT ?: {o7}throw new Error(){c};\n    {p2}static \$exit = LIMIT ?: {o8}exit(1){c};\n}\n"));
 });
 
 it('runs the initializer of a static variable once, probes included, and keeps a constant one known before the call', function (): void {
@@ -1230,70 +1230,83 @@ it('marks loop bodies as branches and probes the do-while condition', function (
         ]);
 });
 
-it('probes case bodies and the line of non-constant cases', function (): void {
+it('probes case bodies and the line of the cases PHP compares there', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP_WRAP'
     <?php
-    switch ($value) {
-        case 1:
-        case self::TWO:
-            echo 'low';
-            break;
-        case PHP_INT_MAX:
-            echo 'max';
-            break;
-        case $other:
-            echo 'other';
-            break;
-        default:
-            echo 'default';
+    class Range
+    {
+        const TWO = 2;
+
+        public function name($value)
+        {
+            switch ($value) {
+                case 1:
+                case self::TWO:
+                    echo 'low';
+                    break;
+                case PHP_INT_MAX:
+                    echo 'max';
+                    break;
+                case $other:
+                    echo 'other';
+                    break;
+                default:
+                    echo 'default';
+            }
+        }
     }
     PHP_WRAP . "\n");
 
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
-    {p0}switch ($value) {
-        case {o1}1{c}:
-        case self::TWO:
-            {p2}echo 'low';
-            {p3}break;
-        case PHP_INT_MAX:
-            {p4}echo 'max';
-            {p5}break;
-        case {o6}$other{c}:
-            {p7}echo 'other';
-            {p8}break;
-        default:
-            {p9}echo 'default';
+    class Range
+    {
+        const TWO = 2;
+
+        public function name($value)
+        {
+            {p0}switch ($value) {
+                case {o1}1{c}:
+                case self::TWO:
+                    {p2}echo 'low';
+                    {p3}break;
+                case PHP_INT_MAX:
+                    {p4}echo 'max';
+                    {p5}break;
+                case {o6}$other{c}:
+                    {p7}echo 'other';
+                    {p8}break;
+                default:
+                    {p9}echo 'default';
+            }
+        }
     }
     PHP_WRAP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
-            1 => new Probe(3, false, '{main}', 3, 3),
-            2 => new Probe(5, true, '{main}', 5, 6),
-            3 => new Probe(6, false, '{main}', 0, 0),
-            4 => new Probe(8, true, '{main}', 8, 9),
-            5 => new Probe(9, false, '{main}', 0, 0),
-            6 => new Probe(10, false, '{main}', 10, 10),
-            7 => new Probe(11, true, '{main}', 11, 12),
-            8 => new Probe(12, false, '{main}', 0, 0),
-            9 => new Probe(14, true, '{main}', 14, 14),
+            0 => new Probe(8, true, 'Range->name', 8, 21),
+            1 => new Probe(9, false, 'Range->name', 9, 9),
+            2 => new Probe(11, true, 'Range->name', 11, 12),
+            3 => new Probe(12, false, 'Range->name', 0, 0),
+            4 => new Probe(14, true, 'Range->name', 14, 15),
+            5 => new Probe(15, false, 'Range->name', 0, 0),
+            6 => new Probe(16, false, 'Range->name', 16, 16),
+            7 => new Probe(17, true, 'Range->name', 17, 18),
+            8 => new Probe(18, false, 'Range->name', 0, 0),
+            9 => new Probe(20, true, 'Range->name', 20, 20),
         ]);
 });
 
-it('leaves alone the cases PHP folds while compiling, whose comparison may go on the line of the switch', function (): void {
+it('leaves alone the cases PHP folds while compiling, operands included, and probes the literals', function (): void {
     [$code] = instrumentCode(<<<'PHP_WRAP'
     <?php
     switch ($value) {
         case -1:
         case 2 * 3:
-        case 'x' . 'y':
+        case PHP_INT_MAX:
         case __LINE__:
-        case [1, 2]:
-            break;
-        case 1.5:
-        case 'text':
-        case "a{$value}":
-        case \strlen($value):
+        case PHP_INT_SIZE > 4
+            && PHP_INT_MAX > 5:
+        case 7:
             break;
     }
     PHP_WRAP . "\n");
@@ -1303,15 +1316,142 @@ it('leaves alone the cases PHP folds while compiling, whose comparison may go on
     {p0}switch ($value) {
         case -1:
         case 2 * 3:
-        case 'x' . 'y':
+        case PHP_INT_MAX:
         case __LINE__:
-        case [1, 2]:
-            {p1}break;
-        case {o2}1.5{c}:
-        case {o3}'text'{c}:
-        case {o4}"a{$value}"{c}:
-        case {o5}\strlen($value){c}:
-            {p6}break;
+        case PHP_INT_SIZE > 4
+            && PHP_INT_MAX > 5:
+        case {o1}7{c}:
+            {p2}break;
+    }
+    PHP_WRAP . "\n"));
+});
+
+it('probes every case after the one that ends the folding: a value of another type, a numeric string, one no jump table holds', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    switch ($value) {
+        case -1:
+        case 'x' . 'y':
+        case -2:
+            break;
+    }
+    switch ($value) {
+        case 'a':
+        case '5':
+        case -1:
+            break;
+    }
+    switch ($value) {
+        case -1:
+        case true:
+        case -2:
+            break;
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}switch ($value) {
+        case -1:
+        case {o3}'x' . 'y'{c}:
+        case {o4}-2{c}:
+            {p5}break;
+    }
+    {p1}switch ($value) {
+        case {o6}'a'{c}:
+        case {o7}'5'{c}:
+        case {o8}-1{c}:
+            {p9}break;
+    }
+    {p2}switch ($value) {
+        case -1:
+        case true:
+        case {o10}-2{c}:
+            {p11}break;
+    }
+    PHP_WRAP . "\n"));
+});
+
+it('probes the literal a folded ternary or ?? of a case comes down to, on its own line', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    switch ($value) {
+        case PHP_INT_SIZE > 4
+            ? 8
+            : 4:
+        case null
+            ?? 7:
+        case true
+            ? -3
+            : 4:
+            break;
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}switch ($value) {
+        case PHP_INT_SIZE > 4
+            ? {o1}8{c}
+            : 4:
+        case null
+            ?? {o2}7{c}:
+        case true
+            ? -3
+            : 4:
+            {p3}break;
+    }
+    PHP_WRAP . "\n"));
+});
+
+it('probes every case from a constant PHP cannot fold while compiling on', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    class Rates
+    {
+        public static function name($value)
+        {
+            switch ($value) {
+                case static::LOW:
+                case -1:
+                    break;
+            }
+            switch ($value) {
+                case UNKNOWN:
+                case -1:
+                    break;
+            }
+            switch ($value) {
+                case Status::Active:
+                case -1:
+                    break;
+            }
+        }
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    class Rates
+    {
+        public static function name($value)
+        {
+            {p0}switch ($value) {
+                case {o3}static::LOW{c}:
+                case {o4}-1{c}:
+                    {p5}break;
+            }
+            {p1}switch ($value) {
+                case {o6}UNKNOWN{c}:
+                case {o7}-1{c}:
+                    {p8}break;
+            }
+            {p2}switch ($value) {
+                case {o9}Status::Active{c}:
+                case {o10}-1{c}:
+                    {p11}break;
+            }
+        }
     }
     PHP_WRAP . "\n"));
 });
@@ -1748,7 +1888,7 @@ it('leaves that line alone in a `??=` a statement only runs, which assigns on th
     PHP . "\n"));
 });
 
-it('wraps match arms and their non-literal conditions', function (): void {
+it('wraps match arms and the conditions PHP compares on a line of their own', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     $label = match ($status) {
@@ -1762,32 +1902,37 @@ it('wraps match arms and their non-literal conditions', function (): void {
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$label = match ({o1}$status{c}) {
-        1, 2 => {o2}'low'{c},
-        {o3}$limit{c} => {o4}'limit'{c},
-        {o5}Status::Active{c} => {o6}'active'{c},
-        default => {o7}'other'{c},
+        {o2}1{c}, {o3}2{c} => {o4}'low'{c},
+        {o5}$limit{c} => {o6}'limit'{c},
+        {o7}Status::Active{c} => {o8}'active'{c},
+        default => {o9}'other'{c},
     };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(6, false, '{main}', 6, 6),
-            2 => new Probe(3, true, '{main}', 3, 3),
-            3 => new Probe(4, false, '{main}', 4, 4),
-            4 => new Probe(4, true, '{main}', 4, 4),
-            5 => new Probe(5, false, '{main}', 5, 5),
-            6 => new Probe(5, true, '{main}', 5, 5),
-            7 => new Probe(6, true, '{main}', 6, 6),
+            2 => new Probe(3, false, '{main}', 3, 3),
+            3 => new Probe(3, false, '{main}', 3, 3),
+            4 => new Probe(3, true, '{main}', 3, 3),
+            5 => new Probe(4, false, '{main}', 4, 4),
+            6 => new Probe(4, true, '{main}', 4, 4),
+            7 => new Probe(5, false, '{main}', 5, 5),
+            8 => new Probe(5, true, '{main}', 5, 5),
+            9 => new Probe(6, true, '{main}', 6, 6),
         ]);
 });
 
-it('leaves alone the match conditions PHP folds while compiling, and probes constants, enum cases included', function (): void {
+it('leaves alone every condition of a match PHP makes a jump table of, operands included', function (): void {
     [$code] = instrumentCode(<<<'PHP_WRAP'
     <?php
     $label = match ($status) {
         -1
             => 'negative',
-        PHP_INT_MAX, Status::Active => 'constant',
-        2 * 3, 'x' . 'y', __LINE__, "a{$status}" => 'folded',
+        1, 'a' . 'b', PHP_INT_MAX => 'folded',
+        2 * 3, __LINE__, Status::class => 'more',
+        PHP_INT_SIZE > 4
+            ? 8
+            : 4 => 'size',
         default => 'other',
     };
     PHP_WRAP . "\n");
@@ -1797,14 +1942,279 @@ it('leaves alone the match conditions PHP folds while compiling, and probes cons
     {p0}$label = match ({o1}$status{c}) {
         -1
             => {o2}'negative'{c},
-        {o3}PHP_INT_MAX{c}, {o4}Status::Active{c} => {o5}'constant'{c},
-        2 * 3, 'x' . 'y', __LINE__, {o6}"a{$status}"{c} => {o7}'folded'{c},
-        default => {o8}'other'{c},
+        1, 'a' . 'b', PHP_INT_MAX => {o3}'folded'{c},
+        2 * 3, __LINE__, Status::class => {o4}'more'{c},
+        PHP_INT_SIZE > 4
+            ? 8
+            : 4 => {o5}'size'{c},
+        default => {o6}'other'{c},
     };
     PHP_WRAP . "\n"));
 });
 
-it('probes every match condition after one that runs code, which PHP compares on its own line', function (): void {
+it('probes the match conditions PHP compares on a line of their own: literals without a jump table, and every one from what ends the folding on', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    $label = match ($status) {
+        -1, 1 => 'a',
+        Status::Active => 'b',
+        -2, 2 * 3 => 'c',
+        default => 'd',
+    };
+    $flag = match ($value) {
+        true => 'yes',
+        -1 => 'no',
+        default => 'other',
+    };
+    $single = match ($value) {
+        'active' => 'yes',
+        default => 'no',
+    };
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}$label = match ({o3}$status{c}) {
+        -1, {o4}1{c} => {o5}'a'{c},
+        {o6}Status::Active{c} => {o7}'b'{c},
+        {o8}-2{c}, {o9}2 * 3{c} => {o10}'c'{c},
+        default => {o11}'d'{c},
+    };
+    {p1}$flag = match ({o12}$value{c}) {
+        true => {o13}'yes'{c},
+        {o14}-1{c} => {o15}'no'{c},
+        default => {o16}'other'{c},
+    };
+    {p2}$single = match ({o17}$value{c}) {
+        {o18}'active'{c} => {o19}'yes'{c},
+        default => {o20}'no'{c},
+    };
+    PHP_WRAP . "\n"));
+});
+
+it('probes the literal a folded ternary of a match condition comes down to, on its own line', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    $label = match ($value) {
+        PHP_INT_SIZE > 4
+            ? 8
+            : 4 => 'size',
+        $other => 'other',
+    };
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}$label = match ({o1}$value{c}) {
+        PHP_INT_SIZE > 4
+            ? {o2}8{c}
+            : 4 => {o3}'size'{c},
+        {o4}$other{c} => {o5}'other'{c},
+    };
+    PHP_WRAP . "\n"));
+});
+
+it('folds the self:: constants of a class in its methods, not in another class, a closure or a trait', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    class Rates
+    {
+        const LOW = 1;
+
+        public function rate($value)
+        {
+            $inner = new class {
+                public function rate($value)
+                {
+                    return match ($value) {
+                        self::LOW => 'low',
+                        -1 => 'none',
+                    };
+                }
+            };
+
+            return [match ($value) {
+                self::LOW => 'low',
+                -1 => 'none',
+            }, fn () => match ($value) {
+                self::LOW => 'low',
+                -1 => 'none',
+            }];
+        }
+    }
+    trait Rated
+    {
+        const LOW = 1;
+
+        public function rate($value)
+        {
+            return match ($value) {
+                self::LOW => 'low',
+                -1 => 'none',
+            };
+        }
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    class Rates
+    {
+        const LOW = 1;
+
+        public function rate($value)
+        {
+            {p0}$inner = new class {
+                public function rate($value)
+                {
+                    {p2}return match ({o3}$value{c}) {
+                        {o4}self::LOW{c} => {o5}'low'{c},
+                        {o6}-1{c} => {o7}'none'{c},
+                    };
+                }
+            };
+
+            {p1}return [match ({o8}$value{c}) {
+                self::LOW => {o9}'low'{c},
+                -1 => {o10}'none'{c},
+            }, fn () => {o11}match ({o12}$value{c}) {
+                {o13}self::LOW{c} => {o14}'low'{c},
+                {o15}-1{c} => {o16}'none'{c},
+            }{c}];
+        }
+    }
+    trait Rated
+    {
+        const LOW = 1;
+
+        public function rate($value)
+        {
+            {p17}return match ({o18}$value{c}) {
+                {o19}self::LOW{c} => {o20}'low'{c},
+                {o21}-1{c} => {o22}'none'{c},
+            };
+        }
+    }
+    PHP_WRAP . "\n"));
+});
+
+it('folds the constants of the classes declared before that PHP binds while compiling the file', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    namespace App;
+
+    class Rates { const LOW = 1; }
+    class Child extends Rates { const HIGH = 2; }
+    class Orphan extends Unknown { const LOW = 1; }
+    class Contract implements Shape { const LOW = 1; }
+    class Traited { use Helpers; const LOW = 1; }
+    interface Limits { const LOW = 1; }
+    interface Wider extends Limits { const LOW = 1; }
+    enum Level: int { const LOW = 1; }
+    trait Helpers { const LOW = 1; }
+    if ($ready) {
+        class Hidden { const LOW = 1; }
+    }
+    switch ($value) {
+        case Rates::LOW:
+        case Child::LOW:
+        case Child::HIGH:
+        case Limits::LOW:
+        case -1:
+            break;
+    }
+    switch ($value) {
+        case Orphan::LOW:
+        case Contract::LOW:
+            break;
+    }
+    switch ($value) {
+        case Traited::LOW:
+        case Wider::LOW:
+            break;
+    }
+    switch ($value) {
+        case Level::LOW:
+        case Helpers::LOW:
+            break;
+    }
+    switch ($value) {
+        case Hidden::LOW:
+            break;
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    namespace App;
+
+    class Rates { const LOW = 1; }
+    class Child extends Rates { const HIGH = 2; }
+    class Orphan extends Unknown { const LOW = 1; }
+    class Contract implements Shape { const LOW = 1; }
+    class Traited { use Helpers; const LOW = 1; }
+    interface Limits { const LOW = 1; }
+    interface Wider extends Limits { const LOW = 1; }
+    enum Level: int { const LOW = 1; }
+    trait Helpers { const LOW = 1; }
+    {p0}if ($ready) {{p6}
+        class Hidden { const LOW = 1; }
+    }
+    {p1}switch ($value) {
+        case Rates::LOW:
+        case Child::LOW:
+        case Child::HIGH:
+        case Limits::LOW:
+        case -1:
+            {p7}break;
+    }
+    {p2}switch ($value) {
+        case {o8}Orphan::LOW{c}:
+        case {o9}Contract::LOW{c}:
+            {p10}break;
+    }
+    {p3}switch ($value) {
+        case {o11}Traited::LOW{c}:
+        case {o12}Wider::LOW{c}:
+            {p13}break;
+    }
+    {p4}switch ($value) {
+        case {o14}Level::LOW{c}:
+        case {o15}Helpers::LOW{c}:
+            {p16}break;
+    }
+    {p5}switch ($value) {
+        case {o17}Hidden::LOW{c}:
+            {p18}break;
+    }
+    PHP_WRAP . "\n"));
+});
+
+it('folds the constants of a class declared before in a file without a namespace', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    class Rates { const LOW = 1; }
+    switch ($value) {
+        case Rates::LOW:
+        case Later::LOW:
+            break;
+    }
+    class Later { const LOW = 1; }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    class Rates { const LOW = 1; }
+    {p0}switch ($value) {
+        case Rates::LOW:
+        case {o1}Later::LOW{c}:
+            {p2}break;
+    }
+    class Later { const LOW = 1; }
+    PHP_WRAP . "\n"));
+});
+
+it('probes every match condition after one that runs code, which PHP compares on its own line, and the literals before it', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php
     $label = match ($status) {
@@ -1817,9 +2227,9 @@ it('probes every match condition after one that runs code, which PHP compares on
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$label = match ({o1}$status{c}) {
-        -1, 1 => {o2}'before'{c},
-        {o3}$limit{c} => {o4}'limit'{c},
-        {o5}-2{c}, {o6}2{c}, {o7}'x' . 'y'{c} => {o8}'after'{c},
+        -1, {o2}1{c} => {o3}'before'{c},
+        {o4}$limit{c} => {o5}'limit'{c},
+        {o6}-2{c}, {o7}2{c}, {o8}'x' . 'y'{c} => {o9}'after'{c},
     };
     PHP . "\n"));
 });
