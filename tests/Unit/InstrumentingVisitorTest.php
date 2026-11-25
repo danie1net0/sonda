@@ -3154,6 +3154,19 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
         ]);
 });
 
+it('gives no line in a view to inline HTML of blanks alone, which its analysis copy leaves out', function (string $mainScope, ?int $afterBreak, ?int $bodyStart): void {
+    $source = "<?php switch (\$type):\n    case A::class: ?>\n        a\n        <?php break; ?>\n    <?php case B::class: ?>\n        b\n<?php endswitch; ?>\n<?php if (\$c): ?>    <?php echo 1; ?>\n<?php endif; ?>\n";
+    [, $probes] = instrumentCode($source, mainScope: $mainScope);
+
+    // The blanks after the break, then those that start the body of the if, its outcome.
+    expect($probes[4])->toEqual(new Probe($afterBreak, false, $mainScope, 0, 0))
+        ->and($probes[6])->toEqual(new Probe($bodyStart, true, $mainScope, 8, 8))
+        ->and($probes[7]->line)->toBe(8);
+})->with([
+    'in a view' => ['view', null, null],
+    'in a file' => ['{main}', 5, 8],
+]);
+
 it('prints the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
     [$code] = instrumentCode("\r\n<p>x</p><?php echo 1;\r\n");
 

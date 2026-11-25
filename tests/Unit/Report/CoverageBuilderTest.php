@@ -67,11 +67,12 @@ it('reports the branches of a view on the lines of its template, as the function
     $compiler = new BladeCompiler(new Filesystem(), $root . '/compiled');
     $result = new ViewInstrumenter(new Instrumenter(strict: true))->instrument($view, $root . '/compiled/home.php', 'v', static fn (string $template): string => $compiler->compileString($template));
     new InstrumentationCache($root . '/cache')->store('view', $result);
-    // Every probe hit but those of the @if body, compiled lines 3 and 4; the synthetic else has no line.
+    // Every probe hit but those of the @if body, from compiled line 3 on: its outcome and its lines. The
+    // synthetic else and the blanks of the view have no line.
     $hits = [];
 
     foreach ($result->probes as $id => $probe) {
-        if ($probe->line === null || $probe->line < 3) {
+        if ($probe->lineStart !== 3 && ($probe->line === null || $probe->line < 3)) {
             $hits[$id] = 1;
         }
     }

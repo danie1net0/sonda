@@ -1209,16 +1209,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The line php-code-coverage counts a statement on. An if is compiled on the line of its
      * condition: the line of the keyword has no code when the condition is compiled past it, as a
      * unary operator or a cast is, on the line of its operand. Inline HTML spans lines that hold
-     * only whitespace before its text, which it leaves out: the HTML counts on the line its text starts.
+     * only whitespace before its text, which it leaves out: the HTML counts on the line its text
+     * starts. In a view, HTML of blanks alone counts on none: the analysis copy leaves those blanks
+     * out, which print nothing a test could miss, such as the indent of a directive after `@break`.
      */
-    private function lineOf(Node $statement): int
+    private function lineOf(Node $statement): ?int
     {
         if ($statement instanceof If_) {
             return $this->compiledLine($statement->cond);
         }
 
-        if (! $statement instanceof InlineHTML || trim($statement->value) === '') {
+        if (! $statement instanceof InlineHTML) {
             return $statement->getStartLine();
+        }
+
+        if (trim($statement->value) === '') {
+            return $this->view ? null : $statement->getStartLine();
         }
 
         $blank = substr($statement->value, 0, strlen($statement->value) - strlen(ltrim($statement->value)));
