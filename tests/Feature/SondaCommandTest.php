@@ -502,6 +502,72 @@ it('measures the isolated test that keeps the global state, whose process requir
         ->and(strstr($output, "\nCoverage:"))->toBe(strstr($expected, "\nCoverage:"));
 });
 
+it('leaves an isolated test the globals it has under PHPUnit alone, those of the configuration and of the bootstrap of the project', function (): void {
+    $root = sondaProject();
+    file_put_contents($root . '/phpunit.xml', <<<'XML'
+    <?xml version="1.0" encoding="UTF-8"?>
+    <phpunit bootstrap="tests/bootstrap.php">
+        <testsuites>
+            <testsuite name="Project"><file>tests/GlobalsTest.php</file></testsuite>
+        </testsuites>
+        <source>
+            <include><directory>src</directory></include>
+        </source>
+        <php>
+            <var name="settings" value="the settings of the project"/>
+        </php>
+    </phpunit>
+    XML);
+    file_put_contents($root . '/tests/bootstrap.php', <<<'PHP'
+    <?php
+
+    declare(strict_types=1);
+
+    require __DIR__ . '/../vendor/autoload.php';
+
+    $application = 'the application of the project';
+    PHP);
+    file_put_contents($root . '/tests/GlobalsTest.php', <<<'TEST'
+    <?php
+
+    declare(strict_types=1);
+
+    namespace Fixture\Project\Tests;
+
+    use Fixture\Project\Discount;
+    use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+    use PHPUnit\Framework\TestCase;
+
+    final class GlobalsTest extends TestCase
+    {
+        #[RunInSeparateProcess]
+        public function testSeesTheGlobalsOfTheProject(): void
+        {
+            // In order of name: sonda requires the autoload of the project before its bootstrap does.
+            $names = array_keys($GLOBALS);
+            sort($names);
+            file_put_contents(__DIR__ . '/../globals.txt', implode("\n", $names));
+
+            self::assertSame('the settings of the project', $GLOBALS['settings']);
+            self::assertSame('the application of the project', $GLOBALS['application']);
+            self::assertSame(10, Discount::rate(10));
+        }
+    }
+    TEST);
+
+    [$plainStatus, $plainOutput] = commandStatusAndOutput([PHP_BINARY, $root . '/vendor/bin/phpunit'], $root, [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off']);
+    $plainGlobals = explode("\n", (string) file_get_contents($root . '/globals.txt'));
+    [$status, $output] = sonda($root, 'test', '--no-parallel');
+    // The one global that sonda sets on purpose: PHPUnit's own list of the files it does not require again.
+    $globals = array_values(array_diff(explode("\n", (string) file_get_contents($root . '/globals.txt')), ['__PHPUNIT_ISOLATION_EXCLUDE_LIST']));
+
+    expect($plainStatus)->toBe(0, $plainOutput)
+        ->and($status)->toBe(0, $output)
+        ->and($output)->toContain('OK (1 test, 3 assertions)')
+        ->and($globals)->toBe($plainGlobals)
+        ->and($globals)->toContain('settings', 'application');
+});
+
 it('shows the classes of the source under their own files, to reflection and to the code that reads their variables', function (): void {
     $root = sondaProject();
     file_put_contents($root . '/src/Located.php', <<<'LOCATED'
