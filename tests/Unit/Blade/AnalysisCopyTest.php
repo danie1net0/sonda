@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\View\Compilers\BladeCompiler;
 use Sonda\Report\Compat\CoverageApis;
-use Sonda\Blade\AnalysisCopy;
+use Sonda\Blade\{AnalysisCopy, LineMap};
 
 /** @return array{functions: array<string, array{0: int, 1: int}>, executable: list<int>} what php-code-coverage makes of the copy */
 function analysed(string $copy): array
@@ -76,7 +76,16 @@ it('has the executable lines of the flat view when its directives are indented',
     'switch' => ["@switch(\$k)\n@case(1)\none\n@break\n@case(2)\ntwo\n@break\n@default\nother\n@endswitch\n", "@switch(\$k)\n    @case(1)\n        one\n        @break\n    @case(2)\n        two\n        @break\n    @default\n        other\n@endswitch\n"],
     'tabs' => ["<div>\n@if(\$x)\n<p>y</p>\n@endif\n</div>\n", "<div>\n\t@if(\$x)\n\t\t<p>y</p>\n\t@endif\n</div>\n"],
     'CRLF' => ["<div>\r\n@if(\$x)\r\n<p>y</p>\r\n@endif\r\n</div>\r\n", "<div>\r\n    @if(\$x)\r\n        <p>y</p>\r\n    @endif\r\n</div>\r\n"],
+    'blanks after the directives' => ["<div>\n@if(\$x)\n<p>y</p>\n<p>z</p>\n@endif\n</div>\n", "<div>\n    @if(\$x) \n        <p>y</p>\n        <p>z</p>\n    @endif  \n</div>\n"],
+    'tabs after the directives' => ["<div>\n@if(\$x)\n<p>y</p>\n<p>z</p>\n@endif\n</div>\n", "<div>\n\t@if(\$x)\t\n\t\t<p>y</p>\n\t\t<p>z</p>\n\t@endif \t\n</div>\n"],
+    'blanks after the directives, CRLF' => ["<div>\r\n@if(\$x)\r\n<p>y</p>\r\n<p>z</p>\r\n@endif\r\n</div>\r\n", "<div>\r\n    @if(\$x) \r\n        <p>y</p>\r\n        <p>z</p>\r\n    @endif \r\n</div>\r\n"],
+    'forelse with blanks after empty' => ["<ul>\n@forelse(\$xs as \$x)\n<li>{{ \$x }}</li>\n@empty\n<li>none</li>\n<li>really none</li>\n@endforelse\n</ul>\n", "<ul>\n    @forelse(\$xs as \$x)\n        <li>{{ \$x }}</li>\n    @empty \n        <li>none</li>\n        <li>really none</li>\n    @endforelse \n</ul>\n"],
 ]);
+
+it('leaves out the blanks inline HTML starts with before a newline, which the closing tag before them then takes', function (): void {
+    expect(AnalysisCopy::of("<?php if(\$x): ?> \t\n<p>y</p>\n<?php endif; ?> \r\n<?php echo 1; ?> <b>x</b>\n", ''))
+        ->toBe("<?php function view() { ?><?php if(\$x): ?>\n<p>y</p><?php ?>\n<?php endif; ?><?php ?>\r\n<?php echo 1; ?> <b>x</b><?php ?><?php } ?>\n");
+});
 
 it('leaves out the blanks inline HTML ends in, with the tag before the newline they follow', function (): void {
     expect(AnalysisCopy::of("<p>a</p>\n \t<?php echo 1; ?> \t<?php echo 2; ?>\r\n\t<?php echo 3; ?>\n", ''))
@@ -143,8 +152,8 @@ it('has the executable lines of the compiled view when it starts with a newline'
 ]);
 
 it('closes the function in a PHP block of its own when the view ends in PHP mode', function (): void {
-    expect(AnalysisCopy::of("<p>x</p>\n<?php echo 1;", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1;?><?php }")
-        ->and(AnalysisCopy::of("<p>x</p>\n<?php echo 1;\n", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1;?><?php }\n");
+    expect(AnalysisCopy::of("<p>x</p>\n<?php echo 1;", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1;?><?php } ?>")
+        ->and(AnalysisCopy::of("<p>x</p>\n<?php echo 1;\n", ''))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php echo 1;?><?php } ?>\n");
 });
 
 it('closes the function past a comment the view ends in, which would take a brace after it', function (string $compiled): void {
@@ -158,10 +167,27 @@ it('closes the function past a comment the view ends in, which would take a brac
 it('pads the copy to the lines of the template, so the function spans them all', function (): void {
     $copy = AnalysisCopy::of("<p>x</p>\n", "<p>x</p>\n{{-- a comment\nover\nlines --}}\n");
 
-    expect($copy)->toBe("<?php function view() { ?><p>x</p><?php ?>\n\n\n<?php } ?>\n")
+    expect($copy)->toBe("<?php function view() { ?><p>x</p><?php ?><?php \n\n\n} ?>\n")
         ->and(analysed($copy)['functions'])->toBe(['view' => [1, 4]])
-        ->and(AnalysisCopy::of("<p>x</p>\n", "<p>x</p>\n{{-- c --}}\n"))->toBe("<?php function view() { ?><p>x</p><?php ?>\n<?php } ?>\n");
+        ->and(AnalysisCopy::of("<p>x</p>\n", "<p>x</p>\n{{-- c --}}\n"))->toBe("<?php function view() { ?><p>x</p><?php ?><?php \n} ?>\n");
 });
+
+it('pads the copy inside PHP, so no executable line falls past the lines of the compiled view', function (string $template): void {
+    $compiler = new BladeCompiler(new Filesystem(), TemporaryDirectory::create());
+    $compile = static fn (string $view): string => $compiler->compileString($view);
+    $compiled = $compile($template);
+
+    $outside = array_diff(analysed(AnalysisCopy::of($compiled, $template))['executable'], array_keys(LineMap::of($template, $compiled, $compile)));
+
+    expect($outside)->toBe([]);
+})->with([
+    'HTML on its own line after a comment' => ["{{--\n  c\n--}}\n@if(\$x)\n    yes\n@endif\n</div>"],
+    'HTML with blanks after a comment' => ["{{--\n\n\n--}}\n<p>x</p>  "],
+    'HTML after an echo over lines' => ["<div>\n    {{\n        \$a\n    }}\n</div>"],
+    'HTML after an echo over lines, on its line' => ["<p>{{\n    \$a\n}}</p>\n<p>after</p>"],
+    'an echo after a comment' => ["{{--\n  c\n--}}\n<p>x</p>\n{{ \$a }}"],
+    'HTML after a comment, CRLF' => ["{{--\r\n  c\r\n--}}\r\n<p>x</p>\r\n</div>"],
+]);
 
 it('gives an empty view an empty copy, with no line to cover', function (): void {
     expect(AnalysisCopy::of('', ''))->toBe('');
