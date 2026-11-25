@@ -1516,20 +1516,21 @@ it('wraps the whole ?? when its left side has a line of its own, keeping that si
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$tone = $overrides['tone']
-        ?? {o2}$defaults['tone']
-        ?? {o3}'neutral'{c}{c};
+        ?? {o2}{o3}$defaults['tone']
+        ?? {o4}'neutral'{c}{c}{c};
     {p1}$label = (
-        {o5}$names[$id]
-        ?? {o4}'none'{c}{c}
+        {o6}$names[$id]
+        ?? {o5}'none'{c}{c}
     );
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(5, false, '{main}', 0, 0),
             2 => new Probe(3, true, '{main}', 3, 4),
-            3 => new Probe(4, true, '{main}', 4, 4),
-            4 => new Probe(7, true, '{main}', 7, 7),
-            5 => new Probe(6, false, '{main}', 6, 7),
+            3 => new Probe(4, false, '{main}', 4, 4),
+            4 => new Probe(4, true, '{main}', 4, 4),
+            5 => new Probe(7, true, '{main}', 7, 7),
+            6 => new Probe(6, false, '{main}', 6, 7),
         ]);
 });
 it('wraps the right side of ??=', function (): void {
@@ -1567,6 +1568,71 @@ it('wraps both arms of ternaries', function (): void {
             3 => new Probe(2, true, '{main}', 2, 2),
             4 => new Probe(3, true, '{main}', 3, 3),
         ]);
+});
+
+it('probes the line where a ternary or ?? ends over several, on which PHP uses its value whichever operand it takes', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return $a
+        ? 'a'
+        : 'b';
+    echo g($c
+        ?: 'c');
+    return $d
+        ?? 'd';
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return {o3}$a
+        ? {o4}'a'{c}
+        : {o5}'b'{c}{c};
+    {p1}echo g({o6}$c
+        ?: {o7}'c'{c}{c});
+    {p2}return {o8}$d
+        ?? {o9}'d'{c}{c};
+    PHP . "\n"))
+        ->and($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and($probes[6])->toEqual(new Probe(6, false, '{main}', 6, 6))
+        ->and($probes[8])->toEqual(new Probe(8, false, '{main}', 8, 8));
+});
+
+it('leaves that line alone in an assignment a statement only runs, in a ternary that is a statement and in the subject of a match, not in a destructuring', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $a = $b = $c
+        ? 'c'
+        : 'd';
+    $e
+        ? f()
+        : g();
+    $h = $i
+        ?? 'i';
+    $j = match ($k
+        ?: 'k') {
+        default => 1,
+    };
+    [$l] = $m
+        ?: [1];
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$a = $b = $c
+        ? {o5}'c'{c}
+        : {o6}'d'{c};
+    {p1}$e
+        ? {o7}f(){c}
+        : {o8}g(){c};
+    {p2}$h = $i
+        ?? {o9}'i'{c};
+    {p3}$j = match ({o10}$k
+        ?: {o12}'k'{c}{c}) {
+        default => {o11}1{c},
+    };
+    {p4}[$l] = {o13}$m
+        ?: {o14}[1]{c}{c};
+    PHP . "\n"));
 });
 
 it('wraps match arms and their non-literal conditions', function (): void {

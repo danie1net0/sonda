@@ -8,7 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, Switch_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -90,6 +90,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
+
+    /** @var array<int, int> object ids of ternaries and `??` whose value nothing uses on the line they end */
+    private array $unusedValues = [];
 
     /** @var array<int, int> file positions where an expression interpolated in a string starts */
     private array $interpolationStarts = [];
@@ -190,6 +193,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Isset_ => $this->silenceIsset($node->vars),
             $node instanceof Empty_ => $this->silenceEmpty($node->expr),
             $node instanceof CoalesceAssignment => $this->wrapExpression($node->expr, true),
+            $node instanceof Expression => $this->markUnusedValue($node->expr),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
             default => null,
@@ -641,6 +645,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterCoalesce(Coalesce $node): void
     {
         $this->silence($node->left, true, false);
+        $this->valueUseProbe($node, $node->getEndLine());
         $this->enterShortCircuit($node);
     }
 
@@ -805,6 +810,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
+        $this->valueUseProbe($node, $node->else->getEndLine());
+
         if ($node->if instanceof Expr) {
             $this->wrapExpression($node->if, true);
         }
@@ -812,8 +819,42 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->wrapExpression($node->else, true);
     }
 
+    /**
+     * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
+     * compiled on the line its last operand ends, which runs whenever the expression is evaluated,
+     * whichever operand is taken: a line probe there runs with it, as the one of a match on its last arm.
+     */
+    private function valueUseProbe(Ternary|Coalesce $node, int $line): void
+    {
+        if ($line === $node->getStartLine() || isset($this->unusedValues[spl_object_id($node)])) {
+            return;
+        }
+
+        $this->wrap($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node);
+    }
+
+    /**
+     * A value a statement only computes, or only assigns, is used by nothing on the line it ends: an
+     * assignment is compiled on the line of its variable. A destructuring is not, nor a compound one.
+     */
+    private function markUnusedValue(Expr $expression): void
+    {
+        if ($expression instanceof Assign && ! $expression->var instanceof List_ && ! $expression->var instanceof Array_) {
+            $this->markUnusedValue($expression->expr);
+        }
+
+        if ($expression instanceof Ternary || $expression instanceof Coalesce) {
+            $id = spl_object_id($expression);
+
+            $this->unusedValues[$id] = $id;
+        }
+    }
+
     private function enterMatch(Match_ $node): void
     {
+        // The subject is compared on the lines of the arms.
+        $this->markUnusedValue($node->cond);
+
         // The end of a match is compiled on the line of its last arm: that line runs whenever
         // the match does, whichever arm is taken.
         if ($node->arms !== []) {
