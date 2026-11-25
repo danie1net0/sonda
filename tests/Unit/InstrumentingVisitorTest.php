@@ -2498,6 +2498,7 @@ it('folds by name the public constants of a class declared before, and by self::
     'a private constant a child does not inherit' => ["<?php\nclass A { private const X = 'x'; }\nclass B extends A {}\n" . switchOn('B::X'), '«B::X»'],
     'a deprecated constant' => ["<?php\nclass A { #[\\Deprecated] const X = 'x'; }\n" . switchOn('A::X'), '«A::X»'],
     'a private constant by self::' => ["<?php\nclass A { private const X = 'x'; function f(\$x) { " . switchOn('self::X') . ' } }', 'self::X'],
+    'a constant by self:: that one before it in its declaration folds' => ["<?php\nclass A { const X = 'x', Y = self::X . 'y'; function f(\$x) { " . switchOn('self::Y') . ' } }', 'self::Y'],
     'a deprecated constant by self::' => ["<?php\nclass A { #[\\Deprecated] const X = 'x'; function f(\$x) { " . switchOn('self::X') . ' } }', '«self::X»'],
 ]);
 

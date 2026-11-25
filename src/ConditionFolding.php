@@ -6,7 +6,7 @@ namespace Sonda;
 
 use ArithmeticError;
 use PhpParser\{ConstExprEvaluationException, ConstExprEvaluator};
-use PhpParser\Node\{Expr, Identifier, Name};
+use PhpParser\Node\{Const_, Expr, Identifier, Name};
 use PhpParser\Node\Expr\{Cast, ClassConstFetch, ConstFetch, Ternary};
 use PhpParser\Node\Expr\BinaryOp\{Coalesce, Concat};
 use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
@@ -73,22 +73,24 @@ final readonly class ConditionFolding
     }
 
     /**
-     * The constants of a class with those of a declaration PHP folds where it is declared: in the
-     * order of the declarations, a constant folds with those before it only, which `self::` names
-     * where PHP knows the class. PHP folds no deprecated one, whose use warns.
+     * The constants of a class with one more of a declaration, if PHP folds it where it is declared:
+     * in the order of the declarations, a constant folds with those before it only, which `self::`
+     * names where PHP knows the class. PHP folds no deprecated one, whose use warns.
      *
      * @param array<string, mixed> $constants those declared before it
      *
      * @return array<string, mixed>
      */
-    public function withConstants(array $constants, ClassConst $declaration): array
+    public function withConstant(array $constants, ClassConst $declaration, Const_ $constant): array
     {
         if ($this->isDeprecated($declaration)) {
             return $constants;
         }
 
-        foreach ($declaration->consts as $constant) {
-            $constants = $this->withConstant($constants, $constant->name->toString(), $constant->value);
+        try {
+            $constants[$constant->name->toString()] = $this->value($constant->value);
+        } catch (ConstExprEvaluationException) {
+            return $constants;
         }
 
         return $constants;
@@ -150,24 +152,6 @@ final readonly class ConditionFolding
         }
 
         return $this->comparisons($conditions, $runLength);
-    }
-
-    /**
-     * The constants of a class with one more, if PHP folds it.
-     *
-     * @param array<string, mixed> $constants
-     *
-     * @return array<string, mixed>
-     */
-    private function withConstant(array $constants, string $name, Expr $value): array
-    {
-        try {
-            $constants[$name] = $this->value($value);
-        } catch (ConstExprEvaluationException) {
-            return $constants;
-        }
-
-        return $constants;
     }
 
     /** Whether `#[\Deprecated]` marks a declaration, by the name NameResolver resolved for its attribute. */

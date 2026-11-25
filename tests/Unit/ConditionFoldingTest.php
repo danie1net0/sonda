@@ -83,7 +83,7 @@ function foldedConstant(string $value, string $prelude = '', array $constants = 
     /** @var ClassConst $declaration */
     $declaration = new NodeFinder()->findFirstInstanceOf(resolvedStatements("<?php\n{$prelude}\nclass K { {$attributes} const NAME = {$value}; }\n"), ClassConst::class);
 
-    return new ConditionFolding($classConstants, [], [])->withConstants($constants, $declaration);
+    return new ConditionFolding($classConstants, [], [])->withConstant($constants, $declaration, $declaration->consts[0]);
 }
 
 /** The class a piece of code declares first, its names resolved. */

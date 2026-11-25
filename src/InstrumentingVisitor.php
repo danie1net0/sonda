@@ -363,7 +363,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function declareClassConstants(ClassConst $node): void
     {
-        $this->classConstants = $this->conditionFolding()->withConstants($this->classConstants, $node);
+        foreach ($node->consts as $constant) {
+            $this->classConstants = $this->conditionFolding()->withConstant($this->classConstants, $node, $constant);
+        }
     }
 
     /** The name of the class a method is in, which a method always is. */
