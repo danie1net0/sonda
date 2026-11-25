@@ -17,7 +17,7 @@ function runEntryPoint(string $script, array $arguments, string $directory, arra
 {
     $command = [PHP_BINARY, dirname(__DIR__, 2) . '/' . $script, ...$arguments];
 
-    return commandStatusAndOutput($command, $directory, [...getenv(), 'XDEBUG_MODE' => 'off', ...$environment]);
+    return commandStatusAndOutput($command, $directory, [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off', ...$environment]);
 }
 
 it('stops the bootstrap with a message in English when the autoload gives no ClassLoader of Composer', function (): void {
@@ -198,7 +198,7 @@ it('says that the files included by their path are not measured where another st
 
     // The child of an isolated test, which PHPUnit makes recognizable by a function of its own.
     file_put_contents($directory . '/child.php', '<?php function __phpunit_run_isolated_test(): void {}');
-    $environment = [...getenv(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/child-runs', 'SONDA_INCLUDES' => '1'];
+    $environment = [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/child-runs', 'SONDA_INCLUDES' => '1'];
 
     [$childStatus, $childOutput] = commandStatusAndOutput([PHP_BINARY, '-d', 'auto_prepend_file=' . $directory . '/child.php', $sonda . '/bootstrap.php'], $directory, $environment);
 
@@ -221,7 +221,7 @@ it('registers the autoloader of the sonda classes once in a process that runs th
     [$status, $output] = commandStatusAndOutput(
         [PHP_BINARY, '-d', 'auto_prepend_file=' . $sonda . '/prepend.php', $sonda . '/bootstrap.php'],
         $directory,
-        [...getenv(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/runs', 'SONDA_CHAIN' => $directory . '/count.php'],
+        [...inheritedEnvironment(), 'XDEBUG_MODE' => 'off', 'SONDA_AUTOLOAD' => $directory . '/autoload.php', 'SONDA_TARGET' => $directory . '/src', 'SONDA_CACHE' => $directory . '/cache', 'SONDA_OUT' => $directory . '/runs', 'SONDA_CHAIN' => $directory . '/count.php'],
     );
 
     expect($output)->toBe("1 autoloader of sonda\n")

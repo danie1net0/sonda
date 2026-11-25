@@ -11,7 +11,7 @@ use Sonda\Run;
  */
 function runCommand(array $command, array $environment = []): string
 {
-    [$status, $output] = commandStatusAndOutput($command, dirname(__DIR__, 2), [...getenv(), ...$environment]);
+    [$status, $output] = commandStatusAndOutput($command, dirname(__DIR__, 2), [...inheritedEnvironment(), ...$environment]);
 
     expect($status)->toBe(0, $output);
 
@@ -128,6 +128,20 @@ function expectFixtureCoverage(array $measured): void
         ->and($measured['branches']['Fixture\Project\Discount->rate'])->toBe([true, true, false])
         ->and($measured['branches']['Fixture\Project\Shipping->cost'])->toBe([true, false, true]);
 }
+
+it('runs the commands of the fixture without the token of the parallel worker that runs this test', function (): void {
+    $token = getenv('TEST_TOKEN');
+    putenv('TEST_TOKEN=7');
+
+    try {
+        // With the token, the bootstrap of sonda in the fixture's PHPUnit would take itself for a worker and never start again.
+        $output = runCommand([PHP_BINARY, '-r', 'echo getenv("TEST_TOKEN") === false ? "no token" : "a token";']);
+    } finally {
+        putenv($token === false ? 'TEST_TOKEN' : 'TEST_TOKEN=' . $token);
+    }
+
+    expect($output)->toBe('no token');
+});
 
 it('measures a PHPUnit run of a project and writes its report', function (): void {
     $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage']);

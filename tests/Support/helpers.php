@@ -169,6 +169,21 @@ final class ForeignFileWrapper extends PassThroughFileWrapper
 }
 
 /**
+ * The environment of the suite, for a process it starts, without the TEST_TOKEN of the parallel
+ * worker that runs the test: the bootstrap of sonda in that process would take itself for a
+ * worker, which has read its first command, and would not start again.
+ *
+ * @return array<string, string>
+ */
+function inheritedEnvironment(): array
+{
+    $environment = getenv();
+    unset($environment['TEST_TOKEN']);
+
+    return $environment;
+}
+
+/**
  * Runs a command and gives its exit code and everything it printed, its error output merged into
  * its output: reading one pipe to the end before the other would hang once the command filled the
  * second one.

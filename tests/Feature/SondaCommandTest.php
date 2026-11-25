@@ -210,13 +210,10 @@ function sonda(string $root, string ...$arguments): array
  */
 function sondaIn(string $root, array $environment, string ...$arguments): array
 {
-    $inherited = getenv();
-    unset($inherited['TEST_TOKEN']);
-
     return commandStatusAndOutput(
         [PHP_BINARY, dirname(__DIR__, 2) . '/bin/sonda', ...$arguments],
         $root,
-        [...$inherited, 'XDG_CACHE_HOME' => $root . '/.cache', ...$environment],
+        [...inheritedEnvironment(), 'XDG_CACHE_HOME' => $root . '/.cache', ...$environment],
     );
 }
 
