@@ -316,7 +316,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * the keyword and the arrow are replaced, so the line breaks of the signature stay where they are.
      *
      * The arrow function skips a variable its scope lacks, where `use` warns: `@` keeps the creation
-     * of the closure silent. The body runs later, out of its reach.
+     * of the closure silent. The body runs later, out of its reach. The closure holds that variable
+     * as null, though: reading it gives no warning, and `get_defined_vars()` lists it. No rewrite
+     * keeps the reference and leaves the variable out; the known limits say so.
      */
     private function rewriteByReferenceArrowFunction(ArrowFunction $node): void
     {

@@ -54,6 +54,12 @@ The limits found so far; an issue is welcome for any other.
 - **`get_defined_vars()` called by another name.** In the fast mode (the default) each function
   has a local reference named `$__sonda`. A direct call to `get_defined_vars()` does not see it;
   a call that reaches it another way (`compact('__sonda')`, a variable variable) does.
+- **A variable a by-reference arrow function does not find.** `fn&(...) => expr` becomes the
+  closure it abbreviates, which takes the variables of the expression with `use` (see the branch
+  semantics), and an `@` keeps quiet the warning `use` gives for a variable the scope lacks, which
+  the arrow function would leave out. Inside the closure that variable is null: reading it gives no
+  `Undefined variable` warning when the closure is called, and `get_defined_vars()` and `compact()`
+  in the expression list it. No rewrite keeps the returned reference and leaves the variable out.
 - **A php-parser older than PHP.** Sonda reads the code with php-parser, which learns the syntax
   of each PHP after it (the pipe operator `|>` of PHP 8.5 needs php-parser 5.5). A file of the
   target that PHP runs and php-parser does not parse runs without probes: the command says that it
