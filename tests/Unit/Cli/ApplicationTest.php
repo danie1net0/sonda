@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\Cli\{Application, CompareCommand, TestCommand};
+use Sonda\Cli\{Application, CompareCommand, Interrupted, ProcessRunner, TestCommand};
 
 /** @return array{0: Application, 1: resource, 2: resource, 3: RecordingRunner} */
 function application(): array
@@ -90,4 +90,25 @@ it('hands the compare command its output directory and options, and reports a mi
         ->and($processes->environment)->toBe(['PROCESSES' => '4'])
         ->and($missing)->toBe(1)
         ->and(streamContents($error))->toContain('The compare command needs the output directory: sonda compare <output>.');
+});
+
+it('ends as the signal that cut the run short asked, saying so', function (): void {
+    $interrupting = new class() implements ProcessRunner {
+        public function run(array $command, array $environment, string $directory): int
+        {
+            throw new Interrupted(SIGTERM);
+        }
+    };
+    $project = TemporaryDirectory::create();
+    mkdir($project . '/vendor/bin', 0777, true);
+    mkdir($project . '/app');
+    file_put_contents($project . '/vendor/bin/phpunit', '');
+    file_put_contents($project . '/vendor/autoload.php', '<?php');
+    file_put_contents($project . '/phpunit.xml', '<phpunit><source><include><directory>app</directory></include></source></phpunit>');
+    $output = memoryStream();
+    $error = memoryStream();
+    $application = new Application(new TestCommand($interrupting, '/sonda', TemporaryDirectory::create() . '/sonda'), new CompareCommand($interrupting, '/sonda'), '1.2.3');
+
+    expect($application->run(['test', '--no-parallel'], $project, $output, $error))->toBe(143)
+        ->and(streamContents($error))->toBe("Interrupted by signal 15.\n");
 });

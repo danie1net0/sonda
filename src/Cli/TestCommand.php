@@ -135,7 +135,15 @@ final readonly class TestCommand
         $sourceFiles = $selection->filesOf($instrumented);
 
         $this->refuseDoubleDeclarations($sourceFiles, $instrumented, $projectRoot);
-        $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
+
+        try {
+            $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
+        } catch (Interrupted $interrupted) {
+            // Nothing measures the runs of tests cut short.
+            Filesystem::removeDirectory($runsDirectory);
+
+            throw $interrupted;
+        }
 
         try {
             [$run, $coverage, $unparsable] = $this->measure($options, $configuration, $selection->filesOf($reported), $runsDirectory);

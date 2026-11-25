@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
 use Sonda\Project\TestMap;
 use Sonda\Git\Git;
-use Sonda\Cli\{ProcessRunner, TestCommand, TestOptions};
+use Sonda\Cli\{Interrupted, ProcessRunner, TestCommand, TestOptions};
 
 /**
  * Stands in for the test runner: records the call and, like the bootstrap would, saves a run
@@ -30,7 +30,8 @@ final class FakeRunner implements ProcessRunner
      * @param array<int, int>                                                                                    $hits  probes of Order.php to report as hit
      * @param array<string, array{0: string, 1: 'small'|'medium'|'large'|'unknown', 2: bool, 3: float, 4: array<string, string>}> $tests what each test hit
      */
-    public function __construct(private readonly int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [])
+    /** @param int|null $interruptedBy a signal that cuts the run short, after the run is saved */
+    public function __construct(private readonly int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [], private readonly ?int $interruptedBy = null)
     {
     }
 
@@ -52,6 +53,10 @@ final class FakeRunner implements ProcessRunner
             $probes = [0 => new Probe(7, true, 'Order->total', 7, 11), 1 => new Probe(8, true, 'Order->total', 8, 8), 2 => new Probe(11, false, 'Order->total', 0, 0)];
             new InstrumentationCache($environment['SONDA_CACHE'])->store('order', new InstrumentationResult('<?php', $probes));
             new Run($environment['SONDA_CACHE'], ['o' => [$order, 'order']], ['o' => $this->hits], testRecords($this->tests), $this->problems)->saveIn($environment['SONDA_OUT']);
+        }
+
+        if ($this->interruptedBy !== null) {
+            throw new Interrupted($this->interruptedBy);
         }
 
         return $this->status;
@@ -483,6 +488,22 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and(array_slice($configured->command, -1)[0])->toStartWith('--configuration=' . $root . '/.sonda-')
         ->and($series->command[1])->toBe('vendor/bin/phpunit')
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
+});
+
+it('removes the generated configuration and the runs of a run a signal cuts short, measuring nothing', function (): void {
+    $root = fakeProject();
+    touch($root . '/vendor/bin/paratest');
+    mkdir($root . '/tests/Unit', 0777, true);
+    mkdir($root . '/tests/Feature');
+    $runner = new FakeRunner(interruptedBy: SIGINT);
+    $output = memoryStream();
+
+    expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, $output))
+        ->toThrow(new Interrupted(SIGINT))
+        ->and($runner->generatedConfiguration)->not->toBe('')
+        ->and(glob($root . '/.sonda-*'))->toBe([])
+        ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
+        ->and(streamContents($output))->toBe('');
 });
 
 it('looks in the directories given in parallel for the test files of the suffixes given to the runner, as it would', function (): void {
