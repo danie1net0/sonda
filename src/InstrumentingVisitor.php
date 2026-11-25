@@ -8,7 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Closure, ConstFetch, Empty_, FuncCall, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassLike, ClassMethod, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Namespace_, Nop, Switch_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -815,8 +815,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Inside isset(), empty() and the left side of `??`, PHP fetches the chain of keys and properties
      * without warning of an undefined one; not the keys themselves, the arguments of a call, nor the
-     * object of a call, which it fetches as anywhere else. Before a `?->`, an undefined variable gives
-     * no warning either when the access is fetched so, or anywhere in the chain of isset() and empty().
+     * object of a call or the class of a static property, which it fetches as anywhere else (an
+     * undefined `$class` in `isset($class::$property)` warns). Before a `?->`, an undefined variable
+     * gives no warning either when the access is fetched so, or anywhere in the chain of isset() and
+     * empty(), the class of a static property included: `isset($user?->type::$default)` is silent.
      * Passed to a function the value would warn: `?? null` keeps it silent where PHP is.
      *
      * @param bool $isFetchedSilently whether PHP fetches the expression without warning
@@ -834,6 +836,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         if ($expression instanceof MethodCall || $expression instanceof NullsafeMethodCall) {
             $this->silence($expression->var, false, $isIssetChain);
+        }
+
+        if ($expression instanceof StaticPropertyFetch && $expression->class instanceof Expr) {
+            $this->silence($expression->class, false, $isIssetChain);
         }
     }
 

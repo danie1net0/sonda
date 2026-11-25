@@ -2550,6 +2550,13 @@ it('warns of an undefined value around ?-> where PHP does, and only there, insid
     'a variable before ?-> before a call on the left of ??' => ["\$user?->profile->address() ?? 'none'"],
     'a variable before ?-> of a call before ?-> of a call on the left of ??' => ["\$user?->profile()?->address() ?? 'none'"],
     'a variable before ?-> on the right of ??' => ["\$fallback ?? \$user?->name"],
+    'a variable before ?-> in the class of a static property in isset' => ['isset($user?->type::$default)'],
+    'a variable before ?-> of a call in the class of a static property in isset' => ['isset($user?->type()::$default)'],
+    'a variable before ?-> in the class of a static property before a key in isset' => ["isset(\$user?->type::\$defaults['k'])"],
+    'a variable before ?-> in the class of a static property in empty' => ['empty($user?->type::$default)'],
+    'a property before ?-> in the class of a static property in isset' => ['isset($user->profile?->type::$default)'],
+    'a variable before ?-> in the class of a static property on the left of ??' => ["\$user?->type::\$default ?? 'none'"],
+    'a static property of a named class in isset' => ['isset(\stdClass::$missing)'],
 ]);
 
 it('leaves loud the key PHP fetches as the object of a ?-> method call in isset, and the operands of &&', function (): void {
