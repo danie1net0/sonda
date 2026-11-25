@@ -1580,6 +1580,24 @@ it('probes the leftmost operand when it has a line of its own', function (): voi
         ]);
 });
 
+it('probes a left operand on a line whose only probes are in operands evaluated on some paths', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $r = [$x && ($c
+        ? 1
+        : 2), $a
+        || $b];
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$r = [$x && ({o1}{o2}$c
+        ? {o3}1{c}
+        : {o4}2{c}{c}{c}), {o6}$a{c}
+        || {o5}$b{c}];
+    PHP . "\n"));
+});
+
 it('wraps the whole ?? when its left side has a line of its own, keeping that side silent', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
