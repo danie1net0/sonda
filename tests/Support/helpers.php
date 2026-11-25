@@ -6,7 +6,7 @@ use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Data\ProcessedCodeCoverageData;
 use SebastianBergmann\CodeCoverage\Serialization\Unserializer;
 use SebastianBergmann\CodeCoverage\StaticAnalysis\{Registry, SourceAnalyser};
-use Sonda\Cli\ProcessRunner;
+use Sonda\Cli\{ProcessRunner, Signals};
 use Sonda\Git\Git;
 use Sonda\Report\Compat\CoverageApis;
 use Sonda\{Filesystem, Hits, Instrumenter, Probe, TestRecords};
@@ -245,6 +245,87 @@ class RecordingRunner implements ProcessRunner
         $this->directory = $directory;
 
         return $this->status;
+    }
+}
+
+/**
+ * Stands in for the signals of the system, for Sonda\Cli\Signals: the test sends a signal with
+ * send(), and says what each wait for a process gives. The numbers are those of the signals,
+ * which pcntl may not be there to name.
+ */
+final class FakeSignalSystem
+{
+    /** @var list<string> the calls Signals made, in order */
+    public array $calls = [];
+
+    /** @var list<array{0: int, 1: int, 2: int}> what each wait gives: its result, the status it sets, the last error after it */
+    public array $waits = [];
+
+    /** @var array<int, list<int>> signals to send as the wait of that index begins */
+    public array $sendDuringWait = [];
+
+    /** @var list<int> signals that come as soon as Signals sets their handler */
+    public array $sendOnSet = [];
+
+    private int $lastError = 0;
+
+    /** @param array<int, callable|int> $handlers */
+    public function __construct(public array $handlers = [])
+    {
+    }
+
+    public function signals(): Signals
+    {
+        return new Signals(
+            [1, 2, 15],
+            fn (int $signal): callable|int => $this->handlers[$signal] ?? 0,
+            function (int $signal, callable|int $handler, bool $restartsCalls): bool {
+                $this->calls[] = 'set ' . $signal . ' ' . (is_int($handler) ? (string) $handler : 'handler') . ($restartsCalls ? ' restarting' : '');
+                $this->handlers[$signal] = $handler;
+                $this->sendPendingOnSet($signal);
+
+                return true;
+            },
+            function (): bool {
+                $this->calls[] = 'dispatch';
+
+                return true;
+            },
+            function (int $pid, int &$status): int {
+                $index = count(array_filter($this->calls, static fn (string $call): bool => str_starts_with($call, 'wait ')));
+                $this->calls[] = 'wait ' . $pid;
+
+                foreach ($this->sendDuringWait[$index] ?? [] as $signal) {
+                    $this->send($signal);
+                }
+
+                [$result, $status, $this->lastError] = $this->waits[$index];
+
+                return $result;
+            },
+            fn (): int => $this->lastError,
+        );
+    }
+
+    /** A signal coming: what handles it now gets it, as pcntl would give it. */
+    public function send(int $signal): void
+    {
+        $this->calls[] = 'signal ' . $signal;
+        $handler = $this->handlers[$signal] ?? 0;
+
+        if (is_callable($handler)) {
+            $handler($signal, ['signo' => $signal]);
+        }
+    }
+
+    private function sendPendingOnSet(int $signal): void
+    {
+        if (! in_array($signal, $this->sendOnSet, true) || ! is_callable($this->handlers[$signal])) {
+            return;
+        }
+
+        $this->sendOnSet = array_values(array_diff($this->sendOnSet, [$signal]));
+        $this->send($signal);
     }
 }
 
