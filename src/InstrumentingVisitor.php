@@ -887,13 +887,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * What `__METHOD__` gives: that of the function the code is in, but right in the body of a class,
-     * which PHP takes as in no function, even one the class is declared in, if no class has it.
+     * which PHP takes as in no function, even one the class is declared in, if no class has it. At the
+     * top of the file it is empty.
      */
     private function methodName(): string
     {
-        $function = $this->scope['node'];
-
-        if ($this->class instanceof ClassLike && ($function === null || $function instanceof Function_)) {
+        if ($this->class instanceof ClassLike && $this->scope['node'] instanceof Function_) {
             return '';
         }
 
@@ -1202,9 +1201,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $line = array_shift($lines);
-
-        $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line, $lines)), $node);
+        $this->wrapAfter($this->probe(new Probe($lines[0], false, $this->currentFunction(), $lines[0], $lines[0], array_slice($lines, 1))), $node);
     }
 
     /**

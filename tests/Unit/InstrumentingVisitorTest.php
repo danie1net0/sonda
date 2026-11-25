@@ -2450,7 +2450,7 @@ it('folds the names of where the code is to the values PHP gives them', function
     $cases['a closure of a function'] = ['namespace App;', '__FUNCTION__', '{closure:App\\f():3}', 'function f() { return function ($x) { %s }; }'];
     $cases['a closure of a method'] = ['namespace App;', '__FUNCTION__', '{closure:App\\A::f():3}', 'class A { function f() { return function ($x) { %s }; } }'];
     $cases['a closure of a closure'] = ['', '__FUNCTION__', '{closure:{closure:/project/src/File.php:2}:3}', "\$f = function () {\nreturn function (\$x) { %s }; };"];
-    $cases['a closure of an arrow function'] = ['', '__FUNCTION__', '{closure:{closure:/project/src/File.php:2}:2}', '$f = fn () => function ($x) { %s };'];
+    $cases['a closure of an arrow function'] = ['', '__FUNCTION__', '{closure:{closure:/project/src/File.php:2}:3}', "\$f = fn () =>\nfunction (\$x) { %s };"];
     $cases['a closure on the line of its keyword'] = ['', '__FUNCTION__', '{closure:/project/src/File.php:3}', "\$f = static\nfunction (\$x) { %s };"];
     $cases['self'] = ['namespace App;', 'self::class', 'App\\A', 'class A { function f($x) { %s } }'];
     $cases['parent'] = ['namespace App; use Lib\\Base;', 'parent::class', 'Lib\\Base', 'class A extends Base { function f($x) { %s } }'];
@@ -2600,6 +2600,7 @@ it('leaves out of the lines past a match those of nested functions but the first
     PHP . "\n");
 
     expect($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3, [6]))
+        ->and(instrumentCode("<?php\nreturn \$c ? g(match (\$a) { 1 => 1, default => 2 },\n    \$a) : 0;\n")[1][5])->toEqual(new Probe(3, false, '{main}', 3, 3))
         ->and($code)->toContain(expected("{p1}\$y = match ({a}\$a{z10})"))
         ->and($code)->toContain(expected("{p2}match ({a}\$a{z14}) { {o15}1{c} => {o16}1{c}, default => {o17}2{c} };"));
 });
