@@ -223,6 +223,17 @@ it('ends the arguments of a directive at their own closing parenthesis, past the
     MARKED);
 });
 
+it('ends the arguments of a directive at their own closing parenthesis, past the parentheses inside PHP comments', function (): void {
+    $template = "@if (\$a /* ( */)\n{{ \$b }}\n@if (\$c // (\n)\n{{ \$d }}\n@if (\$e # (\n)\n{{ \$f }}\n@if (\$g / 2 > (1))\n{{ \$h }}";
+
+    expect(markedTemplate($template))->toBe(
+        "|---SONDA:1-1-1---|@if (\$a /* ( */)\n|---SONDA:2-2-2---|{{ \$b }}\n"
+        . "|---SONDA:3-4-3---|@if (\$c // (\n)\n|---SONDA:5-5-5---|{{ \$d }}\n"
+        . "|---SONDA:6-7-6---|@if (\$e # (\n)\n|---SONDA:8-8-8---|{{ \$f }}\n"
+        . "|---SONDA:9-9-9---|@if (\$g / 2 > (1))\n|---SONDA:10-10-10---|{{ \$h }}",
+    );
+});
+
 it('maps the constructs after a parenthesis that a string inside a directive opens', function (): void {
     $compiler = bladeCompiler();
     $template = "<div>\n@if(str_starts_with(\$phone, '('))\n    <p>{{ \$phone }}</p>\n@endif\n@error('phone')\n    <span>{{ \$message }}</span>\n@enderror\n@if(\$show)\n    <p>{{ \$name }}</p>\n@endif\n<p>{{ rtrim(\$phone, ')') }}</p>\n</div>\n";
