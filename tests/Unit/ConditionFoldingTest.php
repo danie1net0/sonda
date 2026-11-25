@@ -157,6 +157,7 @@ it('ends the folding at a condition PHP compiles as written, on its own line', f
     'the class of self:: where PHP does not know it' => ['self::class'],
     'the class of parent:: where PHP does not know it' => ['parent::class'],
     'a deprecated constant of PHP' => ['E_STRICT'],
+    'a constant of PHP that holds a resource' => ['STDIN'],
     'the class of the code in a trait' => ['__CLASS__'],
 ]);
 

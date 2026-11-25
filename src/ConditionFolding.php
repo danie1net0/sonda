@@ -33,7 +33,7 @@ use function is_numeric;
  *
  * PHP folds what the evaluator of php-parser does, with the scalar casts (not of a float to a
  * string) and the constants it knows while compiling: `true`, `false` and `null`; its own constants,
- * but the deprecated ones, by a name that no namespace makes it look up at run time (`\PHP_INT_MAX`,
+ * but the deprecated ones and those holding a resource, by a name that no namespace makes it look up at run time (`\PHP_INT_MAX`,
  * `PHP_INT_MAX` in the global namespace or imported by `use const`); `Name::class`, by the name
  * the imports and the namespace give the class; `self::class` and `parent::class` where it knows
  * the class, as for its constants; the magic constants, empty or a name where the code is, but
@@ -329,12 +329,16 @@ final readonly class ConditionFolding
         return constant($resolved->toString());
     }
 
-    /** Whether PHP folds one of its constants: not a constant of the user, nor a deprecated one, whose use warns. */
+    /**
+     * Whether PHP folds one of its constants: not a constant of the user, nor a deprecated one, whose
+     * use warns, nor one that holds a resource, as `STDIN` does, which PHP folds only to a value
+     * that is not an object.
+     */
     private function isFoldedConstant(string $name): bool
     {
         foreach (get_defined_constants(true) as $extension => $constants) {
             if ($extension !== 'user' && array_key_exists($name, $constants)) {
-                return ! new ReflectionConstant($name)->isDeprecated();
+                return ! is_resource($constants[$name]) && ! new ReflectionConstant($name)->isDeprecated();
             }
         }
 
