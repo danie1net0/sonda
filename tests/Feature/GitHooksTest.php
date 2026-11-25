@@ -196,3 +196,44 @@ it('formats the conclusion of a cherry-pick, which is no merge', function (array
         ->and($output)->toContain('Code formatted successfully!')
         ->and(Git::run($repository, ['show', ':a.php']))->toBe('formatted');
 })->with('hook shells');
+
+it('leaves out of the stage what the user did not stage of a file, formatted or not', function (array $shell): void {
+    $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
+    // [a].php is staged in part, as git add -p leaves it; as a pathspec it would match a.php, staged in full.
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/a.php', 'base');
+    file_put_contents($repository . '/[a].php', 'base');
+    commitAll($repository);
+    file_put_contents($repository . '/a.php', 'raw');
+    file_put_contents($repository . '/[a].php', 'staged');
+    Git::run($repository, ['add', '--', 'a.php', '[a].php']);
+    file_put_contents($repository . '/[a].php', "staged\nnot staged");
+
+    [$status, $output] = commandStatusAndOutput([...$shell, $hook], $repository, environmentWithFormattingComposer());
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toContain('Code formatted successfully!')
+        ->and(Git::run($repository, ['show', ':[a].php']))->toBe('staged')
+        ->and(Git::run($repository, ['show', ':a.php']))->toBe('formatted')
+        ->and(file_get_contents($repository . '/[a].php'))->toBe('formatted')
+        ->and($output)->toContain('[a].php has changes left out of the stage: its formatting stays in the working copy.');
+})->with('hook shells');
+
+it('stages nothing of a file the formatting leaves as it was, staged in part', function (array $shell): void {
+    $hook = dirname(__DIR__, 2) . '/.husky/pre-commit';
+    $repository = TemporaryDirectory::create();
+    gitRepository($repository);
+    file_put_contents($repository . '/a.php', 'base');
+    commitAll($repository);
+    file_put_contents($repository . '/a.php', 'staged');
+    Git::run($repository, ['add', 'a.php']);
+    file_put_contents($repository . '/a.php', "staged\nnot staged");
+
+    [$status, $output] = commandStatusAndOutput([...$shell, $hook], $repository, environmentWithComposer(0));
+
+    expect($status)->toBe(0, $output)
+        ->and(Git::run($repository, ['show', ':a.php']))->toBe('staged')
+        ->and(file_get_contents($repository . '/a.php'))->toBe("staged\nnot staged")
+        ->and($output)->toContain('a.php has changes left out of the stage');
+})->with('hook shells');

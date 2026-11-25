@@ -15,12 +15,31 @@ if [ -z "$(git diff --cached --name-only --diff-filter=d)" ]; then
     exit 0
 fi
 
+# The names end with a NUL, which no name holds: a space, a quote or an accent (which git quotes in
+# its list of one name a line) reaches git as it is. And each is a name, not a pattern: as a
+# pathspec, [a].php would be a.php, which may not be staged.
+#
+# Only a file staged in full goes back to the stage, and which ones are is known before the
+# formatting, which changes them all: git add would also stage what the user left out of a file
+# (git add -p), so a file with changes the stage does not hold stays as it was staged.
+staged_in_full=$(mktemp) || exit 1
+trap 'rm -f "$staged_in_full"' EXIT
+git diff --cached --name-only -z --diff-filter=d | xargs -0 sh -c '
+for name do
+    if git --literal-pathspecs diff --quiet -- "$name"; then
+        printf "%s\0" "$name"
+        continue
+    fi
+
+    printf "%s has changes left out of the stage: its formatting stays in the working copy.\n" "$name" >&2
+done
+' sh > "$staged_in_full" || exit 1
+
 echo "Formatting code..."
 run_composer_script format || exit 1
 
-# The names end with a NUL, which no name holds: a space, a quote or an accent (which git quotes in
-# its list of one name a line) reaches git add as it is. And each is a name, not a pattern: as a
-# pathspec, [a].php would add a.php, which was not staged.
-git diff --cached --name-only -z --diff-filter=d | xargs -0 git --literal-pathspecs add -- || exit 1
+if [ -s "$staged_in_full" ]; then
+    xargs -0 git --literal-pathspecs add -- < "$staged_in_full" || exit 1
+fi
 
 echo "Code formatted successfully!"
