@@ -59,7 +59,9 @@ parte, o valor iria para o runner, então o Sonda recusa. Qualquer outro argumen
 Tudo depois do `--` também vai para o runner, mesmo o que parece opção do Sonda, menos o
 `--bootstrap`, que continua cedendo ao do Sonda; depois de um segundo `--`, tudo vai intocado. O
 PHPUnit aceita abreviação das suas opções (`--boot=x` por `--bootstrap=x`), que o Sonda não veria:
-escreva `--bootstrap` e `--configuration` por extenso, ou o Sonda recusa a abreviação. Vários caminhos (`sonda test tests/Unit tests/Feature/Actions`) rodam em
+escreva `--bootstrap` e `--configuration` por extenso, ou o Sonda recusa a abreviação. Recusa
+também a abreviação de uma opção cujo valor vem à parte (`--filt Order` por `--filter Order`), cujo
+valor o Sonda tomaria por caminho de teste; com o valor junto (`--filt=Order`), ela passa. Vários caminhos (`sonda test tests/Unit tests/Feature/Actions`) rodam em
 paralelo do mesmo jeito: o ParaTest só aceita um na linha de comando, então o Sonda os põe num
 `phpunit.xml` gerado ao lado do do projeto, apagado no fim.
 

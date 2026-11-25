@@ -177,3 +177,42 @@ it('takes the suffixes of the test files from every --test-suffix, the runner it
     'without a value' => [['--test-suffix'], ['Test.php', '.phpt']],
     'empty' => [['--test-suffix='], ['Test.php', '.phpt']],
 ]);
+
+it('refuses an abbreviation of an option whose value comes apart, which the runner expands and Sonda would take for a test path', function (string $abbreviation, string $expansions): void {
+    expect(fn (): TestSelection => TestSelection::of(['--no-progress', $abbreviation, 'Short', 'tests/Unit']))
+        ->toThrow(InvalidArgumentException::class, "The option {$abbreviation} may stand for {$expansions}, whose value Sonda must tell apart from the test paths: write the option in full.");
+})->with([
+    ['--filt', '--filter'],
+    ['--testdox-h', '--testdox-html'],
+    ['--testsu', '--testsuite'],
+    ['--exclude-g', '--exclude-group'],
+    ['--exclude-test', '--exclude-testsuite'],
+    ['--log-j', '--log-junit'],
+    ['--shard-test-distribution-s', '--shard-test-distribution-seed'],
+    ['--test-s', '--test-suffix'],
+    ['--exclude-', '--exclude-group or --exclude-filter or --exclude-testsuite'],
+]);
+
+it('keeps an abbreviation whose value is inline, which goes with it whatever the runner expands it to', function (): void {
+    expect(TestSelection::of(['--filt=Short', 'tests/Unit']))->toEqual(new TestSelection(['--filt=Short'], ['tests/Unit']));
+});
+
+/** @return Generator<string, array{string}> */
+function runnerFlags(): Generator
+{
+    // Every flag of the installed PHPUnit, some spelled like an abbreviation of an option with a value (--testdox, --list-tests).
+    foreach (new ReflectionClass(Builder::class)->getConstant('LONG_OPTIONS') as $option) {
+        if (! str_ends_with($option, '=')) {
+            yield $option => ['--' . $option];
+        }
+    }
+
+    // Pest's, a single dash, and options of the runners Sonda does not know.
+    foreach (['--coverage', '--parallel', '-', '-v', '--unknown'] as $option) {
+        yield $option => [$option];
+    }
+}
+
+it('takes a flag of the runner for no abbreviation, even one spelled like one', function (string $flag): void {
+    expect(TestSelection::of([$flag, 'tests/Unit']))->toEqual(new TestSelection([$flag], ['tests/Unit']));
+})->with(runnerFlags());

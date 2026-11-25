@@ -6,7 +6,7 @@ namespace Sonda\Project;
 
 use InvalidArgumentException;
 
-use function in_array, str_starts_with, substr;
+use function implode, in_array, str_contains, str_starts_with, substr;
 
 /** The test paths among the arguments handed to the runner, apart from its options and its configuration file. */
 final readonly class TestSelection
@@ -43,6 +43,14 @@ final readonly class TestSelection
      * @var list<string>
      */
     private const array SUITE_FILTERS = ['--testsuite', '--exclude-testsuite'];
+
+    /**
+     * Flags of the runners spelled as an abbreviation of an option with a value: `--testdox` is a
+     * flag of its own, not `--testdox-html` cut short. `--coverage` is Pest's.
+     *
+     * @var list<string>
+     */
+    private const array FLAGS_LIKE_ABBREVIATIONS = ['--coverage', '--list-tests', '--random-order', '--testdox'];
 
     /**
      * The suffixes of the test files PHPUnit looks for in a directory of its command line when
@@ -104,6 +112,7 @@ final readonly class TestSelection
                 continue;
             }
 
+            self::refuseAbbreviation($argument);
             $options[] = $argument;
 
             if ($next !== null && self::takesValue($argument, $next, $pest, $parallel)) {
@@ -165,6 +174,27 @@ final readonly class TestSelection
     private static function isInlineSuiteFilter(string $argument): bool
     {
         return array_any(self::SUITE_FILTERS, static fn (string $filter): bool => str_starts_with($argument, $filter . '='));
+    }
+
+    /**
+     * An abbreviation of a long option whose value comes apart, as `--filt Short`, stops the command:
+     * PHPUnit and Pest expand it, and would read the next argument as its value, which Sonda would
+     * take for a test path. ParaTest expands none. Inline, as `--filt=Short`, the value goes with
+     * the option whatever it stands for.
+     */
+    private static function refuseAbbreviation(string $argument): void
+    {
+        if (! str_starts_with($argument, '--') || str_contains($argument, '=') || in_array($argument, [...self::VALUE_OPTIONS, ...self::FLAGS_LIKE_ABBREVIATIONS], true)) {
+            return;
+        }
+
+        $expansions = array_filter([...self::VALUE_OPTIONS, ...self::SUITE_FILTERS], static fn (string $option): bool => str_starts_with($option, $argument));
+
+        if ($expansions === []) {
+            return;
+        }
+
+        throw new InvalidArgumentException("The option {$argument} may stand for " . implode(' or ', $expansions) . ', whose value Sonda must tell apart from the test paths: write the option in full.');
     }
 
     /** @return array{non-empty-string, int} */
