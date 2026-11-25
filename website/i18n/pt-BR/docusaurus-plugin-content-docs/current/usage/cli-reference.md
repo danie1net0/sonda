@@ -30,7 +30,7 @@ linhas e de branches do `<source>` do `phpunit.xml`. Nada é instalado no projet
 |---|---|
 | `--html=<dir>` | grava o relatório HTML |
 | `--clover=<arquivo>` | grava o relatório Clover |
-| `--cov=<arquivo>` | grava o `.cov` do php-code-coverage, que serve a qualquer outro formato |
+| `--cov=<arquivo>` | grava o `.cov` do php-code-coverage, que serve a qualquer outro formato; no PHPUnit 12 e 13, um relatório refeito a partir dele não tem os branches de uma view do Blade (veja as [limitações conhecidas](../known-limits.md)) |
 | `--cobertura=<arquivo>` | grava o relatório Cobertura, o formato que o GitLab lê para marcar a cobertura no diff do MR |
 | `--code-quality=<arquivo>` | grava o que ficou descoberto como relatório de Code Quality do GitLab: cada trecho de linhas e cada branch sem teste vira um apontamento no diff do MR. Com `--changed` ou `--files`, só o que o veredito cobra; sem eles, o projeto inteiro. Os caminhos partem da raiz do repositório |
 | `--text` | lista a cobertura de cada arquivo depois do total |

@@ -42,7 +42,8 @@ Lists are separated by `PATH_SEPARATOR` (`:` on Linux and macOS).
 ## The report
 
 `report.php` merges the runs of a directory and writes a php-code-coverage `.cov` file, which
-serves any other format:
+serves any other format (a Blade view keeps its branches there only under PHPUnit 11.5: see the
+[known limits](../known-limits.md)):
 
 ```bash
 php vendor/ddr/sonda/report.php /tmp/sonda/runs app coverage.cov app/Providers

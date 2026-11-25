@@ -42,7 +42,8 @@ Listas são separadas por `PATH_SEPARATOR` (`:` no Linux e no macOS).
 ## O relatório
 
 O `report.php` junta as execuções de um diretório e grava um `.cov` do php-code-coverage, que serve
-a qualquer outro formato:
+a qualquer outro formato (uma view do Blade só guarda nele os branches no PHPUnit 11.5: veja as
+[limitações conhecidas](../known-limits.md)):
 
 ```bash
 php vendor/ddr/sonda/report.php /tmp/sonda/runs app coverage.cov app/Providers
