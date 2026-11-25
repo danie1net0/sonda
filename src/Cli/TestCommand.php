@@ -10,7 +10,7 @@ use Sonda\{ComposerFiles, Filesystem, Run, Scope};
 use Sonda\Git\{ChangedLines, ChangedPaths, Git};
 use Sonda\Project\{AffectedTests, DirectRequires, IncludedFiles, Runner, SuiteConfiguration, TestConfiguration, TestMap, TestSelection, ViewFolders};
 use Sonda\Report\Compat\CoverageApis;
-use Sonda\Report\{ChangeCoverage, CodeQuality, CoverageBuilder, TextSummary, Uncovered};
+use Sonda\Report\{ChangeCoverage, CodeQuality, CoverageBuilder, TextSummary, Uncovered, UnparsableFiles};
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Report\{Clover, Cobertura};
 use SebastianBergmann\CodeCoverage\Report\Html\Facade;
@@ -138,7 +138,7 @@ final readonly class TestCommand
         $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runsDirectory, $affectedTests ?? []);
 
         try {
-            [$run, $coverage] = $this->measure($options, $configuration, $selection->filesOf($reported), $runsDirectory);
+            [$run, $coverage, $unparsable] = $this->measure($options, $configuration, $selection->filesOf($reported), $runsDirectory);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "\nNo coverage data: {$runtimeException->getMessage()}\n");
 
@@ -149,9 +149,9 @@ final readonly class TestCommand
             $this->updateTestMap($mapPath, $projectRoot, $run, $output);
         }
 
-        $status = $this->report($options, $run, $coverage, $status, $projectRoot, $output);
+        $status = $this->report($options, $run, $coverage, $unparsable, $status, $projectRoot, $output);
 
-        return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $status, $projectRoot, $output);
+        return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $unparsable, $status, $projectRoot, $output);
     }
 
     /** The private directory of the project's runs, as the real path php-code-coverage keeps. */
@@ -192,11 +192,12 @@ final readonly class TestCommand
     }
 
     /**
-     * The coverage of what the tests wrote. The runs directory goes away either way.
+     * The coverage of what the tests wrote, and the files of it php-parser cannot read, which the
+     * report leaves out: its analysis cannot read them either. The runs directory goes away either way.
      *
      * @param list<string> $sourceFiles
      *
-     * @return array{Run, CodeCoverage}
+     * @return array{Run, CodeCoverage, array<string, string>}
      *
      * @throws RuntimeException when the tests wrote no coverage
      */
@@ -205,11 +206,13 @@ final readonly class TestCommand
         try {
             MemoryLimit::raiseTo($configuration->memoryLimit);
             $run = Run::loadDirectory($runsDirectory);
-            $coverage = CoverageBuilder::build($run, $sourceFiles, $options->coveredBy);
+            $unparsable = UnparsableFiles::among($run, $sourceFiles);
+            $coverage = CoverageBuilder::build($run, array_values(array_diff($sourceFiles, array_keys($unparsable))), $options->coveredBy);
 
             $measured = [];
             $measured[] = $run;
             $measured[] = $coverage;
+            $measured[] = $unparsable;
 
             return $measured;
         } finally {
@@ -236,16 +239,21 @@ final readonly class TestCommand
     /**
      * The summary, the warnings and the reports of the run, and whether a floor failed it.
      *
-     * @param resource $output
+     * @param array<string, string> $unparsable what php-parser said of each file it cannot read
+     * @param resource              $output
      *
      * @return int the exit code so far
      */
-    private function report(TestOptions $options, Run $run, CodeCoverage $coverage, int $status, string $projectRoot, $output): int
+    private function report(TestOptions $options, Run $run, CodeCoverage $coverage, array $unparsable, int $status, string $projectRoot, $output): int
     {
         fwrite($output, "\n" . $this->summary($coverage) . "\n");
 
         foreach ($run->problems as $problem) {
             fwrite($output, "Warning: {$problem}\n");
+        }
+
+        foreach ($unparsable as $file => $error) {
+            fwrite($output, 'Warning: php-parser cannot read ' . Filesystem::relative($file, $projectRoot) . ", so the report leaves it out: {$error}\n");
         }
 
         if ($options->text) {
@@ -264,11 +272,12 @@ final readonly class TestCommand
      *
      * @param array<string, list<int>|null> $changes
      * @param list<string>|null             $checkedFiles
+     * @param array<string, string>         $unparsable   the files php-parser cannot read, which the report has nothing of
      * @param resource                      $output
      *
      * @return int the exit code
      */
-    private function verdict(TestOptions $options, CodeCoverage $coverage, array $changes, ?array $checkedFiles, int $status, string $projectRoot, $output): int
+    private function verdict(TestOptions $options, CodeCoverage $coverage, array $changes, ?array $checkedFiles, array $unparsable, int $status, string $projectRoot, $output): int
     {
         if ($checkedFiles === null) {
             // The gaps of the whole project only when the whole project is what was asked about: with
@@ -293,28 +302,41 @@ final readonly class TestCommand
             return $status;
         }
 
-        $this->describeGaps($change, $projectRoot, $output);
+        $this->describeGaps($change, $unparsable, $projectRoot, $output);
 
         return $status === 0 ? 1 : $status;
     }
 
     /**
-     * What the files checked leave uncovered, and those of them the report could not measure.
+     * What the files checked leave uncovered, and those of them the report could not measure: the
+     * files php-parser cannot read, and the views no test rendered.
      *
-     * @param resource $output
+     * @param array<string, string> $unparsable
+     * @param resource              $output
      */
-    private function describeGaps(ChangeCoverage $change, string $projectRoot, $output): void
+    private function describeGaps(ChangeCoverage $change, array $unparsable, string $projectRoot, $output): void
     {
         if ($change->uncovered !== []) {
             fwrite($output, "Uncovered:\n" . Uncovered::describe($change->uncovered, $projectRoot) . "\n");
         }
 
-        if ($change->unmeasured === []) {
+        $unreadable = array_values(array_filter($change->unmeasured, static fn (string $file): bool => isset($unparsable[$file])));
+        $this->listUnmeasured('Not measured, as php-parser cannot read them', $unreadable, $projectRoot, $output);
+        $this->listUnmeasured('Not measured, as no test rendered them', array_values(array_diff($change->unmeasured, $unreadable)), $projectRoot, $output);
+    }
+
+    /**
+     * @param list<string> $files
+     * @param resource     $output
+     */
+    private function listUnmeasured(string $heading, array $files, string $projectRoot, $output): void
+    {
+        if ($files === []) {
             return;
         }
 
-        $files = array_map(static fn (string $file): string => Filesystem::relative($file, $projectRoot), $change->unmeasured);
-        fwrite($output, "Not measured, as no test rendered them:\n" . implode("\n", $files) . "\n");
+        $relative = array_map(static fn (string $file): string => Filesystem::relative($file, $projectRoot), $files);
+        fwrite($output, "{$heading}:\n" . implode("\n", $relative) . "\n");
     }
 
     /**

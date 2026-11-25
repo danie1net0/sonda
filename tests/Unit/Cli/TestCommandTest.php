@@ -579,6 +579,27 @@ it('fails on a checked view no test rendered, which it cannot measure, and names
         ->and($bothOutput)->toEndWith("Uncovered:\napp/Order.php: lines 8; branches 8\nNot measured, as no test rendered them:\nresources/views/home.blade.php\n");
 });
 
+it('fails on a checked file php-parser cannot read, which nothing measures, and names it apart from the views no test rendered', function (): void {
+    $root = laravelProject();
+    file_put_contents($root . '/app/Broken.php', "<?php\n\nfunction broken( {\n");
+
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--files=app/Order.php,app/Broken.php,resources/views/home.blade.php']), TemporaryDirectory::create());
+
+    expect($status)->toBe(1)
+        ->and($output)->toMatch('#^\nCoverage: lines 3/3 \(100\.00%\), branches 2/2 \(100\.00%\)\nWarning: php-parser cannot read app/Broken\.php, so the report leaves it out: Syntax error, [^\n]+ on line 3\n#')
+        ->and($output)->toEndWith("Not measured, as php-parser cannot read them:\napp/Broken.php\nNot measured, as no test rendered them:\nresources/views/home.blade.php\n");
+});
+
+it('leaves out of the whole-project report a file php-parser cannot read, saying so, as the analysis of the report cannot read it either', function (): void {
+    $root = fakeProject();
+    file_put_contents($root . '/app/Broken.php', "<?php\n\nfunction broken( {\n");
+
+    [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse([]), TemporaryDirectory::create());
+
+    expect($status)->toBe(0)
+        ->and($output)->toMatch('#^\nCoverage: lines 3/3 \(100\.00%\), branches 2/2 \(100\.00%\)\nWarning: php-parser cannot read app/Broken\.php, so the report leaves it out: Syntax error, [^\n]+ on line 3\n$#');
+});
+
 it('measures the views of the packages and modules kept in the project, not of its dependencies', function (): void {
     $root = laravelProject();
     mkdir($root . '/packages/ui/resources/views', 0777, true);
