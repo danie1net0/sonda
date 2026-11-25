@@ -10,6 +10,8 @@ on:
       - 'tests/Fixtures/**'
       - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
+      - 'phpstan.neon.dist'
+      - 'pint.json'
       - 'composer.json'
       # Guarded by tests: ArchiveTest, GitIgnoreTest and GitHooksTest.
       - '.gitattributes'
@@ -25,6 +27,8 @@ on:
       - 'tests/Fixtures/**'
       - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
+      - 'phpstan.neon.dist'
+      - 'pint.json'
       - 'composer.json'
       # Guarded by tests: ArchiveTest, GitIgnoreTest and GitHooksTest.
       - '.gitattributes'
@@ -39,6 +43,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # In this workflow, not one of its own: semantic-release publishes after a run of run-tests that passed, and a push
+  # that failed Pint, PHPStan or Rector would release too.
+  phpstan:
+    name: phpstan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Install composer dependencies
+        uses: ramsey/composer-install@v4
+
+      # A style fix fails the check instead of coming as a commit of the CI: pint.json turns on risky
+      # rules (strict comparisons and parameters, modernizations) that change what the code does, and a
+      # commit pushed with the GITHUB_TOKEN starts no workflow, so no test, coverage or mutation gate would
+      # see it.
+      - name: Run Pint (test)
+        run: ./vendor/bin/pint --test
+
+      - name: Run PHPStan
+        run: ./vendor/bin/phpstan --error-format=github
+
+      # As composer check runs it: a change Rector would make fails the check.
+      - name: Run Rector (dry-run)
+        run: ./vendor/bin/rector process --dry-run --no-progress-bar
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
