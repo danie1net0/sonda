@@ -74,18 +74,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<ClassLike, ClassLike> the classes at the top of the file PHP may bind while compiling it; each holds itself */
     private SplObjectStorage $topLevelClasses;
 
-    /**
-     * @var array{name: string, local: bool, probedLines: array<int, int>} local: holds a `$__sonda` reference
-     *                                                                       (fast mode); probedLines: the lines
-     *                                                                       with a probe that runs whenever the
-     *                                                                       code the traversal is in does
-     */
+    /** @var array{name: string, local: bool} local: holds a `$__sonda` reference (fast mode) */
     private array $scope;
+
+    /** @var array<int, int> the lines with a probe that runs whenever the code the traversal is in does */
+    private array $probedLines = [];
+
+    /** @var SplObjectStorage<Node, array<int, int>> the probed lines in force before each function-like node */
+    private SplObjectStorage $enclosingFunctionProbedLines;
 
     /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>}> the class in force before each class node */
     private SplObjectStorage $enclosingClasses;
 
-    /** @var SplObjectStorage<Node, array{name: string, local: bool, probedLines: array<int, int>}> the scope in force before each function-like node */
+    /** @var SplObjectStorage<Node, array{name: string, local: bool}> the scope in force before each function-like node */
     private SplObjectStorage $enclosingScopes;
 
     /** Compiled Blade view: the code Blade writes around the template is not probed as decisions. */
@@ -129,7 +130,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     public function __construct(private readonly array $tokens, private readonly string $code, private readonly string $fileId, private readonly string $path, private readonly bool $strict, private readonly bool $fast, string $mainScope = '{main}')
     {
-        $this->scope = ['name' => $mainScope, 'local' => false, 'probedLines' => []];
+        $this->scope = ['name' => $mainScope, 'local' => false];
         $this->view = $mainScope !== '{main}';
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
@@ -140,6 +141,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingClasses = new SplObjectStorage();
         $this->topLevelClasses = new SplObjectStorage();
         $this->enclosingScopes = new SplObjectStorage();
+        $this->enclosingFunctionProbedLines = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
     }
 
@@ -257,12 +259,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         if (isset($this->enclosingScopes[$node])) {
             $this->scope = $this->enclosingScopes[$node];
-            unset($this->enclosingScopes[$node]);
+            $this->probedLines = $this->enclosingFunctionProbedLines[$node];
+            unset($this->enclosingScopes[$node], $this->enclosingFunctionProbedLines[$node]);
         }
 
-        // After the scope a function that is itself an operand restores, where the operand was entered.
+        // After the lines a function that is itself an operand restores, those from before the operand.
         if (isset($this->enclosingProbedLines[$node])) {
-            $this->scope['probedLines'] = $this->enclosingProbedLines[$node];
+            $this->probedLines = $this->enclosingProbedLines[$node];
             unset($this->enclosingProbedLines[$node]);
         }
 
@@ -625,7 +628,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterScope(Node $function, string $name, bool $local): void
     {
         $this->enclosingScopes[$function] = $this->scope;
-        $this->scope = ['name' => $name, 'local' => $local, 'probedLines' => []];
+        $this->enclosingFunctionProbedLines[$function] = $this->probedLines;
+        $this->scope = ['name' => $name, 'local' => $local];
+        // The body of a function does not run when the code around it does.
+        $this->probedLines = [];
     }
 
     private function enterIf(If_ $node): void
@@ -787,7 +793,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterShortCircuit(BinaryOp $node): void
     {
         $isCoalesce = $node instanceof Coalesce;
-        $leftNeedsLineProbe = ! isset($this->scope['probedLines'][$node->left->getStartLine()]) && ! $this->isShortCircuit($node->left);
+        $leftNeedsLineProbe = ! isset($this->probedLines[$node->left->getStartLine()]) && ! $this->isShortCircuit($node->left);
         $probesShortCircuit = $this->strict && ! $isCoalesce;
 
         $this->wrapConditional($node->right, true);
@@ -1245,19 +1251,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function wrapConditional(Expr $operand, bool $isBranch): void
     {
-        $probedLines = $this->scope['probedLines'];
+        $probedLines = $this->probedLines;
         $this->conditionalOperands[$operand] = $operand;
 
         $this->wrapExpression($operand, $isBranch);
 
-        $this->scope['probedLines'] = $probedLines;
+        $this->probedLines = $probedLines;
     }
 
     /** Inside a conditional operand, the line of its own probe counts as probed too. */
     private function enterConditionalOperand(Expr $operand): void
     {
-        $this->enclosingProbedLines[$operand] = $this->scope['probedLines'];
-        $this->scope['probedLines'][$operand->getStartLine()] = $operand->getStartLine();
+        $this->enclosingProbedLines[$operand] = $this->probedLines;
+        $this->probedLines[$operand->getStartLine()] = $operand->getStartLine();
     }
 
     /**
@@ -1522,7 +1528,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $id = $this->nextProbeId++;
 
         if ($probe->line !== null) {
-            $this->scope['probedLines'][$probe->line] = $probe->line;
+            $this->probedLines[$probe->line] = $probe->line;
         }
 
         $this->probes[$id] = $probe;

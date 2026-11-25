@@ -560,6 +560,14 @@ it('leaves out of an arrow function the lines only an operand evaluated on some 
     $nested = fn ($c) => fn () => $c
         ? 'a'
         : 'b';
+    $sum = fn () => [1,
+        $a
+        + $b,
+        2];
+    $and = fn () => [1,
+        $a
+        && $b,
+        2];
     PHP . "\n");
 
     $bodies = array_filter($probes, static fn (Probe $probe): bool => $probe->extraLines !== []);
@@ -571,6 +579,8 @@ it('leaves out of an arrow function the lines only an operand evaluated on some 
         [12, 13, 14],
         [15],
         [15, 17],
+        [18, 19, 20, 21],
+        [22, 23, 25],
     ]);
 });
 
@@ -1456,6 +1466,26 @@ it('probes every case from a constant PHP cannot fold while compiling on', funct
     PHP_WRAP . "\n"));
 });
 
+it('keeps the probes inside a case PHP compares as written', function (): void {
+    [$code] = instrumentCode(<<<'PHP_WRAP'
+    <?php
+    switch ($value) {
+        case $a
+            && $b:
+            break;
+    }
+    PHP_WRAP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP_WRAP'
+    <?php
+    {p0}switch ($value) {
+        case {o1}$a
+            && {o3}$b{c}{c}:
+            {p2}break;
+    }
+    PHP_WRAP . "\n"));
+});
+
 it('probes every case after one that runs code, which PHP compares on its own line, constants included', function (): void {
     [$code] = instrumentCode(<<<'PHP_WRAP'
     <?php
@@ -1735,6 +1765,24 @@ it('probes a left operand on a line whose only probes are in operands evaluated 
         ? {o3}1{c}
         : {o4}2{c}{c}{c}), {o6}$a{c}
         || {o5}$b{c}];
+    PHP . "\n"));
+});
+
+it('probes a left operand in a function whose line only the code around it has probed', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    f($c
+        ? 1
+        : function () { return [1,
+            $b || $d]; });
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}f({o1}$c
+        ? {o2}1{c}
+        : {o3}function () { {p4}return [1,
+            {o6}$b{c} || {o5}$d{c}]; }{c}{c});
     PHP . "\n"));
 });
 
