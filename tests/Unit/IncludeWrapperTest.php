@@ -183,7 +183,7 @@ it('hands the underlying stream to stream_select', function (): void {
     fclose($handle);
 });
 
-it('touches, changes the mode, the owner and the group of a file, and refuses values of the wrong kind', function (): void {
+it('touches, changes the mode, the owner and the group of a file', function (): void {
     $path = TemporaryDirectory::create() . '/file.txt';
     file_put_contents($path, 'x');
     wrapping(static fn (): ?string => null);
@@ -206,10 +206,24 @@ it('touches, changes the mode, the owner and the group of a file, and refuses va
         ->and($chmod)->toBeTrue()
         ->and($mode)->toBe(0o600)
         ->and(chown($path, $owner))->toBeTrue()
-        ->and(chgrp($path, $group))->toBeTrue()
-        ->and(chown($path, (string) posix_getpwuid($owner)['name']))->toBeTrue()
-        ->and(chgrp($path, (string) posix_getgrgid($group)['name']))->toBeTrue();
+        ->and(chgrp($path, $group))->toBeTrue();
 });
+
+it('changes the owner and the group of a file by their names', function (): void {
+    $path = TemporaryDirectory::create() . '/file.txt';
+    file_put_contents($path, 'x');
+    wrapping(static fn (): ?string => null);
+    $owner = posix_getpwuid((int) fileowner($path));
+    $group = posix_getgrgid((int) filegroup($path));
+
+    // A process run under an id the system does not list, as a container started with --user may be.
+    if ($owner === false || $group === false) {
+        $this->markTestSkipped('The owner or the group of the file has no name.');
+    }
+
+    expect(chown($path, $owner['name']))->toBeTrue()
+        ->and(chgrp($path, $group['name']))->toBeTrue();
+})->skip(! function_exists('posix_getpwuid'), 'posix is not installed.');
 
 it('fails to change the mode of a missing file, with the warning PHP gives', function (): void {
     $path = TemporaryDirectory::create() . '/missing.txt';
