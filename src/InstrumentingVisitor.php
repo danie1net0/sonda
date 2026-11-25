@@ -94,7 +94,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
 
-    /** @var array<int, int> object ids of ternaries and `??` whose value nothing uses on the line they end */
+    /** @var array<int, int> object ids of expressions whose value nothing uses on the line they end */
     private array $unusedValues = [];
 
     /** @var array<int, int> file positions where an expression interpolated in a string starts */
@@ -898,15 +898,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function markUnusedValue(Expr $expression): void
     {
-        if ($expression instanceof Assign && ! $expression->var instanceof List_ && ! $expression->var instanceof Array_) {
+        if ($expression instanceof Assign && ! $expression->var instanceof List_) {
             $this->markUnusedValue($expression->expr);
         }
 
-        if ($expression instanceof Ternary || $expression instanceof Coalesce) {
-            $id = spl_object_id($expression);
+        $id = spl_object_id($expression);
 
-            $this->unusedValues[$id] = $id;
-        }
+        $this->unusedValues[$id] = $id;
     }
 
     private function enterMatch(Match_ $node): void

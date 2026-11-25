@@ -1701,8 +1701,8 @@ it('leaves alone the match conditions PHP folds while compiling, and probes cons
     $label = match ($status) {
         -1
             => 'negative',
-        2 * 3, 'x' . 'y', __LINE__, "a{$status}" => 'folded',
         PHP_INT_MAX, Status::Active => 'constant',
+        2 * 3, 'x' . 'y', __LINE__, "a{$status}" => 'folded',
         default => 'other',
     };
     PHP_WRAP . "\n");
@@ -1712,8 +1712,8 @@ it('leaves alone the match conditions PHP folds while compiling, and probes cons
     {p0}$label = match ({o1}$status{c}) {
         -1
             => {o2}'negative'{c},
-        2 * 3, 'x' . 'y', __LINE__, {o3}"a{$status}"{c} => {o4}'folded'{c},
-        {o5}PHP_INT_MAX{c}, {o6}Status::Active{c} => {o7}'constant'{c},
+        {o3}PHP_INT_MAX{c}, {o4}Status::Active{c} => {o5}'constant'{c},
+        2 * 3, 'x' . 'y', __LINE__, {o6}"a{$status}"{c} => {o7}'folded'{c},
         default => {o8}'other'{c},
     };
     PHP_WRAP . "\n"));
@@ -2474,6 +2474,9 @@ it('warns of an undefined value around ?-> where PHP does, and only there, insid
     'a property before ?-> in isset' => ['isset($user->profile?->name)'],
     'a variable before ?-> of a call before ?-> in isset' => ['isset($user?->profile()?->address()->street)'],
     'a variable before ?-> in empty' => ['empty($user?->name)'],
+    'a key before ?-> in empty' => ["empty(\$data['user']?->name)"],
+    'a variable before ?-> before ?-> in isset' => ['isset($user?->profile?->name)'],
+    'a variable before ?-> before a key in isset' => ['isset($user?->names[0])'],
     'a variable before ?-> of a call that empty takes as an expression' => ['empty($user?->profile())'],
     'a variable before ?-> before a call that empty takes as an expression' => ['empty($user?->profile->name())'],
     'a variable before ?-> of a call in empty' => ['empty($user?->profile()->name)'],
