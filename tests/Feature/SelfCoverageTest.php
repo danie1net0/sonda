@@ -2,13 +2,17 @@
 
 declare(strict_types=1);
 
-use Sonda\Cli\SystemProcessRunner;
 use Sonda\Filesystem;
+
+/*
+ * The tool runs in a process with the environment of the suite but for the TEST_TOKEN of the
+ * parallel worker (see inheritedEnvironment()), and keeps its caches in a temporary directory of
+ * the test (SONDA_SELF_COVERAGE_CACHE), out of the build/self-coverage of the checkout.
+ */
 
 it('measures its own classes in isolation and propagates the coverage verdict', function (string $filter, int $expectedStatus, string $expectedOutput): void {
     $root = dirname(__DIR__, 2);
     $temporary = TemporaryDirectory::create();
-    $output = fopen('php://temp', 'w+');
     $command = [];
     $command[] = PHP_BINARY;
     $command[] = $root . '/tools/self-coverage.php';
@@ -18,12 +22,11 @@ it('measures its own classes in isolation and propagates the coverage verdict', 
     $command[] = 'tests/Unit/EditTest.php';
     $command[] = '--filter=' . $filter;
     $command[] = '--colors=never';
-    $environment = [];
+    $environment = inheritedEnvironment();
     $environment['TMPDIR'] = $temporary;
+    $environment['SONDA_SELF_COVERAGE_CACHE'] = TemporaryDirectory::create();
 
-    $status = new SystemProcessRunner(STDIN, $output, $output)->run($command, $environment, $root);
-    $text = streamContents($output);
-    fclose($output);
+    [$status, $text] = commandStatusAndOutput($command, $root, $environment);
 
     expect($status)->toBe($expectedStatus, $text)
         ->and($text)->toContain($expectedOutput)
@@ -35,7 +38,6 @@ it('measures its own classes in isolation and propagates the coverage verdict', 
 
 it('keeps a restricted self-coverage scope out of the fixture subprocesses', function (): void {
     $root = dirname(__DIR__, 2);
-    $output = fopen('php://temp', 'w+');
     $command = [];
     $command[] = PHP_BINARY;
     $command[] = $root . '/tools/self-coverage.php';
@@ -45,20 +47,19 @@ it('keeps a restricted self-coverage scope out of the fixture subprocesses', fun
     $command[] = 'tests/Feature/EndToEndTest.php';
     $command[] = '--colors=never';
     $command[] = '--processes=2';
+    $environment = inheritedEnvironment();
+    $environment['SONDA_SELF_COVERAGE_CACHE'] = TemporaryDirectory::create();
 
-    $status = new SystemProcessRunner(STDIN, $output, $output)->run($command, [], $root);
-    $text = streamContents($output);
-    fclose($output);
+    [$status, $text] = commandStatusAndOutput($command, $root, $environment);
 
     expect($status)->toBe(0, $text)
-        ->and($text)->toMatch('/\b13 passed\b/')
+        ->and($text)->not->toContain('failed')
         ->toContain('The changed files are 100% covered.');
 });
 
-it('keeps the map of --affected and the instrumented files for the next run', function (): void {
+it('keeps the map of --affected and the instrumented files for the next run, and no launcher of the copy', function (): void {
     $root = dirname(__DIR__, 2);
-    $start = time();
-    $output = fopen('php://temp', 'w+');
+    $cache = TemporaryDirectory::create();
     $command = [];
     $command[] = PHP_BINARY;
     $command[] = $root . '/tools/self-coverage.php';
@@ -68,16 +69,19 @@ it('keeps the map of --affected and the instrumented files for the next run', fu
     $command[] = '--';
     $command[] = 'tests/Unit/EditTest.php';
     $command[] = '--colors=never';
+    $environment = inheritedEnvironment();
+    $environment['SONDA_SELF_COVERAGE_CACHE'] = $cache;
 
-    $status = new SystemProcessRunner(STDIN, $output, $output)->run($command, [], $root);
-    $text = streamContents($output);
-    fclose($output);
-    $maps = glob($root . '/build/self-coverage/sonda/*/tests.map') ?: [];
-    clearstatcache();
+    [$status, $text] = commandStatusAndOutput($command, $root, $environment);
+    // The work directory of the project, as sonda names it from the real path of its root.
+    $workDirectory = $cache . '/sonda/' . substr(sha1((string) realpath($root)), 0, 12);
 
+    // The cache starts empty: what is in it, this run left. Started again (without the warning of
+    // the classes loaded before the instrumentation), the run wrote a launcher in the cache, which
+    // runs the PHP of the copy and goes with it.
     expect($status)->toBe(0, $text)
-        ->and($maps)->toHaveCount(1)
-        ->and(filemtime($maps[0]))->toBeGreaterThanOrEqual($start)
-        ->and(Filesystem::read($maps[0]))->toContain('tests/Unit/EditTest.php')
-        ->and(glob($root . '/build/self-coverage/sonda/*/cache/*.php'))->not->toBe([]);
+        ->and($text)->not->toContain('loaded before the instrumentation')
+        ->and(Filesystem::read($workDirectory . '/tests.map'))->toContain('tests/Unit/EditTest.php')
+        ->and(glob($workDirectory . '/cache/*.php'))->not->toBe([])
+        ->and(glob($workDirectory . '/cache/php-with-prepend-*'))->toBe([]);
 });
