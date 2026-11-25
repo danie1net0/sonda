@@ -69,6 +69,7 @@ final readonly class Instrumenter
         $sources = [];
         $sources[] = __FILE__;
         $sources[] = __DIR__ . '/InstrumentingVisitor.php';
+        $sources[] = __DIR__ . '/ConditionFolding.php';
         $sources[] = __DIR__ . '/SourceEditor.php';
         $sources[] = __DIR__ . '/Edit.php';
         $sources[] = __DIR__ . '/Probe.php';

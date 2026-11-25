@@ -177,6 +177,7 @@ it('takes as sources the files that decide its output', function (): void {
     expect(Instrumenter::sources())->toBe([
         $directory . '/Instrumenter.php',
         $directory . '/InstrumentingVisitor.php',
+        $directory . '/ConditionFolding.php',
         $directory . '/SourceEditor.php',
         $directory . '/Edit.php',
         $directory . '/Probe.php',
