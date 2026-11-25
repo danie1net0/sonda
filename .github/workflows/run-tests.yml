@@ -23,9 +23,11 @@ on:
       - 'phpunit.xml.dist'
       - 'composer.json'
 
+# A new push to a pull request replaces its run. A push to master never cancels the one before it: each gates only
+# its own range (before..after), which nothing would gate again.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
