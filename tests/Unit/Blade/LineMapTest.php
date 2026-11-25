@@ -231,6 +231,7 @@ it('maps the constructs after a parenthesis that a string inside a directive ope
 it('marks a namespaced directive with its arguments, as Blade compiles it', function (): void {
     $compiler = bladeCompiler();
     $compiler->directive('money::sum', static fn (string $expression): string => "<?php echo array_sum([{$expression}]); ?>");
+
     $template = "<div>\n@money::sum(\n    \$a,\n    \$b\n)\n<p>{{ \$x }}</p>\n</div>\n";
     $compiled = $compiler->compileString($template);
 
