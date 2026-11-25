@@ -187,7 +187,13 @@ it('takes as sources the files that decide its output', function (): void {
     ]);
 });
 
-it('takes as sources every class of Sonda they use, but the runtime the output calls, the reading of files and the result that carries it', function (): void {
+/** Whether a name is of a class, an interface, a trait or an enum (a class to class_exists): any of them may decide the output. */
+function isClassLike(string $name): bool
+{
+    return class_exists($name) || interface_exists($name) || trait_exists($name);
+}
+
+it('takes as sources every class, interface, trait and enum of Sonda they use, but the runtime the output calls, the reading of files and the result that carries it', function (): void {
     $parser = new ParserFactory()->createForHostVersion();
     $classFiles = [];
 
@@ -195,7 +201,7 @@ it('takes as sources every class of Sonda they use, but the runtime the output c
         $statements = new NodeTraverser(new NameResolver())->traverse($parser->parse(file_get_contents($source)));
 
         foreach (new NodeFinder()->findInstanceOf($statements, Name::class) as $name) {
-            if (str_starts_with($name->toString(), 'Sonda\\') && class_exists($name->toString())) {
+            if (str_starts_with($name->toString(), 'Sonda\\') && isClassLike($name->toString())) {
                 $classFiles[] = new ReflectionClass($name->toString())->getFileName();
             }
         }
