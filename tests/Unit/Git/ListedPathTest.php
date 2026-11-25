@@ -118,16 +118,17 @@ it('compares names under normalization with intl, and by inode alone without it'
     link($root . '/' . $decomposed, $root . '/a-link.php');
     $precomposed = $root . "/caf\u{00e9}.php";
 
-    // Only macOS opens the precomposed name, by the inode of the decomposed one.
-    expect(ListedPath::onDiskNormalizing(true)->of($precomposed))->toBe($root . '/' . $decomposed)
-        ->and(ListedPath::onDiskNormalizing(false)->of($precomposed))->toBe(PHP_OS_FAMILY === 'Darwin' ? $root . '/a-link.php' : $precomposed);
+    // Only macOS opens the precomposed name, by the inode of the decomposed one. Elsewhere the
+    // precomposed name is another file, which is not there.
+    $isMacOs = PHP_OS_FAMILY === 'Darwin';
+
+    expect(ListedPath::onDiskNormalizing(true)->of($precomposed))->toBe($isMacOs ? $root . '/' . $decomposed : $precomposed)
+        ->and(ListedPath::onDiskNormalizing(false)->of($precomposed))->toBe($isMacOs ? $root . '/a-link.php' : $precomposed);
 });
 
-it('keeps a name that is no UTF-8 as it is, which Normalizer refuses', function (): void {
-    $root = realpath(TemporaryDirectory::create());
-    file_put_contents($root . '/a.php', '<?php');
-
-    expect(ListedPath::onDiskNormalizing(true)->of($root . "/\xff.php"))->toBe($root . "/\xff.php");
+it('precomposes a name, and keeps one that is no UTF-8 as it is, which Normalizer refuses', function (): void {
+    expect(ListedPath::precomposedForm("cafe\u{0301}.php"))->toBe("caf\u{00e9}.php")
+        ->and(ListedPath::precomposedForm("\xff.php"))->toBe("\xff.php");
 });
 
 it('takes the decomposed spelling a macOS directory keeps for the precomposed name git lists', function (): void {

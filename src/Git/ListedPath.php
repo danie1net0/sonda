@@ -83,6 +83,12 @@ final class ListedPath
         return $listed;
     }
 
+    /** The name precomposed (NFC); as it is when it is no UTF-8, which intl refuses. */
+    public static function precomposedForm(string $name): string
+    {
+        return normalizer_normalize($name) ?: $name;
+    }
+
     /**
      * The entry of a directory that is the file of the name: the name itself when the directory
      * lists it, as a hard link beside it is another name of the same file; else the entry equal to
@@ -141,11 +147,5 @@ final class ListedPath
         $listing['names'] = array_flip($entries);
 
         return $this->listings[$directory] = $listing;
-    }
-
-    /** The name precomposed; as it is when it is no UTF-8, which intl refuses. */
-    private static function precomposedForm(string $name): string
-    {
-        return normalizer_normalize($name) ?: $name;
     }
 }
