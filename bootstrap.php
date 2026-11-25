@@ -83,6 +83,18 @@ $whenTestBegins = $settings->includes ? static fn (): null => null : IncludeWrap
 $runsTests = CollectionWindow::open($inIsolation, $whenTestBegins);
 $wrapsIncludes = $runsTests && ($settings->includes || $inIsolation);
 
+// Where the scope does not need the wrapper, it hands there only the files that the parent loaded
+// instrumented, which the parent lists for it: the test itself, which the child requires by its
+// path too, and a file that a bootstrap requires so have no probes in the parent, and the test
+// measures the same files in a process of its own as in the parent.
+if ($runsTests && ! $inIsolation && ! $settings->includes) {
+    putenv('SONDA_LOADED_LIST=' . $autoloader->listLoadedFilesIn($settings->outputDirectory));
+}
+
+if ($inIsolation && ! $settings->includes) {
+    $autoloader->copyOnlyFilesListedIn((string) getenv('SONDA_LOADED_LIST'));
+}
+
 // Another stream wrapper for files keeps its place (see Sonda\IncludeWrapper::register).
 if ($wrapsIncludes && ! IncludeWrapper::register($autoloader->copyFor(...)) && $settings->includes) {
     BootstrapWarning::give('another stream wrapper answers for file://, so the files of the scope that the code includes by their path are not measured.', $inIsolation, STDERR);

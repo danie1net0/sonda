@@ -21,11 +21,12 @@ function runCommand(array $command, array $environment = []): string
 /**
  * Measures the fixture project with a test runner, writes the report and reads it back.
  *
- * @param list<string> $runner the command, before the sonda options
+ * @param list<string>          $runner      the command, before the sonda options
+ * @param array<string, string> $environment over the settings of sonda for the fixture
  *
  * @return array{output: string, runFiles: int, lines: array<string, array<int, bool>>, tests: array<string, array{passed: bool, files: list<string>}>, branches: array<string, list<bool>>}
  */
-function measureFixtureProject(array $runner): array
+function measureFixtureProject(array $runner, array $environment = []): array
 {
     $directory = TemporaryDirectory::create();
     $project = __DIR__ . '/../Fixtures/Project';
@@ -43,6 +44,7 @@ function measureFixtureProject(array $runner): array
             'SONDA_CHAIN' => $project . '/chained.php',
             // As `sonda test` gives it: under self-coverage, this suite has the launcher of that run.
             'PHP_BINARY' => PHP_BINARY,
+            ...$environment,
         ],
     );
     $report = runCommand([PHP_BINARY, 'report.php', $directory . '/runs', $project . '/src', $directory . '/coverage.cov', $project . '/src/Ignored']);
@@ -133,6 +135,23 @@ it('measures a parallel run, merging the run of each worker', function (): void 
 
 it('measures the tests that run each in a process of its own, with what each of them hit', function (): void {
     $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--process-isolation']);
+
+    expect($measured['output'])->toContain('OK (2 tests, 3 assertions)')
+        ->and($measured['tests'])->toBe([
+            DiscountTest::class . '::testLargeOrdersGetTheMaximumRate#0' => ['passed' => true, 'files' => ['Discount.php']],
+            ShippingTest::class . '::testShortDistancesCostTheMinimum' => ['passed' => true, 'files' => ['Shipping.php']],
+        ]);
+
+    expectFixtureCoverage($measured);
+});
+
+it('instruments in the process of an isolated test only the files its parent loads instrumented, and not the test it requires by its path', function (): void {
+    $project = __DIR__ . '/../Fixtures/Project';
+    // The tests in the target: PHPUnit includes them by their paths, which the parent leaves without probes.
+    $measured = measureFixtureProject(
+        [PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--process-isolation'],
+        ['SONDA_TARGET' => $project . '/src' . PATH_SEPARATOR . $project . '/tests'],
+    );
 
     expect($measured['output'])->toContain('OK (2 tests, 3 assertions)')
         ->and($measured['tests'])->toBe([

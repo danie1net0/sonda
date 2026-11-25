@@ -245,6 +245,45 @@ it('hands the instrumented copy of a PHP file of the scope that code includes by
         ->and($autoloader->copyFor($directory . '/app/missing.php'))->toBeNull();
 });
 
+it('lists in a private directory the files it loads instrumented, the ones so far and each one after', function (): void {
+    ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
+    file_put_contents($directory . '/app/routes.php', "<?php\n\nreturn 'routes';\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $autoloader->load($loader, $namespace . '\App\Order');
+
+    $list = $autoloader->listLoadedFilesIn($directory . '/runs');
+    $before = file_get_contents($list);
+    $autoloader->copyFor($directory . '/app/routes.php');
+
+    expect(dirname($list))->toBe($directory . '/runs')
+        ->and(basename($list))->toMatch('/^loaded-' . getmypid() . '-[0-9a-f]{8}\.list$/')
+        ->and(fileperms($directory . '/runs') & 0o777)->toBe(0o700)
+        ->and($before)->toBe($directory . "/app/Order.php\0")
+        ->and(file_get_contents($list))->toBe($directory . "/app/Order.php\0" . $directory . "/app/routes.php\0")
+        ->and($autoloader->listLoadedFilesIn($directory . '/runs'))->not->toBe($list);
+});
+
+it('gives copies only of the files that the list of its parent names, and of none where the list is missing', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    file_put_contents($directory . '/app/listed.php', "<?php\n\nreturn 'listed';\n");
+    file_put_contents($directory . '/app/unlisted.php', "<?php\n\nreturn 'unlisted';\n");
+    file_put_contents($directory . '/parent.list', $directory . "/app/listed.php\0" . $directory . "/lib/Helper.php\0");
+    $child = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $child->copyOnlyFilesListedIn($directory . '/parent.list');
+
+    $withoutList = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $withoutList->copyOnlyFilesListedIn($directory . '/missing.list');
+
+    $copy = $child->copyFor($directory . '/app/../app/listed.php');
+
+    expect($copy)->toStartWith($directory . '/cache/')
+        ->and(include (string) $copy)->toBe('listed')
+        ->and($child->copyFor($directory . '/app/unlisted.php'))->toBeNull()
+        ->and($child->copyFor($directory . '/lib/Helper.php'))->toBeNull()
+        ->and($withoutList->copyFor($directory . '/app/listed.php'))->toBeNull()
+        ->and($withoutList->run()->files)->toBe([]);
+});
+
 it('instruments a file again when its code changes and its modification time does not', function (): void {
     ['directory' => $directory] = fixtureProject();
     $path = $directory . '/app/routes.php';

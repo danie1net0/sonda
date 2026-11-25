@@ -33,7 +33,9 @@ original files keep their line numbers, and the report comes from php-code-cover
    trait or enum, apart from Composer's `files` key). `--includes` and `--no-includes` force the
    choice. The process of an isolated test has it until its test begins in any case: with
    `#[PreserveGlobalState(true)]`, PHPUnit requires there, by their paths, the files the parent had
-   included, the classes of the target among them.
+   included, the classes of the target among them. Where the wrapper is not in the tests, it hands
+   instrumented there only the files the parent loaded so, which the parent lists for it: an
+   isolated test measures the same files as the others.
 5. **What each test hit.** At the end of each test, Sonda records which probes it executed, with
    the file, the size (`#[Small]`, `#[Medium]`, `#[Large]`), the duration and whether it failed.
    Equal sets of probes are stored once, because the tests of a suite nearly all go through the

@@ -34,7 +34,9 @@ os arquivos originais mantêm os números de linha, e o relatório sai do php-co
    interface, trait ou enum com nome, fora a chave `files` do Composer). `--includes` e
    `--no-includes` forçam a escolha. O processo de um teste isolado o tem até o teste começar, em
    todo caso: com `#[PreserveGlobalState(true)]`, o PHPUnit faz ali o `require`, pelo caminho, dos
-   arquivos que o pai tinha incluído, as classes do alvo entre eles.
+   arquivos que o pai tinha incluído, as classes do alvo entre eles. Onde o wrapper não está nos
+   testes, ele só entrega ali instrumentados os arquivos que o pai carregou assim, que o pai lista
+   para ele: um teste isolado mede os mesmos arquivos que os outros.
 5. **O que cada teste executou.** No fim de cada teste, o Sonda registra quais sondas ele executou,
    com o arquivo, o tamanho (`#[Small]`, `#[Medium]`, `#[Large]`), a duração e se falhou. Conjuntos
    iguais de sondas são guardados uma vez, porque os testes de uma suíte quase todos passam pelo
