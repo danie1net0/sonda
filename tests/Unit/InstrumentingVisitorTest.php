@@ -1780,8 +1780,39 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'one in the condition of a ternary' => ["!\n    \$a ? \$b : \$c", 3],
     'one in an instanceof' => ["!\n    \$a instanceof Countable", 3],
     'one on the left of an instanceof' => ["(!\n    \$a) instanceof Countable", 3],
-    'a property of a value on another line' => ["\$a\n    ->b", 2],
+    'a property, on the line of its name' => ["\$a\n    ->b", 3],
+    'a property of a call, on the line of the call' => ["\$a()\n    ->b", 2],
+    'a static property, on the line of its name' => ["A::\n    \$b", 3],
+    'an element, on the line of its key' => ["\$a[\n    0]", 3],
+    'an element whose key is on a line of its own' => ["\$a\n    [0]", 3],
+    'an element of an element, on the line of the first key' => ["\$a[0]\n    [1]", 2],
+    'an element of a property, on the line of its name' => ["\$a\n    ->b[0]", 3],
+    'an isset' => ["isset(\n    \$a)", 3],
+    'an isset of an element' => ["isset(\$a\n    [0])", 3],
+    'an isset of more than one' => ["isset(\$a, \$b\n    [0])", 2],
+    'an empty' => ["empty(\n    \$a)", 3],
+    'an operation on a variable, on the line of its right operand' => ["\$a\n    + 1", 3],
+    'an operation on a call, on the line of the call' => ["count(\$a)\n    + 1", 2],
+    'a ?? on a variable, on the line of the variable' => ["\$a\n    ?? 1", 2],
 ]);
+
+it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    switch ($c) {
+        case $d
+            ->p:
+            echo 1;
+    }
+    echo match ($c) {
+        $d
+            ->q => 2,
+        default => 3,
+    };
+    PHP . "\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, 7, 4, 5, 10, 9, 9, 10]);
+});
 
 it('probes on the line PHP compiles it on an elseif and a case PHP compares on its own line, past their operator', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
@@ -1948,6 +1979,7 @@ it('runs the probe of the line a ternary, ?? or match ends on only once what PHP
     'a short ternary' => ["<?php\nreturn intdiv(1, 0)\n    ?: 'q';\n", 3],
     'a ??' => ["<?php\nreturn [intdiv(1, 0)][1]\n    ?? 'q';\n", 3],
     'a match' => ["<?php\nreturn match (intdiv(1, 0)) {\n    1 => 'a',\n    2 => 'b',\n};\n", 4],
+    'what goes on past a match whose arm throws' => ["<?php\nreturn match (1) { 1 => intdiv(1, 0), default => 2 }\n    + 1;\n", 3],
 ]);
 
 it('runs the probe of that line after the value is known, which stays a value, as the reference of a foreach takes it', function (): void {
@@ -2364,8 +2396,9 @@ it('folds the magic constants PHP gives a value where the code is, and tells a n
     'the function in a closure' => ["<?php\n\$f = function (\$x) { " . switchOn("__FUNCTION__ ? 'a' : 'b'") . ' };', "__FUNCTION__ ? «'a'» : 'b'"],
     'the method at the top of the file' => ["<?php\n" . switchOn("__METHOD__ ? 'a' : 'b'"), "__METHOD__ ? 'a' : «'b'»"],
     'the method in a function' => ["<?php\nfunction f(\$x) { " . switchOn("__METHOD__ ? 'a' : 'b'") . ' }', "__METHOD__ ? «'a'» : 'b'"],
-    'the method beside a method, in a class' => ["<?php\nclass A { const M = __METHOD__ ? 'a' : FOO; function f(\$x) { " . switchOn('self::M') . ' } }', 'self::M'],
-    'no method beside a function, in a class' => ["<?php\nfunction f() { return new class { const M = __METHOD__ ? FOO : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }; }', '«self::M»'],
+    'no method right in a class' => ["<?php\nclass A { const M = __METHOD__ ? FOO : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }', 'self::M'],
+    'no method right in a class a function declares' => ["<?php\nfunction f() { return new class { const M = __METHOD__ ? FOO : 'b'; function f(\$x) { " . switchOn('self::M') . ' } }; }', 'self::M'],
+    'the method right in a class a method declares' => ["<?php\nclass O { function m() { return new class { const M = __METHOD__ ? 'a' : FOO; function f(\$x) { " . switchOn('self::M') . ' } }; } }', 'self::M'],
     'the property in a hook' => ["<?php\nclass A { public int \$p { get { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' return 1; } } }', "__PROPERTY__ ? «'a'» : 'b'"],
     'no property in a method' => ["<?php\nclass A { function f(\$x) { " . switchOn("__PROPERTY__ ? 'a' : 'b'") . ' } }', "__PROPERTY__ ? 'a' : «'b'»"],
     'the trait in a trait' => ["<?php\ntrait T { function f(\$x) { " . switchOn("__TRAIT__ ? 'a' : 'b'") . ' } }', "__TRAIT__ ? «'a'» : 'b'"],
@@ -2374,7 +2407,63 @@ it('folds the magic constants PHP gives a value where the code is, and tells a n
     'the global namespace' => ["<?php\n" . switchOn("__NAMESPACE__ ? 'a' : 'b'"), "__NAMESPACE__ ? 'a' : «'b'»"],
     'the file' => ["<?php\n" . switchOn("__FILE__ ? 'a' : 'b'"), "'/project/src/File.php' ? «'a'» : 'b'"],
     'the directory' => ["<?php\n" . switchOn("__DIR__ ? 'a' : 'b'"), "'/project/src' ? «'a'» : 'b'"],
+    'the file, by its path' => ["<?php\n" . switchOn("__FILE__ === '/project/src/File.php' ? 'a' : 'b'"), "'/project/src/File.php' === '/project/src/File.php' ? «'a'» : 'b'"],
+    'the directory, by its path' => ["<?php\n" . switchOn("__DIR__ === '/project/src' ? 'a' : 'b'"), "'/project/src' === '/project/src' ? «'a'» : 'b'"],
 ]);
+
+/**
+ * A switch on `$x` whose first case compares a name of where the code is to a value, and that case
+ * as Sonda probes it when they are equal.
+ *
+ * @return list<string>
+ */
+function comparingCase(string $name, string $value): array
+{
+    $condition = "{$name} === " . var_export($value, true) . " ? 'a' : 'b'";
+    $parts = [];
+    $parts[] = switchOn($condition);
+    $parts[] = str_replace("? 'a'", "? «'a'»", $condition);
+
+    return $parts;
+}
+
+it('folds the names of where the code is to the values PHP gives them', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with(function (): array {
+    $cases = [];
+    $cases['the namespace'] = ['namespace App;', '__NAMESPACE__', 'App', ''];
+    $cases['the global namespace'] = ['', '__NAMESPACE__', '', ''];
+    $cases['the class in a method'] = ['namespace App;', '__CLASS__', 'App\\A', 'class A { function f($x) { %s } }'];
+    $cases['the class in a closure of a method'] = ['', '__CLASS__', 'A', 'class A { function f() { return function ($x) { %s }; } }'];
+    $cases['an anonymous class'] = ['', '__CLASS__', 'class@anonymous', '$a = new class { function f($x) { %s } };'];
+    $cases['the trait'] = ['namespace App;', '__TRAIT__', 'App\\T', 'trait T { function f($x) { %s } }'];
+    $cases['a function of a namespace'] = ['namespace App;', '__FUNCTION__', 'App\\f', 'function f($x) { %s }'];
+    $cases['the method of a function'] = ['namespace App;', '__METHOD__', 'App\\f', 'function f($x) { %s }'];
+    $cases['a method'] = ['namespace App;', '__FUNCTION__', 'f', 'class A { function f($x) { %s } }'];
+    $cases['the method of a method'] = ['namespace App;', '__METHOD__', 'App\\A::f', 'class A { function f($x) { %s } }'];
+    $cases['a hook'] = ['', '__FUNCTION__', '$p::get', 'class A { public int $p { get { %s return 1; } } }'];
+    $cases['the method of a hook'] = ['', '__METHOD__', 'A::$p::get', 'class A { public int $p { get { %s return 1; } } }'];
+    $cases['the property of a hook'] = ['', '__PROPERTY__', 'p', 'class A { public int $p { get { %s return 1; } } }'];
+    $cases['the property of a promoted hook'] = ['', '__PROPERTY__', 'q', 'class A { function __construct(public int $q { set { %s } }) {} }'];
+    $cases['a closure of the file'] = ['', '__FUNCTION__', '{closure:/project/src/File.php:2}', '$f = function ($x) { %s };'];
+    $cases['the method of a closure'] = ['', '__METHOD__', '{closure:/project/src/File.php:2}', '$f = function ($x) { %s };'];
+    $cases['a closure of a function'] = ['namespace App;', '__FUNCTION__', '{closure:App\\f():3}', 'function f() { return function ($x) { %s }; }'];
+    $cases['a closure of a method'] = ['namespace App;', '__FUNCTION__', '{closure:App\\A::f():3}', 'class A { function f() { return function ($x) { %s }; } }'];
+    $cases['a closure of a closure'] = ['', '__FUNCTION__', '{closure:{closure:/project/src/File.php:2}:3}', "\$f = function () {\nreturn function (\$x) { %s }; };"];
+    $cases['a closure of an arrow function'] = ['', '__FUNCTION__', '{closure:{closure:/project/src/File.php:2}:3}', "\$f = fn () =>\nfunction (\$x) { %s };"];
+    $cases['a closure on the line of its keyword'] = ['', '__FUNCTION__', '{closure:/project/src/File.php:3}', "\$f = static\nfunction (\$x) { %s };"];
+    $cases['self'] = ['namespace App;', 'self::class', 'App\\A', 'class A { function f($x) { %s } }'];
+    $cases['parent'] = ['namespace App; use Lib\\Base;', 'parent::class', 'Lib\\Base', 'class A extends Base { function f($x) { %s } }'];
+    $data = [];
+
+    foreach ($cases as $description => [$prelude, $name, $value, $around]) {
+        [$switch, $case] = comparingCase($name, $value);
+        $code = $around === '' ? $switch : str_replace('%s', $switch, $around);
+        $data[$description] = ["<?php\n" . ($prelude === '' ? '' : $prelude . "\n") . $code, $case];
+    }
+
+    return $data;
+});
 
 it('folds self::class and parent::class where PHP knows the class, as for its constants', function (string $code, string $case): void {
     expect(firstCaseOf($code))->toBe($case);
@@ -2399,6 +2488,19 @@ it('folds a constant and a class by the name their imports give them, and not a 
     'a class of the namespace' => ["<?php\nnamespace App;\nclass Kinds { const A = 'a'; }\n" . switchOn('Kinds::A'), 'Kinds::A'],
     'a class of another namespace by the same name' => ["<?php\nnamespace App;\nuse Other\\Kinds;\nclass Kinds2 { const A = 'a'; }\n" . switchOn('Kinds::A'), '«Kinds::A»'],
     'a deprecated constant of PHP' => ["<?php\n" . switchOn('E_STRICT'), '«E_STRICT»'],
+]);
+
+it('folds by name the public constants of a class declared before, and by self:: its own, but no deprecated one', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with([
+    'a public constant' => ["<?php\nclass A { public const X = 'x'; }\n" . switchOn('A::X'), 'A::X'],
+    'a private constant' => ["<?php\nclass A { private const X = 'x'; }\n" . switchOn('A::X'), '«A::X»'],
+    'a protected constant' => ["<?php\nclass A { protected const X = 'x'; }\n" . switchOn('A::X'), '«A::X»'],
+    'a private constant a child does not inherit' => ["<?php\nclass A { private const X = 'x'; }\nclass B extends A {}\n" . switchOn('B::X'), '«B::X»'],
+    'a deprecated constant' => ["<?php\nclass A { #[\\Deprecated] const X = 'x'; }\n" . switchOn('A::X'), '«A::X»'],
+    'a private constant by self::' => ["<?php\nclass A { private const X = 'x'; function f(\$x) { " . switchOn('self::X') . ' } }', 'self::X'],
+    'a constant by self:: that one before it in its declaration folds' => ["<?php\nclass A { const X = 'x', Y = self::X . 'y'; function f(\$x) { " . switchOn('self::Y') . ' } }', 'self::Y'],
+    'a deprecated constant by self::' => ["<?php\nclass A { #[\\Deprecated] const X = 'x'; function f(\$x) { " . switchOn('self::X') . ' } }', '«self::X»'],
 ]);
 
 it('keeps the constants of an anonymous class a closure makes, which its methods fold, though its own declarations do not', function (): void {
@@ -2453,6 +2555,54 @@ it('probes every match condition after one that runs code, which PHP compares on
         {o6}-2{c}, {o7}2{c}, {o8}'x' . 'y'{c} => {o9}'after'{c},
     };
     PHP . "\n"));
+});
+
+it('probes right after a match gives its value the lines past it where the expression around it goes on', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $x = match ($a) { 1 => 1, default => 2 }
+        + 1;
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$x = {a}match ({a}$a{z1}) { {o3}1{c} => {o4}1{c}, default => {o5}2{c} }{z2}
+        + 1;
+    PHP . "\n"))
+        ->and($probes[2])->toEqual(new Probe(3, false, '{main}', 3, 3));
+});
+
+it('leaves out of the lines past a match those of the code around the function it is the body of', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $f = g(fn () => match ($a) { 1 => 1, default => 2 },
+        $b);
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$f = g(fn () => {o1}match ({a}$a{z2}) { {o3}1{c} => {o4}1{c}, default => {o5}2{c} }{c},
+        $b);
+    PHP . "\n"));
+});
+
+it('leaves out of the lines past a match those of nested functions but the first, and of operands evaluated on some paths', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return g(match ($a) { 1 => 1, default => 2 },
+        function () {
+            return 1;
+        },
+        $c);
+    $y = match ($a) { 1 => 1, default => 2 }
+        && $b;
+    match ($a) { 1 => 1, default => 2 };
+    PHP . "\n");
+
+    expect($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3, [6]))
+        ->and(instrumentCode("<?php\nreturn \$c ? g(match (\$a) { 1 => 1, default => 2 },\n    \$a) : 0;\n")[1][5])->toEqual(new Probe(3, false, '{main}', 3, 3))
+        ->and($code)->toContain(expected("{p1}\$y = match ({a}\$a{z10})"))
+        ->and($code)->toContain(expected("{p2}match ({a}\$a{z14}) { {o15}1{c} => {o16}1{c}, default => {o17}2{c} };"));
 });
 
 it('marks the line of the last arm whenever the match runs', function (): void {

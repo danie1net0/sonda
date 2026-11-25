@@ -384,6 +384,31 @@ it('fails on code that does not parse, which the parser never answers with an em
         ->toThrow(Error::class);
 });
 
+it('fails on a nested ternary without parentheses, which parses but PHP does not compile, as on code that does not parse', function (string $ternary): void {
+    expect(fn (): InstrumentationResult => new Instrumenter()->instrumentCode("<?php\nreturn \$a\n    {$ternary};\n", '/project/File.php', 'file'))
+        ->toThrow(Error::class, 'Unparenthesized nested ternary operators are not supported on line 2');
+})->with([
+    'a ternary in a ternary' => ['? 1 : $b ? 2 : 3'],
+    'a ternary in a short one' => ['? 1 : 0 ?: 3'],
+    'a short ternary in a ternary' => ['?: $b ? 2 : 3'],
+]);
+
+it('instruments the nested ternaries PHP compiles: in parentheses, in an operand, or short ones alone', function (string $ternary): void {
+    $code = "<?php\nreturn static function (\$a, \$b) {\n    return {$ternary};\n};\n";
+    $plain = require writeSource($code);
+    $instrumented = instrumentedClosure($code, new Instrumenter());
+
+    foreach ([[0, 0], [1, 0], [0, 1]] as [$first, $second]) {
+        expect($instrumented($first, $second))->toBe($plain($first, $second));
+    }
+})->with([
+    'in parentheses' => ["(\$a\n        ? 1\n        : \$b) ?: 3"],
+    'in parentheses that start with others' => ["((\$a)\n        ? 1\n        : \$b) ?: 3"],
+    'in the else operand' => ["\$a ? 1 : (\$b\n        ?: 3)"],
+    'in the if operand' => ["\$a ? \$b\n        ? 1 : 2 : 3"],
+    'short ones' => ["\$a\n        ?: \$b ?: 3"],
+]);
+
 it('names the file-level code as asked, so its branches can count toward a declared function', function (): void {
     $result = new Instrumenter(strict: true)->instrumentCode("<?php\nif (\$a) {\n    echo 1;\n}\n", '/project/view.php', 'f', 'view');
 

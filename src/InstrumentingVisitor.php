@@ -7,9 +7,9 @@ namespace Sonda;
 use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar};
+use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\InterpolatedString;
@@ -75,7 +75,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Class_|Interface_, Class_|Interface_> the classes at the top of the file PHP may bind while compiling it; each holds itself */
     private SplObjectStorage $topLevelClasses;
 
-    /** @var array{name: string, local: bool, node: ?Node} local: holds a `$__sonda` reference (fast mode); node: the function-like node, none at the top of the file */
+    /**
+     * @var array{name: string, local: bool, node: ?Node, function: string, method: string} local: holds a `$__sonda` reference (fast mode);
+     *                                                                                    node: the function-like node, none at the top of the file;
+     *                                                                                    function and method: what `__FUNCTION__` and `__METHOD__`
+     *                                                                                    give in its code, empty at the top of the file
+     */
     private array $scope;
 
     /** @var array<int, int> the lines with a probe that runs whenever the code the traversal is in does */
@@ -87,7 +92,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>}> the class in force before each class node, and each named function */
     private SplObjectStorage $enclosingClasses;
 
-    /** @var SplObjectStorage<Node, array{name: string, local: bool, node: ?Node}> the scope in force before each function-like node */
+    /** @var SplObjectStorage<Node, array{name: string, local: bool, node: ?Node, function: string, method: string}> the scope in force before each function-like node */
     private SplObjectStorage $enclosingScopes;
 
     /** Compiled Blade view: the code Blade writes around the template is not probed as decisions. */
@@ -107,6 +112,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
     private ?Node $leftAlone = null;
+
+    /** @var SplObjectStorage<PropertyHook, string> the property of each hook, by name */
+    private SplObjectStorage $hookProperties;
 
     /** @var SplObjectStorage<Node, ?Node> the node left alone in force before each closure, if any */
     private SplObjectStorage $enclosingLeftAlone;
@@ -131,7 +139,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     public function __construct(private readonly array $tokens, private readonly string $code, private readonly string $fileId, private readonly string $path, private readonly bool $strict, private readonly bool $fast, string $mainScope = '{main}')
     {
-        $this->scope = ['name' => $mainScope, 'local' => false, 'node' => null];
+        $this->scope = ['name' => $mainScope, 'local' => false, 'node' => null, 'function' => '', 'method' => ''];
         $this->view = $mainScope !== '{main}';
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
@@ -144,6 +152,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingScopes = new SplObjectStorage();
         $this->enclosingFunctionProbedLines = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
+        $this->hookProperties = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -203,7 +212,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Function_ => $this->enterNamedFunction($node),
             $node instanceof ArrowFunction => $this->enterArrowFunction($node),
             $node instanceof PropertyHook => $this->enterPropertyHook($node),
-            $node instanceof Param => $this->leaveAlone($node->default),
+            $node instanceof Property => $this->nameHooks($node->hooks, $node->props[0]->name->toString()),
+            $node instanceof Param => $this->enterParameter($node),
             $node instanceof StaticVar => $this->enterStaticVariable($node),
             $node instanceof If_ => $this->enterIf($node),
             $node instanceof ElseIf_,
@@ -354,7 +364,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function declareClassConstants(ClassConst $node): void
     {
         foreach ($node->consts as $constant) {
-            $this->classConstants = $this->conditionFolding()->withConstant($this->classConstants, $constant->name->toString(), $constant->value);
+            $this->classConstants = $this->conditionFolding()->withConstant($this->classConstants, $node, $constant);
         }
     }
 
@@ -638,11 +648,78 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterScope(Node $function, string $name, bool $local): void
     {
+        $phpName = $this->phpFunctionName($function);
+        // A method and a hook are named after their class too.
+        $method = $function instanceof ClassMethod || $function instanceof PropertyHook ? $this->className() . '::' . $phpName : $phpName;
+
         $this->enclosingScopes[$function] = $this->scope;
         $this->enclosingFunctionProbedLines[$function] = $this->probedLines;
-        $this->scope = ['name' => $name, 'local' => $local, 'node' => $function];
+        $this->scope = ['name' => $name, 'local' => $local, 'node' => $function, 'function' => $phpName, 'method' => $method];
         // The body of a function does not run when the code around it does.
         $this->probedLines = [];
+    }
+
+    /**
+     * The name PHP gives a function while compiling it, which `__FUNCTION__` gives: a function of a
+     * namespace has it in its name, a hook its property, and a closure, an arrow function too, the
+     * function it is declared in and the line of its keyword.
+     */
+    private function phpFunctionName(Node $function): string
+    {
+        return match (true) {
+            $function instanceof Function_ => $this->namespace . $function->name->toString(),
+            $function instanceof ClassMethod => $function->name->toString(),
+            $function instanceof PropertyHook => '$' . $this->hookProperties[$function] . '::' . $function->name->toString(),
+            default => '{closure:' . $this->closureParent() . ':' . $this->tokens[$this->nextTokenOfKind($function->getStartTokenPos(), $function instanceof ArrowFunction ? T_FN : T_FUNCTION)]->line . '}',
+        };
+    }
+
+    /**
+     * What PHP names a closure after, in the scope it is declared in: the closure around it, or the
+     * function around it, with its class if it has one, or else the file.
+     */
+    private function closureParent(): string
+    {
+        $function = $this->scope['node'];
+
+        if (! $function instanceof Node) {
+            return $this->path;
+        }
+
+        if ($function instanceof Closure || $function instanceof ArrowFunction) {
+            return $this->scope['function'];
+        }
+
+        if (! $this->class instanceof ClassLike) {
+            return $this->scope['function'] . '()';
+        }
+
+        return $this->className() . '::' . $this->scope['function'] . '()';
+    }
+
+    /**
+     * The hooks of a property know its name, which PHP gives their functions.
+     *
+     * @param array<PropertyHook> $hooks
+     */
+    private function nameHooks(array $hooks, string $property): void
+    {
+        foreach ($hooks as $hook) {
+            $this->hookProperties[$hook] = $property;
+        }
+    }
+
+    /** The default value of a parameter is a constant expression, and the hooks of a promoted one are those of its property. */
+    private function enterParameter(Param $node): void
+    {
+        $this->leaveAlone($node->default);
+
+        /** @var Variable $variable a parameter is named by a variable */
+        $variable = $node->var;
+        /** @var string $name */
+        $name = $variable->name;
+
+        $this->nameHooks($node->hooks, $name);
     }
 
     private function enterIf(If_ $node): void
@@ -767,42 +844,59 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The magic constants but `__LINE__`, and `self::class` and `parent::class`, PHP gives a value here
-     * while compiling, and whether that value is a name or empty. It leaves `__CLASS__` to the run in a
-     * trait, which names the class that uses it, and `self::class` and `parent::class` where it does
-     * not know the class, or the class has no parent.
+     * The values PHP gives here while compiling to the magic constants but `__LINE__`, and to
+     * `self::class` and `parent::class`. It leaves `__CLASS__` to the run in a trait, which names the
+     * class that uses it, and `self::class` and `parent::class` where it does not know the class, or
+     * the class has no parent. An anonymous class stands for itself by `class@anonymous`: PHP gives it
+     * a name that ends with a number only the run tells.
      *
-     * @return array<string, bool>
+     * @return array<string, string>
      */
     private function scopeNames(): array
     {
         $function = $this->scope['node'];
         $names = [];
-        $names['__FILE__'] = true;
-        $names['__DIR__'] = true;
-        $names['__NAMESPACE__'] = $this->namespace !== '';
-        $names['__FUNCTION__'] = $function instanceof Node;
-        $names['__METHOD__'] = $function instanceof Node || $this->class instanceof ClassLike;
-        $names['__PROPERTY__'] = $function instanceof PropertyHook;
-        $names['__TRAIT__'] = $this->class instanceof Trait_;
+        $names['__FILE__'] = $this->path;
+        $names['__DIR__'] = dirname($this->path);
+        $names['__NAMESPACE__'] = substr($this->namespace, 0, -1);
+        $names['__FUNCTION__'] = $this->scope['function'];
+        $names['__METHOD__'] = $this->methodName();
+        $names['__PROPERTY__'] = $function instanceof PropertyHook ? $this->hookProperties[$function] : '';
+        $names['__TRAIT__'] = $this->class instanceof Trait_ ? $this->className() : '';
 
         if ($this->class instanceof Trait_) {
             return $names;
         }
 
-        $names['__CLASS__'] = $this->class instanceof ClassLike;
+        $names['__CLASS__'] = $this->class instanceof ClassLike ? $this->className() : '';
 
         if (! $this->isClassKnown()) {
             return $names;
         }
 
-        $names['self::class'] = true;
+        $names['self::class'] = $this->className();
 
         if ($this->class instanceof Class_ && $this->class->extends instanceof Name) {
-            $names['parent::class'] = true;
+            /** @var Name $parent NameResolver resolves every class it extends */
+            $parent = $this->class->extends->getAttribute('resolvedName');
+            $names['parent::class'] = $parent->toString();
         }
 
         return $names;
+    }
+
+    /**
+     * What `__METHOD__` gives: that of the function the code is in, but right in the body of a class,
+     * which PHP takes as in no function, even one the class is declared in, if no class has it. At the
+     * top of the file it is empty.
+     */
+    private function methodName(): string
+    {
+        if ($this->class instanceof ClassLike && $this->scope['node'] instanceof Function_) {
+            return '';
+        }
+
+        return $this->scope['method'];
     }
 
     private function enterCase(Case_ $node): void
@@ -1076,6 +1170,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $conditions = [...$conditions, ...$arm->conds ?? []];
         }
 
+        $this->continuationProbe($node);
+
         $comparisons = $this->conditionFolding()->matchComparisons($conditions);
         $index = 0;
 
@@ -1087,6 +1183,42 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
             $this->wrapConditional($arm->body, true);
         }
+    }
+
+    /**
+     * The expression around a match goes on past it, whenever the match gives a value: a probe right
+     * after the match, on those lines, runs as the code there does. php-code-coverage counts them with
+     * the first line of the statement, which an arm on that line takes into its own branch.
+     */
+    private function continuationProbe(Match_ $node): void
+    {
+        $lines = array_values(array_filter(
+            $this->evaluatedLines($this->evaluationRoot($node), []),
+            static fn (int $line): bool => $line > $node->getEndLine(),
+        ));
+
+        if ($lines === []) {
+            return;
+        }
+
+        $this->wrapAfter($this->probe(new Probe($lines[0], false, $this->currentFunction(), $lines[0], $lines[0], array_slice($lines, 1))), $node);
+    }
+
+    /**
+     * The part of an expression evaluated whenever a node of it is: up to the statement, the function,
+     * or the operand evaluated only on some paths it is in. Every node but those at the top of the
+     * file, which are statements, has a parent.
+     */
+    private function evaluationRoot(Node $node): Node
+    {
+        /** @var Node $parent */
+        $parent = $node->getAttribute('parent');
+
+        if (isset($this->conditionalOperands[$node]) || $parent instanceof Stmt || $parent instanceof FunctionLike) {
+            return $node;
+        }
+
+        return $this->evaluationRoot($parent);
     }
 
     private function matchCondition(Expr $condition, ?Expr $compared): void
@@ -1288,20 +1420,62 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line PHP compiles an expression on: a unary operator, a cast and the like take the line of
-     * their operand, and a binary operation, a ternary or an instanceof that of its first operand.
+     * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
+     * cast and the like take the line of their operand, a ternary or an instanceof that of its first
+     * operand, `isset()` and `empty()` that of their first one too. A plain variable gives no code of
+     * its own: the code that reads it does, on the line of what comes after it.
      */
     private function compiledLine(Expr $expression): int
     {
         return match (true) {
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Clone_, $expression instanceof Print_,
-            $expression instanceof Include_, $expression instanceof Instanceof_ => $this->compiledLine($expression->expr),
+            $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
             $expression instanceof PreInc, $expression instanceof PreDec => $this->compiledLine($expression->var),
-            $expression instanceof BinaryOp => $this->compiledLine($expression->left),
+            $expression instanceof BinaryOp => $this->operationLine($expression),
             $expression instanceof Ternary => $this->compiledLine($expression->cond),
+            $expression instanceof ArrayDimFetch => $this->elementLine($expression),
+            $expression instanceof PropertyFetch => $this->propertyLine($expression),
+            $expression instanceof StaticPropertyFetch => $expression->name->getStartLine(),
+            $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
             default => $expression->getStartLine(),
         };
+    }
+
+    /**
+     * An operation is compiled after its operands, on the line of the right one when the left one is
+     * a plain variable. A short-circuit decides on the left one first.
+     */
+    private function operationLine(BinaryOp $operation): int
+    {
+        if ($operation->left instanceof Variable && ! $this->isShortCircuit($operation)) {
+            return $this->compiledLine($operation->right);
+        }
+
+        return $this->compiledLine($operation->left);
+    }
+
+    /** An element of a plain variable is read on the line of its key. */
+    private function elementLine(ArrayDimFetch $element): int
+    {
+        if (! $element->var instanceof Variable) {
+            return $this->compiledLine($element->var);
+        }
+
+        /** @var Expr $key an element that is read has one: `[]` only writes */
+        $key = $element->dim;
+
+        return $this->compiledLine($key);
+    }
+
+    /** A property of a plain variable is read on the line of its name. */
+    private function propertyLine(PropertyFetch $property): int
+    {
+        if ($property->var instanceof Variable) {
+            return $property->name->getStartLine();
+        }
+
+        return $this->compiledLine($property->var);
     }
 
     /** @param string $prefix code placed before the probe */
@@ -1568,10 +1742,24 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function ownLines(Expr $expression): array
     {
-        $lines = range($expression->getStartLine(), $expression->getEndLine());
+        return $this->evaluatedLines($expression, [$expression->getEndLine()]);
+    }
+
+    /**
+     * The lines a node runs on whenever it is evaluated: not those of nested functions but the first,
+     * nor those only an operand evaluated on some paths holds, unless a part evaluated whenever the
+     * node is starts there, or the line is one of those given.
+     *
+     * @param list<int> $unconditionalLines
+     *
+     * @return list<int>
+     */
+    private function evaluatedLines(Node $node, array $unconditionalLines): array
+    {
+        $lines = range($node->getStartLine(), $node->getEndLine());
         $functions = new NodeFinder()->find(
-            $expression,
-            static fn (Node $node): bool => $node instanceof Closure || $node instanceof ArrowFunction,
+            $node,
+            static fn (Node $found): bool => $found instanceof Closure || $found instanceof ArrowFunction,
         );
 
         foreach ($functions as $function) {
@@ -1579,8 +1767,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $conditionalLines = [];
-        $unconditionalLines = [$expression->getEndLine()];
-        $this->collectEvaluationLines($expression, false, $conditionalLines, $unconditionalLines);
+        $this->collectEvaluationLines($node, false, $conditionalLines, $unconditionalLines);
 
         return array_values(array_diff($lines, array_diff($conditionalLines, $unconditionalLines)));
     }
@@ -1819,7 +2006,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $node instanceof PropertyItem || $node instanceof NodeConstant || $node instanceof AttributeGroup || $node instanceof EnumCase;
     }
 
-    /** @phpstan-assert-if-true BinaryOp $node */
+    /** @phpstan-assert-if-true BooleanAnd|BooleanOr|LogicalAnd|LogicalOr|Coalesce $node */
     private function isShortCircuit(Node $node): bool
     {
         return $node instanceof BooleanAnd || $node instanceof BooleanOr
