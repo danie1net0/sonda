@@ -17,10 +17,17 @@ use function in_array;
 final class ViewFolders
 {
     /** Top-level folders that hold no code of the project. */
-    private const array SKIPPED = ['.git', 'bootstrap', 'node_modules', 'public', 'storage', 'tests', 'vendor'];
+    private const array SKIPPED = ['.git', 'bootstrap', 'public', 'storage', 'tests'];
 
-    /** `Modules/Blog/resources/views` is as deep as it goes. */
-    private const int DEPTH = 3;
+    /** Folders of dependencies, at any depth: a package kept in the project may have its own. */
+    private const array DEPENDENCIES = ['node_modules', 'vendor'];
+
+    /**
+     * `packages/acme/blog/resources/views`, of a package kept as `packages/<vendor>/<name>`, is as
+     * deep as it goes; `Modules/Blog/resources/views` is a level above. A folder deeper comes in
+     * with --views.
+     */
+    private const int DEPTH = 4;
 
     /** @return list<string> sorted real paths */
     public static function in(string $projectRoot): array
@@ -45,6 +52,10 @@ final class ViewFolders
 
     private static function enters(SplFileInfo $entry, RecursiveDirectoryIterator $directories): bool
     {
-        return $entry->isDir() && ($directories->getSubPath() !== '' || ! in_array($entry->getFilename(), self::SKIPPED, true));
+        if (! $entry->isDir() || in_array($entry->getFilename(), self::DEPENDENCIES, true)) {
+            return false;
+        }
+
+        return $directories->getSubPath() !== '' || ! in_array($entry->getFilename(), self::SKIPPED, true);
     }
 }

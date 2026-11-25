@@ -12,14 +12,42 @@ describe('available()', function (): void {
         expect(Signals::available($exists))->toBe($available);
     })->with([
         'all of them' => [[], true],
-        'without pcntl_signal' => [['pcntl_signal'], false],
-        'without pcntl_waitpid' => [['pcntl_waitpid'], false],
         'without pcntl_fork' => [['pcntl_fork'], false],
+        'without pcntl_signal' => [['pcntl_signal'], false],
+        'without pcntl_signal_dispatch' => [['pcntl_signal_dispatch'], false],
+        'without pcntl_signal_get_handler' => [['pcntl_signal_get_handler'], false],
+        'without pcntl_waitpid' => [['pcntl_waitpid'], false],
+        'without pcntl_wexitstatus' => [['pcntl_wexitstatus'], false],
+        'without pcntl_wifsignaled' => [['pcntl_wifsignaled'], false],
+        'without pcntl_wtermsig' => [['pcntl_wtermsig'], false],
+        'without posix_getpid' => [['posix_getpid'], false],
         'without posix_kill' => [['posix_kill'], false],
     ]);
 
+    it('asks for every pcntl and posix function the holding of the signals calls, for a PHP that disables one to go without', function (): void {
+        $called = [];
+
+        foreach (['Signals', 'IgnoredSignals', 'SystemProcessRunner'] as $class) {
+            foreach (token_get_all((string) file_get_contents(dirname(__DIR__, 3) . "/src/Cli/{$class}.php")) as $token) {
+                if (is_array($token) && $token[0] === T_STRING && preg_match('/^(pcntl|posix)_/', $token[1]) === 1) {
+                    $called[] = $token[1];
+                }
+            }
+        }
+
+        $asked = [];
+        Signals::available(static function (string $function) use (&$asked): bool {
+            $asked[] = $function;
+
+            return true;
+        });
+
+        expect(array_values(array_unique($called)))->not->toBe([])
+            ->and(array_diff($called, $asked))->toBe([]);
+    });
+
     it('asks PHP itself whether it has the functions, unless told otherwise', function (): void {
-        $functions = ['pcntl_signal', 'pcntl_waitpid', 'pcntl_fork', 'posix_kill'];
+        $functions = ['pcntl_fork', 'pcntl_signal', 'pcntl_signal_dispatch', 'pcntl_signal_get_handler', 'pcntl_waitpid', 'pcntl_wexitstatus', 'pcntl_wifsignaled', 'pcntl_wtermsig', 'posix_getpid', 'posix_kill'];
 
         expect(Signals::available())->toBe(array_all($functions, static fn (string $function): bool => function_exists($function)))
             ->and(Signals::available(static fn (): bool => false))->toBeFalse();

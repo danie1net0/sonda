@@ -139,7 +139,7 @@ final readonly class TestCommand
         $runs = RunsDirectory::claim($workDirectory);
 
         try {
-            $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runs->path, $affectedTests ?? []);
+            $status = $this->runTests($options, $configuration, $projectRoot, $instrumented, $sourceFiles, $selection->viewDirectories, $workDirectory, $runs, $affectedTests ?? []);
             $measured = $this->measured($options, $configuration, $selection->filesOf($reported), $runs->path, $output);
         } finally {
             // Nothing measures the runs of tests a signal cut short; and once measured, the runs are no longer needed.
@@ -181,16 +181,16 @@ final readonly class TestCommand
      *
      * @return int the exit code of the runner
      */
-    private function runTests(TestOptions $options, TestConfiguration $configuration, string $projectRoot, Scope $scope, array $sourceFiles, array $viewDirectories, string $workDirectory, string $runsDirectory, array $affectedTests): int
+    private function runTests(TestOptions $options, TestConfiguration $configuration, string $projectRoot, Scope $scope, array $sourceFiles, array $viewDirectories, string $workDirectory, RunsDirectory $runs, array $affectedTests): int
     {
         // All the runner needs but its arguments comes before the configuration generated for it, the
         // scan of includes() too (seconds, on a large project): a signal that comes meanwhile ends
         // Sonda with nothing in the project to remove.
         $command = [...Runner::command($projectRoot, $options->parallel), '--no-coverage', '--bootstrap=' . $this->sondaRoot . '/bootstrap.php'];
-        $environment = $this->environment($configuration, $projectRoot, $scope->narrowsToFiles() ? $sourceFiles : [], $viewDirectories, $workDirectory . '/cache', $runsDirectory, $options, $this->includes($options, $sourceFiles, $projectRoot));
+        $environment = $this->environment($configuration, $projectRoot, $scope->narrowsToFiles() ? $sourceFiles : [], $viewDirectories, $workDirectory . '/cache', $runs->path, $options, $this->includes($options, $sourceFiles, $projectRoot));
 
-        return $this->held(function () use ($options, $configuration, $projectRoot, $affectedTests, $command, $environment): int {
-            $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $affectedTests);
+        return $this->held(function () use ($options, $configuration, $projectRoot, $runs, $affectedTests, $command, $environment): int {
+            $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $runs, $affectedTests);
 
             try {
                 return $this->processes->run([...$command, ...$invocation->arguments], $environment, $projectRoot);
@@ -582,7 +582,7 @@ final readonly class TestCommand
      * @param list<string> $affectedTests the test files `--affected` chose, after the runner's own arguments
      *
      */
-    private function runnerArguments(TestOptions $options, TestConfiguration $configuration, string $projectRoot, array $affectedTests): RunnerInvocation
+    private function runnerArguments(TestOptions $options, TestConfiguration $configuration, string $projectRoot, RunsDirectory $runs, array $affectedTests): RunnerInvocation
     {
         $arguments = [...$options->runnerArguments, ...$affectedTests];
         $selection = $this->testSelection($arguments, $options, $projectRoot);
@@ -591,7 +591,11 @@ final readonly class TestCommand
             return new RunnerInvocation($arguments);
         }
 
-        $generated = SuiteConfiguration::write($configuration->path, $selection->paths, $projectRoot, $selection->testSuffixes());
+        $generated = SuiteConfiguration::beside($configuration->path, $projectRoot);
+        // Named before it is there: where no pcntl holds a signal off, the run that the signal ends
+        // leaves it in the project, and the next run removes it.
+        $runs->generates($generated);
+        SuiteConfiguration::write($generated, $configuration->path, $selection->paths, $projectRoot, $selection->testSuffixes());
 
         return new RunnerInvocation([...$selection->options, '--configuration=' . $generated], $generated);
     }

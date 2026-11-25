@@ -105,6 +105,15 @@ The limits found so far; an issue is welcome for any other.
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of
   thousands of tests may need `php -d memory_limit=-1 vendor/bin/sonda test`.
+- **SIGCHLD ignored, without pcntl.** Started with SIGCHLD ignored (a parent may leave it so, and
+  the programs it starts keep it), the `sonda` process has the system reap the runner as it ends,
+  exit code and all. With PHP's `pcntl` and `posix` extensions Sonda sets SIGCHLD back to its
+  default; without them it cannot tell how the runner ended, and says so, exiting with 1:
+
+  ```
+  The system reaped the process before Sonda could read its exit code: Sonda runs with SIGCHLD ignored, as a parent left it, and without pcntl cannot set it back to its default. Start sonda with SIGCHLD at its default, or with the pcntl and posix extensions of PHP.
+  ```
+
 - **Requirements.** PHP 8.4 or newer; PHPUnit 11.5 (Pest 3), 12 (Pest 4) or 13 (Pest 5) in the
   measured project. Sonda uses PHPUnit's event facade, which is internal, and CI runs the suite on
   the three versions, on the lowest and on the latest of each.

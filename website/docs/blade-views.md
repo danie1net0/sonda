@@ -10,8 +10,9 @@ In a Laravel project (one with `artisan`), the Blade views join the measurement 
 ## What is measured
 
 Every `.blade.php` in `resources/views`, and in the `resources/views` directories of the packages
-and modules kept inside the project (outside `vendor`, `node_modules`, `storage`, `public`, `tests`
-and `bootstrap`), appears in the reports with its directive and echo lines (`@if`, `@foreach`,
+and modules kept inside the project, up to three folders down from its root
+(`Modules/Blog/resources/views`, `packages/acme/blog/resources/views`) and outside `vendor` and
+`node_modules` at any depth and the `storage`, `public`, `tests` and `bootstrap` of the root, appears in the reports with its directive and echo lines (`@if`, `@foreach`,
 `{{ }}`, `<x-component>`) covered or not, and with the branches of its decisions (`@if`,
 `@unless`, `@isset`, `@foreach`, `@forelse`, `@switch`, `??` and `?->` in echos), in the same
 strict mode as PHP: an `@if` without `@else` needs its false case tested. The `@endif` line is not
@@ -20,8 +21,9 @@ executable.
 A view enters the `--changed` verdict as a whole, like a method: a changed line in a view demands
 the lines and branches of the whole view.
 
-`--views=a,b` adds other view directories; `--no-blade` leaves the views out. Only the project's
-`resources/views` directories are found on their own.
+`--views=a,b` adds other view directories, a `resources/views` deeper than that among them;
+`--no-blade` leaves the views out. Only the project's `resources/views` directories are found on
+their own.
 
 With no view measured (`--no-blade`, or a project without `artisan` and without `--views`), a view
 of `--changed` or `--files` cannot be judged, so the verdict leaves it out and says so once:

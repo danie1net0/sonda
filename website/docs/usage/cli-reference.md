@@ -63,7 +63,8 @@ see: write `--bootstrap` and `--configuration` in full, or Sonda refuses the abb
 with the abbreviation of an option whose value comes apart (`--filt Order` for `--filter Order`),
 whose value Sonda would take for a test path; inline (`--filt=Order`), it goes. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
 parallel just the same: ParaTest only takes one on the command line, so Sonda puts them in a
-`phpunit.xml` generated next to the project's, deleted at the end.
+`phpunit.xml` generated next to the project's (`.sonda-<8 hex digits>.phpunit.xml`), deleted at the
+end.
 
 ### Signals
 
@@ -75,8 +76,9 @@ on: the terminal sends Ctrl-C to the runner too, and a second one would make PHP
 the tear-down of the test it was in. So a `kill -INT <pid>` sent to Sonda alone lets the runner
 finish the suite, and then Sonda ends as interrupted. A signal Sonda starts with ignored stays
 ignored, by the runner too: under `nohup`, closing the terminal leaves the run going. This takes
-PHP's `pcntl` and `posix` extensions; without them a signal ends Sonda at once, and the runner goes
-on by itself.
+PHP's `pcntl` and `posix` extensions; without them a signal ends Sonda at once: the runner goes on
+by itself, and a `phpunit.xml` generated for the run stays in the project until the next run of
+Sonda removes it.
 
 ## `sonda compare <output> [options] [runner arguments]`
 

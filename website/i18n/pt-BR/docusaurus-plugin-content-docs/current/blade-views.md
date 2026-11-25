@@ -9,8 +9,9 @@ Num projeto Laravel (um com `artisan`), as views do Blade entram na medição ju
 ## O que é medido
 
 Cada `.blade.php` em `resources/views`, e nas pastas `resources/views` dos pacotes e módulos
-mantidos dentro do projeto (fora de `vendor`, `node_modules`, `storage`, `public`, `tests` e
-`bootstrap`), aparece nos relatórios com as linhas de diretiva e de echo (`@if`, `@foreach`,
+mantidos dentro do projeto, até três pastas abaixo da raiz (`Modules/Blog/resources/views`,
+`packages/acme/blog/resources/views`) e fora de `vendor` e `node_modules` em qualquer nível e de
+`storage`, `public`, `tests` e `bootstrap` da raiz, aparece nos relatórios com as linhas de diretiva e de echo (`@if`, `@foreach`,
 `{{ }}`, `<x-component>`) cobertas ou não, e com os branches das decisões (`@if`, `@unless`,
 `@isset`, `@foreach`, `@forelse`, `@switch`, `??` e `?->` nos echos), no mesmo modo estrito do PHP:
 um `@if` sem `@else` precisa do caso falso testado. A linha do `@endif` não é executável.
@@ -18,8 +19,9 @@ um `@if` sem `@else` precisa do caso falso testado. A linha do `@endif` não é 
 Uma view entra no veredito do `--changed` inteira, como um método: uma linha alterada numa view
 cobra as linhas e os branches da view toda.
 
-`--views=a,b` acrescenta outras pastas de views; `--no-blade` deixa as views de fora. Só as pastas
-`resources/views` do projeto são achadas sozinhas.
+`--views=a,b` acrescenta outras pastas de views, entre elas uma `resources/views` mais funda que
+isso; `--no-blade` deixa as views de fora. Só as pastas `resources/views` do projeto são achadas
+sozinhas.
 
 Sem nenhuma view medida (`--no-blade`, ou um projeto sem `artisan` e sem `--views`), uma view do
 `--changed` ou do `--files` não tem como ser julgada, então o veredito a deixa de fora e diz isso uma

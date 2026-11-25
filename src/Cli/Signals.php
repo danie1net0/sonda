@@ -48,17 +48,20 @@ final class Signals
     }
 
     /**
-     * Whether PHP has the pcntl and posix functions that native() needs, for bin/sonda, the
-     * bootstrap and the self-coverage to ask the same.
+     * Whether PHP has every pcntl and posix function that the holding of the signals calls (here,
+     * in IgnoredSignals and in the wait of SystemProcessRunner), for bin/sonda, the bootstrap and
+     * the self-coverage to ask the same. A PHP that disables one of them (`disable_functions`)
+     * goes without, as one without the extensions does.
      *
      * @param (Closure(string): bool)|null $exists function_exists(), unless another is given
      */
     public static function available(?Closure $exists = null): bool
     {
         $exists ??= function_exists(...);
+        $functions = ['pcntl_fork', 'pcntl_signal', 'pcntl_signal_dispatch', 'pcntl_signal_get_handler', 'pcntl_waitpid', 'pcntl_wexitstatus', 'pcntl_wifsignaled', 'pcntl_wtermsig', 'posix_getpid', 'posix_kill'];
 
         // Through a closure of its own: array_all() passes the key too, which function_exists() refuses.
-        return array_all(['pcntl_signal', 'pcntl_waitpid', 'pcntl_fork', 'posix_kill'], static fn (string $function): bool => $exists($function));
+        return array_all($functions, static fn (string $function): bool => $exists($function));
     }
 
     /**
