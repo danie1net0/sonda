@@ -13,9 +13,12 @@ permissions:
   pages: write
   id-token: write
 
+# The builds of a pull request, which deploy nothing, go in a group of their own, a new push replacing
+# the run before it: in the group of the deploys, a pull request would cancel a deploy of master waiting
+# there. The deploys share one group and never cancel the one in progress.
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pages-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
