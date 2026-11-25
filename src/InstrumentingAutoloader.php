@@ -25,7 +25,7 @@ final class InstrumentingAutoloader
     /** @var array<string, array{0: string, 1: string}> file id => [source path, cache key] */
     private array $loadedFiles = [];
 
-    /** @var array<string, true> real path => true, for the files of the scope that php-parser did not parse */
+    /** @var list<string> the real paths of the files of the scope that php-parser did not parse */
     private array $unparsed = [];
 
     /** The file where this process lists each file it loads instrumented, for the children of its isolated tests. */
@@ -155,13 +155,11 @@ final class InstrumentingAutoloader
      * child of an isolated test requires by their paths, before its test begins, files that the
      * parent may have loaded with or without probes (the test itself, what a bootstrap requires,
      * with `#[PreserveGlobalState(true)]` what the parent had included), and measures the ones the
-     * parent measures. A list that is not there names none.
+     * parent measures. Every process that runs tests lists them, from its bootstrap on.
      */
     public function copyOnlyFilesListedIn(string $list): void
     {
-        $entries = is_file($list) ? Filesystem::read($list) : '';
-
-        $this->copiesOnlyFor = array_flip(explode("\0", $entries));
+        $this->copiesOnlyFor = array_flip(explode("\0", Filesystem::read($list)));
     }
 
     /**
@@ -177,7 +175,7 @@ final class InstrumentingAutoloader
     public function uninstrumented(array $includedFiles): array
     {
         // The paths as keys, for isset().
-        $accountedFor = array_flip(array_column($this->loadedFiles, 0)) + $this->unparsed;
+        $accountedFor = array_flip([...array_column($this->loadedFiles, 0), ...$this->unparsed]);
         $uninstrumented = [];
 
         foreach ($includedFiles as $file) {
@@ -241,7 +239,7 @@ final class InstrumentingAutoloader
         try {
             return $this->instrumented($path);
         } catch (Error $error) {
-            $this->unparsed[$path] = true;
+            $this->unparsed[] = $path;
             Hits::$problems["Sonda could not instrument {$path}, so it is not measured: {$error->getMessage()}"] = true;
 
             return null;

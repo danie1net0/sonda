@@ -263,7 +263,7 @@ it('lists in a private directory the files it loads instrumented, the ones so fa
         ->and($autoloader->listLoadedFilesIn($directory . '/runs'))->not->toBe($list);
 });
 
-it('gives copies only of the files that the list of its parent names, and of none where the list is missing', function (): void {
+it('gives copies only of the files that the list of its parent names', function (): void {
     ['directory' => $directory] = fixtureProject();
     file_put_contents($directory . '/app/listed.php', "<?php\n\nreturn 'listed';\n");
     file_put_contents($directory . '/app/unlisted.php', "<?php\n\nreturn 'unlisted';\n");
@@ -271,17 +271,13 @@ it('gives copies only of the files that the list of its parent names, and of non
     $child = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
     $child->copyOnlyFilesListedIn($directory . '/parent.list');
 
-    $withoutList = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
-    $withoutList->copyOnlyFilesListedIn($directory . '/missing.list');
-
     $copy = $child->copyFor($directory . '/app/../app/listed.php');
 
     expect($copy)->toStartWith($directory . '/cache/')
         ->and(include (string) $copy)->toBe('listed')
         ->and($child->copyFor($directory . '/app/unlisted.php'))->toBeNull()
         ->and($child->copyFor($directory . '/lib/Helper.php'))->toBeNull()
-        ->and($withoutList->copyFor($directory . '/app/listed.php'))->toBeNull()
-        ->and($withoutList->run()->files)->toBe([]);
+        ->and(array_column($child->run()->files, 0))->toBe([$directory . '/app/listed.php']);
 });
 
 it('instruments a file again when its code changes and its modification time does not', function (): void {
