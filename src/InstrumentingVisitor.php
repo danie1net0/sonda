@@ -1455,14 +1455,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $this->compiledLine($operation->left);
     }
 
-    /** An element of a plain variable is read on the line of its key, which `[]` never lacks where it is read. */
+    /** An element of a plain variable is read on the line of its key. */
     private function elementLine(ArrayDimFetch $element): int
     {
-        if ($element->var instanceof Variable && $element->dim instanceof Expr) {
-            return $this->compiledLine($element->dim);
+        if (! $element->var instanceof Variable) {
+            return $this->compiledLine($element->var);
         }
 
-        return $this->compiledLine($element->var);
+        /** @var Expr $key an element that is read has one: `[]` only writes */
+        $key = $element->dim;
+
+        return $this->compiledLine($key);
     }
 
     /** A property of a plain variable is read on the line of its name. */
