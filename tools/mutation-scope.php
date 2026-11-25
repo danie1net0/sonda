@@ -15,12 +15,12 @@ declare(strict_types=1);
 
 use PHPUnit\Runner\Version;
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/../vendor/autoload.php';
 
 /**
  * The PHPUnit versions that measure a file.
  *
- * @param array<string, list<string>> $leftOut PHPUnit version => the files it leaves out
+ * @param array<int, list<string>> $leftOut PHPUnit version => the files it leaves out
  */
 function versionsMeasuring(string $file, array $leftOut): string
 {
@@ -29,8 +29,8 @@ function versionsMeasuring(string $file, array $leftOut): string
     return 'PHPUnit ' . implode(' or ', $versions);
 }
 
-/** @param array<string, list<string>> $leftOut PHPUnit version => the files it leaves out */
-function noteOf(string $mode, string $file, string $installed, array $leftOut): string
+/** @param array<int, list<string>> $leftOut PHPUnit version => the files it leaves out */
+function noteOf(string $mode, string $file, int $installed, array $leftOut): string
 {
     $versions = versionsMeasuring($file, $leftOut);
 
@@ -41,10 +41,12 @@ function noteOf(string $mode, string $file, string $installed, array $leftOut): 
     return "PHPUnit {$installed} does not measure {$file}, and would give it no mutant: mutate it with {$versions} installed, as the mutation job of the CI for that version does.\n";
 }
 
-/** @var array<string, list<string>> $leftOut */
+/** @var array<int, list<string>> $leftOut */
 $leftOut = require __DIR__ . '/files-left-out-by-phpunit-version.php';
-$installed = (string) Version::majorVersionNumber();
-$mode = $argv[1] ?? '';
+$installed = Version::majorVersionNumber();
+$arguments = $_SERVER['argv'] ?? null;
+$strings = is_array($arguments) ? array_values(array_filter($arguments, is_string(...))) : [];
+$mode = $strings[1] ?? '';
 
 if ($mode === 'everything') {
     foreach ($leftOut[$installed] as $file) {
@@ -62,7 +64,7 @@ if (! in_array($mode, ['refuse', 'skip'], true)) {
 
 $refused = 0;
 
-foreach (array_slice($argv, 2) as $file) {
+foreach (array_slice($strings, 2) as $file) {
     if (! in_array($file, $leftOut[$installed], true)) {
         echo $file, "\n";
 

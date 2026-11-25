@@ -5,7 +5,7 @@ declare(strict_types=1);
 // PHPStan analyses against the installed php-code-coverage: the compatibility files of the other
 // versions name classes and types it does not have. The suite runs them under each version in CI.
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/../vendor/autoload.php';
 
 $root = dirname(__DIR__);
 /** @var list<string> $otherVersion */

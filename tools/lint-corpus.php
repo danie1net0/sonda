@@ -1,26 +1,41 @@
 <?php
 
 declare(strict_types=1);
-// instrument every PHP file under a dir and lint the output
+
+use Sonda\Instrumenter;
+
+// Instruments every PHP file under a directory and lints the output.
+// usage: php tools/lint-corpus.php <directory> [strict]
 require getcwd() . '/vendor/autoload.php';
-require dirname(__DIR__) . '/autoload.php';
-$directory = $argv[1];
+require __DIR__ . '/../autoload.php';
+
+/** What PHP's linter says of a file: nothing when it could not run. */
+function lint(string $path): string
+{
+    return (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($path) . ' 2>&1');
+}
+
+$arguments = $_SERVER['argv'] ?? null;
+$strings = is_array($arguments) ? array_values(array_filter($arguments, is_string(...))) : [];
+$directory = $strings[1] ?? '.';
 $output = tempnam(sys_get_temp_dir(), 'covlint'); // unique file created with 0600, not a predictable path
-register_shutdown_function(static fn () => @unlink($output));
-$valid = $invalid = $parseFailures = 0;
-$instrumenter = new Sonda\Instrumenter((bool) ($argv[2] ?? false));
+register_shutdown_function(static fn (): bool => @unlink($output));
+$valid = 0;
+$invalid = 0;
+$parseFailures = 0;
+$instrumenter = new Instrumenter((bool) ($strings[2] ?? false));
 
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS)) as $file) {
-    if ($file->getExtension() !== 'php') {
+    if (! $file instanceof SplFileInfo || $file->getExtension() !== 'php') {
         continue;
     }
 
     $path = $file->getPathname();
-    $originalLint = shell_exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($path) . ' 2>&1');
 
-    if (! str_contains($originalLint, 'No syntax errors')) {
+    // Skips the files invalid on this PHP.
+    if (! str_contains(lint($path), 'No syntax errors')) {
         continue;
-    } // skip files invalid on this PHP
+    }
 
     try {
         $result = $instrumenter->instrument($path, 'x');
@@ -31,7 +46,7 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory
     }
 
     file_put_contents($output, $result->code);
-    $lint = shell_exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($output) . ' 2>&1');
+    $lint = lint($output);
 
     $isValid = str_contains($lint, 'No syntax errors');
     $valid += (int) $isValid;
@@ -41,10 +56,10 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory
     }
 
     if (! $isValid && $invalid <= 10) {
-        echo "BAD {$path}\n   ", trim(strtok($lint, "\n")), "\n";
+        echo "BAD {$path}\n   ", trim((string) strtok($lint, "\n")), "\n";
     }
 
-    if (substr_count($result->code, "\n") !== substr_count(file_get_contents($path), "\n")) {
+    if (substr_count($result->code, "\n") !== substr_count((string) file_get_contents($path), "\n")) {
         echo "LINES CHANGED {$path}\n";
     }
 

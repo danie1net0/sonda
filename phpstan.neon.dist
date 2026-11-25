@@ -10,4 +10,12 @@ parameters:
         - autoload.php
         - bootstrap.php
         - report.php
+        - prepend.php
+        - bin/sonda
+        - tools
+    excludePaths:
+        analyse:
+            # Diagnostics of a comparison with Xdebug, which read the reports of any php-code-coverage as untyped data.
+            - tools/compare.php
+            - tools/inspect.php
     tmpDir: build/phpstan

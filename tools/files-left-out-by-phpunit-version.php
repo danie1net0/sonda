@@ -8,8 +8,8 @@ declare(strict_types=1);
 // installed version, so the coverage gate, the mutation gate and the analysis leave them out.
 
 $leftOut = [];
-$leftOut['11'] = ['src/Report/Compat/V12CoverageApi.php', 'src/Report/Compat/V14CoverageApi.php', 'src/Report/Compat/ObjectCoverageData.php', 'src/Report/ViewSourceAnalyser.php'];
-$leftOut['12'] = ['src/Report/Compat/V11CoverageApi.php', 'src/Report/Compat/V11ViewFileAnalyser.php', 'src/Report/Compat/V14CoverageApi.php'];
-$leftOut['13'] = ['src/Report/Compat/V11CoverageApi.php', 'src/Report/Compat/V11ViewFileAnalyser.php', 'src/Report/Compat/V12CoverageApi.php', 'src/Report/Compat/Coverage12AndOlder.php'];
+$leftOut[11] = ['src/Report/Compat/V12CoverageApi.php', 'src/Report/Compat/V14CoverageApi.php', 'src/Report/Compat/ObjectCoverageData.php', 'src/Report/ViewSourceAnalyser.php'];
+$leftOut[12] = ['src/Report/Compat/V11CoverageApi.php', 'src/Report/Compat/V11ViewFileAnalyser.php', 'src/Report/Compat/V14CoverageApi.php'];
+$leftOut[13] = ['src/Report/Compat/V11CoverageApi.php', 'src/Report/Compat/V11ViewFileAnalyser.php', 'src/Report/Compat/V12CoverageApi.php', 'src/Report/Compat/Coverage12AndOlder.php'];
 
 return $leftOut;

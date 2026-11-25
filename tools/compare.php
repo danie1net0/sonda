@@ -6,7 +6,7 @@ declare(strict_types=1);
 use SebastianBergmann\CodeCoverage\Serialization\Unserializer;
 
 require getcwd() . '/vendor/autoload.php';
-require dirname(__DIR__) . '/autoload.php';
+require __DIR__ . '/../autoload.php';
 
 function short(string $path): string
 {
@@ -20,7 +20,7 @@ function load(string $report): array
     $base = '';
 
     if (class_exists(Unserializer::class)) {
-        $data = (new Unserializer())->unserialize($report);
+        $data = new Unserializer()->unserialize($report);
         $base = rtrim($data['basePath'], '/') . '/';
     }
 
@@ -28,7 +28,8 @@ function load(string $report): array
         $data = ['codeCoverage' => (include $report)->getData()];
     }
 
-    $lines = $functions = [];
+    $lines = [];
+    $functions = [];
 
     foreach ($data['codeCoverage']->lineCoverage() as $file => $fileLines) {
         foreach ($fileLines as $line => $tests) {
@@ -62,7 +63,7 @@ function load(string $report): array
                 continue;
             }
 
-            $qualifiedNames = array_filter(array_keys($raw), fn ($qualifiedName) => str_ends_with($qualifiedName, '->' . $name) || str_ends_with($qualifiedName, '::' . $name));
+            $qualifiedNames = array_filter(array_keys($raw), static fn (string $qualifiedName): bool => str_ends_with($qualifiedName, '->' . $name) || str_ends_with($qualifiedName, '::' . $name));
 
             if (count($qualifiedNames) !== 1) {
                 continue;
@@ -104,7 +105,8 @@ function load(string $report): array
 $verbose = ($argv[3] ?? '') === '-v';
 
 $count = static function (array $lines): array {
-    $executable = $covered = 0;
+    $executable = 0;
+    $covered = 0;
 
     foreach ($lines as $fileLines) {
         $executable += count($fileLines);
@@ -163,8 +165,14 @@ foreach ($differences as $kind => $locations) {
 }
 
 // branch verdicts per method: is it 100%?
-$agreeing = $xdebugOnlyFull = $sondaOnlyFull = $missing = 0;
-$xdebugBranchesHit = $xdebugBranches = $sondaBranchesHit = $sondaBranches = 0;
+$agreeing = 0;
+$xdebugOnlyFull = 0;
+$sondaOnlyFull = 0;
+$missing = 0;
+$xdebugBranchesHit = 0;
+$xdebugBranches = 0;
+$sondaBranchesHit = 0;
+$sondaBranches = 0;
 $disagreements = [];
 
 foreach ($xdebugFunctions as $function => [$hits, $total]) {

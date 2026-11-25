@@ -60,7 +60,10 @@ XDEBUG_MODE=off vendor/bin/pest tests/Unit/ProbeTest.php --mutate --parallel --c
   `tests/Feature/SondaCommandTest.php`), as the main script or the `auto_prepend_file`, which Sonda
   cannot instrument and the mutation plugin does not see. Keep them thin: logic goes into a class of
   `src/`, and a change to an entry point needs a test in those files that fails without it.
-- Pint and PHPStan clean.
+- Pint, PHPStan and Rector clean. They check `src/`, the entry points and `tools/`; Rector the tests
+  too. PHPStan leaves out `tools/compare.php` and `tools/inspect.php`, the diagnostics of a comparison
+  with Xdebug: they read the reports of any php-code-coverage version as untyped data, and no gate
+  runs them.
 - Braces on every control body; no `else`, `elseif` or nested `if`. Use guard clauses and
   separate logical steps with blank lines. Compose returned arrays by assignment. The
   `CodingStandardsTest` checks the executable source, tests and PHP tools; fixture strings

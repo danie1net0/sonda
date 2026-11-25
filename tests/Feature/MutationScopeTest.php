@@ -30,15 +30,15 @@ function mutationScope(array $arguments): array
 /**
  * The files the installed PHPUnit leaves out, and the table of every version.
  *
- * @return array{0: list<string>, 1: array<string, list<string>>}
+ * @return array{0: list<string>, 1: array<int, list<string>>}
  */
 function leftOutHere(): array
 {
-    /** @var array<string, list<string>> $leftOut */
+    /** @var array<int, list<string>> $leftOut */
     $leftOut = require dirname(__DIR__, 2) . '/tools/files-left-out-by-phpunit-version.php';
 
     $result = [];
-    $result[] = $leftOut[(string) Version::majorVersionNumber()];
+    $result[] = $leftOut[Version::majorVersionNumber()];
     $result[] = $leftOut;
 
     return $result;

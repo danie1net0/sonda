@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 use PHPUnit\Runner\Version;
 
-/** @var array<string, list<string>> $leftOut */
+/** @var array<int, list<string>> $leftOut */
 $leftOut = require __DIR__ . '/files-left-out-by-phpunit-version.php';
 
-return $leftOut[(string) Version::majorVersionNumber()];
+return $leftOut[Version::majorVersionNumber()];

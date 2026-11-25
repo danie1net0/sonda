@@ -1,12 +1,14 @@
 <?php
 
+use SebastianBergmann\CodeCoverage\Serialization\Unserializer;
+
 // usage: php inspect.php <xd.cov> <sonda.cov> <file-suffix> <line-from> <line-to>
 require getcwd() . '/vendor/autoload.php';
-require dirname(__DIR__) . '/autoload.php';
+require __DIR__ . '/../autoload.php';
 [, $xdebugReport, $sondaReport, $suffix, $from, $to] = $argv;
 
 foreach (['xdebug' => $xdebugReport, 'sonda' => $sondaReport] as $label => $report) {
-    $data = class_exists(SebastianBergmann\CodeCoverage\Serialization\Unserializer::class) ? (new SebastianBergmann\CodeCoverage\Serialization\Unserializer())->unserialize($report)['codeCoverage'] : (include $report)->getData();
+    $data = class_exists(Unserializer::class) ? new Unserializer()->unserialize($report)['codeCoverage'] : (include $report)->getData();
 
     foreach ($data->lineCoverage() as $file => $lines) {
         if (! str_ends_with($file, $suffix)) {
