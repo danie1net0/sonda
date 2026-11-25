@@ -790,7 +790,7 @@ it('probes a static variable that starts from what PHP runs with the statement',
 it('probes a static variable that matches, throws or exits as it starts', function (): void {
     [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$name = match (PHP_OS_FAMILY) {\n        'Darwin' => 'mac',\n        default => 'other',\n    };\n    static \$limit = LIMIT ?: throw new Error();\n    static \$exit = LIMIT ?: exit(1);\n}\n");
 
-    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$name = match ({o3}PHP_OS_FAMILY{c}) {\n        {o4}'Darwin'{c} => {o5}'mac'{c},\n        default => {o6}'other'{c},\n    };\n    {p1}static \$limit = LIMIT ?: {o7}throw new Error(){c};\n    {p2}static \$exit = LIMIT ?: {o8}exit(1){c};\n}\n"));
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$name = match ({a}PHP_OS_FAMILY{z3}) {\n        {o4}'Darwin'{c} => {o5}'mac'{c},\n        default => {o6}'other'{c},\n    };\n    {p1}static \$limit = LIMIT ?: {o7}throw new Error(){c};\n    {p2}static \$exit = LIMIT ?: {o8}exit(1){c};\n}\n"));
 });
 
 it('runs the initializer of a static variable once, probes included, and keeps a constant one known before the call', function (): void {
@@ -1761,9 +1761,9 @@ it('probes a left operand on a line whose only probes are in operands evaluated 
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$r = [$x && ({o1}{o2}$c
+    {p0}$r = [$x && ({o1}{a}$c
         ? {o3}1{c}
-        : {o4}2{c}{c}{c}), {o6}$a{c}
+        : {o4}2{c}{z2}{c}), {o6}$a{c}
         || {o5}$b{c}];
     PHP . "\n"));
 });
@@ -1779,10 +1779,10 @@ it('probes a left operand in a function whose line only the code around it has p
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}f({o1}$c
+    {p0}f({a}$c
         ? {o2}1{c}
         : {o3}function () { {p4}return [1,
-            {o6}$b{c} || {o5}$d{c}]; }{c}{c});
+            {o6}$b{c} || {o5}$d{c}]; }{c}{z1});
     PHP . "\n"));
 });
 
@@ -1801,8 +1801,8 @@ it('wraps the whole ?? when its left side has a line of its own, keeping that si
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$tone = $overrides['tone']
-        ?? {o2}{o3}$defaults['tone']
-        ?? {o4}'neutral'{c}{c}{c};
+        ?? {o2}{a}$defaults['tone']
+        ?? {o4}'neutral'{c}{z3}{c};
     {p1}$label = (
         {o6}$names[$id]
         ?? {o5}'none'{c}{c}
@@ -1869,17 +1869,61 @@ it('probes the line where a ternary or ?? ends over several, on which PHP uses i
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {o3}$a
+    {p0}return {a}$a
         ? {o4}'a'{c}
-        : {o5}'b'{c}{c};
-    {p1}echo g({o6}$c
-        ?: {o7}'c'{c}{c});
-    {p2}return {o8}$d
-        ?? {o9}'d'{c}{c};
+        : {o5}'b'{c}{z3};
+    {p1}echo g({a}$c
+        ?: {o7}'c'{c}{z6});
+    {p2}return {a}$d
+        ?? {o9}'d'{c}{z8};
     PHP . "\n"))
         ->and($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 4))
         ->and($probes[6])->toEqual(new Probe(6, false, '{main}', 6, 6))
         ->and($probes[8])->toEqual(new Probe(8, false, '{main}', 8, 8));
+});
+
+it('runs the probe of the line a ternary, ?? or match ends on only once what PHP evaluates first did not throw', function (string $source, int $line): void {
+    [$code, $probes] = instrumentCode($source);
+    $lineProbe = array_find_key($probes, static fn (Probe $probe): bool => $probe->line === $line && ! $probe->isBranch);
+    Hits::$current['t'] = [];
+
+    expect(static fn (): mixed => runInstrumented($code))->toThrow(DivisionByZeroError::class)
+        ->and($lineProbe)->toBeInt()
+        ->and(Hits::$current['t'])->not->toHaveKey($lineProbe);
+})->with([
+    'a ternary' => ["<?php\nreturn intdiv(1, 0) ? 'p'\n    : 'q';\n", 3],
+    'a short ternary' => ["<?php\nreturn intdiv(1, 0)\n    ?: 'q';\n", 3],
+    'a ??' => ["<?php\nreturn [intdiv(1, 0)][1]\n    ?? 'q';\n", 3],
+    'a match' => ["<?php\nreturn match (intdiv(1, 0)) {\n    1 => 'a',\n    2 => 'b',\n};\n", 4],
+]);
+
+it('runs the probe of that line after the value is known, which stays a value, as the reference of a foreach takes it', function (): void {
+    $source = <<<'PHP'
+    <?php
+    $items = null;
+    $names = [];
+    foreach ($items
+        ?? ['a', 'b'] as &$item) {
+        $item .= '!';
+        $names[] = $item;
+    }
+
+    return [$names, 0 ? 'p'
+        : 'q', match (2) {
+            1 => 'a',
+            2 => 'b',
+        }];
+    PHP . "\n";
+    [$code, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+
+    expect(runInstrumented($code))->toBe([['a!', 'b!'], 'q', 'b']);
+
+    foreach ([5, 11, 13] as $line) {
+        $lineProbe = array_find_key($probes, static fn (Probe $probe): bool => $probe->line === $line && ! $probe->isBranch);
+
+        expect(Hits::$current['t'])->toHaveKey($lineProbe);
+    }
 });
 
 it('leaves that line alone in an assignment a statement only runs, in a ternary that is a statement and in the subject of a match, not in a destructuring', function (): void {
@@ -1911,12 +1955,12 @@ it('leaves that line alone in an assignment a statement only runs, in a ternary 
         : {o8}g(){c};
     {p2}$h = $i
         ?? {o9}'i'{c};
-    {p3}$j = match ({o10}$k
-        ?: {o12}'k'{c}{c}) {
+    {p3}$j = match ({a}$k
+        ?: {o12}'k'{c}{z10}) {
         default => {o11}1{c},
     };
-    {p4}[$l] = {o13}$m
-        ?: {o14}[1]{c}{c};
+    {p4}[$l] = {a}$m
+        ?: {o14}[1]{c}{z13};
     PHP . "\n"));
 });
 
@@ -1949,7 +1993,7 @@ it('wraps match arms and the conditions PHP compares on a line of their own', fu
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$label = match ({o1}$status{c}) {
+    {p0}$label = match ({a}$status{z1}) {
         {o2}1{c}, {o3}2{c} => {o4}'low'{c},
         {o5}$limit{c} => {o6}'limit'{c},
         {o7}Status::Active{c} => {o8}'active'{c},
@@ -1987,7 +2031,7 @@ it('leaves alone every condition of a match PHP makes a jump table of, operands 
 
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
-    {p0}$label = match ({o1}$status{c}) {
+    {p0}$label = match ({a}$status{z1}) {
         -1
             => {o2}'negative'{c},
         1, 'a' . 'b', PHP_INT_MAX => {o3}'folded'{c},
@@ -2022,18 +2066,18 @@ it('probes the match conditions PHP compares on a line of their own: literals wi
 
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
-    {p0}$label = match ({o3}$status{c}) {
+    {p0}$label = match ({a}$status{z3}) {
         -1, {o4}1{c} => {o5}'a'{c},
         {o6}Status::Active{c} => {o7}'b'{c},
         {o8}-2{c}, {o9}2 * 3{c} => {o10}'c'{c},
         default => {o11}'d'{c},
     };
-    {p1}$flag = match ({o12}$value{c}) {
+    {p1}$flag = match ({a}$value{z12}) {
         true => {o13}'yes'{c},
         {o14}-1{c} => {o15}'no'{c},
         default => {o16}'other'{c},
     };
-    {p2}$single = match ({o17}$value{c}) {
+    {p2}$single = match ({a}$value{z17}) {
         {o18}'active'{c} => {o19}'yes'{c},
         default => {o20}'no'{c},
     };
@@ -2053,7 +2097,7 @@ it('probes the literal a folded ternary of a match condition comes down to, on i
 
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
-    {p0}$label = match ({o1}$value{c}) {
+    {p0}$label = match ({a}$value{z1}) {
         PHP_INT_SIZE > 4
             ? {o2}8{c}
             : 4 => {o3}'size'{c},
@@ -2115,17 +2159,17 @@ it('folds the self:: constants of a class in its methods, not in another class, 
             {p0}$inner = new class {
                 public function rate($value)
                 {
-                    {p2}return match ({o3}$value{c}) {
+                    {p2}return match ({a}$value{z3}) {
                         {o4}self::LOW{c} => {o5}'low'{c},
                         {o6}-1{c} => {o7}'none'{c},
                     };
                 }
             };
 
-            {p1}return [match ({o8}$value{c}) {
+            {p1}return [match ({a}$value{z8}) {
                 self::LOW => {o9}'low'{c},
                 -1 => {o10}'none'{c},
-            }, fn () => {o11}match ({o12}$value{c}) {
+            }, fn () => {o11}match ({a}$value{z12}) {
                 {o13}self::LOW{c} => {o14}'low'{c},
                 {o15}-1{c} => {o16}'none'{c},
             }{c}];
@@ -2137,7 +2181,7 @@ it('folds the self:: constants of a class in its methods, not in another class, 
 
         public function rate($value)
         {
-            {p17}return match ({o18}$value{c}) {
+            {p17}return match ({a}$value{z18}) {
                 {o19}self::LOW{c} => {o20}'low'{c},
                 {o21}-1{c} => {o22}'none'{c},
             };
@@ -2274,7 +2318,7 @@ it('probes every match condition after one that runs code, which PHP compares on
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$label = match ({o1}$status{c}) {
+    {p0}$label = match ({a}$status{z1}) {
         -1, {o2}1{c} => {o3}'before'{c},
         {o4}$limit{c} => {o5}'limit'{c},
         {o6}-2{c}, {o7}2{c}, {o8}'x' . 'y'{c} => {o9}'after'{c},
@@ -2294,7 +2338,7 @@ it('marks the line of the last arm whenever the match runs', function (): void {
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$color = match ({o2}$status{c}) {
+    {p0}$color = match ({a}$status{z2}) {
         {o3}Status::Active{c} => {o4}'success'{c},
         {o5}Status::Suspended{c} => {o6}'danger'{c},
     };

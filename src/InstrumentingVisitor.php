@@ -26,7 +26,8 @@ use function dirname, implode, in_array, preg_match, str_starts_with, substr, tr
  *
  * Opening edits at the same offset keep the order they are created in, which is already
  * outer before inner (the traversal enters parents first). Closing edits at the same offset
- * must go inner before outer, so they are ordered by the visit index, latest first.
+ * must go inner before outer, so they are ordered by the visit index, latest first; the
+ * outermost edit of a node, which it opens first, closes after its other ones.
  */
 final class InstrumentingVisitor extends NodeVisitorAbstract
 {
@@ -968,8 +969,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
-     * compiled on the line its last operand ends, which runs whenever the expression is evaluated,
-     * whichever operand is taken: a line probe there runs with it, as the one of a match on its last arm.
+     * compiled on the line its last operand ends, which runs whenever the expression gives a value,
+     * whichever operand is taken: a line probe there runs right after it, as the one of a match on its
+     * last arm.
      */
     private function valueUseProbe(Ternary|Coalesce $node, int $line): void
     {
@@ -977,7 +979,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $this->wrap($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node);
+        $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node);
     }
 
     /**
@@ -1002,12 +1004,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->markUnusedValue($node->cond);
 
         // The end of a match is compiled on the line of its last arm: that line runs whenever
-        // the match does, whichever arm is taken.
+        // the match compares its subject, whichever arm is taken.
         if ($node->arms !== []) {
             $lastArmLine = $node->arms[array_key_last($node->arms)]->getStartLine();
             $id = $this->probe(new Probe($lastArmLine, false, $this->currentFunction(), $lastArmLine, $lastArmLine));
 
-            $this->wrap($id, $node->cond);
+            $this->wrapAfter($id, $node->cond);
         }
 
         // The line of an arm holds its body, already probed: a probe on a condition only makes the line
@@ -1290,6 +1292,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->close($expression->getEndFilePos() + 1, ') : null)');
     }
 
+    /**
+     * `([expression, probe][0] ?? null)`: the probe runs right after the expression gives its value,
+     * not when it throws. The `??` keeps it a value, as the expression is, which no reference takes:
+     * a foreach by reference over an element of a temporary array would not compile. The outermost
+     * edit of its node, it closes after the other edits there.
+     */
+    private function wrapAfter(int $id, Expr $expression): void
+    {
+        $this->edits[] = Edit::opening($expression->getStartFilePos(), '([');
+        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $this->visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
+    }
+
     /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
     private function leadingNewlineEcho(string $text): string
     {
@@ -1553,7 +1567,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Closing edits of nodes visited later (inner ones) go first. */
     private function close(int $position, string $text): void
     {
-        $this->edits[] = Edit::closing($position, -$this->visitIndex, $text);
+        $this->edits[] = Edit::closing($position, -2 * $this->visitIndex, $text);
     }
 
     private function previousSignificantToken(int $position): Token
