@@ -2074,6 +2074,24 @@ it('takes as the condition PHP compares with parts it folded the one that ends t
         ->and($probes[9])->toEqual(new Probe(9, false, '{main}', 10, 11));
 });
 
+it('probes an operation whose left operand PHP folded in the condition that ends the run on the line of its right operand, where PHP computes it', function (string $condition, int $line): void {
+    // php -p: `CONCAT string("1") CV($y)` on the line of `$y`, the folded `[1][0]` a value.
+    $probes = instrumentCode("<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case {$condition}:\n        break;\n}\n")[1];
+    $conditions = array_values(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->lineStart === 5));
+
+    expect($conditions[0]->line)->toBe($line);
+})->with([
+    'a read of a literal array' => ['[1][0] . $y', 5],
+    'a negation' => ['-PHP_INT_SIZE . $y', 5],
+    'a cast' => ['(string) PHP_INT_SIZE . $y', 5],
+    'a chain of concatenations' => ["PHP_INT_SIZE . 'a' . \$y . 'z'", 5],
+    'a read by a key PHP only starts with an integer' => ["'abc'['1x'] . \$y", 5],
+    'a right operand on the next line' => ["[1][0]\n        . \$y", 6],
+    // php -p: `BOOL CV($y)` on the line of `$y`: a folded left side that does not decide leaves the right one.
+    'a short-circuit' => ["[1][0]\n        && \$y", 6],
+    'a ??' => ["[null][0]\n        ?? \$y", 6],
+]);
+
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php

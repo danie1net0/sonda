@@ -1797,7 +1797,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function compiledLine(Expr $expression): int
     {
-        if ($this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($expression)) {
+        if ($this->isFoldedValue($expression)) {
             return $this->foldingLine;
         }
 
@@ -1855,15 +1855,28 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * An operation is compiled after its operands, on the line of the right one when the left one is
-     * a plain variable. A short-circuit decides on the left one first.
+     * a plain variable. A short-circuit decides on the left one first, but where PHP folded it, in a
+     * condition it compares with parts it folded: there the left operand is a value, which gives no
+     * code, and a short-circuit it does not decide comes down to its right one (`BOOL` there).
      */
     private function operationLine(BinaryOp $operation): int
     {
-        if ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation)) {
+        if ($this->isFoldedValue($operation->left) || ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation))) {
             return $this->compiledLine($operation->right);
         }
 
         return $this->compiledLine($operation->left);
+    }
+
+    /**
+     * In a condition PHP compares with parts it folded, whether an expression is such a part, a value
+     * of its own (see keepFoldingLine).
+     *
+     * @phpstan-assert-if-true int $this->foldingLine
+     */
+    private function isFoldedValue(Expr $expression): bool
+    {
+        return $this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($expression);
     }
 
     /**
@@ -1921,7 +1934,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function isReadByKey(Expr $variable): bool
     {
-        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS') || ($this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($variable));
+        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS') || $this->isFoldedValue($variable);
     }
 
     /** A property of a plain variable, or of `$this`, is read on the line of its name. */
