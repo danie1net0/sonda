@@ -3038,6 +3038,46 @@ it('keeps the line of the last arm, and the line a ternary ends on, where a pipe
         ->and($probes[7])->toEqual(new Probe(9, false, '{main}', 9, 9));
 });
 
+it('leaves the line of the last arm and the one a ternary ends on to their own code where PHP compiles another operand or the write after the value', function (string $source): void {
+    [, $probes] = instrumentCode($source);
+    $lineProbes = array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === 4);
+
+    expect($lineProbes)->toBe([]);
+})->with([
+    // php -p: the ASSIGN on the line of the variable, the ASSIGN_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_OP and ASSIGN_OBJ_OP on that of the element or property.
+    'an assignment returned' => ["<?php\nreturn \$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
+    'an assignment passed' => ["<?php\nreturn g(\$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n});\n"],
+    'an assignment as a condition' => ["<?php\nif (\$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n}\n"],
+    'an assignment in an array' => ["<?php\nreturn [\$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n}, 'k'];\n"],
+    'a ternary assigned and returned' => ["<?php\nreturn \$x = \$a\n    ? 'x'\n    : 'y';\n"],
+    'a ??= returned' => ["<?php\nreturn \$x ??= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
+    'a compound assignment to an element' => ["<?php\n\$list['k'] .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
+    'a compound assignment to a property' => ["<?php\n\$o->p .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
+    'a ternary compound-assigned to an element' => ["<?php\n\$list['k'] .= \$a\n    ? 'x'\n    : 'y';\n"],
+    // php -p: FETCH_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_R, FETCH_OBJ_R and INIT_match (\$a) {\n    1 => 'one',\n    default => 'other',\n}ETHOD_CALL on the line of the key or the name.
+    'an element read by a key past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})['k'];\n"],
+    'an element of a ternary read by a key past it' => ["<?php\nreturn (\$a\n    ? ['k' => 'x']\n    : ['k' => 'y'])[\n    'k'];\n"],
+    'a property past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})\n    ->p;\n"],
+    'a method past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})\n    ->count();\n"],
+    // php -p: INIT_ARRAY and YIELD on the line of the value, compiled after the key.
+    'the key of an array item' => ["<?php\nreturn [match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => 'x'];\n"],
+    'the key of a yield' => ["<?php\nfunction g(\$a) { yield match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => 'v'; }\n"],
+]);
+
+it('keeps the line of the last arm where PHP compiles right after the value what uses it: a compound assignment to a variable, a `?->`, a key on that line', function (string $source): void {
+    [, $probes] = instrumentCode($source);
+    $lineProbes = array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === 4);
+
+    expect($lineProbes)->not->toBe([]);
+})->with([
+    // php -p: ASSIGN_OP, Jmatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}P_NULL and FETCH_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_R on the line of `default => ...`.
+    'a compound assignment to a variable' => ["<?php\n\$s .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
+    'a ?-> past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})\n    ?->p;\n"],
+    'an element read by a key on that line' => ["<?php\nreturn (match (\$a) {\n    1 => ['k' => 'one'],\n    default => ['k' => 'other'] })['k'];\n"],
+    'the key of a destructured item' => ["<?php\n[match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => \$x] = \$source;\n"],
+    'the value of an array item' => ["<?php\nreturn ['k' => match (\$a) {\n    1 => 'one',\n    default => 'other',\n}];\n"],
+]);
+
 it('leaves the line of the last arm, and the line a ternary or a `??` ends on, to their own code where what uses the value is compiled elsewhere', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php

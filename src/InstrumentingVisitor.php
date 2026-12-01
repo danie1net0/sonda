@@ -249,7 +249,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->isCallTo($node, 'get_defined_vars') => $this->enterDefinedVariables($node),
             $node instanceof Isset_ => $this->silenceIsset($node->vars),
             $node instanceof Empty_ => $this->silenceEmpty($node->expr),
-            $node instanceof CoalesceAssignment => $this->wrapConditional($node->expr, true),
+            $node instanceof CoalesceAssignment => $this->enterCoalesceAssignment($node),
+            $node instanceof Assign, $node instanceof AssignOp => $this->markAssignedValue($node),
             $node instanceof Expression => $this->markUnusedValue($node->expr),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
@@ -1160,11 +1161,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether what uses the value of an expression is compiled on a line where the expression gives
-     * it. Not when nothing uses it there (see markUnusedValue), nor when an operation uses it as its
-     * left operand: PHP compiles the right operand first, and the operation on the line of the right
-     * one, past that line when the right operand starts past it. A right operand never starts past
-     * the lines of its own value. A pipe sends its left operand to the call on its right as soon as
-     * it has it, on the line it gives it (`SEND_VAL` there, the call on the line of the callable).
+     * it. Not when nothing uses it there (see markUnusedValue), nor when PHP compiles another operand
+     * between the value and what uses it, which then takes the line of that operand (see
+     * laterOperandLine), if that is another line.
      */
     private function isValueUsedOn(Expr $node, int $line): bool
     {
@@ -1172,25 +1171,68 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return false;
         }
 
-        $parent = $node->getAttribute('parent');
+        $operandLine = $this->laterOperandLine($node);
 
-        return ! $parent instanceof BinaryOp || $this->isShortCircuit($parent) || $parent instanceof Pipe || $parent->right->getStartLine() <= $line;
+        return $operandLine === null || $operandLine === $line;
     }
 
     /**
-     * A value a statement only computes, or only assigns, is used by nothing on the line it ends: an
-     * assignment is compiled on the line of its variable, `??=` included. A destructuring is not, nor
-     * another compound assignment.
+     * The line of the operand PHP compiles after a value and before the code that uses it, which it
+     * compiles on that line: the right operand of an operation that takes the value as its left one
+     * (`ADD` on the line of the right operand), the key an element of the value is read by and the
+     * name of a property or method of it (`FETCH_DIM_R`, `FETCH_OBJ_R`, `INIT_METHOD_CALL` there), and
+     * the value of an array item or a yield the value is the key of (`INIT_ARRAY`, `YIELD`), but not of
+     * a destructuring, which reads the item by its key as soon as it has it (`FETCH_LIST_R`). Not a
+     * short-circuit, which decides on the left operand first, nor a pipe, which sends its left operand
+     * to the call on its right as soon as it has it, on the line it gives it (`SEND_VAL` there). Null
+     * where PHP uses the value right after it.
      */
+    private function laterOperandLine(Expr $node): ?int
+    {
+        $parent = $node->getAttribute('parent');
+
+        return match (true) {
+            $parent instanceof BinaryOp && $node === $parent->left && ! $this->isShortCircuit($parent) && ! $parent instanceof Pipe => $parent->right->getStartLine(),
+            $parent instanceof ArrayDimFetch && $node === $parent->var && $parent->dim instanceof Expr => $parent->dim->getStartLine(),
+            ($parent instanceof PropertyFetch || $parent instanceof MethodCall) && $node === $parent->var => $parent->name->getStartLine(),
+            $parent instanceof ArrayItem && $node === $parent->key && ! $parent->getAttribute('parent') instanceof List_ => $parent->value->getStartLine(),
+            $parent instanceof Yield_ && $parent->value instanceof Expr && $node === $parent->key => $parent->value->getStartLine(),
+            default => null,
+        };
+    }
+
+    /** A value a statement only computes is used by nothing. */
     private function markUnusedValue(Expr $expression): void
     {
-        if (($expression instanceof Assign && ! $expression->var instanceof List_) || $expression instanceof CoalesceAssignment) {
-            $this->markUnusedValue($expression->expr);
-        }
-
         $id = spl_object_id($expression);
 
         $this->unusedValues[$id] = $id;
+    }
+
+    /**
+     * PHP writes an assigned value on the line of what it assigns to, wherever the assignment is:
+     * nothing uses the value on the line it ends (`ASSIGN` on the line of the variable, `ASSIGN_DIM`
+     * and the compound `ASSIGN_DIM_OP` and `ASSIGN_OBJ_OP` on that of the element or property). Not a
+     * destructuring, which takes the value apart where it ends, nor a compound assignment to a
+     * variable, compiled right after its value (`ASSIGN_OP` there).
+     */
+    private function markAssignedValue(Assign|AssignOp $node): void
+    {
+        if ($node->var instanceof List_ || ($node instanceof AssignOp && $node->var instanceof Variable)) {
+            return;
+        }
+
+        $this->markUnusedValue($node->expr);
+    }
+
+    /**
+     * `??=` reads what it assigns to first: its value is an operand PHP evaluates only on some paths,
+     * and written on the line of what it assigns to (`ASSIGN` there), as any other assigned value.
+     */
+    private function enterCoalesceAssignment(CoalesceAssignment $node): void
+    {
+        $this->markUnusedValue($node->expr);
+        $this->wrapConditional($node->expr, true);
     }
 
     private function enterMatch(Match_ $node): void
