@@ -118,6 +118,16 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   `if (false)`; o Sonda conta também os branches de uma decisão depois de um `return`, que o Xdebug
   não vê. No PHPUnit 11 e no 12 as linhas do código morto também aparecem descobertas. Nos dois
   casos, a saída é remover o código morto.
+- **Testes repetidos no PHPUnit 13 antes do 13.4.2.** Antes do 13.4.2, o PHPUnit segura os eventos
+  de cada tentativa de um teste repetido (`#[Retry]`, `--retry`) e manda só os da última tentativa,
+  depois que todas rodaram. O Sonda então conta o que todas as tentativas executaram na última, e não
+  mede as views do Blade que um teste repetido renderiza quando ele é o primeiro teste do processo a
+  subir a aplicação. A partir do 13.4.2 cada tentativa conta por si, como na cobertura do próprio
+  PHPUnit, e as views são medidas.
+- **Um teste que roda outro teste.** Um teste que roda outro teste dentro dele (`$test->run()`, como
+  os testes do próprio PHPUnit fazem) fica com tudo o que os dois rodaram, antes e depois do teste de
+  dentro, e passa ou falha pelo próprio resultado. A cobertura do próprio PHPUnit credita ao teste de
+  fora só o que rodou até o fim do de dentro, e o marca como falho.
 - **Memória do relatório.** Depois da suíte, o processo do `sonda` junta as execuções de todos os
   workers e monta o relatório, e uma suíte grande precisa de memória ali também. Ele usa o
   `memory_limit` do `<php><ini>` do `phpunit.xml` quando esse é maior que o dele. Sem um, uma

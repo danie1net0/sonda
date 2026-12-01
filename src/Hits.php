@@ -54,6 +54,9 @@ final class Hits
     /** The id of the test that started last, until it finishes: the window is that test's; null once it finished. */
     private ?string $runningTest = null;
 
+    /** Whether PHPUnit prepared the running test, its setUp() done: a test that starts before it finishes runs inside it. */
+    private bool $runningTestPrepared = false;
+
     /** When the window of the running test opened (hrtime). */
     private int $startedAt = 0;
 
@@ -66,14 +69,27 @@ final class Hits
         return self::instance()->tests ??= new TestRecords();
     }
 
-    /** Opens the window of a test that starts, unless it is the test that PHPUnit retries, whose window is open already. */
+    /**
+     * Opens the window of a test that starts. A test that starts while a prepared one runs, a test
+     * that runs another test inside it as PHPUnit's own tests do, runs inside it: the window stays
+     * the running test's. And a test runs once: PHPUnit sends again the events of the last attempt
+     * of a retried test, once all ran, which Sonda already had as the attempt ran (see
+     * CollectionWindow).
+     */
     public static function startTest(string $testId): void
     {
         $instance = self::instance();
+
+        if ($instance->runningTestPrepared || isset(self::tests()->records[$testId])) {
+            return;
+        }
+
         $instance->runningTest = $testId;
 
         if ($instance->openForRetriedTest) {
             $instance->openForRetriedTest = false;
+            // The probes stay, the time starts now: an attempt that ran in a process of its own took its time there.
+            $instance->startedAt = hrtime(true);
 
             return;
         }
@@ -83,14 +99,35 @@ final class Hits
 
     /**
      * Opens the window of a test that PHPUnit 13 retries (`#[Retry]`, `--retry`), before its first
-     * attempt runs. PHPUnit holds back the events of each attempt while it runs, and sends those of
-     * the last one once it has run: the test starts after its probes, and keeps the window opened
-     * here. Every attempt counts, as in PHPUnit's own coverage.
+     * attempt runs, for the attempt that starts first to take. Since 13.4.2 PHPUnit tells of each
+     * attempt as it runs (see CollectionWindow), and the first attempt takes it with nothing in it
+     * yet. Before, PHPUnit holds back the events of each attempt, and sends only those of the last
+     * one once all ran: the last attempt starts after the probes of every attempt, and keeps them all.
      */
     public static function startRetriedTest(): void
     {
         self::openWindow();
         self::instance()->openForRetriedTest = true;
+    }
+
+    /**
+     * Forgets the window opened for a retried test whose attempts ended with none started: in a
+     * process of their own, each crashed, and a test of another class would take what its
+     * setUpBeforeClass() ran.
+     */
+    public static function finishRetriedTest(): void
+    {
+        self::instance()->openForRetriedTest = false;
+    }
+
+    /** Records that PHPUnit prepared a test: once it did, a test that starts before it finishes runs inside it. */
+    public static function prepareTest(string $testId): void
+    {
+        $instance = self::instance();
+
+        if ($instance->runningTest === $testId) {
+            $instance->runningTestPrepared = true;
+        }
     }
 
     /** Records that a test failed or errored, before it finishes. */
@@ -108,18 +145,25 @@ final class Hits
      * without finishing: PHPUnit does not finish a test it did not prepare, one skipped or missing a
      * requirement in setUp(), or whose setUp() threw. A test that finishes with no window of its own
      * gets no probes and no time: what ran since the last test that finished, setUpBeforeClass()
-     * or the setUp() of a test that never finished, stays out, as outside any test.
+     * or the setUp() of a test that never finished, stays out, as outside any test. A test that ran
+     * inside the running one, or that finished already, changes nothing (see startTest()).
      *
      * @param 'small'|'medium'|'large'|'unknown' $size
      */
     public static function finishTest(string $testId, string $testFile, string $size): void
     {
+        $instance = self::instance();
+
+        if ($instance->runsInside($testId) || isset(self::tests()->records[$testId])) {
+            $instance->forget($testId);
+
+            return;
+        }
+
         unset(self::$failed[self::OUT_OF_BACKUP], self::$problems[self::OUT_OF_BACKUP]);
 
         $packedHits = [];
         $seconds = 0.0;
-
-        $instance = self::instance();
 
         if ($instance->runningTest === $testId) {
             $seconds = (hrtime(true) - $instance->startedAt) / 1e9;
@@ -127,7 +171,7 @@ final class Hits
         }
 
         self::tests()->add($testId, $testFile, $size, ! isset(self::$failed[$testId]), $seconds, $packedHits);
-        unset(self::$failed[$testId]);
+        $instance->forget($testId);
     }
 
     /**
@@ -228,8 +272,21 @@ final class Hits
 
         self::emptyWindow();
         $instance->runningTest = null;
+        $instance->runningTestPrepared = false;
 
         return $packedHits;
+    }
+
+    /** Whether a test that finishes ran inside the running one, prepared before it started. */
+    private function runsInside(string $testId): bool
+    {
+        return $this->runningTestPrepared && $this->runningTest !== $testId;
+    }
+
+    /** Forgets what was recorded of a test until it finished. */
+    private function forget(string $testId): void
+    {
+        unset(self::$failed[$testId]);
     }
 
     /** What lasts from the first test of the process to its last, created the first time it is asked for (see $instance). */

@@ -6,7 +6,7 @@ use Illuminate\Container\Container;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\View\Compilers\BladeCompiler;
 use Sonda\Blade\Views;
-use Sonda\{Instrumenter, Settings};
+use Sonda\{Hits, Instrumenter, Settings};
 use Sonda\PhpUnit\PreparedSubscriber;
 use PHPUnit\Event\Test\Prepared;
 
@@ -19,7 +19,7 @@ afterEach(function (): void {
 
 function preparedEvent(): Prepared
 {
-    return new ReflectionClass(Prepared::class)->newInstanceWithoutConstructor();
+    return testEvent(Prepared::class, testMethod('Tests\\OrderTest'));
 }
 
 it('prepares the views with the application a test has booted', function (): void {
@@ -55,4 +55,15 @@ it('does nothing when no views were configured', function (): void {
 
     expect(Views::instance())->toBeNull()
         ->and($resolved)->toBe(0);
+});
+
+it('tells that the running test is prepared: a test that starts before it finishes runs inside it', function (): void {
+    Hits::$current['a'] = [];
+    Hits::startTest(preparedEvent()->test()->id());
+
+    new PreparedSubscriber()->notify(preparedEvent());
+    Hits::$current['a'][1] = 1;
+    Hits::startTest('Tests\\InnerTest::test_it');
+
+    expect(Hits::$current['a'])->toBe([1 => 1]);
 });

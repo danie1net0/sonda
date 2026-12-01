@@ -23,7 +23,9 @@ original files keep their line numbers, and the report comes from php-code-cover
    is one assignment into an array (`Hits::$current[<file id>][<probe id>] = 1`); with the default
    fast mode, a local reference is bound once per function, so each probe is a single assignment.
 3. **The window of each test.** Only the probes executed during each test count, the same window
-   PHPUnit gives Xdebug: code executed in a data provider does not count as covered.
+   PHPUnit gives Xdebug: code executed in a data provider does not count as covered. Each attempt
+   of a test that PHPUnit 13 retries counts for itself, and a test that runs another test inside it
+   keeps what both ran.
 4. **Files loaded by their path.** What the autoloader never sees comes instrumented too: a PHP
    file of the target directory that the code loads by its path, with `include` or `require` (a
    Laravel migration, a routes file, a test that `require`s the file), opens the instrumented copy.

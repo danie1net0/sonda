@@ -24,7 +24,9 @@ os arquivos originais mantêm os números de linha, e o relatório sai do php-co
    que é o padrão, uma referência local é ligada uma vez por função, e cada sonda vira uma única
    atribuição.
 3. **A janela de cada teste.** Só as sondas executadas durante cada teste contam, a mesma janela
-   que o PHPUnit dá ao Xdebug: código executado num data provider não conta como coberto.
+   que o PHPUnit dá ao Xdebug: código executado num data provider não conta como coberto. Cada
+   tentativa de um teste que o PHPUnit 13 repete conta por si, e um teste que roda outro teste
+   dentro dele fica com o que os dois rodaram.
 4. **Arquivos carregados pelo caminho.** O que o autoloader nunca vê vem instrumentado também: um
    arquivo PHP do diretório alvo que o código carrega pelo caminho, com `include` ou `require` (uma
    migration do Laravel, um arquivo de rotas, um teste que faz `require` do arquivo), abre a cópia

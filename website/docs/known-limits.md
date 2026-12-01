@@ -115,6 +115,16 @@ The limits found so far; an issue is welcome for any other.
   the same with Xdebug for the branches PHP compiles, such as the body of an `if (false)`; Sonda also
   counts the branches of a decision after a `return`, which Xdebug does not see. Under PHPUnit 11 and
   12 the lines of dead code show as uncovered too. Either way, the way out is to remove the dead code.
+- **Retried tests under PHPUnit 13 before 13.4.2.** Before 13.4.2, PHPUnit holds back the events of
+  each attempt of a retried test (`#[Retry]`, `--retry`) and sends only those of the last attempt,
+  once all ran. Sonda then counts what every attempt hit under the last one, and does not measure
+  the Blade views that a retried test renders when it is the first test of its process to boot the
+  application. Since 13.4.2 each attempt counts for itself, as in PHPUnit's own coverage, and the
+  views are measured.
+- **A test that runs another test.** A test that runs another test inside it (`$test->run()`, as
+  the tests of PHPUnit itself do) keeps everything both ran, before and after the inner test, and
+  passes or fails by its own outcome. PHPUnit's own coverage credits the outer test only with what
+  ran up to the end of the inner one, and marks it failed.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of
