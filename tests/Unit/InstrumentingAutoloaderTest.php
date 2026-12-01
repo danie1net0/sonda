@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Composer\Autoload\ClassLoader;
 use Sonda\{Hits, Instrumenter, InstrumentingAutoloader, Run, Scope, Settings};
-use SebastianBergmann\GlobalState\{ExcludeList, Snapshot};
+use SebastianBergmann\GlobalState\Snapshot;
 
 /**
  * A project with one class in the target directory and one outside it, under a namespace
@@ -449,13 +449,7 @@ it('keeps the autoloader it shares out of the backup of static properties that P
     ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
     $settings = new Settings($directory . '/vendor/autoload.php', [$directory . '/app'], [], [], $directory . '/cache', $directory . '/runs', false, false, null);
     // What PHPUnit does with backupStaticProperties, here to this class alone.
-    $autoloaderAlone = new ExcludeList();
-
-    foreach (get_declared_classes() as $class) {
-        if ($class !== InstrumentingAutoloader::class) {
-            $autoloaderAlone->addClass($class);
-        }
-    }
+    $autoloaderAlone = everyClassBut(InstrumentingAutoloader::class);
 
     try {
         $autoloader = InstrumentingAutoloader::shared($settings);

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\{Hits, Instrumenter, TestRecords};
-use SebastianBergmann\GlobalState\{ExcludeList, Restorer, Snapshot};
+use SebastianBergmann\GlobalState\{Restorer, Snapshot};
 
 it('starts a test with an empty window, emptying the probes of each file in place', function (): void {
     Hits::$current['a'][1] = 1;
@@ -21,13 +21,7 @@ it('starts a test with an empty window, emptying the probes of each file in plac
 it('keeps the probes, the failure and the problems of a test, and what the earlier tests hit, out of the backup of static properties that PHPUnit puts back before the test finishes', function (): void {
     // What PHPUnit does with backupStaticProperties, --static-backup or #[BackupStaticProperties(true)],
     // here to Hits alone: the classes of the suite itself, its coverage among them, keep their state.
-    $hitsAlone = new ExcludeList();
-
-    foreach (get_declared_classes() as $class) {
-        if ($class !== Hits::class) {
-            $hitsAlone->addClass($class);
-        }
-    }
+    $hitsAlone = everyClassBut(Hits::class);
 
     Hits::startTest('Tests\\OrderTest::test_first');
     Hits::$current['a'][2] = 1;
@@ -234,13 +228,7 @@ it('keeps for a test that PHPUnit retries the probes of every attempt, which run
 });
 
 it('keeps the probes of the attempts of a retried test out of the backup of static properties that PHPUnit takes for each attempt', function (): void {
-    $hitsAlone = new ExcludeList();
-
-    foreach (get_declared_classes() as $class) {
-        if ($class !== Hits::class) {
-            $hitsAlone->addClass($class);
-        }
-    }
+    $hitsAlone = everyClassBut(Hits::class);
 
     Hits::$current['a'] = [];
     Hits::startRetriedTest();

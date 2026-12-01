@@ -13,6 +13,7 @@ use Sonda\{Filesystem, Hits, Instrumenter, Probe, TestRecords};
 use PHPUnit\Event\Code\{Test, TestDox, TestMethod};
 use PHPUnit\Event\TestData\TestDataCollection;
 use PHPUnit\Metadata\MetadataCollection;
+use SebastianBergmann\GlobalState\ExcludeList;
 
 foreach (glob(__DIR__ . '/../Fixtures/Sizes/*.php') ?: [] as $sizedTest) {
     require_once $sizedTest;
@@ -28,6 +29,25 @@ function resetHits(): void
     Hits::$failed = [];
     Hits::$problems = [];
     new ReflectionProperty(Hits::class, 'instance')->setValue(null, null);
+}
+
+/**
+ * What a snapshot of the global state leaves out to take the static properties of one class alone,
+ * as PHPUnit does with backupStaticProperties: every class declared but that one.
+ */
+function everyClassBut(string $className): ExcludeList
+{
+    $excludeList = new ExcludeList();
+
+    foreach (get_declared_classes() as $declaredClass) {
+        if ($declaredClass === $className) {
+            continue;
+        }
+
+        $excludeList->addClass($declaredClass);
+    }
+
+    return $excludeList;
 }
 
 /** The object of the runtime storage that keeps what lasts from the first test of the process to its last. */
