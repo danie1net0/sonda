@@ -1887,6 +1887,13 @@ it('gives the folded parts of the condition that ends the run of a match the lin
     'an element of a folded container' => ["[[1]][0][5]\n    ?? 'q'", 4],
 ]);
 
+it('reads an element of what folds as code of its own out of a condition PHP folds, where PHP compiles it as written', function (): void {
+    // php -p: `FETCH_DIM_R array(...) int(0)` on the line of `[[1, 2]][0]`, then the read by `$i` on the line of `$i`.
+    $probe = instrumentCode("<?php\nif ([[1, 2]][0]\n    [\$i]) {\n    echo 1;\n}\n")[1][0];
+
+    expect($probe)->toEqual(new Probe(2, false, '{main}', 0, 0));
+});
+
 it('leaves as written a condition PHP folds by the integer its string offset starts with: the copy prints what the original prints, without the warning of the run', function (): void {
     $source = <<<'PHP'
     <?php
