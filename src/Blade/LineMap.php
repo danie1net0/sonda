@@ -168,13 +168,13 @@ final class LineMap
     {
         $sameText = [];
         $between = [];
-        $firstLine = 1;
+        $textAfter = 0;
 
         foreach ($compiledLines as $index => $line) {
             if (isset($markers[$index])) {
-                $sameText += self::lineUpText($between, $templateLines, $firstLine, $markers[$index][0]);
+                $sameText += self::lineUpText($between, $templateLines, $textAfter, $markers[$index][0]);
                 $between = [];
-                $firstLine = $markers[$index][2] + 1;
+                $textAfter = $markers[$index][2];
 
                 continue;
             }
@@ -186,12 +186,12 @@ final class LineMap
             }
         }
 
-        return $sameText + self::lineUpText($between, $templateLines, $firstLine, count($templateLines));
+        return $sameText + self::lineUpText($between, $templateLines, $textAfter, count($templateLines));
     }
 
     /**
-     * The template line, from the first line given to the last one, with the text of each compiled
-     * line: the lines both share by the shortest edit between them or, when they differ in more lines
+     * The template line, from the one after the line given to the last one, with the text of each
+     * compiled line: the lines both share by the shortest edit between them or, when they differ in more lines
      * than it compares, the first line with the same text past the last one found.
      *
      * @param array<int, string> $between compiled index => trimmed text
@@ -199,15 +199,15 @@ final class LineMap
      *
      * @return array<int, int> compiled index => template line
      */
-    private static function lineUpText(array $between, array $templateLines, int $firstLine, int $lastLine): array
+    private static function lineUpText(array $between, array $templateLines, int $textAfter, int $lastLine): array
     {
         $texts = array_values($between);
-        $window = array_slice($templateLines, $firstLine - 1, max(0, $lastLine - $firstLine + 1));
+        $window = array_slice($templateLines, $textAfter, max(0, $lastLine - $textAfter));
         $compiledIndexes = array_keys($between);
         $lined = [];
 
         foreach (self::sharedLines($texts, $window) ?: self::firstSameText($texts, $window) as $textIndex => $windowIndex) {
-            $lined[$compiledIndexes[$textIndex]] = $firstLine + $windowIndex;
+            $lined[$compiledIndexes[$textIndex]] = $textAfter + 1 + $windowIndex;
         }
 
         return $lined;
@@ -282,9 +282,10 @@ final class LineMap
 
     /**
      * Each construct of the template, by its offset. A component tag at one of the offsets of text
-     * tags given is text: only its start is a construct, and the constructs inside it are found too.
+     * tags given is text: only its start, the one given, is a construct, and the constructs inside it
+     * are found too.
      *
-     * @param array<int, true> $textTags offset => true
+     * @param array<int, string> $textTags offset => start of the tag
      *
      * @return array<int, string> offset => construct
      */
@@ -295,7 +296,7 @@ final class LineMap
 
         while (preg_match(self::CONSTRUCT_PATTERN, $template, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
             [$construct, $start] = $match[0];
-            $constructs[$start] = isset($textTags[$start]) ? self::tagStart($construct) : $construct;
+            $constructs[$start] = $textTags[$start] ?? $construct;
             $offset = $start + strlen($constructs[$start]);
         }
 
@@ -309,20 +310,26 @@ final class LineMap
     }
 
     /**
-     * The offsets of the component tags that the marked compilation keeps as text, each still right
-     * after its marker.
+     * The component tags that the marked compilation keeps as text, each still right after its
+     * marker, by their offset, with their start up to the end of their name.
      *
      * @param array<int, string> $constructs offset => construct
      *
-     * @return array<int, true> offset => true
+     * @return array<int, string> offset => start of the tag
      */
     private static function textTags(string $template, array $constructs, string $markedCompilation): array
     {
         $textTags = [];
 
         foreach ($constructs as $offset => $construct) {
-            if (preg_match('/^' . self::COMPONENT_START . '/', $construct) === 1 && str_contains($markedCompilation, self::markerAt($template, $offset, $construct) . self::tagStart($construct))) {
-                $textTags[$offset] = true;
+            if (preg_match('/^' . self::COMPONENT_START . '/', $construct) !== 1) {
+                continue;
+            }
+
+            $start = self::tagStart($construct);
+
+            if (str_contains($markedCompilation, self::markerAt($template, $offset, $construct) . $start)) {
+                $textTags[$offset] = $start;
             }
         }
 
