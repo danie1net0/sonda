@@ -8,7 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -1492,7 +1492,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
                 $isOutcome && $isFirst ? $lastLine : 0,
-                $this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
+                [...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)), ...$this->writtenLines($statement)],
             ));
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
@@ -1515,6 +1515,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $statement instanceof Expression && $statement->expr instanceof Throw_ => $statement->expr->expr,
             default => null,
         };
+    }
+
+    /**
+     * The line where the condition of an if writes, when it assigns a value whose code comes first, on
+     * another line: PHP runs both, and the if counts on the line of the value (see lineOf).
+     *
+     * @return list<int>
+     */
+    private function writtenLines(Node $statement): array
+    {
+        $lines = [];
+
+        if (! $statement instanceof If_ || ! $statement->cond instanceof Assign || ! $this->givesCode($statement->cond->expr)) {
+            return $lines;
+        }
+
+        $line = $this->compiledLine($statement->cond->var);
+
+        if ($line !== $this->compiledLine($statement->cond)) {
+            $lines[] = $line;
+        }
+
+        return $lines;
     }
 
     /**
@@ -1563,9 +1586,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
-     * cast and the like take the line of their operand, a ternary or an instanceof that of its first
-     * operand, `isset()` and `empty()` that of their first one too. A plain variable gives no code of
-     * its own: the code that reads it does, on the line of what comes after it.
+     * cast, an increment and the like take the line of their operand, a ternary or an instanceof that
+     * of its first operand, `isset()` and `empty()` that of their first one too, a `?->` that of what
+     * it reads first. A plain variable gives no code of its own: the code that reads it does, on the
+     * line of what comes after it.
      */
     private function compiledLine(Expr $expression): int
     {
@@ -1573,15 +1597,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Clone_, $expression instanceof Print_,
             $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
-            $expression instanceof PreInc, $expression instanceof PreDec => $this->compiledLine($expression->var),
+            $expression instanceof PreInc, $expression instanceof PreDec, $expression instanceof PostInc, $expression instanceof PostDec,
+            $expression instanceof NullsafePropertyFetch, $expression instanceof NullsafeMethodCall => $this->compiledLine($expression->var),
             $expression instanceof BinaryOp => $this->operationLine($expression),
             $expression instanceof Ternary => $this->compiledLine($expression->cond),
+            $expression instanceof Assign, $expression instanceof AssignOp => $this->assignmentLine($expression),
             $expression instanceof ArrayDimFetch => $this->elementLine($expression),
             $expression instanceof PropertyFetch => $this->propertyLine($expression),
-            $expression instanceof StaticPropertyFetch => $expression->name->getStartLine(),
+            $expression instanceof StaticPropertyFetch => $this->staticPropertyLine($expression),
             $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
             default => $expression->getStartLine(),
         };
+    }
+
+    /**
+     * PHP compiles a variable of the function itself to no code of its own: not `$this`, nor a
+     * superglobal, nor a variable variable, which it fetches.
+     */
+    private function isCompiledVariable(Expr $expression): bool
+    {
+        return $expression instanceof Variable && is_string($expression->name) && $expression->name !== 'this' && ! in_array($expression->name, self::SUPERGLOBALS, true);
     }
 
     /**
@@ -1590,34 +1625,76 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function operationLine(BinaryOp $operation): int
     {
-        if ($operation->left instanceof Variable && ! $this->isShortCircuit($operation)) {
+        if ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation)) {
             return $this->compiledLine($operation->right);
         }
 
         return $this->compiledLine($operation->left);
     }
 
-    /** An element of a plain variable is read on the line of its key. */
+    /**
+     * An assignment gives the code of its value first, if any (a literal or a plain variable gives
+     * none), and then writes: a plain variable on its own line, an element or a property where it is
+     * written. A compound assignment to a plain variable is compiled after its value, on the line of
+     * it; `??=` reads what it assigns first.
+     */
+    private function assignmentLine(Assign|AssignOp $assignment): int
+    {
+        if ($assignment instanceof CoalesceAssignment) {
+            return $this->compiledLine($assignment->var);
+        }
+
+        if ($this->givesCode($assignment->expr) || ($assignment instanceof AssignOp && $this->isCompiledVariable($assignment->var))) {
+            return $this->compiledLine($assignment->expr);
+        }
+
+        return $this->compiledLine($assignment->var);
+    }
+
+    /** A literal, which PHP holds as it is, or a plain variable gives no code of its own. */
+    private function givesCode(Expr $value): bool
+    {
+        return (! $value instanceof Scalar || $value instanceof InterpolatedString) && ! $this->isCompiledVariable($value);
+    }
+
+    /**
+     * An element of a plain variable is read on the line of its key, and so is one of `$GLOBALS`,
+     * which PHP reads as the global of that name. One appended to (`$items[] = ...`) is written on the
+     * line of the variable.
+     */
     private function elementLine(ArrayDimFetch $element): int
     {
-        if (! $element->var instanceof Variable) {
+        if (! $element->dim instanceof Expr || ! $this->isReadByKey($element->var)) {
             return $this->compiledLine($element->var);
         }
 
-        /** @var Expr $key an element that is read has one: `[]` only writes */
-        $key = $element->dim;
-
-        return $this->compiledLine($key);
+        return $this->compiledLine($element->dim);
     }
 
-    /** A property of a plain variable is read on the line of its name. */
+    /** A plain variable, or `$GLOBALS`, whose element PHP reads with its key alone. */
+    private function isReadByKey(Expr $variable): bool
+    {
+        return $this->isCompiledVariable($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS');
+    }
+
+    /** A property of a plain variable, or of `$this`, is read on the line of its name. */
     private function propertyLine(PropertyFetch $property): int
     {
-        if ($property->var instanceof Variable) {
+        if ($this->isCompiledVariable($property->var) || ($property->var instanceof Variable && $property->var->name === 'this')) {
             return $property->name->getStartLine();
         }
 
         return $this->compiledLine($property->var);
+    }
+
+    /** A static property of a class by its name is read on the line of the property; of a class in a value, where that value is. */
+    private function staticPropertyLine(StaticPropertyFetch $property): int
+    {
+        if ($property->class instanceof Name) {
+            return $property->name->getStartLine();
+        }
+
+        return $this->compiledLine($property->class);
     }
 
     /** @param string $prefix code placed before the probe */

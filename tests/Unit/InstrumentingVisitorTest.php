@@ -1759,7 +1759,7 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     [$code, $probes] = instrumentCode("<?php\nif ({$condition}) {\n    echo 1;\n}\n");
 
     expect($probes[0])->toEqual(new Probe($line, false, '{main}', 0, 0))
-        ->and(array_filter($probes, static fn (Probe $probe): bool => $probe->line < $line))->toBe([])
+        ->and(array_filter($probes, static fn (Probe $probe): bool => $probe->line !== null && $probe->line < $line))->toBe([])
         ->and($code)->toStartWith(expected("<?php\n{p0}if ("));
 })->with([
     'on the line of the keyword' => ['$a && $b', 2],
@@ -1794,7 +1794,41 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'an operation on a variable, on the line of its right operand' => ["\$a\n    + 1", 3],
     'an operation on a call, on the line of the call' => ["count(\$a)\n    + 1", 2],
     'a ?? on a variable, on the line of the variable' => ["\$a\n    ?? 1", 2],
+    'an element of a variable variable, on the line of the variable' => ["\$\$a\n    [0]", 2],
+    'an element of a superglobal, on the line of the superglobal' => ["\$_SERVER\n    ['argc']", 2],
+    'an element of $GLOBALS, on the line of its key' => ["\$GLOBALS\n    ['a']", 3],
+    'an element of $this, on the line of $this' => ["\$this\n    [0]", 2],
+    'a static property of a class in a variable, on the line of the variable' => ["\$a\n    ::\$b", 2],
+    'an operation on a variable variable, on the line of the variable' => ["\$\$a\n    + 1", 2],
+    'an operation on a superglobal, on the line of the superglobal' => ["\$_GET\n    + []", 2],
+    'an operation on $this, on the line of $this' => ["\$this\n    === \$a", 2],
+    'a property of a variable variable, on the line of the variable' => ["\$\$a\n    ->b", 2],
+    'a property of $this, on the line of its name' => ["\$this\n    ->b", 3],
+    'an isset of an element of a variable variable' => ["isset(\$\$a\n    [0])", 2],
+    'an increment after, on the line of its variable' => ["\$a\n    [0]++", 3],
+    'a decrement after, on the line of its variable' => ["\$a\n    ->b--", 3],
+    'a nullsafe property, on the line of what it reads' => ["\$a\n    ->b\n    ?->c", 3],
+    'a nullsafe call, on the line of what it reads' => ["\$a\n    ->b\n    ?->c()", 3],
+    'a compound assignment to a variable, on the line of its value' => ["\$a\n    += 2", 3],
+    'a compound assignment to an element, on the line of its key' => ["\$a\n    [0] .= 'x'", 3],
+    'a ??= on a variable, on the line of the variable' => ["\$a\n    ??= \$b[0]", 2],
+    'an assignment of a literal to a variable, on the line of the variable' => ["\$a\n    = 5", 2],
+    'an assignment of a variable to a variable, on the line of the variable' => ["\$a\n    = \$b", 2],
+    'an assignment of a literal to an element, on the line of its key' => ["\$a\n    [0] = 5", 3],
+    'an assignment of a literal to an element appended, on the line of the variable' => ["\$a\n    [] = 5", 2],
 ]);
+
+it('counts an if whose condition assigns what code gives on the line of that code, and on the line where it writes, when that is another', function (): void {
+    $probeOf = static fn (string $statement): Probe => instrumentCode("<?php\n{$statement} {\n    echo 1;\n}\n")[1][0];
+
+    expect($probeOf("if (\$row\n    = \$items[0])"))->toEqual(new Probe(3, false, '{main}', 0, 0, [2]))
+        ->and($probeOf("if (\$items\n    [] = f())"))->toEqual(new Probe(3, false, '{main}', 0, 0, [2]))
+        ->and($probeOf("if (\$label\n    = \"x{\$a}\")"))->toEqual(new Probe(3, false, '{main}', 0, 0, [2]))
+        ->and($probeOf("if (\$order\n    ->total = f())"))->toEqual(new Probe(3, false, '{main}', 0, 0))
+        ->and($probeOf('if ($row = $items[0])'))->toEqual(new Probe(2, false, '{main}', 0, 0))
+        ->and($probeOf("if (\$total\n    += f())"))->toEqual(new Probe(3, false, '{main}', 0, 0))
+        ->and($probeOf("while (\$row\n    = \$items[0])"))->toEqual(new Probe(2, false, '{main}', 0, 0));
+});
 
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
