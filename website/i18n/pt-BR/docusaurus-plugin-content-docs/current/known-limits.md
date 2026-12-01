@@ -27,6 +27,15 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 
 - **Um `catch` que uma exceção atravessou.** A linha de um `catch` que uma exceção de outro tipo
   atravessou aparece como descoberta (o Xdebug a conta como executada).
+- **Uma linha em que a expressão continua depois de um `match`.** A Sonda conta como executada,
+  assim que o `match` dá o seu valor, uma linha em que começa uma parte da expressão em volta dele,
+  depois do `match` ou na linha em que ele termina: essa linha aparece coberta mesmo quando um
+  operando entre o `match` e essa parte lança antes, e descoberta quando um `?->` antes do `match`
+  o pula e a expressão continua. Uma linha só de parênteses ou colchetes que fecham conta quando a
+  expressão inteira dá o seu valor, menos onde a expressão precisa continuar uma variável ou uma
+  referência (o array de um `foreach` por referência, um `unset()`, o que uma função devolve por
+  referência) ou não devolve valor (`throw`, `exit`, `yield`): ali ela também conta junto com o
+  `match`.
 - **Outro stream wrapper para arquivos.** O PHP lê o código instrumentado com o nome do arquivo
   original, então a reflexão e os stack traces mostram o arquivo do projeto. Onde outro stream
   wrapper responde por `file://` (o do `dg/bypass-finals`, por exemplo), a cópia instrumentada é

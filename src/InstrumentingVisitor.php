@@ -8,8 +8,8 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\InterpolatedString;
@@ -27,7 +27,8 @@ use function dirname, implode, in_array, preg_match, str_starts_with, substr, tr
  * Opening edits at the same offset keep the order they are created in, which is already
  * outer before inner (the traversal enters parents first). Closing edits at the same offset
  * must go inner before outer, so they are ordered by the visit index, latest first; the
- * outermost edit of a node, which it opens first, closes after its other ones.
+ * outermost edit of a node, which it opens first, closes after its other ones, and the probe
+ * after the code around a match, which wraps the node it is in, closes after those.
  */
 final class InstrumentingVisitor extends NodeVisitorAbstract
 {
@@ -60,6 +61,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /** Only the relative order of visits matters. */
     private int $visitIndex = 0;
+
+    /** @var SplObjectStorage<Node, array{int, int}> how many edits there were, and the visit index, as the traversal entered each evaluation root */
+    private SplObjectStorage $rootEntries;
 
     private string $namespace = '';
 
@@ -153,6 +157,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingFunctionProbedLines = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
         $this->hookProperties = new SplObjectStorage();
+        $this->rootEntries = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -181,6 +186,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     public function enterNode(Node $node): ?int
     {
         $this->visitIndex++;
+        $this->enterEvaluationRoot($node);
         $this->replaceFileConstant($node);
 
         if (isset($this->conditionalOperands[$node])) {
@@ -1216,42 +1222,102 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The expression around a match goes on past it, whenever the match gives a value: a probe right
-     * after the match, on those lines, runs as the code there does. php-code-coverage counts them with
-     * the first line of the statement, which an arm on that line takes into its own branch.
+     * The expression around a match goes on past it, whenever the match gives a value. A line where a
+     * part of that expression starts runs as the evaluation gets to that part: a probe right after the
+     * match, the closest point before it that leaves the part alone, runs with it. A line where no part
+     * starts, a closing parenthesis or the end of a nested function, holds what PHP compiles after the
+     * parts before it, which runs once they gave their values: a probe after the expression runs with
+     * it, and not when one of those parts throws. php-code-coverage counts those lines with the first
+     * line of the statement, which an arm on that line takes into its own branch.
      */
     private function continuationProbe(Match_ $node): void
     {
-        $lines = $this->continuationLines($node);
+        $root = $this->continuationRoot($node);
+        $partLines = $this->laterPartLines($root, $node);
+        $lines = array_filter(
+            $this->evaluatedLines($root, [], true),
+            static fn (int $line): bool => $line > $node->getEndLine() || in_array($line, $partLines, true),
+        );
 
+        $this->lineProbeAfter(array_values(array_intersect($lines, $partLines)), $node);
+        $this->lineProbeAfter(array_values(array_diff($lines, $partLines)), $this->continuationTarget($root, $node));
+    }
+
+    /**
+     * The lines where a part of the expression around a match, evaluated whenever it is, starts after
+     * the match: the line the match ends on among them, where the expression goes on after it.
+     *
+     * @return list<int>
+     */
+    private function laterPartLines(Node $root, Match_ $node): array
+    {
+        $conditionalLines = [];
+        $parts = [];
+        $this->collectEvaluationLines($root, false, $conditionalLines, $parts);
+        $laterParts = array_filter($parts, static fn (Node $part): bool => $part->getStartFilePos() > $node->getEndFilePos());
+
+        return array_values(array_map(static fn (Node $part): int => $part->getStartLine(), $laterParts));
+    }
+
+    /**
+     * A line probe after an expression, for the lines given, if any.
+     *
+     * @param list<int> $lines
+     */
+    private function lineProbeAfter(array $lines, Expr $target): void
+    {
         if ($lines === []) {
             return;
         }
 
-        $this->wrapAfter($this->probe(new Probe($lines[0], false, $this->currentFunction(), $lines[0], $lines[0], array_slice($lines, 1))), $node);
+        $this->wrapContinuation($this->probe(new Probe($lines[0], false, $this->currentFunction(), $lines[0], $lines[0], array_slice($lines, 1))), $target);
     }
 
     /**
-     * The lines where the expression around a match goes on past it: those past the line the match
-     * ends on, and that line too when a part of the expression evaluated whenever it is starts there
-     * after the match. A function in the expression keeps its last line: what uses its value is
-     * compiled there.
-     *
-     * @return list<int>
+     * What the probe of the lines past a match where no part starts runs after: the code around the
+     * match, the last expression of an echo, which prints them one by one. The match itself where that code must stay
+     * a variable or a reference (the array of a foreach by reference, an unset, what a function
+     * returns by reference), or gives no value back to the code after it (a throw, an exit, a yield,
+     * which gives one only once its generator goes on).
      */
-    private function continuationLines(Match_ $node): array
+    private function continuationTarget(Node $root, Match_ $node): Expr
     {
-        $root = $this->continuationRoot($node);
-        $end = $node->getEndLine();
-        $conditionalLines = [];
-        $parts = [];
-        $this->collectEvaluationLines($root, false, $conditionalLines, $parts);
-        $goesOnOnEndLine = array_any($parts, static fn (Node $part): bool => $part->getStartLine() === $end && $part->getStartFilePos() > $node->getEndFilePos());
+        if ($root instanceof Echo_) {
+            return $root->exprs[array_key_last($root->exprs)];
+        }
 
-        return array_values(array_filter(
-            $this->evaluatedLines($root, [], true),
-            static fn (int $line): bool => $line > $end || ($line === $end && $goesOnOnEndLine),
-        ));
+        if (! $root instanceof Expr || $this->isWriteContext($root) || $root instanceof Throw_ || $root instanceof Exit_ || $root instanceof Yield_ || $root instanceof YieldFrom) {
+            return $node;
+        }
+
+        return $root;
+    }
+
+    /** Whether the code around a match must stay a variable or a reference, as it is in its statement. */
+    private function isWriteContext(Expr $root): bool
+    {
+        $parent = $root->getAttribute('parent');
+
+        return match (true) {
+            $parent instanceof Foreach_ => $root !== $parent->expr || $parent->byRef,
+            $parent instanceof Return_ => $this->scope['node'] instanceof FunctionLike && $this->scope['node']->returnsByRef(),
+            $parent instanceof FunctionLike => $parent->returnsByRef(),
+            default => $parent instanceof Unset_,
+        };
+    }
+
+    /**
+     * `([code, probe][0] ?? null)` around the code a match is in: inside the edits of the node around
+     * that code, and around those of the code itself and of what it holds, which the traversal made
+     * before entering the match. Its opening goes where the edits stood as the traversal entered the
+     * code; code the traversal has yet to enter, the last expression of an echo, has none of its own.
+     */
+    private function wrapContinuation(int $id, Expr $target): void
+    {
+        [$index, $visitIndex] = $this->rootEntries[$target] ?? [count($this->edits), $this->visitIndex];
+
+        array_splice($this->edits, $index, 0, [Edit::opening($target->getStartFilePos(), '([')]);
+        $this->edits[] = Edit::closing($target->getEndFilePos() + 1, 2 - 3 * $visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
     }
 
     /** The part of the code evaluated whenever a match is: an echo goes on into the expressions after it. */
@@ -1270,14 +1336,31 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function evaluationRoot(Node $node): Node
     {
-        /** @var Node $parent */
-        $parent = $node->getAttribute('parent');
-
-        if (isset($this->conditionalOperands[$node]) || $parent instanceof Stmt || $parent instanceof FunctionLike) {
+        if ($this->isEvaluationRoot($node)) {
             return $node;
         }
 
+        /** @var Node $parent */
+        $parent = $node->getAttribute('parent');
+
         return $this->evaluationRoot($parent);
+    }
+
+    private function isEvaluationRoot(Node $node): bool
+    {
+        $parent = $node->getAttribute('parent');
+
+        return isset($this->conditionalOperands[$node]) || $parent instanceof Stmt || $parent instanceof FunctionLike;
+    }
+
+    /** Where the edits stand as the traversal enters an evaluation root, for the probe after it (see wrapContinuation). */
+    private function enterEvaluationRoot(Node $node): void
+    {
+        if (! $this->isEvaluationRoot($node)) {
+            return;
+        }
+
+        $this->rootEntries[$node] = [count($this->edits), $this->visitIndex];
     }
 
     private function matchCondition(Expr $condition, ?Expr $compared): void
@@ -1620,7 +1703,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function wrapAfter(int $id, Expr $expression): void
     {
         $this->edits[] = Edit::opening($expression->getStartFilePos(), '([');
-        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $this->visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
+        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 3 * $this->visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
     }
 
     /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
@@ -1901,7 +1984,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Closing edits of nodes visited later (inner ones) go first. */
     private function close(int $position, string $text): void
     {
-        $this->edits[] = Edit::closing($position, -2 * $this->visitIndex, $text);
+        $this->edits[] = Edit::closing($position, -3 * $this->visitIndex, $text);
     }
 
     private function previousSignificantToken(int $position): Token
