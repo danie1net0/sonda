@@ -1836,6 +1836,27 @@ it('counts an if whose condition assigns what code gives on the line of that cod
         ->and($probeOf("if (\$row\n    = [1 => [\$a]])"))->toEqual(new Probe(3, false, '{main}', 0, 0, [2]));
 });
 
+it('counts an elseif or a do whose condition assigns what code gives on the line where it writes too', function (string $source, int $line, int $written): void {
+    [, $probes] = instrumentCode($source);
+    $conditions = array_values(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === $line));
+
+    expect($conditions)->toHaveCount(1)
+        ->and($conditions[0]->extraLines)->toBe([$written]);
+})->with([
+    // php -p: the call on the line of `f()`, the `ASSIGN` on the line of the variable.
+    'an elseif' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (\$y\n    = f()) {\n    echo 2;\n}\n", 5, 4],
+    'a do' => ["<?php\ndo {\n    echo 1;\n} while (\$y\n    = f());\n", 5, 4],
+]);
+
+it('counts an assignment by reference on the line of what it refers to, where PHP compiles it, and not on the line of its variable', function (): void {
+    // php -p: `ASSIGN_REF` on the line of `&$p`, nothing on the line of `$a`.
+    $probeOf = static fn (string $statement): Probe => instrumentCode("<?php\n{$statement} {\n    echo 1;\n}\n")[1][0];
+
+    expect($probeOf("if (\$a\n    = &\$p)"))->toEqual(new Probe(3, false, '{main}', 0, 0))
+        ->and($probeOf("if (\$a\n    = &\$list[\n    'k'])"))->toEqual(new Probe(4, false, '{main}', 0, 0))
+        ->and($probeOf("if ((\$a\n    = &\$p) ? 1 : 0)"))->toEqual(new Probe(3, false, '{main}', 0, 0));
+});
+
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php

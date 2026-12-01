@@ -8,7 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -794,7 +794,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @param array<Node> $statements */
     private function enterConditionalBody(Node $owner, Expr $condition, array $statements): void
     {
-        $this->wrapExpression($condition, false);
+        $this->wrapExpression($condition, false, $this->writtenLines($condition));
         $this->body($owner, $statements);
     }
 
@@ -1628,7 +1628,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
                 $isOutcome && $isFirst ? $lastLine : 0,
-                [...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)), ...$this->writtenLines($statement)],
+                [...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)), ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null)],
             ));
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
@@ -1654,22 +1654,24 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line where the condition of an if writes, when it assigns a value whose code comes first, on
-     * another line: PHP runs both, and the if counts on the line of the value (see lineOf).
+     * The line where the condition of an if, an elseif or a do writes, when it assigns a value whose
+     * code comes first, on another line: PHP runs both, and the condition counts on the line of the
+     * value (see compiledLine). An assignment by reference writes where it refers to (`ASSIGN_REF`
+     * there): it has no line of its own.
      *
      * @return list<int>
      */
-    private function writtenLines(Node $statement): array
+    private function writtenLines(?Expr $condition): array
     {
         $lines = [];
 
-        if (! $statement instanceof If_ || ! $statement->cond instanceof Assign || ! $this->givesCode($statement->cond->expr)) {
+        if (! $condition instanceof Assign || ! $this->givesCode($condition->expr)) {
             return $lines;
         }
 
-        $line = $this->compiledLine($statement->cond->var);
+        $line = $this->compiledLine($condition->var);
 
-        if ($line !== $this->compiledLine($statement->cond)) {
+        if ($line !== $this->compiledLine($condition)) {
             $lines[] = $line;
         }
 
@@ -1724,7 +1726,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
      * cast, an increment and the like take the line of their operand, a ternary or an instanceof that
      * of its first operand, `isset()` and `empty()` that of their first one too, a `?->` that of what
-     * it reads first. A plain variable gives no code of its own: the code that reads it does, on the
+     * it reads first, an assignment by reference that of what it refers to, which it reads before it
+     * writes (`ASSIGN_REF` there). A plain variable gives no code of its own: the code that reads it does, on the
      * line of what comes after it. In a condition PHP compares with parts it folded, those parts are
      * on the line PHP gives them (see keepFoldingLine).
      */
@@ -1743,6 +1746,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof BinaryOp => $this->operationLine($expression),
             $expression instanceof Ternary => $this->compiledLine($expression->cond),
             $expression instanceof Assign, $expression instanceof AssignOp => $this->assignmentLine($expression),
+            $expression instanceof AssignRef => $this->compiledLine($expression->expr),
             $expression instanceof ArrayDimFetch => $this->elementLine($expression),
             $expression instanceof PropertyFetch => $this->propertyLine($expression),
             $expression instanceof StaticPropertyFetch => $this->staticPropertyLine($expression),
