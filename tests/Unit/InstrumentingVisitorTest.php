@@ -2056,12 +2056,12 @@ it('leaves that line alone in an assignment a statement only runs, in a ternary 
         : {o8}g(){c};
     {p2}$h = $i
         ?? {o9}'i'{c};
-    {p3}$j = match ({a}$k
-        ?: {o12}'k'{c}{z10}) {
-        default => {o11}1{c},
+    {p3}$j = match ($k
+        ?: {o11}'k'{c}) {
+        default => {o10}1{c},
     };
     {p4}[$l] = {a}$m
-        ?: {o14}[1]{c}{z13};
+        ?: {o13}[1]{c}{z12};
     PHP . "\n"));
 });
 
@@ -2094,24 +2094,23 @@ it('wraps match arms and the conditions PHP compares on a line of their own', fu
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$label = match ({a}$status{z1}) {
-        {o2}1{c}, {o3}2{c} => {o4}'low'{c},
-        {o5}$limit{c} => {o6}'limit'{c},
-        {o7}Status::Active{c} => {o8}'active'{c},
-        default => {o9}'other'{c},
+    {p0}$label = match ($status) {
+        {o1}1{c}, {o2}2{c} => {o3}'low'{c},
+        {o4}$limit{c} => {o5}'limit'{c},
+        {o6}Status::Active{c} => {o7}'active'{c},
+        default => {o8}'other'{c},
     };
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
-            1 => new Probe(6, false, '{main}', 6, 6),
+            1 => new Probe(3, false, '{main}', 3, 3),
             2 => new Probe(3, false, '{main}', 3, 3),
-            3 => new Probe(3, false, '{main}', 3, 3),
-            4 => new Probe(3, true, '{main}', 3, 3),
-            5 => new Probe(4, false, '{main}', 4, 4),
-            6 => new Probe(4, true, '{main}', 4, 4),
-            7 => new Probe(5, false, '{main}', 5, 5),
-            8 => new Probe(5, true, '{main}', 5, 5),
-            9 => new Probe(6, true, '{main}', 6, 6),
+            3 => new Probe(3, true, '{main}', 3, 3),
+            4 => new Probe(4, false, '{main}', 4, 4),
+            5 => new Probe(4, true, '{main}', 4, 4),
+            6 => new Probe(5, false, '{main}', 5, 5),
+            7 => new Probe(5, true, '{main}', 5, 5),
+            8 => new Probe(6, true, '{main}', 6, 6),
         ]);
 });
 
@@ -2132,15 +2131,15 @@ it('leaves alone every condition of a match PHP makes a jump table of, operands 
 
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
-    {p0}$label = match ({a}$status{z1}) {
+    {p0}$label = match ($status) {
         -1
-            => {o2}'negative'{c},
-        1, 'a' . 'b', PHP_INT_MAX => {o3}'folded'{c},
-        2 * 3, __LINE__, Status::class => {o4}'more'{c},
+            => {o1}'negative'{c},
+        1, 'a' . 'b', PHP_INT_MAX => {o2}'folded'{c},
+        2 * 3, __LINE__, Status::class => {o3}'more'{c},
         PHP_INT_SIZE > 4
             ? 8
-            : 4 => {o5}'size'{c},
-        default => {o6}'other'{c},
+            : 4 => {o4}'size'{c},
+        default => {o5}'other'{c},
     };
     PHP_WRAP . "\n"));
 });
@@ -2167,20 +2166,20 @@ it('probes the match conditions PHP compares on a line of their own: literals wi
 
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
-    {p0}$label = match ({a}$status{z3}) {
-        -1, {o4}1{c} => {o5}'a'{c},
-        {o6}Status::Active{c} => {o7}'b'{c},
-        {o8}-2{c}, {o9}2 * 3{c} => {o10}'c'{c},
-        default => {o11}'d'{c},
+    {p0}$label = match ($status) {
+        -1, {o3}1{c} => {o4}'a'{c},
+        {o5}Status::Active{c} => {o6}'b'{c},
+        {o7}-2{c}, {o8}2 * 3{c} => {o9}'c'{c},
+        default => {o10}'d'{c},
     };
-    {p1}$flag = match ({a}$value{z12}) {
-        true => {o13}'yes'{c},
-        {o14}-1{c} => {o15}'no'{c},
-        default => {o16}'other'{c},
+    {p1}$flag = match ($value) {
+        true => {o11}'yes'{c},
+        {o12}-1{c} => {o13}'no'{c},
+        default => {o14}'other'{c},
     };
-    {p2}$single = match ({a}$value{z17}) {
-        {o18}'active'{c} => {o19}'yes'{c},
-        default => {o20}'no'{c},
+    {p2}$single = match ($value) {
+        {o15}'active'{c} => {o16}'yes'{c},
+        default => {o17}'no'{c},
     };
     PHP_WRAP . "\n"));
 });
@@ -2198,11 +2197,11 @@ it('probes the literal a folded ternary of a match condition comes down to, on i
 
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
-    {p0}$label = match ({a}$value{z1}) {
+    {p0}$label = match ($value) {
         PHP_INT_SIZE > 4
-            ? {o2}8{c}
-            : 4 => {o3}'size'{c},
-        {o4}$other{c} => {o5}'other'{c},
+            ? {o1}8{c}
+            : 4 => {o2}'size'{c},
+        {o3}$other{c} => {o4}'other'{c},
     };
     PHP_WRAP . "\n"));
 });
@@ -2549,10 +2548,10 @@ it('probes every match condition after one that runs code, which PHP compares on
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$label = match ({a}$status{z1}) {
-        -1, {o2}1{c} => {o3}'before'{c},
-        {o4}$limit{c} => {o5}'limit'{c},
-        {o6}-2{c}, {o7}2{c}, {o8}'x' . 'y'{c} => {o9}'after'{c},
+    {p0}$label = match ($status) {
+        -1, {o1}1{c} => {o2}'before'{c},
+        {o3}$limit{c} => {o4}'limit'{c},
+        {o5}-2{c}, {o6}2{c}, {o7}'x' . 'y'{c} => {o8}'after'{c},
     };
     PHP . "\n"));
 });
@@ -2566,10 +2565,10 @@ it('probes right after a match gives its value the lines past it where the expre
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$x = {a}match ({a}$a{z1}) { {o3}1{c} => {o4}1{c}, default => {o5}2{c} }{z2}
+    {p0}$x = {a}match ($a) { {o2}1{c} => {o3}1{c}, default => {o4}2{c} }{z1}
         + 1;
     PHP . "\n"))
-        ->and($probes[2])->toEqual(new Probe(3, false, '{main}', 3, 3));
+        ->and($probes[1])->toEqual(new Probe(3, false, '{main}', 3, 3));
 });
 
 it('leaves out of the lines past a match those of the code around the function it is the body of', function (): void {
@@ -2602,13 +2601,13 @@ it('leaves out of the lines past a match those of nested functions but the first
     expect($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3, [6]))
         ->and(instrumentCode("<?php\nreturn \$c ? g(match (\$a) { 1 => 1, default => 2 },\n    \$a) : 0;\n")[1][5])->toEqual(new Probe(3, false, '{main}', 3, 3))
         ->and($code)->toContain(expected("{p1}\$y = match ({a}\$a{z10})"))
-        ->and($code)->toContain(expected("{p2}match ({a}\$a{z14}) { {o15}1{c} => {o16}1{c}, default => {o17}2{c} };"));
+        ->and($code)->toContain(expected("{p2}match (\$a) { {o14}1{c} => {o15}1{c}, default => {o16}2{c} };"));
 });
 
-it('marks the line of the last arm whenever the match runs', function (): void {
+it('marks the line of the last arm whenever the match runs, where what uses its value is compiled right after it', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    $color = match ($status) {
+    echo match ($status) {
         Status::Active => 'success',
         Status::Suspended => 'danger',
     };
@@ -2617,7 +2616,7 @@ it('marks the line of the last arm whenever the match runs', function (): void {
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$color = match ({a}$status{z2}) {
+    {p0}echo match ({a}$status{z2}) {
         {o3}Status::Active{c} => {o4}'success'{c},
         {o5}Status::Suspended{c} => {o6}'danger'{c},
     };
@@ -2633,6 +2632,87 @@ it('marks the line of the last arm whenever the match runs', function (): void {
             6 => new Probe(4, true, '{main}', 4, 4),
         ]);
 });
+
+it('leaves the line of the last arm, and the line a ternary or a `??` ends on, to their own code where what uses the value is compiled elsewhere', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    $color = match ($status) {
+        1 => 'a',
+        default => 'b',
+    };
+    match ($status) {
+        1 => 'a',
+        default => 'b',
+    };
+    $label = match ($status) {
+        1 => 'a',
+        default => 'b',
+    }
+        . 'x';
+    $label = ($a
+        ? 'x'
+        : 'y')
+        . 'z';
+    $label = ($b
+        ?? 'y')
+        . 'z';
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$color = match ($status) {
+        {o5}1{c} => {o6}'a'{c},
+        default => {o7}'b'{c},
+    };
+    {p1}match ($status) {
+        {o8}1{c} => {o9}'a'{c},
+        default => {o10}'b'{c},
+    };
+    {p2}$label = {a}match ($status) {
+        {o12}1{c} => {o13}'a'{c},
+        default => {o14}'b'{c},
+    }{z11}
+        . 'x';
+    {p3}$label = ($a
+        ? {o15}'x'{c}
+        : {o16}'y'{c})
+        . 'z';
+    {p4}$label = ($b
+        ?? {o17}'y'{c})
+        . 'z';
+    PHP . "\n"));
+});
+
+it('keeps the line of the last arm, and the line a ternary or a `??` ends on, where what uses the value is compiled on it', function (): void {
+    [$code] = instrumentCode(<<<'PHP'
+    <?php
+    return [match ($status) {
+        1 => 'a',
+        default => 'b' } . 'x', ($a
+        ? 'x'
+        : 'y') . 'z', ($b
+        ?? 'y') . 'z', match ($status) {
+        1 => 'a',
+        default => 'b',
+    }
+        && $c];
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return [{a}match ({a}$status{z1}) {
+        {o3}1{c} => {o4}'a'{c},
+        default => {o5}'b'{c} }{z2} . 'x', ({a}$a
+        ? {o7}'x'{c}
+        : {o8}'y'{c}{z6}) . 'z', ({a}$b
+        ?? {o10}'y'{c}{z9}) . 'z', match ({a}$status{z12}) {
+        {o13}1{c} => {o14}'a'{c},
+        default => {o15}'b'{c},
+    }
+        && {o11}$c{c}];
+    PHP . "\n"));
+});
+
 it('replaces __FILE__ and __DIR__ with the original paths', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php

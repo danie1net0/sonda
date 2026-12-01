@@ -1118,17 +1118,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
-     * compiled on the line its last operand ends, which runs whenever the expression gives a value,
-     * whichever operand is taken: a line probe there runs right after it, as the one of a match on its
-     * last arm.
+     * compiled right after it, on the line its last operand ends, which runs whenever the expression
+     * gives a value, whichever operand is taken: a line probe there runs right after it, as the one of
+     * a match on its last arm. Not where it is compiled elsewhere (see isValueUsedOn).
      */
     private function valueUseProbe(Ternary|Coalesce $node, int $line): void
     {
-        if ($line === $node->getStartLine() || isset($this->unusedValues[spl_object_id($node)])) {
+        if ($line === $node->getStartLine() || ! $this->isValueUsedOn($node, $line)) {
             return;
         }
 
         $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node);
+    }
+
+    /**
+     * Whether what uses the value of an expression is compiled on a line where the expression gives
+     * it. Not when nothing uses it there (see markUnusedValue), nor when an operation uses it as its
+     * left operand: PHP compiles the right operand first, and the operation on the line of the right
+     * one, past that line when the right operand starts past it. A right operand never starts past
+     * the lines of its own value.
+     */
+    private function isValueUsedOn(Expr $node, int $line): bool
+    {
+        if (isset($this->unusedValues[spl_object_id($node)])) {
+            return false;
+        }
+
+        $parent = $node->getAttribute('parent');
+
+        return ! $parent instanceof BinaryOp || $this->isShortCircuit($parent) || $parent->right->getStartLine() <= $line;
     }
 
     /**
@@ -1152,14 +1170,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         // The subject is compared on the lines of the arms.
         $this->markUnusedValue($node->cond);
 
-        // The end of a match is compiled on the line of its last arm: that line runs whenever
-        // the match compares its subject, whichever arm is taken.
-        if ($node->arms !== []) {
-            $lastArmLine = $node->arms[array_key_last($node->arms)]->getStartLine();
-            $id = $this->probe(new Probe($lastArmLine, false, $this->currentFunction(), $lastArmLine, $lastArmLine));
-
-            $this->wrapAfter($id, $node->cond);
-        }
+        $this->lastArmProbe($node);
 
         // The line of an arm holds its body, already probed: a probe on a condition only makes the line
         // count as run also when the arm is reached but not taken, as a comparison of PHP's own on that
@@ -1183,6 +1194,25 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
             $this->wrapConditional($arm->body, true);
         }
+    }
+
+    /**
+     * The end of a match is compiled on the line of its last arm, and what uses its value right after
+     * it: that line runs whenever the match compares its subject, whichever arm is taken.
+     */
+    private function lastArmProbe(Match_ $node): void
+    {
+        if ($node->arms === []) {
+            return;
+        }
+
+        $line = $node->arms[array_key_last($node->arms)]->getStartLine();
+
+        if (! $this->isValueUsedOn($node, $line)) {
+            return;
+        }
+
+        $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node->cond);
     }
 
     /**
