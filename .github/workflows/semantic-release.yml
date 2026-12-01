@@ -51,7 +51,7 @@ jobs:
         run: |
           gated=('*.php' bin/sonda scripts tools tests/Fixtures .github/workflows/run-tests.yml phpunit.xml.dist
             phpstan.neon.dist pint.json composer.json .gitattributes .gitignore .husky
-            .github/workflows/semantic-release.yml)
+            .github/workflows/semantic-release.yml .github/workflows/dependencies.yml .github/workflows/docs.yml)
           passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow run-tests.yml --branch master --event push \
             --status success --limit 20 --json headSha --jq '.[].headSha')
 

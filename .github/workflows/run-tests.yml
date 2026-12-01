@@ -14,11 +14,13 @@ on:
       - 'phpstan.neon.dist'
       - 'pint.json'
       - 'composer.json'
-      # Guarded by tests: ArchiveTest, GitIgnoreTest, GitHooksTest and WorkflowPathsTest.
+      # Guarded by tests: ArchiveTest, GitIgnoreTest, GitHooksTest, WorkflowPathsTest and WorkflowCheckoutsTest.
       - '.gitattributes'
       - '.gitignore'
       - '.husky/**'
       - '.github/workflows/semantic-release.yml'
+      - '.github/workflows/dependencies.yml'
+      - '.github/workflows/docs.yml'
   push:
     branches: [master]
     paths:
@@ -32,14 +34,17 @@ on:
       - 'phpstan.neon.dist'
       - 'pint.json'
       - 'composer.json'
-      # Guarded by tests: ArchiveTest, GitIgnoreTest, GitHooksTest and WorkflowPathsTest.
+      # Guarded by tests: ArchiveTest, GitIgnoreTest, GitHooksTest, WorkflowPathsTest and WorkflowCheckoutsTest.
       - '.gitattributes'
       - '.gitignore'
       - '.husky/**'
       - '.github/workflows/semantic-release.yml'
+      - '.github/workflows/dependencies.yml'
+      - '.github/workflows/docs.yml'
 
 # The jobs run composer update with no lock and with the plugins of the packages, and read the repository only: the
-# token gets no permission to write. The annotations of Pint, PHPStan and the problem matchers need none.
+# token gets no permission to write (the annotations of Pint, PHPStan and the problem matchers need none), and no
+# checkout leaves it in .git/config for that code to read (git describe and merge-base need no remote).
 permissions:
   contents: read
 
@@ -59,6 +64,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -98,6 +105,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -142,6 +151,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -206,6 +216,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:

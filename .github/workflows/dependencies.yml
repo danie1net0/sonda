@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 # The suite runs on a composer update with no lock and with the plugins of the packages, and only reads the
-# repository: the token gets no permission to write.
+# repository: the token gets no permission to write, and the checkout leaves it out of .git/config.
 permissions:
   contents: read
 
@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2

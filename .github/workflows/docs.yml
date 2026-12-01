@@ -8,8 +8,8 @@ on:
     paths: ['website/**', '.github/workflows/docs.yml']
   workflow_dispatch:
 
-# The build runs npm ci, with the install scripts of the packages: it gets no permission to write. Only the
-# deploy can write to Pages.
+# The build runs npm ci, with the install scripts of the packages: it gets no permission to write, and the checkout
+# leaves the token out of .git/config. Only the deploy can write to Pages.
 permissions:
   contents: read
 
@@ -29,6 +29,8 @@ jobs:
         working-directory: website
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
