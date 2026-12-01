@@ -214,7 +214,7 @@ it('reports a view and a source file side by side, each with its own data', func
         ->and($coverage->getReport()->numberOfExecutedLines())->toBe(2);
 });
 
-it('names the tests that ran each covered line and branch, and describes them', function (): void {
+it('names the tests that ran each covered line and branch, and describes the ones that ran the report', function (): void {
     $root = TemporaryDirectory::create();
     mkdir($root . '/app');
     $order = $root . '/app/Order.php';
@@ -239,10 +239,7 @@ it('names the tests that ran each covered line and branch, and describes them', 
         ->and(array_column($branches, 'hit'))->toBe([['OrderTest::test_large'], []])
         ->and($branches[0]['line_start'])->toBe(7)
         ->and($branches[0]['line_end'])->toBe(9)
-        ->and($coverage->getTests())->toBe([
-            'OrderTest::test_large' => ['size' => 'small', 'status' => 'failure', 'time' => 0.25],
-            'OrderTest::test_none' => ['size' => 'unknown', 'status' => 'success', 'time' => 0.0],
-        ]);
+        ->and($coverage->getTests())->toBe(['OrderTest::test_large' => ['size' => 'small', 'status' => 'failure', 'time' => 0.25]]);
 });
 
 it('names the tests of a view on the lines of its template', function (): void {
