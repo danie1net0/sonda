@@ -1846,6 +1846,11 @@ it('counts an elseif or a do whose condition assigns what code gives on the line
     // php -p: the call on the line of `f()`, the `ASSIGN` on the line of the variable.
     'an elseif' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (\$y\n    = f()) {\n    echo 2;\n}\n", 5, 4],
     'a do' => ["<?php\ndo {\n    echo 1;\n} while (\$y\n    = f());\n", 5, 4],
+    // php -p: the call on the line of `f()`, the `ASSIGN_DIM_OP`, `ASSIGN_OBJ_OP` or `ASSIGN_STATIC_PROP_OP` on the line of what it writes.
+    'an elseif that compound-assigns an element' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (\$r['k']\n    += f()) {\n    echo 2;\n}\n", 5, 4],
+    'an elseif that compound-assigns a property' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (\$o->p\n    .= f()) {\n    echo 2;\n}\n", 5, 4],
+    'an elseif that compound-assigns a static property' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (D::\$s\n    *= f()) {\n    echo 2;\n}\n", 5, 4],
+    'an if that compound-assigns an element' => ["<?php\nif (\$r['k']\n    += f()) {\n    echo 2;\n}\n", 3, 2],
 ]);
 
 it('counts an assignment by reference on the line of what it refers to, where PHP compiles it, and not on the line of its variable', function (): void {

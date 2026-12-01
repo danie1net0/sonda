@@ -1718,8 +1718,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line where the condition of an if, an elseif or a do writes, when it assigns a value whose
      * code comes first, on another line: PHP runs both, and the condition counts on the line of the
-     * value (see compiledLine). An assignment by reference writes where it refers to (`ASSIGN_REF`
-     * there): it has no line of its own.
+     * value (see compiledLine). A compound assignment to a variable writes as it computes, after the
+     * value, on the line of it, and an assignment by reference where it refers to (`ASSIGN_REF`
+     * there): they have no line of their own.
      *
      * @return list<int>
      */
@@ -1727,7 +1728,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $lines = [];
 
-        if (! $condition instanceof Assign || ! $this->givesCode($condition->expr)) {
+        if (! $condition instanceof Assign && ! $condition instanceof AssignOp || $this->isComputedAfterValue($condition) || ! $this->givesCode($condition->expr)) {
             return $lines;
         }
 
