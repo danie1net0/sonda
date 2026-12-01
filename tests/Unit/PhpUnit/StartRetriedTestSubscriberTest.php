@@ -33,8 +33,10 @@ it('opens the window of a test that PHPUnit retries as the suite of its attempts
 
 it('leaves the window alone as any other suite starts', function (): void {
     Hits::$current = ['abc' => [1 => 1]];
+    // Built without its constructor, whose parameters differ from PHPUnit 11 and 12 to 13: the subscriber reads its type alone.
+    $suite = new ReflectionClass(TestSuiteForTestClass::class)->newInstanceWithoutConstructor();
 
-    new StartRetriedTestSubscriber()->notify(suiteStarted(new TestSuiteForTestClass('Tests\\OrderTest', 1, TestCollection::fromArray([]), 'Order', '/tests/OrderTest.php', 8)));
+    new StartRetriedTestSubscriber()->notify(suiteStarted($suite));
 
     expect(Hits::$current)->toBe(['abc' => [1 => 1]]);
 });
