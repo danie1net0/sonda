@@ -30,7 +30,7 @@ line and branch coverage of the `<source>` of `phpunit.xml`. Nothing is installe
 |---|---|
 | `--html=<dir>` | writes the HTML report |
 | `--clover=<file>` | writes the Clover report |
-| `--cov=<file>` | writes php-code-coverage's `.cov`, which serves any other format |
+| `--cov=<file>` | writes php-code-coverage's `.cov`, which serves any other format; under PHPUnit 12 and 13, a report made from it again has no branches for a Blade view (see the [known limits](../known-limits.md)) |
 | `--cobertura=<file>` | writes the Cobertura report, the format GitLab reads to mark coverage in the MR diff |
 | `--code-quality=<file>` | writes what is left uncovered as a GitLab Code Quality report: every stretch of lines and every branch without a test becomes a finding in the MR diff. With `--changed` or `--files`, only what the verdict demands; without them, the whole project. Paths start at the repository root |
 | `--text` | lists the coverage of each file after the total |

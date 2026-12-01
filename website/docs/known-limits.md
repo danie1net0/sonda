@@ -16,6 +16,12 @@ The limits found so far; an issue is welcome for any other.
   Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.
   ```
 
+- **The branches of a view in a `.cov` under PHPUnit 12 and 13.** The `.cov` (`--cov`,
+  `report.php`) holds only the data of a view, under the path of its template. A report that
+  php-code-coverage 12 or 14 makes again from it (phpcov, for example) analyses the template as
+  PHP, finds no function `view` and leaves the branches of the view out; its lines are there. The
+  branches of a view show in the reports Sonda writes (`--html`, `--clover`, `--cobertura`,
+  `--code-quality` and the summary). Under PHPUnit 11.5 the `.cov` keeps them.
 - **A file of Composer's `files` key loaded twice.** A file of Composer's `files` key that another
   file of the target directory also loads by a direct `require` would be declared twice, from the
   instrumented copy and from its own path. The command refuses to run in that case, resolving

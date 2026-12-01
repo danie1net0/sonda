@@ -76,3 +76,7 @@ Para o php-code-coverage, que só conta branches de funções declaradas, cada v
 a cópia do código compilado que o relatório analisa no lugar do template declara essa função em
 volta do código (com os `use` removidos, que não cabem numa função), e as sondas da view levam esse
 nome. É o que aparece na tabela de funções do HTML.
+
+Os branches de uma view aparecem nos relatórios que o Sonda grava. Um relatório que o
+php-code-coverage 12 ou 14 refaz a partir do `.cov` analisa o próprio template, que não declara a
+função `view`, e tem só as linhas da view (veja as [limitações conhecidas](known-limits.md)).

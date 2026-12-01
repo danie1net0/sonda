@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Blade;
 
-use function str_replace;
+use function str_replace, str_starts_with;
 
 /**
  * The lines of code of a Blade template, as php-code-coverage counts those of a PHP file: every
@@ -13,7 +13,11 @@ use function str_replace;
  */
 final class TemplateLinesOfCode
 {
-    private const string COMMENT_PATTERN = '/\{\{--.*?--\}\}/s';
+    /**
+     * A Blade comment, or a block Blade keeps as it stands before it removes the comments, those
+     * inside it included: `@verbatim` (text) or `@php` (code).
+     */
+    private const string COMMENT_PATTERN = '/(?<!@)@verbatim.*?@endverbatim|(?<!@)@php.*?@endphp|\{\{--.*?--\}\}/s';
 
     /** @return array{linesOfCode: positive-int, commentLinesOfCode: non-negative-int, nonCommentLinesOfCode: non-negative-int} */
     public static function of(string $template): array
@@ -33,7 +37,8 @@ final class TemplateLinesOfCode
     }
 
     /**
-     * How many lines a Blade comment takes, each line once however many comments it holds.
+     * How many lines a Blade comment takes, each line once however many comments it holds: none
+     * inside a `@verbatim` or `@php` block, which Blade keeps as it stands.
      *
      * @return non-negative-int
      */
@@ -43,6 +48,10 @@ final class TemplateLinesOfCode
         $lines = [];
 
         foreach ($matches[0] as [$comment, $offset]) {
+            if (! str_starts_with($comment, '{{--')) {
+                continue;
+            }
+
             // The line of the comment, counted from zero: the line breaks before it.
             $firstLine = substr_count($text, "\n", length: $offset);
             $lines = [...$lines, ...range($firstLine, $firstLine + substr_count($comment, "\n"))];

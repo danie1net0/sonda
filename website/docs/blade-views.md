@@ -78,3 +78,7 @@ For php-code-coverage, which only counts branches of declared functions, each vi
 `view`: the copy of the compiled code that the report analyses in place of the template declares
 that function around the code (with the `use` statements removed, which do not fit in a function),
 and the probes of the view carry that name. It is what appears in the functions table of the HTML.
+
+The branches of a view show in the reports Sonda writes. A report that php-code-coverage 12 or 14
+makes again from the `.cov` analyses the template itself, which declares no function `view`, and
+has only the lines of the view (see the [known limits](known-limits.md)).

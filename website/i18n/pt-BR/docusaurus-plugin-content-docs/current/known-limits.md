@@ -16,6 +16,12 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   Sonda: Laravel compiles the views again at every render (view.cache is false): views not measured.
   ```
 
+- **Os branches de uma view num `.cov` no PHPUnit 12 e 13.** O `.cov` (`--cov`, `report.php`)
+  guarda só os dados de uma view, no caminho do template. Um relatório que o php-code-coverage 12
+  ou 14 refaz a partir dele (o phpcov, por exemplo) analisa o template como PHP, não acha a função
+  `view` e deixa de fora os branches da view; as linhas estão lá. Os branches de uma view aparecem
+  nos relatórios que o Sonda grava (`--html`, `--clover`, `--cobertura`, `--code-quality` e o
+  resumo). No PHPUnit 11.5 o `.cov` os mantém.
 - **Arquivo da chave `files` do Composer carregado duas vezes.** Um arquivo da chave `files` do
   Composer que outro arquivo do diretório alvo também carrega por `require` direto seria declarado
   duas vezes, da cópia instrumentada e do próprio caminho. O comando se recusa a rodar nesse caso,
