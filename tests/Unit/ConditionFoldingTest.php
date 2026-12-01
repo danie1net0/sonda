@@ -274,6 +274,7 @@ it('leaves to the run a read of an element PHP does not know, under ?? too, and 
     'an offset past the string under ??' => ["'abc'[5] ?? 'q'"],
     'a float offset' => ["'abc'[1.0]"],
     'a string offset that is no int' => ["'abc'['1.0']"],
+    'a string offset that is no number' => ["'abc'['x']"],
     'an offset of an int' => ['PHP_INT_MAX[0]'],
     'a string offset past the string' => ["'abc'['3']"],
     'an offset right past the string under ??' => ["'abc'[3] ?? 'q'"],
