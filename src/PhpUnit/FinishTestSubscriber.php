@@ -40,7 +40,8 @@ final class FinishTestSubscriber implements FinishedSubscriber
 
     /**
      * Whether PHPUnit leaves out the coverage of a test for what only its end tells: the test covers
-     * nothing (`#[CoversNothing]`, on its class or on itself), or it errored without performing an
+     * nothing (`#[CoversNothing]`, on its class or on itself), unless PHPUnit is told to collect the
+     * coverage of every test whatever its metadata says, or it errored without performing an
      * assertion, which PHPUnit considers risky without saying so, unless the test is not expected to
      * perform assertions or the configuration does not ask for them (`beStrictAboutTestsThatDoNotTestAnything`).
      */
@@ -50,7 +51,7 @@ final class FinishTestSubscriber implements FinishedSubscriber
             return false;
         }
 
-        if ($test->metadata()->isCoversNothing()->isNotEmpty()) {
+        if ($test->metadata()->isCoversNothing()->isNotEmpty() && ! $this->coverageTargetingDisabled()) {
             return true;
         }
 
@@ -58,6 +59,20 @@ final class FinishTestSubscriber implements FinishedSubscriber
             && $assertions === 0
             && $test->metadata()->isDoesNotPerformAssertions()->isEmpty()
             && Registry::get()->reportUselessTests();
+    }
+
+    /**
+     * Whether PHPUnit collects the coverage of every test whatever its coverage metadata says
+     * (`--disable-coverage-targeting`, an option of PHPUnit 13).
+     */
+    private function coverageTargetingDisabled(): bool
+    {
+        $configuration = Registry::get();
+        // A lookup, not a condition: each test run sees one version, and a branch would show one side
+        // untested. Before PHPUnit 13 the configuration has no such method, and nothing is asked.
+        $answers = array_map(static fn (string $method): mixed => $configuration->{$method}(), array_intersect(['disableCoverageTargeting'], get_class_methods($configuration)));
+
+        return $answers === [true];
     }
 
     /**

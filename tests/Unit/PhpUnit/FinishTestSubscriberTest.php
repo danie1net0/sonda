@@ -108,13 +108,19 @@ function testMethodWith(Metadata ...$metadata): TestMethod
 /** Runs a callback with the configuration of the running suite, but for whether it reports tests that perform no assertions. */
 function withUselessTestsReported(bool $reported, Closure $callback): void
 {
+    withConfigured('reportUselessTests', $reported, $callback);
+}
+
+/** Runs a callback with the configuration of the running suite, but for one of its yes-or-no options, read by the method of its name. */
+function withConfigured(string $option, bool $value, Closure $callback): void
+{
     $instance = new ReflectionProperty(Registry::class, 'instance');
     $running = $instance->getValue();
-    $from = 'reportUselessTests";b:' . (int) ! $reported . ';';
-    $to = 'reportUselessTests";b:' . (int) $reported . ';';
+    $from = $option . '";b:' . (int) ! $value . ';';
+    $to = $option . '";b:' . (int) $value . ';';
     $changed = unserialize(str_replace($from, $to, serialize($running)));
     expect($changed)->toBeInstanceOf(Configuration::class)
-        ->and($changed->reportUselessTests())->toBe($reported);
+        ->and($changed->{$option}())->toBe($value);
     $instance->setValue(null, $changed);
 
     try {
@@ -138,6 +144,33 @@ it('leaves out the coverage of a test that covers nothing, on its class or on it
     'on its class' => [Metadata::coversNothingOnClass()],
     'on itself' => [Metadata::coversNothingOnMethod()],
 ]);
+
+it('keeps the coverage of a test that covers nothing where PHPUnit 13 collects the coverage of every test whatever its metadata says', function (): void {
+    $test = testMethodWith(Metadata::coversNothingOnClass());
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+
+    withConfigured('disableCoverageTargeting', true, static function () use ($test): void {
+        new FinishTestSubscriber()->notify(finished($test));
+    });
+
+    expect(Hits::collected())->toBe(['abc' => [1 => 1]])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeTrue();
+})->skip(! method_exists(Configuration::class, 'disableCoverageTargeting'), 'PHPUnit 11 and 12 have no --disable-coverage-targeting');
+
+it('leaves out the coverage of a test that covers nothing and errored without performing an assertion where PHPUnit 13 collects the coverage of every test', function (): void {
+    $test = testMethodWith(Metadata::coversNothingOnMethod());
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+    Hits::errorTest($test->id());
+
+    withConfigured('disableCoverageTargeting', true, static function () use ($test): void {
+        new FinishTestSubscriber()->notify(finished($test, 0));
+    });
+
+    expect(Hits::collected())->toBe([])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeFalse();
+})->skip(! method_exists(Configuration::class, 'disableCoverageTargeting'), 'PHPUnit 11 and 12 have no --disable-coverage-targeting');
 
 it('leaves out the coverage of a test that errored without performing an assertion, which PHPUnit considers risky', function (): void {
     $test = testMethodWith();

@@ -28,8 +28,9 @@ os arquivos originais mantêm os números de linha, e o relatório sai do php-co
    Como o PHPUnit, o Sonda também deixa de fora o que um teste executou quando o PHPUnit o marca como
    incompleto, o pula, o considera arriscado antes de parar de coletar (sem asserção, um erro antes de
    qualquer asserção, sem alvo de cobertura onde a configuração pede um, o limite de tempo), ou quando
-   o teste não cobre nada (`#[CoversNothing]`); esse teste guarda as sondas para o `--affected`, que
-   precisa do que ele roda. Cada tentativa de um teste que o PHPUnit 13 repete conta por si, e um
+   o teste não cobre nada (`#[CoversNothing]`, a não ser que o PHPUnit 13 receba
+   `--disable-coverage-targeting`); esse teste guarda as sondas para o `--affected`, que precisa do
+   que ele roda. Cada tentativa de um teste que o PHPUnit 13 repete conta por si, e um
    teste que roda outro teste dentro dele fica com o que os dois rodaram. Diferente do PHPUnit, o
    Sonda não restringe o que um teste cobre aos alvos de cobertura dele (`#[CoversClass]` e afins):
    veja as limitações conhecidas.

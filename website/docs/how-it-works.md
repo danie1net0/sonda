@@ -27,8 +27,8 @@ original files keep their line numbers, and the report comes from php-code-cover
    PHPUnit does, Sonda also leaves out what a test hit when PHPUnit marks it incomplete, skips it,
    considers it risky before it stops collecting (no assertion, an error before any assertion, no
    coverage target where the configuration asks for one, its time limit), or when the test covers
-   nothing (`#[CoversNothing]`); such a test keeps its probes for `--affected`, which needs what it
-   runs. Each attempt of a test that PHPUnit 13 retries counts for itself, and a test that runs
+   nothing (`#[CoversNothing]`, unless PHPUnit 13 is given `--disable-coverage-targeting`); such a
+   test keeps its probes for `--affected`, which needs what it runs. Each attempt of a test that PHPUnit 13 retries counts for itself, and a test that runs
    another test inside it keeps what both ran. Unlike PHPUnit, Sonda does not narrow what a test
    covers to its coverage targets (`#[CoversClass]` and the like): see the known limits.
 4. **Files loaded by their path.** What the autoloader never sees comes instrumented too: a PHP
