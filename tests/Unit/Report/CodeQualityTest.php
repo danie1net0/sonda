@@ -57,6 +57,16 @@ it('writes readable JSON, ending in a newline, and an empty list without gaps', 
         ->and(CodeQuality::of([], '/repo'))->toBe("[]\n");
 });
 
+it('writes a path that is not UTF-8 with its invalid bytes replaced, which JSON cannot hold, and keeps its fingerprint by its bytes', function (): void {
+    $issues = json_decode(CodeQuality::of([
+        "/repo/src/caf\xE9.php" => ['lines' => [3], 'branches' => []],
+        '/repo/src/Order.php' => ['lines' => [5], 'branches' => []],
+    ], '/repo'), true, flags: JSON_THROW_ON_ERROR);
+
+    expect(array_column(array_column($issues, 'location'), 'path'))->toBe(["src/caf\u{FFFD}.php", 'src/Order.php'])
+        ->and($issues[0]['fingerprint'])->toBe(md5("sonda-line:src/caf\xE9.php:3:3:1"));
+});
+
 it('tells apart the branches of one span, the two arms of a one-line ternary, each numbered among those of its span', function (): void {
     $issues = json_decode(CodeQuality::of([
         '/repo/a.php' => ['lines' => [], 'branches' => [[5, 5], [5, 5], [7, 7]]],

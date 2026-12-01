@@ -42,7 +42,7 @@ final readonly class TestAttribution
                 continue;
             }
 
-            $tests[$testId] = self::described($size, $passed, $time);
+            $described = self::described($size, $passed, $time);
 
             foreach ($run->tests->pairsOf($packedPairIds) as $pairId => [$fileId]) {
                 // A pair of a file outside the report was never expanded.
@@ -50,6 +50,8 @@ final readonly class TestAttribution
                     continue;
                 }
 
+                // Like php-code-coverage, which lists only the tests with line data in the report.
+                $tests[$testId] = $described;
                 $key = $keys[$fileId];
                 [$hitLines, $hitBranches] = $expanded[$pairId];
 

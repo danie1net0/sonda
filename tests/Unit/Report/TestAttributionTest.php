@@ -59,12 +59,17 @@ it('expands the same probes once for every test that hit them', function (): voi
     expect(TestAttribution::of($run, ['/app/Order.php'])->lines)->toBe(['/app/Order.php' => [5 => ['A::a', 'B::b'], 6 => ['A::a', 'B::b']]]);
 });
 
-it('keeps a test that ran nothing of the report among the tests', function (): void {
-    $attribution = TestAttribution::of(attributedRun(['A::a' => ['/tests/A.php', 'unknown', true, 0.0, ['l' => pack('V', 0)]]]), ['/app/Order.php']);
+it('leaves out of the tests a test that ran nothing of the report, as php-code-coverage does', function (): void {
+    // php-code-coverage lists only the tests whose filtered line data is not empty.
+    $attribution = TestAttribution::of(attributedRun([
+        'A::a' => ['/tests/A.php', 'unknown', true, 0.0, ['l' => pack('V', 0)]],
+        'B::b' => ['/tests/B.php', 'unknown', true, 0.0, []],
+        'C::c' => ['/tests/C.php', 'small', true, 0.25, ['l' => pack('V', 0), 'o' => pack('V', 2)]],
+    ]), ['/app/Order.php']);
 
-    expect($attribution->lines)->toBe([])
+    expect($attribution->lines)->toBe(['/app/Order.php' => [5 => ['C::c'], 6 => ['C::c']]])
         ->and($attribution->branches)->toBe([])
-        ->and($attribution->tests)->toHaveKey('A::a');
+        ->and($attribution->tests)->toBe(['C::c' => ['size' => 'small', 'status' => 'success', 'time' => 0.25]]);
 });
 
 it('leaves out of the lines, the branches and the tests a test whose coverage PHPUnit leaves out', function (): void {
