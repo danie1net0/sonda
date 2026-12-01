@@ -23,9 +23,13 @@ function archivedPaths(): array
     return array_values(array_filter(explode("\n", $listing), static fn (string $path): bool => $path !== ''));
 }
 
-it('ships at its top only what runs Sonda and what tells of it', function (): void {
-    // Each entry once, a directory by its first path: without the export-ignore of one of the others
-    // (tests/, scripts/, .github/, phpunit.xml.dist...), it would come in the list.
+/**
+ * The entries at the top of the archive, a directory by its first path.
+ *
+ * @return list<string>
+ */
+function archivedTopEntries(): array
+{
     $entries = [];
 
     foreach (archivedPaths() as $path) {
@@ -33,23 +37,20 @@ it('ships at its top only what runs Sonda and what tells of it', function (): vo
         $entries[$entry] = $entry;
     }
 
-    sort($entries);
+    return array_values($entries);
+}
 
-    expect($entries)->toBe([
-        'CHANGELOG.md',
-        'CONTRIBUTING.md',
-        'LICENSE.md',
-        'README.md',
-        'README.pt-BR.md',
-        'autoload.php',
-        'bin/',
-        'bootstrap.php',
-        'composer.json',
-        'prepend.php',
-        'report.php',
-        'src/',
-        'tools/',
-    ]);
+// What the archive leaves out, not the whole list of what it ships: a file added at the top that no
+// path of run-tests looks at (a SECURITY.md, a docs/) would run no test and go out in a release, and
+// the next change that runs them would fail here for it.
+it('leaves out of the archive at its top what only develops Sonda', function (): void {
+    $developmentEntries = ['.editorconfig', '.gitattributes', '.github/', '.gitignore', '.husky/', 'commitlint.config.js', 'package.json', 'phpstan.neon.dist', 'phpunit.xml.dist', 'pint.json', 'rector.php', 'scripts/', 'tests/', 'website/'];
+
+    expect(array_values(array_intersect(archivedTopEntries(), $developmentEntries)))->toBe([]);
+});
+
+it('ships at its top what runs Sonda, with its license and readme', function (): void {
+    expect(archivedTopEntries())->toContain('autoload.php', 'bin/', 'bootstrap.php', 'composer.json', 'prepend.php', 'report.php', 'src/', 'tools/', 'LICENSE.md', 'README.md');
 });
 
 it('ships of tools/ only what sonda compare runs, and not the site of the documentation', function (): void {
