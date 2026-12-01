@@ -15,9 +15,10 @@ use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
 use PhpParser\Node\Stmt\{ClassConst, Class_, Interface_};
 use ReflectionConstant;
+use SplObjectStorage;
 use TypeError;
 
-use function is_numeric;
+use function is_numeric, preg_match, str_starts_with;
 
 /**
  * Which conditions of a switch or a match PHP compares on a line of their own, as its opcodes show.
@@ -177,6 +178,80 @@ final readonly class ConditionFolding
         return ! $this->isLiteral($expression) && $this->folds($expression);
     }
 
+    /**
+     * The keys of the reads of a string a folded condition holds by an offset the key only starts
+     * with, by the integer PHP folds them by (see leadingInteger), outermost first: where the code
+     * compiles the condition as written, which the run does after a condition the code changes, the
+     * read warns, and the integer in place of the key gives the value without the warning. Not the
+     * keys inside such a key, which goes as a whole.
+     *
+     * @return SplObjectStorage<Expr, int>
+     */
+    public function leadingIntegerOffsets(Expr $condition): SplObjectStorage
+    {
+        /** @var SplObjectStorage<Expr, int> $offsets */
+        $offsets = new SplObjectStorage();
+
+        set_error_handler($this->onError(...));
+
+        try {
+            $this->collectLeadingIntegerOffsets($condition, $offsets);
+        } finally {
+            restore_error_handler();
+        }
+
+        return $offsets;
+    }
+
+    /** @param SplObjectStorage<Expr, int> $offsets */
+    private function collectLeadingIntegerOffsets(Node $node, SplObjectStorage $offsets): void
+    {
+        if ($node instanceof ArrayDimFetch && $this->keepLeadingIntegerOffset($node, $offsets)) {
+            return;
+        }
+
+        foreach ($this->evaluatedOperands($node) as $operand) {
+            $this->collectLeadingIntegerOffsets($operand, $offsets);
+        }
+    }
+
+    /**
+     * Keeps the key of a read of a string by a leading integer, and those in what it reads: whether
+     * the read is one, whose key goes as a whole.
+     *
+     * @param SplObjectStorage<Expr, int> $offsets
+     */
+    private function keepLeadingIntegerOffset(ArrayDimFetch $element, SplObjectStorage $offsets): bool
+    {
+        $offset = $this->leadingIntegerOffset($element);
+
+        if ($offset === null) {
+            return false;
+        }
+
+        /** @var Expr $key a read by a leading integer has a key */
+        $key = $element->dim;
+        $offsets[$key] = $offset;
+        $this->collectLeadingIntegerOffsets($element->var, $offsets);
+
+        return true;
+    }
+
+    /** The integer a read of a string folds by, where its key is a string that only starts with one, which the run warns about. */
+    private function leadingIntegerOffset(ArrayDimFetch $element): ?int
+    {
+        /** @var Expr $key a read has a key: PHP does not compile `[]` for reading */
+        $key = $element->dim;
+        $container = $this->evaluated($element->var);
+        $offset = $this->evaluated($key);
+
+        if (! is_string($container) || ! is_string($offset) || is_numeric($offset)) {
+            return null;
+        }
+
+        return $this->leadingInteger($offset);
+    }
+
     /** Whether `#[\Deprecated]` marks a declaration, by the name NameResolver resolved for its attribute. */
     private function isDeprecated(ClassConst $declaration): bool
     {
@@ -315,7 +390,7 @@ final readonly class ConditionFolding
      */
     private function value(Expr $expression): mixed
     {
-        set_error_handler(static fn (): never => throw new ConstExprEvaluationException());
+        set_error_handler($this->onError(...));
 
         try {
             $this->checkElements($expression);
@@ -326,6 +401,23 @@ final readonly class ConditionFolding
         } finally {
             restore_error_handler();
         }
+    }
+
+    /**
+     * A warning or a notice of the evaluator leaves the expression to the run, but the one of a read
+     * of a string by an offset a string only starts with, which PHP folds by the integer it starts
+     * with (see leadingInteger): the run reads it so too, the value is the same. The other reads
+     * of a string checkElements leaves out before.
+     *
+     * @throws ConstExprEvaluationException
+     */
+    private function onError(int $level, string $message): true
+    {
+        if (! str_starts_with($message, 'Illegal string offset')) {
+            throw new ConstExprEvaluationException();
+        }
+
+        return true;
     }
 
     /**
@@ -368,10 +460,10 @@ final readonly class ConditionFolding
     }
 
     /**
-     * A key of an array is an int or a string, and an offset an int, or a string that is one, from
-     * the start. What the read itself warns about, a missing key, an offset past the end, a read of
-     * what is neither an array nor a string, the error handler of value() leaves to the run: PHP reads
-     * the left side of a `??` as any other while folding (see shortCircuitOperands).
+     * A key of an array is an int or a string, and an offset an int, or a string that starts with
+     * one, from the start. What the read itself warns about, a missing key, an offset past the end, a
+     * read of what is neither an array nor a string, the error handler of value() leaves to the run:
+     * PHP reads the left side of a `??` as any other while folding (see shortCircuitOperands).
      */
     private function isKnownElement(mixed $container, mixed $key): bool
     {
@@ -379,9 +471,23 @@ final readonly class ConditionFolding
             return is_int($key) || is_string($key);
         }
 
-        $offset = is_numeric($key) ? 0 + $key : $key;
+        $offset = is_string($key) ? $this->leadingInteger($key) : $key;
 
         return is_int($offset) && $offset >= 0;
+    }
+
+    /**
+     * The integer a string starts with, as PHP reads a string offset while folding, with
+     * is_numeric_string() and errors allowed: blanks, a sign and digits, but those a `.` or an
+     * exponent make a float. Null where the string does not start with one.
+     */
+    private function leadingInteger(string $key): ?int
+    {
+        if (preg_match('/^[ \t\n\r\x0b\f]*[+-]?\d+(?![.\d]|[eE][+-]?\d)/', $key, $integer) !== 1) {
+            return null;
+        }
+
+        return (int) $integer[0];
     }
 
     /**

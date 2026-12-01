@@ -37,11 +37,14 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   assim que o `match` dá o seu valor, uma linha em que começa uma parte da expressão em volta dele,
   depois do `match` ou na linha em que ele termina: essa linha aparece coberta mesmo quando um
   operando entre o `match` e essa parte lança antes, e descoberta quando um `?->` antes do `match`
-  o pula e a expressão continua. Uma linha só de parênteses ou colchetes que fecham conta quando a
-  expressão inteira dá o seu valor, menos onde a expressão precisa continuar uma variável ou uma
-  referência (o array de um `foreach` por referência, um `unset()`, o que uma função devolve por
-  referência) ou não devolve valor (`throw`, `exit`, `yield`): ali ela também conta junto com o
-  `match`.
+  o pula e a expressão continua. Uma linha só de parênteses ou colchetes que fecham não tem código:
+  o PHP não compila nada ali, então a Sonda, como o PCOV, nunca a conta como executada (o
+  php-code-coverage ainda pode listá-la, como descoberta). A linha em que termina uma closure
+  aninhada na expressão, ou a linha do token que vem depois de uma arrow function aninhada, guarda o
+  código que o PHP compila depois dessa função: ela conta quando a expressão inteira dá o seu valor,
+  menos onde a expressão precisa continuar uma variável ou uma referência (o array de um `foreach`
+  por referência, um `unset()`, o que uma função devolve por referência) ou não devolve valor
+  (`throw`, `exit`, `yield`): ali ela também conta junto com o `match`.
 - **Outro stream wrapper para arquivos.** O PHP lê o código instrumentado com o nome do arquivo
   original, então a reflexão e os stack traces mostram o arquivo do projeto. Onde outro stream
   wrapper responde por `file://` (o do `dg/bypass-finals`, por exemplo), a cópia instrumentada é
