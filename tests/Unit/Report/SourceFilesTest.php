@@ -85,3 +85,19 @@ it('skips a link that points nowhere', function (): void {
         $directory . '/Providers/AppProvider.php',
     ]);
 });
+
+it('passes over a directory it cannot open, as PHPUnit does, and gives the files of the others', function (): void {
+    $directory = sourceTree();
+    $locked = $directory . '/Actions/Deep';
+    chmod($locked, 0o000);
+
+    try {
+        expect(SourceFiles::find($directory))->toBe([
+            $directory . '/Actions/Pay.php',
+            $directory . '/Models/Order.php',
+            $directory . '/Providers/AppProvider.php',
+        ]);
+    } finally {
+        chmod($locked, 0o700);
+    }
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root opens a directory at mode 000');

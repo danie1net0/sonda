@@ -34,7 +34,8 @@ final class SourceFiles
         }
 
         $files = [];
-        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS));
+        // A directory that cannot be opened is passed over, as PHPUnit's own file iterator does.
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), flags: RecursiveIteratorIterator::CATCH_GET_CHILD);
 
         /** @var SplFileInfo $file */
         foreach ($iterator as $file) {
