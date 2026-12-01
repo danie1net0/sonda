@@ -6,9 +6,10 @@ namespace Sonda;
 
 use ArithmeticError;
 use PhpParser\{ConstExprEvaluationException, ConstExprEvaluator};
+use PhpParser\Node;
 use PhpParser\Node\{Const_, Expr, Identifier, Name};
-use PhpParser\Node\Expr\{Cast, ClassConstFetch, ConstFetch, Ternary};
-use PhpParser\Node\Expr\BinaryOp\{Coalesce, Concat};
+use PhpParser\Node\Expr\{ArrayDimFetch, Cast, ClassConstFetch, ConstFetch, Ternary};
+use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
@@ -31,8 +32,9 @@ use function is_numeric;
  * parser of PHP gives with its own line: a literal condition, or the operand a constant ternary or
  * `??` picks, when that is a literal.
  *
- * PHP folds what the evaluator of php-parser does, with the scalar casts (not of a float to a
- * string) and the constants it knows while compiling: `true`, `false` and `null`; its own constants,
+ * PHP folds what the evaluator of php-parser does, but a read of an element it does not know (see
+ * checkElements), with the scalar casts (not of a float to a string) and the constants it knows
+ * while compiling: `true`, `false` and `null`; its own constants,
  * but the deprecated ones and those holding a resource, by a name that no namespace makes it look
  * up at run time (`\PHP_INT_MAX`, `PHP_INT_MAX` in the global namespace or imported by `use const`);
  * `Name::class`, by the name the imports and the namespace give the class; `self::class` and
@@ -154,6 +156,27 @@ final readonly class ConditionFolding
         return $this->comparisons($conditions, $runLength);
     }
 
+    /**
+     * The index of the condition PHP evaluates last while compiling, the one that ends the run of
+     * folded ones: where it does not fold as a whole, PHP compares it with the parts of it that do,
+     * each a value of its own. The conditions after it are compiled as written.
+     *
+     * @param list<Expr> $conditions in the order PHP compares them
+     */
+    public function lastEvaluated(array $conditions, bool $isSwitch): int
+    {
+        return $this->runLength($conditions, $isSwitch);
+    }
+
+    /**
+     * Whether PHP folds an expression to a value of its own while compiling, which it gives the line
+     * it is at then: not a literal, which keeps its own (see isLiteral).
+     */
+    public function foldsToNewValue(Expr $expression): bool
+    {
+        return ! $this->isLiteral($expression) && $this->folds($expression);
+    }
+
     /** Whether `#[\Deprecated]` marks a declaration, by the name NameResolver resolved for its attribute. */
     private function isDeprecated(ClassConst $declaration): bool
     {
@@ -269,18 +292,9 @@ final readonly class ConditionFolding
         return match (true) {
             $this->isLiteral($expression) => $expression,
             $expression instanceof Ternary => $this->foldedLiteral($this->pickedOperand($expression)),
-            $expression instanceof Coalesce => $this->foldedLiteral($this->hasNullLeft($expression) ? $expression->right : $expression->left),
+            $expression instanceof Coalesce => $this->foldedLiteral($this->evaluated($expression->left) === null ? $expression->right : $expression->left),
             default => null,
         };
-    }
-
-    /**
-     * Whether the left operand of a constant `??` is null, read as the `??` reads it: an element
-     * that is missing gives null, without the warning a read of it alone raises.
-     */
-    private function hasNullLeft(Coalesce $expression): bool
-    {
-        return $this->evaluator->evaluateDirectly(new Coalesce($expression->left, new ConstFetch(new Name('null')))) === null;
     }
 
     /** The operand a ternary of a constant condition gives: the condition itself, for a short one that holds. */
@@ -304,6 +318,8 @@ final readonly class ConditionFolding
         set_error_handler(static fn (): never => throw new ConstExprEvaluationException());
 
         try {
+            $this->checkElements($expression);
+
             return $this->evaluated($expression);
         } catch (ArithmeticError|TypeError) {
             throw new ConstExprEvaluationException();
@@ -319,6 +335,105 @@ final readonly class ConditionFolding
     private function evaluated(Expr $expression): mixed
     {
         return $this->evaluator->evaluateDirectly($expression);
+    }
+
+    /**
+     * PHP folds a read of an element only where it knows the element, in the operands it evaluates,
+     * as it picks them: a key, an int or a string, that a constant array has, or an offset, an int or
+     * a string that is one, within a string from its start. A missing key is left to the run, under
+     * `??` too, as a key of another type and a negative offset are (see isKnownElement).
+     *
+     * @throws ConstExprEvaluationException where PHP leaves a read to the run
+     */
+    private function checkElements(Node $node): void
+    {
+        if ($node instanceof ArrayDimFetch) {
+            $this->checkElement($node);
+        }
+
+        foreach ($this->evaluatedOperands($node) as $operand) {
+            $this->checkElements($operand);
+        }
+    }
+
+    /** @throws ConstExprEvaluationException where PHP does not know the element */
+    private function checkElement(ArrayDimFetch $element): void
+    {
+        /** @var Expr $key a read has a key: PHP does not compile `[]` for reading */
+        $key = $element->dim;
+
+        if (! $this->isKnownElement($this->evaluated($element->var), $this->evaluated($key))) {
+            throw new ConstExprEvaluationException();
+        }
+    }
+
+    /**
+     * A key of an array is an int or a string, and an offset an int, or a string that is one, from
+     * the start. What the read itself warns about, a missing key, an offset past the end, a read of
+     * what is neither an array nor a string, the error handler of value() leaves to the run: PHP reads
+     * the left side of a `??` as any other while folding (see shortCircuitOperands).
+     */
+    private function isKnownElement(mixed $container, mixed $key): bool
+    {
+        if (is_array($container)) {
+            return is_int($key) || is_string($key);
+        }
+
+        $offset = is_numeric($key) ? 0 + $key : $key;
+
+        return is_int($offset) && $offset >= 0;
+    }
+
+    /**
+     * The parts of a node PHP evaluates while folding it: the operand a constant ternary picks, the
+     * right one of a `??` only when the left one is null, and of `&&` and `||` only when the left one
+     * does not decide. Every one of them otherwise.
+     *
+     * @return list<Node>
+     */
+    private function evaluatedOperands(Node $node): array
+    {
+        $operands = [];
+
+        if ($node instanceof Ternary) {
+            $operands[] = $node->cond;
+            $operands[] = $this->pickedOperand($node);
+
+            return $operands;
+        }
+
+        if ($node instanceof Coalesce || $node instanceof BooleanAnd || $node instanceof BooleanOr || $node instanceof LogicalAnd || $node instanceof LogicalOr) {
+            return $this->shortCircuitOperands($node);
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            foreach (is_array($node->$name) ? $node->$name : [$node->$name] as $child) {
+                if ($child instanceof Node) {
+                    $operands[] = $child;
+                }
+            }
+        }
+
+        return $operands;
+    }
+
+    /** @return list<Expr> */
+    private function shortCircuitOperands(Coalesce|BooleanAnd|BooleanOr|LogicalAnd|LogicalOr $node): array
+    {
+        $operands = [];
+        $operands[] = $node->left;
+        $left = $this->evaluated($node->left);
+        $decides = match (true) {
+            $node instanceof Coalesce => $left !== null,
+            $node instanceof BooleanAnd, $node instanceof LogicalAnd => ! $left,
+            default => $left,
+        };
+
+        if (! $decides) {
+            $operands[] = $node->right;
+        }
+
+        return $operands;
     }
 
     /** A number or a string as written, or a concatenation of them: the parser gives PHP its value, on its own line. */

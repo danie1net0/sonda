@@ -8,8 +8,8 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\InterpolatedString;
@@ -61,6 +61,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Only the relative order of visits matters. */
     private int $visitIndex = 0;
 
+    /** @var SplObjectStorage<Node, array{int, int}> how many edits there were, and the visit index, as the traversal entered each evaluation root */
+    private SplObjectStorage $rootEntries;
+
     private string $namespace = '';
 
     /** The class, interface, trait or enum the traversal is in, if any. */
@@ -107,6 +110,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on a line of their own, with what it compares there */
     private SplObjectStorage $casesOnTheirLine;
 
+    /** @var SplObjectStorage<Expr, int> the condition of a switch or match PHP compares with the parts of it it folded, and the line it gives them */
+    private SplObjectStorage $foldingLines;
+
+    /** While the line of such a condition is computed, the line PHP gives its folded parts. */
+    private ?int $foldingLine = null;
+
     /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
     private SplObjectStorage $constantExpressions;
 
@@ -145,6 +154,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->plainBodies = new SplObjectStorage();
         $this->constantExpressions = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
+        $this->foldingLines = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
         $this->enclosingProbedLines = new SplObjectStorage();
         $this->enclosingClasses = new SplObjectStorage();
@@ -153,6 +163,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingFunctionProbedLines = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
         $this->hookProperties = new SplObjectStorage();
+        $this->rootEntries = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -181,6 +192,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     public function enterNode(Node $node): ?int
     {
         $this->visitIndex++;
+        $this->enterEvaluationRoot($node);
         $this->replaceFileConstant($node);
 
         if (isset($this->conditionalOperands[$node])) {
@@ -802,6 +814,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $comparisons = $this->conditionFolding()->switchComparisons($conditions);
+        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, true), $node->cond);
 
         foreach ($cases as $index => $case) {
             $this->leaveFoldedAlone($conditions[$index], $comparisons[$index] ?? null);
@@ -809,6 +822,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             if (isset($comparisons[$index])) {
                 $this->casesOnTheirLine[$case] = $comparisons[$index];
             }
+        }
+    }
+
+    /**
+     * PHP evaluates the conditions of a switch or match while compiling, after the subject, up to the
+     * one that ends the run of folded ones: when PHP compares that one, the parts of it it folded are
+     * values on the line it was at then, where the subject ends.
+     *
+     * @param array<int, Expr> $comparisons
+     */
+    private function keepFoldingLine(array $comparisons, int $lastEvaluated, Expr $subject): void
+    {
+        if (isset($comparisons[$lastEvaluated])) {
+            $this->foldingLines[$comparisons[$lastEvaluated]] = $subject->getEndLine();
         }
     }
 
@@ -1118,17 +1145,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
-     * compiled on the line its last operand ends, which runs whenever the expression gives a value,
-     * whichever operand is taken: a line probe there runs right after it, as the one of a match on its
-     * last arm.
+     * compiled right after it, on the line its last operand ends, which runs whenever the expression
+     * gives a value, whichever operand is taken: a line probe there runs right after it, as the one of
+     * a match on its last arm. Not where it is compiled elsewhere (see isValueUsedOn).
      */
     private function valueUseProbe(Ternary|Coalesce $node, int $line): void
     {
-        if ($line === $node->getStartLine() || isset($this->unusedValues[spl_object_id($node)])) {
+        if ($line === $node->getStartLine() || ! $this->isValueUsedOn($node, $line)) {
             return;
         }
 
         $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node);
+    }
+
+    /**
+     * Whether what uses the value of an expression is compiled on a line where the expression gives
+     * it. Not when nothing uses it there (see markUnusedValue), nor when an operation uses it as its
+     * left operand: PHP compiles the right operand first, and the operation on the line of the right
+     * one, past that line when the right operand starts past it. A right operand never starts past
+     * the lines of its own value.
+     */
+    private function isValueUsedOn(Expr $node, int $line): bool
+    {
+        if (isset($this->unusedValues[spl_object_id($node)])) {
+            return false;
+        }
+
+        $parent = $node->getAttribute('parent');
+
+        return ! $parent instanceof BinaryOp || $this->isShortCircuit($parent) || $parent->right->getStartLine() <= $line;
     }
 
     /**
@@ -1152,14 +1197,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         // The subject is compared on the lines of the arms.
         $this->markUnusedValue($node->cond);
 
-        // The end of a match is compiled on the line of its last arm: that line runs whenever
-        // the match compares its subject, whichever arm is taken.
-        if ($node->arms !== []) {
-            $lastArmLine = $node->arms[array_key_last($node->arms)]->getStartLine();
-            $id = $this->probe(new Probe($lastArmLine, false, $this->currentFunction(), $lastArmLine, $lastArmLine));
-
-            $this->wrapAfter($id, $node->cond);
-        }
+        $this->lastArmProbe($node);
 
         // The line of an arm holds its body, already probed: a probe on a condition only makes the line
         // count as run also when the arm is reached but not taken, as a comparison of PHP's own on that
@@ -1173,6 +1211,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->continuationProbe($node);
 
         $comparisons = $this->conditionFolding()->matchComparisons($conditions);
+        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, false), $node->cond);
         $index = 0;
 
         foreach ($node->arms as $arm) {
@@ -1186,22 +1225,130 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The expression around a match goes on past it, whenever the match gives a value: a probe right
-     * after the match, on those lines, runs as the code there does. php-code-coverage counts them with
-     * the first line of the statement, which an arm on that line takes into its own branch.
+     * The end of a match is compiled on the line of its last arm, and what uses its value right after
+     * it: that line runs whenever the match compares its subject, whichever arm is taken.
+     */
+    private function lastArmProbe(Match_ $node): void
+    {
+        if ($node->arms === []) {
+            return;
+        }
+
+        $line = $node->arms[array_key_last($node->arms)]->getStartLine();
+
+        if (! $this->isValueUsedOn($node, $line)) {
+            return;
+        }
+
+        $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node->cond);
+    }
+
+    /**
+     * The expression around a match goes on past it, whenever the match gives a value. A line where a
+     * part of that expression starts runs as the evaluation gets to that part: a probe right after the
+     * match, the closest point before it that leaves the part alone, runs with it. A line where no part
+     * starts, a closing parenthesis or the end of a nested function, holds what PHP compiles after the
+     * parts before it, which runs once they gave their values: a probe after the expression runs with
+     * it, and not when one of those parts throws. php-code-coverage counts those lines with the first
+     * line of the statement, which an arm on that line takes into its own branch.
      */
     private function continuationProbe(Match_ $node): void
     {
-        $lines = array_values(array_filter(
-            $this->evaluatedLines($this->evaluationRoot($node), []),
-            static fn (int $line): bool => $line > $node->getEndLine(),
-        ));
+        $root = $this->continuationRoot($node);
+        $partLines = $this->laterPartLines($root, $node);
+        $lines = array_filter(
+            $this->evaluatedLines($root, [], true),
+            static fn (int $line): bool => $line > $node->getEndLine() || in_array($line, $partLines, true),
+        );
 
+        $this->lineProbeAfter(array_values(array_intersect($lines, $partLines)), $node);
+        $this->lineProbeAfter(array_values(array_diff($lines, $partLines)), $this->continuationTarget($root, $node));
+    }
+
+    /**
+     * The lines where a part of the expression around a match, evaluated whenever it is, starts after
+     * the match, from the line the match ends on, where the expression goes on after it. On the line a
+     * match on a single line ends, which runs with the match, a part may come before it.
+     *
+     * @return array<int, int>
+     */
+    private function laterPartLines(Node $root, Match_ $node): array
+    {
+        $conditionalLines = [];
+        $parts = [];
+        $this->collectEvaluationLines($root, false, $conditionalLines, $parts);
+        $lines = array_map(static fn (Node $part): int => $part->getStartLine(), $parts);
+
+        return array_filter($lines, static fn (int $line): bool => $line >= $node->getEndLine() && $line > $node->getStartLine());
+    }
+
+    /**
+     * A line probe after an expression, for the lines given, if any.
+     *
+     * @param list<int> $lines
+     */
+    private function lineProbeAfter(array $lines, Expr $target): void
+    {
         if ($lines === []) {
             return;
         }
 
-        $this->wrapAfter($this->probe(new Probe($lines[0], false, $this->currentFunction(), $lines[0], $lines[0], array_slice($lines, 1))), $node);
+        $this->wrapContinuation($this->probe(new Probe($lines[0], false, $this->currentFunction(), $lines[0], $lines[0], array_slice($lines, 1))), $target);
+    }
+
+    /**
+     * What the probe of the lines past a match where no part starts runs after: the code around the
+     * match, the last expression of an echo, which prints them one by one. The match itself where that code must stay
+     * a variable or a reference (the array of a foreach by reference, an unset, what a function
+     * returns by reference), or gives no value back to the code after it (a throw, an exit, a yield,
+     * which gives one only once its generator goes on).
+     */
+    private function continuationTarget(Node $root, Match_ $node): Expr
+    {
+        if ($root instanceof Echo_) {
+            return $root->exprs[array_key_last($root->exprs)];
+        }
+
+        if (! $root instanceof Expr || $this->isWriteContext($root) || $root instanceof Throw_ || $root instanceof Exit_ || $root instanceof Yield_ || $root instanceof YieldFrom) {
+            return $node;
+        }
+
+        return $root;
+    }
+
+    /** Whether the code around a match must stay a variable or a reference, as it is in its statement. */
+    private function isWriteContext(Expr $root): bool
+    {
+        $parent = $root->getAttribute('parent');
+
+        return match (true) {
+            $parent instanceof Foreach_ => $root !== $parent->expr || $parent->byRef,
+            $parent instanceof Return_ => $this->scope['node'] instanceof FunctionLike && $this->scope['node']->returnsByRef(),
+            $parent instanceof FunctionLike => $parent->returnsByRef(),
+            default => $parent instanceof Unset_,
+        };
+    }
+
+    /**
+     * A probe right after the code a match is in, the outermost edit of that code as if the traversal
+     * made it entering the code: around the edits the code and what it holds made before the match
+     * (see wrapAfterAt). Code the traversal has yet to enter, the last expression of an echo, has
+     * none of its own yet.
+     */
+    private function wrapContinuation(int $id, Expr $target): void
+    {
+        [$index, $visitIndex] = $this->rootEntries[$target] ?? [count($this->edits), $this->visitIndex];
+
+        $this->wrapAfterAt($id, $target, $index, $visitIndex);
+    }
+
+    /** The part of the code evaluated whenever a match is: an echo goes on into the expressions after it. */
+    private function continuationRoot(Match_ $node): Node
+    {
+        $root = $this->evaluationRoot($node);
+        $parent = $root->getAttribute('parent');
+
+        return $parent instanceof Echo_ ? $parent : $root;
     }
 
     /**
@@ -1211,14 +1358,31 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function evaluationRoot(Node $node): Node
     {
-        /** @var Node $parent */
-        $parent = $node->getAttribute('parent');
-
-        if (isset($this->conditionalOperands[$node]) || $parent instanceof Stmt || $parent instanceof FunctionLike) {
+        if ($this->isEvaluationRoot($node)) {
             return $node;
         }
 
+        /** @var Node $parent */
+        $parent = $node->getAttribute('parent');
+
         return $this->evaluationRoot($parent);
+    }
+
+    private function isEvaluationRoot(Node $node): bool
+    {
+        $parent = $node->getAttribute('parent');
+
+        return isset($this->conditionalOperands[$node]) || $parent instanceof Stmt || $parent instanceof FunctionLike;
+    }
+
+    /** Where the edits stand as the traversal enters an evaluation root, for the probe after it (see wrapContinuation). */
+    private function enterEvaluationRoot(Node $node): void
+    {
+        if (! $this->isEvaluationRoot($node)) {
+            return;
+        }
+
+        $this->rootEntries[$node] = [count($this->edits), $this->visitIndex];
     }
 
     private function matchCondition(Expr $condition, ?Expr $compared): void
@@ -1350,7 +1514,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
                 $isOutcome && $isFirst ? $lastLine : 0,
-                $this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
+                [...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)), ...$this->writtenLines($statement)],
             ));
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
@@ -1373,6 +1537,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $statement instanceof Expression && $statement->expr instanceof Throw_ => $statement->expr->expr,
             default => null,
         };
+    }
+
+    /**
+     * The line where the condition of an if writes, when it assigns a value whose code comes first, on
+     * another line: PHP runs both, and the if counts on the line of the value (see lineOf).
+     *
+     * @return list<int>
+     */
+    private function writtenLines(Node $statement): array
+    {
+        $lines = [];
+
+        if (! $statement instanceof If_ || ! $statement->cond instanceof Assign || ! $this->givesCode($statement->cond->expr)) {
+            return $lines;
+        }
+
+        $line = $this->compiledLine($statement->cond->var);
+
+        if ($line !== $this->compiledLine($statement->cond)) {
+            $lines[] = $line;
+        }
+
+        return $lines;
     }
 
     /**
@@ -1421,25 +1608,42 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
-     * cast and the like take the line of their operand, a ternary or an instanceof that of its first
-     * operand, `isset()` and `empty()` that of their first one too. A plain variable gives no code of
-     * its own: the code that reads it does, on the line of what comes after it.
+     * cast, an increment and the like take the line of their operand, a ternary or an instanceof that
+     * of its first operand, `isset()` and `empty()` that of their first one too, a `?->` that of what
+     * it reads first. A plain variable gives no code of its own: the code that reads it does, on the
+     * line of what comes after it. In a condition PHP compares with parts it folded, those parts are
+     * on the line PHP gives them (see keepFoldingLine).
      */
     private function compiledLine(Expr $expression): int
     {
+        if ($this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($expression)) {
+            return $this->foldingLine;
+        }
+
         return match (true) {
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Clone_, $expression instanceof Print_,
             $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
-            $expression instanceof PreInc, $expression instanceof PreDec => $this->compiledLine($expression->var),
+            $expression instanceof PreInc, $expression instanceof PreDec, $expression instanceof PostInc, $expression instanceof PostDec,
+            $expression instanceof NullsafePropertyFetch, $expression instanceof NullsafeMethodCall => $this->compiledLine($expression->var),
             $expression instanceof BinaryOp => $this->operationLine($expression),
             $expression instanceof Ternary => $this->compiledLine($expression->cond),
+            $expression instanceof Assign, $expression instanceof AssignOp => $this->assignmentLine($expression),
             $expression instanceof ArrayDimFetch => $this->elementLine($expression),
             $expression instanceof PropertyFetch => $this->propertyLine($expression),
-            $expression instanceof StaticPropertyFetch => $expression->name->getStartLine(),
+            $expression instanceof StaticPropertyFetch => $this->staticPropertyLine($expression),
             $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
             default => $expression->getStartLine(),
         };
+    }
+
+    /**
+     * PHP compiles a variable of the function itself to no code of its own: not `$this`, nor a
+     * superglobal, nor a variable variable, which it fetches.
+     */
+    private function isCompiledVariable(Expr $expression): bool
+    {
+        return $expression instanceof Variable && is_string($expression->name) && $expression->name !== 'this' && ! in_array($expression->name, self::SUPERGLOBALS, true);
     }
 
     /**
@@ -1448,34 +1652,86 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function operationLine(BinaryOp $operation): int
     {
-        if ($operation->left instanceof Variable && ! $this->isShortCircuit($operation)) {
+        if ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation)) {
             return $this->compiledLine($operation->right);
         }
 
         return $this->compiledLine($operation->left);
     }
 
-    /** An element of a plain variable is read on the line of its key. */
+    /**
+     * An assignment gives the code of its value first, if any (a literal or a plain variable gives
+     * none), and then writes: a plain variable on its own line, an element or a property where it is
+     * written. A compound assignment to a plain variable is compiled after its value, on the line of
+     * it; `??=` reads what it assigns first.
+     */
+    private function assignmentLine(Assign|AssignOp $assignment): int
+    {
+        if ($assignment instanceof CoalesceAssignment) {
+            return $this->compiledLine($assignment->var);
+        }
+
+        if ($this->givesCode($assignment->expr) || ($assignment instanceof AssignOp && $this->isCompiledVariable($assignment->var))) {
+            return $this->compiledLine($assignment->expr);
+        }
+
+        return $this->compiledLine($assignment->var);
+    }
+
+    /** A literal, which PHP holds as it is, or a plain variable gives no code of its own. */
+    private function givesCode(Expr $value): bool
+    {
+        return ! $this->isLiteral($value) && ! $this->isCompiledVariable($value);
+    }
+
+    /** A scalar written as it is, or an array of them, which PHP holds as a value. */
+    private function isLiteral(Expr $expression): bool
+    {
+        if ($expression instanceof Array_) {
+            return array_all($expression->items, fn (ArrayItem $item): bool => $this->isLiteral($item->value) && (! $item->key instanceof Expr || $this->isLiteral($item->key)));
+        }
+
+        return $expression instanceof Scalar && ! $expression instanceof InterpolatedString;
+    }
+
+    /**
+     * An element of a plain variable or of a literal is read on the line of its key, and so is one of
+     * `$GLOBALS`, which PHP reads as the global of that name. One appended to (`$items[] = ...`) is
+     * written on the line of the variable.
+     */
     private function elementLine(ArrayDimFetch $element): int
     {
-        if (! $element->var instanceof Variable) {
+        if (! $element->dim instanceof Expr || ! $this->isReadByKey($element->var)) {
             return $this->compiledLine($element->var);
         }
 
-        /** @var Expr $key an element that is read has one: `[]` only writes */
-        $key = $element->dim;
-
-        return $this->compiledLine($key);
+        return $this->compiledLine($element->dim);
     }
 
-    /** A property of a plain variable is read on the line of its name. */
+    /** What PHP reads an element of with its key alone: what gives no code of its own, and `$GLOBALS`. */
+    private function isReadByKey(Expr $variable): bool
+    {
+        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS');
+    }
+
+    /** A property of a plain variable, or of `$this`, is read on the line of its name. */
     private function propertyLine(PropertyFetch $property): int
     {
-        if ($property->var instanceof Variable) {
+        if ($this->isCompiledVariable($property->var) || ($property->var instanceof Variable && $property->var->name === 'this')) {
             return $property->name->getStartLine();
         }
 
         return $this->compiledLine($property->var);
+    }
+
+    /** A static property of a class by its name is read on the line of the property; of a class in a value, where that value is. */
+    private function staticPropertyLine(StaticPropertyFetch $property): int
+    {
+        if ($property->class instanceof Name) {
+            return $property->name->getStartLine();
+        }
+
+        return $this->compiledLine($property->class);
     }
 
     /** @param string $prefix code placed before the probe */
@@ -1535,8 +1791,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
     {
+        $this->foldingLine = $this->foldingLines[$expression] ?? null;
+        $line = $this->compiledLine($expression);
+        $this->foldingLine = null;
+
         return $this->probe(new Probe(
-            $this->compiledLine($expression),
+            $line,
             $isBranch,
             $this->currentFunction(),
             $expression->getStartLine(),
@@ -1560,8 +1820,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function wrapAfter(int $id, Expr $expression): void
     {
-        $this->edits[] = Edit::opening($expression->getStartFilePos(), '([');
-        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $this->visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
+        $this->wrapAfterAt($id, $expression, count($this->edits), $this->visitIndex);
+    }
+
+    /**
+     * The same, with its opening among the edits at an index and its closing in the order of a visit:
+     * where the edits stood and the visit index as the traversal entered the expression, for a probe
+     * made later that still has to be the outermost edit of the expression.
+     */
+    private function wrapAfterAt(int $id, Expr $expression, int $index, int $visitIndex): void
+    {
+        array_splice($this->edits, $index, 0, [Edit::opening($expression->getStartFilePos(), '([')]);
+        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
     }
 
     /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
@@ -1747,14 +2017,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The lines a node runs on whenever it is evaluated: not those of nested functions but the first,
-     * nor those only an operand evaluated on some paths holds, unless a part evaluated whenever the
-     * node is starts there, or the line is one of those given.
+     * and the last when asked, nor those only an operand evaluated on some paths holds, unless a part
+     * evaluated whenever the node is starts there, or the line is one of those given.
      *
      * @param list<int> $unconditionalLines
      *
      * @return list<int>
      */
-    private function evaluatedLines(Node $node, array $unconditionalLines): array
+    private function evaluatedLines(Node $node, array $unconditionalLines, bool $keepsFunctionEnds = false): array
     {
         $lines = range($node->getStartLine(), $node->getEndLine());
         $functions = new NodeFinder()->find(
@@ -1763,23 +2033,25 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         );
 
         foreach ($functions as $function) {
-            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1));
+            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1, $keepsFunctionEnds ? -1 : null));
         }
 
         $conditionalLines = [];
-        $this->collectEvaluationLines($node, false, $conditionalLines, $unconditionalLines);
+        $parts = [];
+        $this->collectEvaluationLines($node, false, $conditionalLines, $parts);
+        $partLines = array_map(static fn (Node $part): int => $part->getStartLine(), $parts);
 
-        return array_values(array_diff($lines, array_diff($conditionalLines, $unconditionalLines)));
+        return array_values(array_diff($lines, array_diff($conditionalLines, [...$unconditionalLines, ...$partLines])));
     }
 
     /**
-     * The lines of the operands evaluated only on some paths, and those where a part evaluated
-     * whenever the expression is starts: a line may hold both.
+     * The lines of the operands evaluated only on some paths, and the parts evaluated whenever the
+     * expression is: a line may hold both.
      *
-     * @param list<int> $conditionalLines
-     * @param list<int> $unconditionalLines
+     * @param list<int>  $conditionalLines
+     * @param list<Node> $parts
      */
-    private function collectEvaluationLines(Node $node, bool $isConditional, array &$conditionalLines, array &$unconditionalLines): void
+    private function collectEvaluationLines(Node $node, bool $isConditional, array &$conditionalLines, array &$parts): void
     {
         if ($isConditional) {
             $conditionalLines = [...$conditionalLines, ...range($node->getStartLine(), $node->getEndLine())];
@@ -1787,14 +2059,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $unconditionalLines[] = $node->getStartLine();
+        $parts[] = $node;
 
         foreach ($node->getSubNodeNames() as $name) {
             $child = $node->$name;
 
             foreach (is_array($child) ? $child : [$child] as $item) {
                 if ($item instanceof Node) {
-                    $this->collectEvaluationLines($item, $this->isConditionalOperand($node, $name), $conditionalLines, $unconditionalLines);
+                    $this->collectEvaluationLines($item, $this->isConditionalOperand($node, $name), $conditionalLines, $parts);
                 }
             }
         }
