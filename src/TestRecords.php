@@ -32,6 +32,13 @@ final class TestRecords
     /** @var array<int, Pair> pair id => [file id, probe ids packed] */
     public private(set) array $pairs = [];
 
+    /**
+     * Whether the merge that made these records left out of the coverage a test that one of the merged
+     * records counted: the parent of an isolated test leaves it out where PHPUnit discarded what the
+     * child ran, and the child counted it (see Hits::discarded()).
+     */
+    public private(set) bool $leftOutByMerge = false;
+
     /** @var array<string, array<string, int>> file id => probe ids packed => pair id */
     private array $pairIdLookup = [];
 
@@ -74,6 +81,7 @@ final class TestRecords
     {
         $first = array_shift($all);
         $merged = clone $first;
+        $merged->leftOutByMerge = false;
 
         foreach ($all as $records) {
             $merged->absorb($records);
@@ -96,6 +104,31 @@ final class TestRecords
         }
 
         $this->records[$testId] = [$testFile, $size, $passed, $seconds, pack('V*', ...$pairIds), $counted];
+    }
+
+    /**
+     * What the tests that count for the coverage hit, file by file.
+     *
+     * @return array<string, array<int, int>> file id => probe id => 1
+     */
+    public function countedHits(): array
+    {
+        $pairIds = [];
+
+        foreach ($this->records as [, , , , $packedPairIds, $counted]) {
+            if ($counted) {
+                $pairIds += array_flip($this->unpacked($packedPairIds));
+            }
+        }
+
+        $hits = [];
+
+        foreach (array_keys($pairIds) as $pairId) {
+            [$fileId, $packed] = $this->pairs[$pairId];
+            $hits[$fileId] = ($hits[$fileId] ?? []) + array_fill_keys($this->unpacked($packed), 1);
+        }
+
+        return $hits;
     }
 
     /**
@@ -146,6 +179,7 @@ final class TestRecords
         }
 
         $this->add($testId, $testFile, $size, $passed && $passedHere, max($seconds, $secondsHere), $packedHits, $counted && $countedHere);
+        $this->leftOutByMerge = $this->leftOutByMerge || $counted !== $countedHere;
     }
 
     /** @return array<int, int> the ids of a packed list */

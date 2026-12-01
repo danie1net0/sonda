@@ -88,3 +88,16 @@ it('leaves to the child of an isolated test the end of the test whose setUp() er
 
     expect(Hits::tests()->records)->toBe([]);
 });
+
+it('records as covering nothing a test that PHPUnit reports errored in the parent of an isolated test, with none of the events of the child', function (): void {
+    $test = erroringTest();
+    Hits::startChildProcess();
+    Hits::$current['abc'] = [1 => 1];
+
+    new ErroredTestSubscriber()->notify(testEvent(Errored::class, $test));
+
+    expect(Hits::collected())->toBe([])
+        ->and(Hits::tests()->records[$test->id()][2])->toBeFalse()
+        ->and(Hits::tests()->records[$test->id()][5])->toBeFalse()
+        ->and(recordsOf(Hits::tests())[$test->id()][4])->toBe([]);
+});

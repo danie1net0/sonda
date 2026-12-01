@@ -94,7 +94,15 @@ final readonly class Run
             }
         }
 
-        return new self($runs[0]->cacheDirectory, $files, $hits, TestRecords::merge($tests), array_values(array_unique($problems)));
+        $merged = TestRecords::merge($tests);
+
+        // What a test hit counts where every run that recorded it counts it: once one leaves it out
+        // (the parent of an isolated test whose child PHPUnit discarded), only the tests that count make the total.
+        if ($merged->leftOutByMerge) {
+            $hits = $merged->countedHits();
+        }
+
+        return new self($runs[0]->cacheDirectory, $files, $hits, $merged, array_values(array_unique($problems)));
     }
 
     /** Saves whole or not at all: the command reads every run after the suite, and a cut one would not load. */

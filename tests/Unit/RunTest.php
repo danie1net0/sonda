@@ -70,6 +70,37 @@ it('merges the tests of every process of a suite', function (): void {
     expect(recordsOf($merged->tests))->toBe(['A::a' => $first, 'B::b' => $second]);
 });
 
+it('takes out of the totals what a test hit in the child of an isolated test when the parent leaves the test out, as PHPUnit discards what the child ran', function (): void {
+    $directory = TemporaryDirectory::create();
+    $childRecords = new TestRecords();
+    $childRecords->add('T::noisy', '/tests/T.php', 'unknown', true, 0.1, ['a' => pack('V*', 1, 2)], true);
+
+    $parentRecords = new TestRecords();
+    $parentRecords->add('T::noisy', '/tests/T.php', 'unknown', false, 0.0, [], false);
+    $parentRecords->add('T::quiet', '/tests/T.php', 'unknown', true, 0.1, ['a' => pack('V', 2), 'b' => pack('V', 5)], true);
+    new Run('/cache', ['a' => ['/app/A.php', 'ka']], ['a' => [1 => 1, 2 => 1]], $childRecords)->save($directory . '/run-1-child.ser');
+    new Run('/cache', ['a' => ['/app/A.php', 'ka'], 'b' => ['/app/B.php', 'kb']], ['a' => [2 => 1], 'b' => [5 => 1]], $parentRecords)->save($directory . '/run-2-parent.ser');
+
+    $run = Run::loadDirectory($directory);
+
+    expect($run->hits)->toBe(['a' => [2 => 1], 'b' => [5 => 1]])
+        ->and($run->tests->records['T::noisy'][5])->toBeFalse()
+        ->and($run->tests->records['T::noisy'][2])->toBeFalse();
+});
+
+it('keeps the totals of the runs as they are when every test counts where each run counts it', function (): void {
+    $first = new TestRecords();
+    $first->add('T::a', '/tests/T.php', 'unknown', true, 0.1, ['a' => pack('V', 1)], true);
+
+    $second = new TestRecords();
+    $second->add('T::a', '/tests/T.php', 'unknown', true, 0.1, [], true);
+
+    // Probes with no record to come from: the totals of the runs, not the records, make the merge.
+    $merged = Run::merge([new Run('/cache', [], ['a' => [1 => 1, 3 => 1]], $first), new Run('/cache', [], ['z' => [0 => 1]], $second)]);
+
+    expect($merged->hits)->toBe(['a' => [1 => 1, 3 => 1], 'z' => [0 => 1]]);
+});
+
 it('fails to load a file that is not a run', function (): void {
     $path = TemporaryDirectory::create() . '/run.ser';
     file_put_contents($path, serialize(['not', 'a', 'run']));
