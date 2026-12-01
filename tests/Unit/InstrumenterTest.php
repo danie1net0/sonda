@@ -184,6 +184,7 @@ it('takes as sources the files that decide its output', function (): void {
         $directory . '/Pattern.php',
         $directory . '/Blade/AnalysisCopy.php',
         $directory . '/Blade/LineMap.php',
+        $directory . '/Blade/RawBlock.php',
         $directory . '/Blade/ViewInstrumenter.php',
     ]);
 });

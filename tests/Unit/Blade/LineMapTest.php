@@ -690,3 +690,74 @@ it('looks for the text of the compiled lines of a construct along its own lines'
 
     expect(LineMap::of("@a(\nx\ny\n)\n", "A(\ny\n)\n", $compile))->toBe([1 => 1, 2 => 3, 3 => 4, 4 => 4]);
 });
+
+it('marks a @php or @verbatim block whole, as Blade stores it before it compiles anything, and an escaped one not', function (string $template, string $marked): void {
+    expect(markedTemplate($template))->toBe($marked);
+})->with([
+    'a @php block on one line' => ["@php \$open = '{{--'; @endphp\n{{ \$a }}", "|---SONDA:1-1-1---|@php \$open = '{{--'; @endphp\n|---SONDA:2-2-2---|{{ \$a }}"],
+    'a @php block over lines' => ["@php\n    \$s = '{{-- a\n    --}}';\n    @props(['a'])\n@endphp\n", "|---SONDA:1-5-1---|@php\n    \$s = '{{-- a\n    --}}';\n    @props(['a'])\n@endphp\n"],
+    'a @verbatim block on one line' => ["<p>@verbatim<code>{{--</code>@endverbatim {{ \$a }}</p>", "<p>|---SONDA:1-1-1---|@verbatim<code>{{--</code>@endverbatim |---SONDA:1-1-1---|{{ \$a }}</p>"],
+    'a @verbatim block over lines' => ["@verbatim\n    {{-- a\n    <x-card />\n@endverbatim\n", "|---SONDA:1-4-1---|@verbatim\n    {{-- a\n    <x-card />\n@endverbatim\n"],
+    'an escaped @php' => ["@@php {{ \$a }} @endphp", "|---SONDA:1-1-1---|@@php |---SONDA:1-1-1---|{{ \$a }} |---SONDA:1-1-1---|@endphp"],
+    'an escaped @verbatim' => ["@@verbatim {{ \$a }} @endverbatim", "|---SONDA:1-1-1---|@@verbatim |---SONDA:1-1-1---|{{ \$a }} |---SONDA:1-1-1---|@endverbatim"],
+]);
+
+it('maps the lines after a comment opener that a @php or @verbatim block keeps as text', function (string $template, array $expected): void {
+    $compiler = bladeCompiler();
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe($expected);
+})->with([
+    'an opener in one @php block, the closer in another' => ["@php \$open = '{{--'; @endphp\n<p>{{ \$a }}</p>\n@if (\$b)\n    <i>{{ \$c }}</i>\n@endif\n@php \$close = '--}}'; @endphp\n<b>{{ \$d }}</b>\n", [1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 6, 7 => 7, 8 => 7]],
+    'a comment in a string of a @php block over lines' => ["<div>\n@php\n    \$s = '{{-- a\n    --}}'; \$y = strlen(\$s);\n    \$z = \$y + 1;\n@endphp\n<p>{{ \$z }}</p>\n</div>\n", [1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 6, 7 => 7, 8 => 8, 9 => 8]],
+    'an opener in one @verbatim block, the closer in another' => ["<p>Type @verbatim<code>{{--</code>@endverbatim to open a comment.</p>\n@if (\$more)\n    <p>{{ \$more }}</p>\n@endif\n<p>Type @verbatim<code>--}}</code>@endverbatim to close it.</p>\n", [1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 5]],
+]);
+
+it('reports the lines and branches after a comment opener that a @php or @verbatim block keeps as text', function (string $template, array $data, array $lines, array $uncovered): void {
+    $coverage = renderedCoverage($template, $data);
+
+    expect(array_keys($coverage['lines']))->toBe($lines)
+        ->and($coverage['uncovered'])->toBe($uncovered);
+})->with([
+    'an opener in one @php block, the closer in another' => ["@php \$open = '{{--'; @endphp\n<p>{{ \$a }}</p>\n@if (\$b)\n    <i>{{ \$c }}</i>\n@endif\n@php \$close = '--}}'; @endphp\n<b>{{ \$d }}</b>\n", ['a' => 1, 'b' => false, 'c' => 2, 'd' => 3], [1, 2, 3, 4, 6, 7], ['lines' => [4], 'branches' => [[4, 4]]]],
+    'a comment in a string of a @php block over lines' => ["<div>\n@php\n    \$s = '{{-- a\n    --}}'; \$y = strlen(\$s);\n    \$z = \$y + 1;\n@endphp\n<p>{{ \$z }}</p>\n</div>\n", [], [1, 3, 4, 5, 7], []],
+    'an opener in one @verbatim block, the closer in another' => ["<p>Type @verbatim<code>{{--</code>@endverbatim to open a comment.</p>\n@if (\$more)\n    <p>{{ \$more }}</p>\n@endif\n<p>Type @verbatim<code>--}}</code>@endverbatim to close it.</p>\n", ['more' => false], [1, 2, 3, 5], ['lines' => [3], 'branches' => [[3, 3]]]],
+]);
+
+it('maps a compiled line to the construct after a multi-line comment or tag that Blade compiled into it', function (): void {
+    $container = new Container();
+    $container->instance(Factory::class, test()->createStub(Factory::class));
+    Container::setInstance($container);
+    $compiler = bladeCompiler();
+    $compiler->component(LineMapCard::class, 'card');
+
+    $comment = "<div>\n{{-- the total, shown\n     only to admins --}}@if (\$admin)\n    <span>{{ \$total }}</span>\n@endif\n</div>\n";
+    $slot = "<x-card>\n    <x-slot:title\n        class=\"font-bold\">{{ \$heading ?: 'none' }}</x-slot:title>\n    body\n</x-card>\n";
+    $compiledSlot = $compiler->compileString($slot);
+
+    expect(LineMap::of($comment, $compiler->compileString($comment), static fn (string $template): string => $compiler->compileString($template)))
+        ->toBe([1 => 1, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 6])
+        ->and(array_values(linesContaining($compiledSlot, LineMap::of($slot, $compiledSlot, static fn (string $template): string => $compiler->compileString($template)), "echo e(\$heading ?: 'none')")))->toBe([3]);
+});
+
+it('reports the code after a multi-line comment on the last line of the comment', function (): void {
+    expect(renderedCoverage("<div>\n{{-- the total, shown\n     only to admins --}}@if (\$admin)\n    <span>{{ \$total }}</span>\n@endif\n</div>\n", ['admin' => false]))->toBe([
+        'lines' => [1 => ['sonda'], 3 => ['sonda'], 4 => [], 6 => ['sonda']],
+        'uncovered' => ['lines' => [4], 'branches' => [[4, 4]]],
+    ]);
+});
+
+it('keeps a compiled line on the first construct when it is no multi-line construct compiled to lines of its own', function (): void {
+    $compiler = bladeCompiler();
+    $template = "@if (\$a) {{-- one\ntwo --}}{{ \$b }}\n@endif\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3]);
+});
+
+it('keeps a compiled line on a multi-line construct whose text lines up after its first line, though another one follows it', function (): void {
+    // A compiler that joins `@a`, whose arguments go on to line 2, with the `@b` after them: `@a` keeps the line.
+    $compile = fixedCompiler("AB\n", "|---SONDA:1-2-1---|A|---SONDA:2-2-2---|B\n");
+
+    expect(LineMap::of("@a(\n)@b\n", "AB\n", $compile))->toBe([1 => 1, 2 => 2]);
+});

@@ -37,7 +37,9 @@ use function max, preg_match, str_contains, str_replace, substr, trim;
  * value). A comment, which Blade removes with its line breaks, and `@props`, which it expands to
  * lines of its own, go the same way. Only a tag Blade compiles is a component tag: a namespaced XML
  * element (`<v:roundrect>`) or a prefix without its precompiler stays text once compiled, and the
- * constructs inside it get their own markers, as inside a custom HTML element.
+ * constructs inside it get their own markers, as inside a custom HTML element. A block Blade keeps
+ * as it stands (`@php`, `@verbatim`) is one construct, which keeps its line breaks: Blade stores it
+ * before it compiles anything, so a comment opener or `@props` inside it is none.
  *
  * The two compilations are lined up by their text without the markers, not by line number: a
  * construct that a marker still changes moves no line around it. Its own compiled lines take no
@@ -67,15 +69,17 @@ final class LineMap
         . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:\'(?:[^\'\\\\]|\\\\.)*+\'|"(?:[^"\\\\]|\\\\.)*+"|\/\*.*?\*\/|(?:\/\/|#)[^\n]*+|[^()\'"\/#]++|\/|(?&parentheses))*+\))|[^>"\'{(]++|[{(])*+>?';
 
     /**
-     * A comment up to its own end, past an echo inside it, an echo up to its end, a directive and its
-     * arguments, a whole component tag or the start of another tag with a prefix: matching the
-     * component tag whole leaves its attributes without a construct of their own. Only the tags start with `<`. An escaped echo or directive (`@{{`,
-     * `@@if`) is matched with its escape, as Blade matches it, so the marker goes before the escape:
-     * between the two `@` of a directive, it would make the marked compilation compile the directive
-     * that the real one keeps as text. A directive name may hold a namespace (`@money::sum`), as
-     * Blade's own pattern and its custom directives allow.
+     * A block Blade keeps as it stands (`@php`, `@verbatim`) up to its end, a comment up to its own
+     * end, past an echo inside it, an echo up to its end, a directive and its arguments, a whole
+     * component tag or the start of another tag with a prefix: matching the block or the component
+     * tag whole leaves what is inside it without a construct of its own. Blade stores the blocks
+     * before it compiles anything, so a comment opener inside one is no comment. Only the tags start
+     * with `<`. An escaped echo or directive (`@{{`, `@@if`) is matched with its escape, as Blade
+     * matches it, so the marker goes before the escape: between the two `@` of a directive, it would
+     * make the marked compilation compile the directive that the real one keeps as text. A directive
+     * name may hold a namespace (`@money::sum`), as Blade's own pattern and its custom directives allow.
      */
-    private const string CONSTRUCT_PATTERN = '/@?\{\{--.*?--\}\}|@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
+    private const string CONSTRUCT_PATTERN = '/' . RawBlock::PATTERN . '|@?\{\{--.*?--\}\}|@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
         . self::COMPONENT_TAG . '|' . self::TAG_START . '/s';
 
     /** The constructs Blade compiles to lines of their own: a tag, a comment and `@props`. */
@@ -338,8 +342,8 @@ final class LineMap
 
     /**
      * For each compiled line whose matching line of the marked compilation has markers, the template
-     * line the first marker names, and the last line of the construct of the last one, which goes on
-     * past the line, with the line after which the text that follows it lines up.
+     * line of the construct the line comes from, and the last line of the construct of the last
+     * marker, which goes on past the line, with the line after which the text that follows it lines up.
      *
      * @param list<string> $compiledLines
      * @param list<string> $markedLines
@@ -353,11 +357,31 @@ final class LineMap
 
         foreach (self::lineUp($compiledLines, $unmarkedLines) as $compiledIndex => $markedIndex) {
             if (preg_match_all(self::MARKER_PATTERN, $markedLines[$markedIndex], $matches, PREG_SET_ORDER) > 0) {
-                $markers[$compiledIndex] = [(int) $matches[0][1], (int) $matches[count($matches) - 1][2], (int) $matches[count($matches) - 1][3]];
+                $markers[$compiledIndex] = [self::firstLine($matches), (int) $matches[count($matches) - 1][2], (int) $matches[count($matches) - 1][3]];
             }
         }
 
         return $markers;
+    }
+
+    /**
+     * The template line of the construct a compiled line comes from: the line the first marker on it
+     * names, past each construct compiled to lines of its own that goes on past its first line (its
+     * text lines up after another line than its first) while another marker follows it. Blade removes
+     * a comment with its line breaks and compiles a slot tag to one line: the construct after it,
+     * which starts on its last line, is the code of the line.
+     *
+     * @param list<array{string, numeric-string, numeric-string, numeric-string}> $matches the markers on the line, one at least, each with its three lines
+     */
+    private static function firstLine(array $matches): int
+    {
+        $index = 0;
+
+        while ($index < count($matches) - 1 && $matches[$index][3] !== $matches[$index][1]) {
+            $index++;
+        }
+
+        return (int) $matches[$index][1];
     }
 
     /**
