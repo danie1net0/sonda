@@ -3007,6 +3007,37 @@ it('marks the line of the last arm whenever the match runs, where what uses its 
         ]);
 });
 
+it('keeps the line of the last arm, and the line a ternary ends on, where a pipe takes the value on its left: PHP sends it as an argument on that line', function (): void {
+    // php -p: `L0005 SEND_VAL T1 1` and `L0005 RETURN V2` on the line of `: 'y'`, the call on the line of `|>`.
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return match ($a) {
+        1 => 'one',
+        default => 'other',
+    }
+        |> strtoupper(...);
+    return ($a
+        ? 'x'
+        : 'y')
+        |> strtoupper(...);
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return {a}match ({a}$a{z2}) {
+        {o4}1{c} => {o5}'one'{c},
+        default => {o6}'other'{c},
+    }{z3}
+        |> strtoupper(...);
+    {p1}return ({a}$a
+        ? {o8}'x'{c}
+        : {o9}'y'{c}{z7})
+        |> strtoupper(...);
+    PHP . "\n"))
+        ->and($probes[2])->toEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and($probes[7])->toEqual(new Probe(9, false, '{main}', 9, 9));
+});
+
 it('leaves the line of the last arm, and the line a ternary or a `??` ends on, to their own code where what uses the value is compiled elsewhere', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php

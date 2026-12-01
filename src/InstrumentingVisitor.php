@@ -10,7 +10,7 @@ use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
-use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr};
+use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
@@ -1163,7 +1163,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * it. Not when nothing uses it there (see markUnusedValue), nor when an operation uses it as its
      * left operand: PHP compiles the right operand first, and the operation on the line of the right
      * one, past that line when the right operand starts past it. A right operand never starts past
-     * the lines of its own value.
+     * the lines of its own value. A pipe sends its left operand to the call on its right as soon as
+     * it has it, on the line it gives it (`SEND_VAL` there, the call on the line of the callable).
      */
     private function isValueUsedOn(Expr $node, int $line): bool
     {
@@ -1173,7 +1174,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $parent = $node->getAttribute('parent');
 
-        return ! $parent instanceof BinaryOp || $this->isShortCircuit($parent) || $parent->right->getStartLine() <= $line;
+        return ! $parent instanceof BinaryOp || $this->isShortCircuit($parent) || $parent instanceof Pipe || $parent->right->getStartLine() <= $line;
     }
 
     /**
