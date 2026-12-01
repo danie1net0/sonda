@@ -206,20 +206,35 @@ final readonly class ConditionFolding
     /** @param SplObjectStorage<Expr, int> $offsets */
     private function collectLeadingIntegerOffsets(Node $node, SplObjectStorage $offsets): void
     {
-        $offset = $node instanceof ArrayDimFetch ? $this->leadingIntegerOffset($node) : null;
-
-        if ($node instanceof ArrayDimFetch && $offset !== null) {
-            /** @var Expr $key a read by a leading integer has a key */
-            $key = $node->dim;
-            $offsets[$key] = $offset;
-            $this->collectLeadingIntegerOffsets($node->var, $offsets);
-
+        if ($node instanceof ArrayDimFetch && $this->keepLeadingIntegerOffset($node, $offsets)) {
             return;
         }
 
         foreach ($this->evaluatedOperands($node) as $operand) {
             $this->collectLeadingIntegerOffsets($operand, $offsets);
         }
+    }
+
+    /**
+     * Keeps the key of a read of a string by a leading integer, and those in what it reads: whether
+     * the read is one, whose key goes as a whole.
+     *
+     * @param SplObjectStorage<Expr, int> $offsets
+     */
+    private function keepLeadingIntegerOffset(ArrayDimFetch $element, SplObjectStorage $offsets): bool
+    {
+        $offset = $this->leadingIntegerOffset($element);
+
+        if ($offset === null) {
+            return false;
+        }
+
+        /** @var Expr $key a read by a leading integer has a key */
+        $key = $element->dim;
+        $offsets[$key] = $offset;
+        $this->collectLeadingIntegerOffsets($element->var, $offsets);
+
+        return true;
     }
 
     /** The integer a read of a string folds by, where its key is a string that only starts with one, which the run warns about. */
