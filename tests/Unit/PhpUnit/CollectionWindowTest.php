@@ -37,14 +37,29 @@ function openingTheWindowOnAFreshFacade(bool $sealed): array
     $deferring = new ReflectionProperty(Facade::class, 'deferringDispatcher')->getValue($fresh);
     $direct = new ReflectionProperty($deferring, 'dispatcher')->getValue($deferring);
 
-    $collected = new ReflectionProperty($deferring, 'collectedEventsDispatcher')->getValue($deferring);
-
     $result = [];
     $result[] = $opened;
     $result[] = new ReflectionProperty($direct, 'subscribers')->getValue($direct);
-    $result[] = new ReflectionProperty($collected, 'subscribers')->getValue($collected);
+    $result[] = collectedEventsSubscribers($deferring);
 
     return $result;
+}
+
+/**
+ * The subscribers told of the events PHPUnit collects, none before 13.4, whose deferring
+ * dispatcher has no dispatcher of its own for them.
+ *
+ * @return array<class-string, list<object>>
+ */
+function collectedEventsSubscribers(object $deferring): array
+{
+    if (! property_exists($deferring, 'collectedEventsDispatcher')) {
+        return [];
+    }
+
+    $collected = new ReflectionProperty($deferring, 'collectedEventsDispatcher')->getValue($deferring);
+
+    return new ReflectionProperty($collected, 'subscribers')->getValue($collected);
 }
 
 /**
