@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\PhpUnit;
 
+use ReflectionClass;
 use ReflectionProperty;
 use Throwable;
 use Sonda\Hits;
@@ -76,8 +77,10 @@ final class FinishTestSubscriber implements FinishedSubscriber
     }
 
     /**
-     * The file of the test. Pest builds each test class with eval, so PHPUnit names the evaluated
-     * code; the class keeps the real file in its static property `$__filename`.
+     * The file of the test: the file of its class, which `--affected` hands the runner. PHPUnit names
+     * the file that declares the method, an abstract class or a trait for a test method the class
+     * inherits. Pest builds each test class with eval, so the class names the evaluated code; it
+     * keeps the real file in its static property `$__filename`.
      */
     private function file(Test $test): string
     {
@@ -86,14 +89,23 @@ final class FinishTestSubscriber implements FinishedSubscriber
         }
 
         if (! property_exists($test->className(), '__filename')) {
-            return $test->file();
+            return $this->fileOfClass($test->className());
         }
 
         // Public since Pest 4.7, private before: reflection reads both.
         $filename = new ReflectionProperty($test->className(), '__filename')->getValue();
 
         // A class of another origin may hold anything in a property of that name.
-        return is_string($filename) ? $filename : $test->file();
+        return is_string($filename) ? $filename : $this->fileOfClass($test->className());
+    }
+
+    /** @param class-string $className */
+    private function fileOfClass(string $className): string
+    {
+        /** @var string $file a test class is declared in a file, never by PHP itself */
+        $file = new ReflectionClass($className)->getFileName();
+
+        return $file;
     }
 
     /** @return 'small'|'medium'|'large'|'unknown' the size PHPUnit gives the test's coverage */
