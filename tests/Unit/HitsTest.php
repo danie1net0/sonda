@@ -98,8 +98,11 @@ it('starts empty', function (): void {
         ->and($default('failed'))->toBe([])
         ->and($default('problems'))->toBe([])
         ->and($default('runningTest'))->toBeNull()
+        ->and($default('runningTestPrepared'))->toBeFalse()
         ->and($default('startedAt'))->toBe(0)
-        ->and($default('openForRetriedTest'))->toBeFalse();
+        ->and($default('openForRetriedTest'))->toBeFalse()
+        ->and($default('errored'))->toBe([])
+        ->and($default('leftOut'))->toBe([]);
 });
 
 it('keeps the probes each test hit, with its file, size, outcome and duration', function (): void {
@@ -241,6 +244,131 @@ it('keeps the probes of the attempts of a retried test out of the backup of stat
 
     expect(Hits::collected())->toBe(['a' => [1 => 1]])
         ->and(Hits::problems())->toBe(['Sonda could not instrument a file.']);
+});
+
+it('gives each attempt of a retried test that PHPUnit tells of as it runs a record of its own, and changes nothing when PHPUnit tells again of the last one', function (): void {
+    Hits::$current['a'] = [0 => 1];
+    Hits::startRetriedTest();
+    // The first attempt starts, fails and finishes, then the second, as PHPUnit 13.4.2 tells of them.
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::$current['a'][1] = 1;
+    Hits::failTest('Tests\\OrderTest::test_total');
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+    Hits::startTest('Tests\\OrderTest::test_total (attempt 2 of 2)');
+    Hits::$current['a'][2] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_total (attempt 2 of 2)', '/tests/OrderTest.php', 'unknown');
+    $records = recordsOf(Hits::tests());
+    // The events of the last attempt, sent again once all ran.
+    Hits::startTest('Tests\\OrderTest::test_total (attempt 2 of 2)');
+    Hits::$current['a'][3] = 1;
+    Hits::failTest('Tests\\OrderTest::test_total (attempt 2 of 2)');
+    Hits::finishTest('Tests\\OrderTest::test_total (attempt 2 of 2)', '/tests/OrderTest.php', 'unknown');
+
+    expect($records['Tests\\OrderTest::test_total'][2])->toBeFalse()
+        ->and($records['Tests\\OrderTest::test_total'][4])->toBe(['a' => pack('V', 1)])
+        ->and($records['Tests\\OrderTest::test_total (attempt 2 of 2)'][2])->toBeTrue()
+        ->and($records['Tests\\OrderTest::test_total (attempt 2 of 2)'][4])->toBe(['a' => pack('V', 2)])
+        ->and(recordsOf(Hits::tests()))->toBe($records)
+        ->and(Hits::collected())->toBe(['a' => [1 => 1, 2 => 1]])
+        ->and(Hits::$current)->toBe(['a' => [3 => 1]])
+        ->and(Hits::$failed)->toBe([]);
+});
+
+it('times the first attempt of a retried test from when it starts, not from when the suite of its attempts started', function (): void {
+    Hits::startRetriedTest();
+    // The suite started a billion seconds back: in a process of its own, the attempt ran its time there.
+    $hits = hitsOfTheRun();
+    $startedAt = new ReflectionProperty(Hits::class, 'startedAt');
+    $startedAt->setValue($hits, $startedAt->getValue($hits) - 1_000_000_000_000_000_000);
+
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_total'][3])->toBeLessThan(0.5);
+});
+
+it('leaves to the next test a window of its own once the suite of a retried test ends with no attempt started, as when each crashed in a process of its own', function (): void {
+    Hits::$current['a'] = [];
+    Hits::startRetriedTest();
+    Hits::failTest('Tests\\CrashTest::test_it');
+    Hits::finishTest('Tests\\CrashTest::test_it', '/tests/CrashTest.php', 'unknown');
+    Hits::finishRetriedTest();
+    // setUpBeforeClass() of the next class, then its test.
+    Hits::$current['a'][1] = 1;
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::$current['a'][2] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\CrashTest::test_it'][4])->toBe([])
+        ->and(recordsOf(Hits::tests())['Tests\\OrderTest::test_total'][4])->toBe(['a' => pack('V', 2)])
+        ->and(Hits::collected())->toBe(['a' => [2 => 1]]);
+});
+
+it('keeps in the running test a test that runs inside it once it is prepared, as the tests of PHPUnit itself do', function (): void {
+    Hits::$current['a'] = [];
+    Hits::startTest('Tests\\OuterTest::test_it');
+    Hits::prepareTest('Tests\\OuterTest::test_it');
+    Hits::$current['a'][1] = 1;
+    Hits::startTest('Tests\\InnerTest::test_it');
+    Hits::prepareTest('Tests\\InnerTest::test_it');
+    Hits::$current['a'][2] = 1;
+    Hits::errorTest('Tests\\InnerTest::test_it');
+    Hits::leaveOut('Tests\\InnerTest::test_it');
+    Hits::finishTest('Tests\\InnerTest::test_it', '/tests/InnerTest.php', 'unknown');
+    $failedMeanwhile = Hits::$failed;
+    Hits::$current['a'][3] = 1;
+    Hits::finishTest('Tests\\OuterTest::test_it', '/tests/OuterTest.php', 'unknown');
+
+    expect(Hits::tests()->records)->not->toHaveKey('Tests\\InnerTest::test_it')
+        ->and(Hits::tests()->records['Tests\\OuterTest::test_it'][2])->toBeTrue()
+        ->and(Hits::tests()->records['Tests\\OuterTest::test_it'][5])->toBeTrue()
+        ->and(recordsOf(Hits::tests())['Tests\\OuterTest::test_it'][4])->toBe(['a' => pack('V*', 1, 2, 3)])
+        // The running test stays out of the backup of static properties.
+        ->and($failedMeanwhile)->toHaveKey('')
+        ->and($failedMeanwhile)->not->toHaveKey('Tests\\InnerTest::test_it')
+        ->and(Hits::errored('Tests\\InnerTest::test_it'))->toBeFalse();
+});
+
+it('opens a window of its own for a test that starts after one that started and was not prepared, whose setUp() threw', function (): void {
+    Hits::$current['a'] = [];
+    Hits::startTest('Tests\\BrokenTest::test_it');
+    Hits::$current['a'][1] = 1;
+    // Another test is prepared meanwhile: what PHPUnit tells of a test that is not the running one.
+    Hits::prepareTest('Tests\\OtherTest::test_it');
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::$current['a'][2] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_total'][4])->toBe(['a' => pack('V', 2)]);
+});
+
+it('keeps the probes of a test whose coverage PHPUnit leaves out in its record, out of the coverage', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_first');
+    Hits::$current['a'] = [1 => 1];
+    Hits::leaveOut('Tests\\OrderTest::test_first');
+    Hits::finishTest('Tests\\OrderTest::test_first', '/tests/OrderTest.php', 'unknown');
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::$current['a'][2] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_first'][4])->toBe(['a' => pack('V', 1)])
+        ->and(Hits::tests()->records['Tests\\OrderTest::test_first'][5])->toBeFalse()
+        ->and(Hits::tests()->records['Tests\\OrderTest::test_total'][5])->toBeTrue()
+        ->and(Hits::collected())->toBe(['a' => [2 => 1]]);
+});
+
+it('marks a test that errored as failed, and forgets the error once it finishes', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::errorTest('Tests\\OrderTest::test_total');
+    $erroredMeanwhile = Hits::errored('Tests\\OrderTest::test_total');
+    $failedMeanwhile = Hits::$failed;
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect($erroredMeanwhile)->toBeTrue()
+        ->and($failedMeanwhile)->toHaveKey('Tests\\OrderTest::test_total')
+        ->and(Hits::errored('Tests\\OrderTest::test_total'))->toBeFalse()
+        ->and(Hits::errored('Tests\\OrderTest::test_other'))->toBeFalse()
+        ->and(Hits::tests()->records['Tests\\OrderTest::test_total'][2])->toBeFalse();
 });
 
 it('counts for the test that resumes it a generator of the fast mode started in an earlier test', function (): void {

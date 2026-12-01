@@ -8,6 +8,8 @@ use Closure;
 use ReflectionProperty;
 use PHPUnit\Event\{DirectDispatcher, Emitter, EventFacadeIsSealedException, Facade, Subscriber};
 
+use function in_array;
+
 /**
  * Only counts probes hit while a test runs: the window PHPUnit gives Xdebug. Also prepares the
  * Blade views once a test has booted the Laravel application.
@@ -18,6 +20,16 @@ use PHPUnit\Event\{DirectDispatcher, Emitter, EventFacadeIsSealedException, Faca
  */
 final class CollectionWindow
 {
+    /**
+     * How the subscribers register, by whether PHPUnit tells of the events it collects as it
+     * collects them. PHPUnit 13 holds back the events of each attempt of a retried test while the
+     * attempt runs, and sends those of the last one once all ran; since 13.4.2 it also tells the
+     * subscribers registered for collected events of each event of an attempt as the attempt runs.
+     * Registered there too, they give each attempt a window of its own, as PHPUnit's own coverage
+     * does, and prepare the views in time for the first attempt that renders one.
+     */
+    private const array REGISTRATIONS = [['registerSubscribers'], ['registerSubscribers', 'registerSubscribersForCollectedEvents']];
+
     /**
      * @param bool    $inIsolation    whether this process is the child that PHPUnit starts to run one
      *                                test in a process of its own (`processIsolation`, `#[RunInSeparateProcess]`)
@@ -34,8 +46,14 @@ final class CollectionWindow
             return true;
         }
 
+        $facade = Facade::instance();
+
         try {
-            Facade::instance()->registerSubscribers(...self::subscribers());
+            // A lookup, not a condition: each test run sees one version, and a branch would show one side
+            // untested. The answer is the index, false 0 and true 1.
+            foreach (self::REGISTRATIONS[in_array('registerSubscribersForCollectedEvents', get_class_methods($facade), true)] as $registration) {
+                $facade->{$registration}(...self::subscribers());
+            }
         } catch (EventFacadeIsSealedException) {
             // The parallel orchestrator loads the bootstrap after sealing, and runs no tests:
             // with the window never opened, nothing it executes counts as covered.
@@ -96,7 +114,11 @@ final class CollectionWindow
         $subscribers[] = new PreparedSubscriber();
         $subscribers[] = new FailedTestSubscriber();
         $subscribers[] = new ErroredTestSubscriber();
+        $subscribers[] = new IncompleteTestSubscriber();
+        $subscribers[] = new SkippedTestSubscriber();
+        $subscribers[] = new RiskyTestSubscriber();
         $subscribers[] = new FinishTestSubscriber();
+        $subscribers[] = new FinishRetriedTestSubscriber();
 
         return $subscribers;
     }

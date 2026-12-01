@@ -115,6 +115,29 @@ The limits found so far; an issue is welcome for any other.
   the same with Xdebug for the branches PHP compiles, such as the body of an `if (false)`; Sonda also
   counts the branches of a decision after a `return`, which Xdebug does not see. Under PHPUnit 11 and
   12 the lines of dead code show as uncovered too. Either way, the way out is to remove the dead code.
+- **Coverage targets.** PHPUnit counts for a test with coverage targets (`#[CoversClass]`,
+  `#[CoversMethod]`, `#[CoversFunction]`, `#[CoversTrait]`, or `@covers` under PHPUnit 11) only the
+  lines of its targets; Sonda counts every line the test ran, as PHPUnit does for a test without
+  targets. PHPUnit 12 and 13 hand php-code-coverage the targets themselves, which only its own
+  analysis of the source files turns into lines, while Sonda records the probes of each test as it
+  runs. Under PHPUnit 11, a test whose method has `@covers` in a class with `@coversNothing` counts
+  for PHPUnit, and is left out by Sonda, which reads `#[CoversNothing]` and `@coversNothing` on the
+  class or on the method alike.
+- **An error after `expectNotToPerformAssertions()`.** A test that errors before any assertion
+  counts for neither PHPUnit nor Sonda, unless it is not expected to perform assertions. Sonda
+  knows that from `#[DoesNotPerformAssertions]` only: a test that calls
+  `$this->expectNotToPerformAssertions()` and then errors keeps its coverage in PHPUnit, and Sonda
+  leaves it out.
+- **Retried tests under PHPUnit 13 before 13.4.2.** Before 13.4.2, PHPUnit holds back the events of
+  each attempt of a retried test (`#[Retry]`, `--retry`) and sends only those of the last attempt,
+  once all ran. Sonda then counts what every attempt hit under the last one, and does not measure
+  the Blade views that a retried test renders when it is the first test of its process to boot the
+  application. Since 13.4.2 each attempt counts for itself, as in PHPUnit's own coverage, and the
+  views are measured.
+- **A test that runs another test.** A test that runs another test inside it (`$test->run()`, as
+  the tests of PHPUnit itself do) keeps everything both ran, before and after the inner test, and
+  passes or fails by its own outcome. PHPUnit's own coverage credits the outer test only with what
+  ran up to the end of the inner one, and marks it failed.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of

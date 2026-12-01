@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Fixture\Project\Retried\RetriedDiscountTest;
 use Fixture\Project\Tests\{DiscountTest, ShippingTest};
 use Sonda\{Run, Settings};
+use PHPUnit\Event\Facade;
 use PHPUnit\Framework\Attributes\Retry;
 
 /**
@@ -200,14 +201,19 @@ it('measures a run that retries each test that fails, as PHPUnit runs it before 
     expectFixtureCoverage($measured);
 })->skip(! class_exists(Retry::class), 'Only PHPUnit 13 retries a test.');
 
-it('counts every attempt of a test that #[Retry] runs again, for the attempt that ends it', function (): void {
+it('counts every attempt of a test that #[Retry] runs again, each for itself where PHPUnit tells of it as it runs', function (): void {
     $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', __DIR__ . '/../Fixtures/Project/retried/RetriedDiscountTest.php']);
+    $test = RetriedDiscountTest::class . '::testRatesSmallOrdersAtTheSecondAttempt';
+    // Before 13.4.2, PHPUnit tells of the last attempt only, once all ran: it takes what every attempt hit.
+    $onlyTheLast = [];
+    $onlyTheLast["{$test} (attempt 2 of 2)"] = ['passed' => true, 'files' => ['Discount.php']];
+    $each = [];
+    $each[$test] = ['passed' => false, 'files' => ['Discount.php']];
+    $each["{$test} (attempt 2 of 2)"] = ['passed' => true, 'files' => ['Discount.php']];
 
     expect($measured['output'])->toContain('1 retried test')
         ->and($measured['lines']['Discount.php'])->toBe([11 => true, 12 => true, 15 => true, 20 => false])
-        ->and($measured['tests'])->toBe([
-            RetriedDiscountTest::class . '::testRatesSmallOrdersAtTheSecondAttempt (attempt 2 of 2)' => ['passed' => true, 'files' => ['Discount.php']],
-        ]);
+        ->and($measured['tests'])->toBe([$onlyTheLast, $each][(int) method_exists(Facade::class, 'registerSubscribersForCollectedEvents')]);
 })->skip(! class_exists(Retry::class), 'Only PHPUnit 13 retries a test.');
 
 it("keeps the instrumented code out of OPcache, which would give it to a later include of the original file", function (): void {

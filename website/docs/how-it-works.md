@@ -22,8 +22,15 @@ original files keep their line numbers, and the report comes from php-code-cover
    line changes its number, and `__FILE__` and `__DIR__` keep pointing at the original file. A probe
    is one assignment into an array (`Hits::$current[<file id>][<probe id>] = 1`); with the default
    fast mode, a local reference is bound once per function, so each probe is a single assignment.
-3. **The window of each test.** Only the probes executed during each test count, the same window
-   PHPUnit gives Xdebug: code executed in a data provider does not count as covered.
+3. **The window of each test.** Only the probes executed during each test count, as in the window
+   PHPUnit gives Xdebug or PCOV: code executed in a data provider does not count as covered. As
+   PHPUnit does, Sonda also leaves out what a test hit when PHPUnit marks it incomplete, skips it,
+   considers it risky before it stops collecting (no assertion, an error before any assertion, no
+   coverage target where the configuration asks for one, its time limit), or when the test covers
+   nothing (`#[CoversNothing]`); such a test keeps its probes for `--affected`, which needs what it
+   runs. Each attempt of a test that PHPUnit 13 retries counts for itself, and a test that runs
+   another test inside it keeps what both ran. Unlike PHPUnit, Sonda does not narrow what a test
+   covers to its coverage targets (`#[CoversClass]` and the like): see the known limits.
 4. **Files loaded by their path.** What the autoloader never sees comes instrumented too: a PHP
    file of the target directory that the code loads by its path, with `include` or `require` (a
    Laravel migration, a routes file, a test that `require`s the file), opens the instrumented copy.
@@ -37,9 +44,9 @@ original files keep their line numbers, and the report comes from php-code-cover
    instrumented there only the files the parent loaded so, which the parent lists for it: an
    isolated test measures the same files as the others.
 5. **What each test hit.** At the end of each test, Sonda records which probes it executed, with
-   the file, the size (`#[Small]`, `#[Medium]`, `#[Large]`), the duration and whether it failed.
-   Equal sets of probes are stored once, because the tests of a suite nearly all go through the
-   same code. This is what `--affected` and `--covered-by` read.
+   the file, the size (`#[Small]`, `#[Medium]`, `#[Large]`), the duration, whether it failed and
+   whether it counts. Equal sets of probes are stored once, because the tests of a suite nearly all
+   go through the same code. This is what `--affected` and `--covered-by` read.
 6. **One run per process, one report.** At the end of each process (every ParaTest worker
    included), the run is written. The command merges the runs of all workers and builds the report
    with php-code-coverage. With `--covered-by`, every covered line and branch carries the names of

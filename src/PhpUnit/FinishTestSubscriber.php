@@ -10,6 +10,7 @@ use Sonda\Hits;
 use PHPUnit\Event\Code\{Test, TestMethod};
 use PHPUnit\Event\Test\{Finished, FinishedSubscriber};
 use PHPUnit\Metadata\Api\Groups;
+use PHPUnit\TextUI\Configuration\Registry;
 
 use function property_exists;
 
@@ -30,7 +31,33 @@ final class FinishTestSubscriber implements FinishedSubscriber
             $size = 'unknown';
         }
 
+        if ($this->leftOutByPhpUnit($test, $event->numberOfAssertionsPerformed())) {
+            Hits::leaveOut($test->id());
+        }
+
         Hits::finishTest($test->id(), $file, $size);
+    }
+
+    /**
+     * Whether PHPUnit leaves out the coverage of a test for what only its end tells: the test covers
+     * nothing (`#[CoversNothing]`, on its class or on itself), or it errored without performing an
+     * assertion, which PHPUnit considers risky without saying so, unless the test is not expected to
+     * perform assertions or the configuration does not ask for them (`beStrictAboutTestsThatDoNotTestAnything`).
+     */
+    private function leftOutByPhpUnit(Test $test, int $assertions): bool
+    {
+        if (! $test instanceof TestMethod) {
+            return false;
+        }
+
+        if ($test->metadata()->isCoversNothing()->isNotEmpty()) {
+            return true;
+        }
+
+        return Hits::errored($test->id())
+            && $assertions === 0
+            && $test->metadata()->isDoesNotPerformAssertions()->isEmpty()
+            && Registry::get()->reportUselessTests();
     }
 
     /**

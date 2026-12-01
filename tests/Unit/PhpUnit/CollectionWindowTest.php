@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishTestSubscriber, PreparedSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
-use PHPUnit\Event\Test\{Errored, Failed, Finished, Prepared, PreparationStarted};
-use PHPUnit\Event\TestSuite\Started;
+use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishRetriedTestSubscriber, FinishTestSubscriber, IncompleteTestSubscriber, PreparedSubscriber, RiskyTestSubscriber, SkippedTestSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
+use PHPUnit\Event\Test\{ConsideredRisky, Errored, Failed, Finished, MarkedIncomplete, Prepared, PreparationStarted, Skipped};
+use PHPUnit\Event\TestSuite\{Finished as SuiteFinished, Started};
 use PHPUnit\Event\Facade;
 use PHPUnit\Event\Telemetry\HRTime;
 use PHPUnit\Runner\DeprecationCollector\Facade as DeprecationCollector;
@@ -13,7 +13,7 @@ use PHPUnit\Runner\DeprecationCollector\Facade as DeprecationCollector;
  * The event facade of the running suite is sealed, so the window is opened on a fresh one, sealed
  * or not, swapped in for the duration of the call.
  *
- * @return array{0: bool, 1: array<class-string, list<object>>} whether the window opened, and the subscribers of the fresh facade then
+ * @return array{0: bool, 1: array<class-string, list<object>>, 2: array<class-string, list<object>>} whether the window opened, the subscribers of the fresh facade then, and those it tells of the events it collects
  */
 function openingTheWindowOnAFreshFacade(bool $sealed): array
 {
@@ -37,11 +37,55 @@ function openingTheWindowOnAFreshFacade(bool $sealed): array
     $deferring = new ReflectionProperty(Facade::class, 'deferringDispatcher')->getValue($fresh);
     $direct = new ReflectionProperty($deferring, 'dispatcher')->getValue($deferring);
 
+    $collected = new ReflectionProperty($deferring, 'collectedEventsDispatcher')->getValue($deferring);
+
     $result = [];
     $result[] = $opened;
     $result[] = new ReflectionProperty($direct, 'subscribers')->getValue($direct);
+    $result[] = new ReflectionProperty($collected, 'subscribers')->getValue($collected);
 
     return $result;
+}
+
+/**
+ * The kind of each subscriber of sonda's, by the event it is told of, as a dispatcher holds them:
+ * PHPUnit registers some of its own in the child of an isolated test.
+ *
+ * @param array<class-string, list<object>> $subscribers
+ *
+ * @return array<class-string, list<class-string>>
+ */
+function subscriberClasses(array $subscribers): array
+{
+    $classes = [];
+
+    foreach ($subscribers as $event => $ofTheEvent) {
+        $ours = array_values(array_filter(array_map(get_class(...), $ofTheEvent), static fn (string $class): bool => str_starts_with($class, 'Sonda\\')));
+
+        if ($ours !== []) {
+            $classes[$event] = $ours;
+        }
+    }
+
+    return $classes;
+}
+
+/** @return array<class-string, list<class-string>> the subscriber each event has */
+function everySubscriber(): array
+{
+    $subscribers = [];
+    $subscribers[Started::class] = [StartRetriedTestSubscriber::class];
+    $subscribers[PreparationStarted::class] = [StartTestSubscriber::class];
+    $subscribers[Prepared::class] = [PreparedSubscriber::class];
+    $subscribers[Failed::class] = [FailedTestSubscriber::class];
+    $subscribers[Errored::class] = [ErroredTestSubscriber::class];
+    $subscribers[MarkedIncomplete::class] = [IncompleteTestSubscriber::class];
+    $subscribers[Skipped::class] = [SkippedTestSubscriber::class];
+    $subscribers[ConsideredRisky::class] = [RiskyTestSubscriber::class];
+    $subscribers[Finished::class] = [FinishTestSubscriber::class];
+    $subscribers[SuiteFinished::class] = [FinishRetriedTestSubscriber::class];
+
+    return $subscribers;
 }
 
 /**
@@ -112,47 +156,35 @@ function isolatedSubscribers(object $collecting): array
     return new ReflectionProperty($direct, 'subscribers')->getValue($direct);
 }
 
-it('subscribes to the start, the preparation, the failure and the end of each test, and to the start of the attempts of a retried one', function (): void {
+it('subscribes to the start, the preparation, the outcome and the end of each test, and to the start and the end of the attempts of a retried one', function (): void {
     [$opened, $subscribers] = openingTheWindowOnAFreshFacade(false);
 
     expect($opened)->toBeTrue()
-        ->and($subscribers)->toHaveKeys([Started::class, PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
-        ->and($subscribers[Started::class])->toHaveCount(1)
-        ->and($subscribers[Started::class][0])->toBeInstanceOf(StartRetriedTestSubscriber::class)
-        ->and($subscribers[Failed::class])->toHaveCount(1)
-        ->and($subscribers[Failed::class][0])->toBeInstanceOf(FailedTestSubscriber::class)
-        ->and($subscribers[Errored::class])->toHaveCount(1)
-        ->and($subscribers[Errored::class][0])->toBeInstanceOf(ErroredTestSubscriber::class)
-        ->and($subscribers[PreparationStarted::class])->toHaveCount(1)
-        ->and($subscribers[PreparationStarted::class][0])->toBeInstanceOf(StartTestSubscriber::class)
-        ->and($subscribers[Prepared::class])->toHaveCount(1)
-        ->and($subscribers[Prepared::class][0])->toBeInstanceOf(PreparedSubscriber::class)
-        ->and($subscribers[Finished::class])->toHaveCount(1)
-        ->and($subscribers[Finished::class][0])->toBeInstanceOf(FinishTestSubscriber::class);
+        ->and(subscriberClasses($subscribers))->toBe(everySubscriber());
 });
+
+it('subscribes to the events of each attempt of a retried test as PHPUnit collects them, where PHPUnit tells of them', function (): void {
+    [, , $collected] = openingTheWindowOnAFreshFacade(false);
+
+    expect(subscriberClasses($collected))->toBe(everySubscriber());
+})->skip(! method_exists(Facade::class, 'registerSubscribersForCollectedEvents'), 'Only PHPUnit 13.4.2 and later tell of the events they collect.');
 
 it('subscribes, in the child of an isolated test, to the events PHPUnit sets up there, at the first class loaded after them', function (): void {
     [$waitingBefore, $after, $stillWatching, $onTheFacade, $began] = subscribersOfAnIsolatedChild();
 
     // A class loaded before PHPUnit sets up the events of the child leaves the watch waiting.
     expect($waitingBefore)->toBeTrue()
-        ->and($after)->toHaveKeys([Started::class, PreparationStarted::class, Prepared::class, Failed::class, Errored::class, Finished::class])
-        ->and($after[Started::class][0])->toBeInstanceOf(StartRetriedTestSubscriber::class)
-        ->and($after[PreparationStarted::class][0])->toBeInstanceOf(StartTestSubscriber::class)
-        ->and($after[Prepared::class][0])->toBeInstanceOf(PreparedSubscriber::class)
-        ->and($after[Failed::class][0])->toBeInstanceOf(FailedTestSubscriber::class)
-        ->and($after[Errored::class][0])->toBeInstanceOf(ErroredTestSubscriber::class)
-        ->and($after[Finished::class])->toHaveCount(1)
-        ->and($after[Finished::class][0])->toBeInstanceOf(FinishTestSubscriber::class)
+        ->and(subscriberClasses($after))->toBe(everySubscriber())
         ->and($stillWatching)->toBeFalse()
         ->and($onTheFacade)->not->toHaveKeys([PreparationStarted::class, Finished::class])
         ->and($began)->toBe([0, 1]);
 });
 
 it('counts nothing in a process whose events are already sealed, which runs no tests', function (): void {
-    [$opened, $subscribers] = openingTheWindowOnAFreshFacade(true);
+    [$opened, $subscribers, $collected] = openingTheWindowOnAFreshFacade(true);
 
     // With no subscriber, no test of the process starts or finishes a window of its own.
     expect($opened)->toBeFalse()
-        ->and($subscribers)->toBe([]);
+        ->and($subscribers)->toBe([])
+        ->and($collected)->toBe([]);
 });

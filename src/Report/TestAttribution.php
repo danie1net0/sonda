@@ -36,7 +36,12 @@ final readonly class TestAttribution
         $branches = [];
         $tests = [];
 
-        foreach ($run->tests->records as $testId => [, $size, $passed, $time, $packedPairIds]) {
+        foreach ($run->tests->records as $testId => [, $size, $passed, $time, $packedPairIds, $counted]) {
+            // A test whose coverage PHPUnit leaves out covers nothing, and is not among the tests of the report.
+            if (! $counted) {
+                continue;
+            }
+
             $tests[$testId] = self::described($size, $passed, $time);
 
             foreach ($run->tests->pairsOf($packedPairIds) as $pairId => [$fileId]) {

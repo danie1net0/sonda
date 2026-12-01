@@ -6,14 +6,27 @@ use Sonda\Hits;
 use Sonda\PhpUnit\FinishTestSubscriber;
 use PHPUnit\Event\Code\Phpt;
 use PHPUnit\Event\Test\Finished;
+use PHPUnit\Event\Code\{Test, TestDox, TestMethod};
+use PHPUnit\Event\TestData\TestDataCollection;
+use PHPUnit\Metadata\{Metadata, MetadataCollection};
+use PHPUnit\TextUI\Configuration\{Configuration, Registry};
 use Tests\Fixtures\Sizes\{LargeSizedTest, MediumSizedTest, OddFilenameTest, OlderPestLikeTest, PestLikeTest, SmallSizedTest, UnsizedTest};
+
+/** The end of a test that performed some assertions, without the telemetry the subscriber never reads. */
+function finished(Test $test, int $assertions = 1): Finished
+{
+    $event = testEvent(Finished::class, $test);
+    new ReflectionProperty(Finished::class, 'numberOfAssertionsPerformed')->setValue($event, $assertions);
+
+    return $event;
+}
 
 it('keeps the probes hit by a finished test, under its id and file', function (): void {
     $test = testMethod(UnsizedTest::class, 'test_it', '/project/tests/UnsizedTest.php');
     Hits::startTest($test->id());
     Hits::$current = ['abc' => [1 => 1]];
 
-    new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
+    new FinishTestSubscriber()->notify(finished($test));
 
     expect(Hits::collected())->toBe(['abc' => [1 => 1]])
         ->and(Hits::$current)->toBe(['abc' => []])
@@ -25,7 +38,7 @@ it('keeps the probes hit by a finished test, under its id and file', function ()
 it('carries the size PHPUnit gives the test', function (string $className, string $size): void {
     $test = testMethod($className);
 
-    new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
+    new FinishTestSubscriber()->notify(finished($test));
 
     expect(recordsOf(Hits::tests())[$test->id()][1])->toBe($size)
         ->and(Hits::$problems)->toBe([]);
@@ -39,7 +52,7 @@ it('carries the size PHPUnit gives the test', function (string $className, strin
 it('gives a test that is not a method no size', function (): void {
     $test = new Phpt('/project/tests/a.phpt');
 
-    new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
+    new FinishTestSubscriber()->notify(finished($test));
 
     expect(recordsOf(Hits::tests())[$test->id()][1])->toBe('unknown')
         ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/a.phpt')
@@ -49,7 +62,7 @@ it('gives a test that is not a method no size', function (): void {
 it('takes the real file of a Pest test, whose class PHPUnit sees as evaluated code', function (): void {
     $test = testMethod(PestLikeTest::class, 'test_it', "/project/vendor/pestphp/pest/src/Factories/TestCaseFactory.php(178) : eval()'d code");
 
-    new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
+    new FinishTestSubscriber()->notify(finished($test));
 
     expect(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/Feature/OrderTest.php');
 });
@@ -57,7 +70,7 @@ it('takes the real file of a Pest test, whose class PHPUnit sees as evaluated co
 it('keeps the file PHPUnit gives when the property Pest uses holds no file', function (): void {
     $test = testMethod(OddFilenameTest::class, 'test_it', '/project/tests/OddFilenameTest.php');
 
-    new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
+    new FinishTestSubscriber()->notify(finished($test));
 
     expect(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/OddFilenameTest.php');
 });
@@ -65,7 +78,7 @@ it('keeps the file PHPUnit gives when the property Pest uses holds no file', fun
 it('takes the real file of a test of Pest before 4.7, which keeps it private', function (): void {
     $test = testMethod(OlderPestLikeTest::class, 'test_it', "/project/vendor/pestphp/pest/src/Factories/TestCaseFactory.php(178) : eval()'d code");
 
-    new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
+    new FinishTestSubscriber()->notify(finished($test));
 
     expect(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/Feature/OlderTest.php');
 });
@@ -75,7 +88,7 @@ it('keeps the probes of a test whose details cannot be read, and says what went 
     Hits::startTest($test->id());
     Hits::$current = ['abc' => [2 => 1]];
 
-    new FinishTestSubscriber()->notify(testEvent(Finished::class, $test));
+    new FinishTestSubscriber()->notify(finished($test));
 
     expect(Hits::collected())->toBe(['abc' => [2 => 1]])
         ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/GoneTest.php')
@@ -84,4 +97,97 @@ it('keeps the probes of a test whose details cannot be read, and says what went 
         ->and(array_values(Hits::$problems))->toBe([true])
         ->and((string) array_key_first(Hits::$problems))->toStartWith('Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: ')
         ->not->toEndWith(': ');
+});
+
+/** A test method of UnsizedTest with the metadata given, as PHPUnit reads it from its class and from itself. */
+function testMethodWith(Metadata ...$metadata): TestMethod
+{
+    return new TestMethod(UnsizedTest::class, 'test_it', '/project/tests/UnsizedTest.php', 1, new TestDox(UnsizedTest::class, 'test_it', 'test_it'), MetadataCollection::fromArray($metadata), TestDataCollection::fromArray([]));
+}
+
+/** Runs a callback with the configuration of the running suite, but for whether it reports tests that perform no assertions. */
+function withUselessTestsReported(bool $reported, Closure $callback): void
+{
+    $instance = new ReflectionProperty(Registry::class, 'instance');
+    $running = $instance->getValue();
+    $from = 'reportUselessTests";b:' . (int) ! $reported . ';';
+    $to = 'reportUselessTests";b:' . (int) $reported . ';';
+    $changed = unserialize(str_replace($from, $to, serialize($running)));
+    expect($changed)->toBeInstanceOf(Configuration::class)
+        ->and($changed->reportUselessTests())->toBe($reported);
+    $instance->setValue(null, $changed);
+
+    try {
+        $callback();
+    } finally {
+        $instance->setValue(null, $running);
+    }
+}
+
+it('leaves out the coverage of a test that covers nothing, on its class or on itself', function (Metadata $coversNothing): void {
+    $test = testMethodWith($coversNothing);
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+
+    new FinishTestSubscriber()->notify(finished($test));
+
+    expect(Hits::collected())->toBe([])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeFalse()
+        ->and(recordsOf(Hits::tests())[$test->id()][4])->toBe(['abc' => pack('V', 1)]);
+})->with([
+    'on its class' => [Metadata::coversNothingOnClass()],
+    'on itself' => [Metadata::coversNothingOnMethod()],
+]);
+
+it('leaves out the coverage of a test that errored without performing an assertion, which PHPUnit considers risky', function (): void {
+    $test = testMethodWith();
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+    Hits::errorTest($test->id());
+
+    new FinishTestSubscriber()->notify(finished($test, 0));
+
+    expect(Hits::collected())->toBe([])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeFalse();
+});
+
+it('keeps the coverage of a test that errored after an assertion, of one that performed none without erroring, and of one not expected to perform any', function (Closure $outcome, int $assertions, array $metadata): void {
+    $test = testMethodWith(...$metadata);
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+    $outcome($test->id());
+
+    new FinishTestSubscriber()->notify(finished($test, $assertions));
+
+    expect(Hits::collected())->toBe(['abc' => [1 => 1]])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeTrue();
+})->with([
+    'errored after an assertion' => [Hits::errorTest(...), 1, []],
+    // PHPUnit says it is risky, and the subscriber of that leaves it out (see RiskyTestSubscriber).
+    'passed without assertions' => [static fn (string $testId): null => null, 0, []],
+    'failed without assertions' => [Hits::failTest(...), 0, []],
+    'errored, not expected to perform assertions' => [Hits::errorTest(...), 0, [Metadata::doesNotPerformAssertionsOnMethod()]],
+]);
+
+it('keeps the coverage of a test that errored without performing an assertion where the configuration does not ask for assertions', function (): void {
+    $test = testMethodWith();
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+    Hits::errorTest($test->id());
+
+    withUselessTestsReported(false, static function () use ($test): void {
+        new FinishTestSubscriber()->notify(finished($test, 0));
+    });
+
+    expect(Hits::collected())->toBe(['abc' => [1 => 1]])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeTrue();
+});
+
+it('keeps the coverage of a test that is not a method and errored without assertions', function (): void {
+    $test = new Phpt('/project/tests/a.phpt');
+    Hits::errorTest($test->id());
+
+    new FinishTestSubscriber()->notify(finished($test, 0));
+
+    expect(Hits::tests()->records[$test->id()][5])->toBeTrue();
 });

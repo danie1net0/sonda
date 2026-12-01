@@ -86,6 +86,14 @@ it('fails to load a run that another version of sonda saved, with its test recor
         ->toThrow(RuntimeException::class, "The file {$path} holds a run of another version of sonda; run the tests again.");
 });
 
+it('fails to load a run that an earlier version of sonda saved, whose test records did not say whether they count', function (): void {
+    $path = TemporaryDirectory::create() . '/run.ser';
+    file_put_contents($path, 'O:9:"Sonda\\Run":5:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}s:5:"tests";O:17:"Sonda\\TestRecords":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}s:8:"problems";a:0:{}}');
+
+    expect(fn (): Run => Run::load($path))
+        ->toThrow(RuntimeException::class, "The file {$path} holds a run of another version of sonda; run the tests again.");
+});
+
 it('fails to load a missing file', function (): void {
     expect(fn (): Run => Run::load('/missing/run.ser'))
         ->toThrow(RuntimeException::class, 'The file /missing/run.ser could not be read.');
