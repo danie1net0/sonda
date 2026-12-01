@@ -86,6 +86,7 @@ final readonly class Instrumenter
         $sources[] = __DIR__ . '/Pattern.php';
         $sources[] = __DIR__ . '/Blade/AnalysisCopy.php';
         $sources[] = __DIR__ . '/Blade/LineMap.php';
+        $sources[] = __DIR__ . '/Blade/RawBlock.php';
         $sources[] = __DIR__ . '/Blade/ViewInstrumenter.php';
 
         return $sources;
