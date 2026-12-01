@@ -111,6 +111,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on a line of their own, with what it compares there */
     private SplObjectStorage $casesOnTheirLine;
 
+    /** @var SplObjectStorage<Expr, int> the condition of a switch or match PHP compares with the parts of it it folded, and the line it gives them */
+    private SplObjectStorage $foldingLines;
+
+    /** While the line of such a condition is computed, the line PHP gives its folded parts. */
+    private ?int $foldingLine = null;
+
     /** @var SplObjectStorage<Node, Node> constant expressions inside nodes that are probed otherwise; each holds itself */
     private SplObjectStorage $constantExpressions;
 
@@ -149,6 +155,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->plainBodies = new SplObjectStorage();
         $this->constantExpressions = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
+        $this->foldingLines = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
         $this->enclosingProbedLines = new SplObjectStorage();
         $this->enclosingClasses = new SplObjectStorage();
@@ -808,6 +815,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $comparisons = $this->conditionFolding()->switchComparisons($conditions);
+        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, true), $node->cond);
 
         foreach ($cases as $index => $case) {
             $this->leaveFoldedAlone($conditions[$index], $comparisons[$index] ?? null);
@@ -815,6 +823,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             if (isset($comparisons[$index])) {
                 $this->casesOnTheirLine[$case] = $comparisons[$index];
             }
+        }
+    }
+
+    /**
+     * PHP evaluates the conditions of a switch or match while compiling, after the subject, up to the
+     * one that ends the run of folded ones: when PHP compares that one, the parts of it it folded are
+     * values on the line it was at then, where the subject ends.
+     *
+     * @param array<int, Expr> $comparisons
+     */
+    private function keepFoldingLine(array $comparisons, int $lastEvaluated, Expr $subject): void
+    {
+        if (isset($comparisons[$lastEvaluated])) {
+            $this->foldingLines[$comparisons[$lastEvaluated]] = $subject->getEndLine();
         }
     }
 
@@ -1190,6 +1212,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->continuationProbe($node);
 
         $comparisons = $this->conditionFolding()->matchComparisons($conditions);
+        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, false), $node->cond);
         $index = 0;
 
         foreach ($node->arms as $arm) {
@@ -1589,10 +1612,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * cast, an increment and the like take the line of their operand, a ternary or an instanceof that
      * of its first operand, `isset()` and `empty()` that of their first one too, a `?->` that of what
      * it reads first. A plain variable gives no code of its own: the code that reads it does, on the
-     * line of what comes after it.
+     * line of what comes after it. In a condition PHP compares with parts it folded, those parts are
+     * on the line PHP gives them (see keepFoldingLine).
      */
     private function compiledLine(Expr $expression): int
     {
+        if ($this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($expression)) {
+            return $this->foldingLine;
+        }
+
         return match (true) {
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Clone_, $expression instanceof Print_,
@@ -1654,13 +1682,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** A literal, which PHP holds as it is, or a plain variable gives no code of its own. */
     private function givesCode(Expr $value): bool
     {
-        return (! $value instanceof Scalar || $value instanceof InterpolatedString) && ! $this->isCompiledVariable($value);
+        return ! $this->isLiteral($value) && ! $this->isCompiledVariable($value);
+    }
+
+    /** A scalar written as it is, or an array of them, which PHP holds as a value. */
+    private function isLiteral(Expr $expression): bool
+    {
+        if ($expression instanceof Array_) {
+            return array_all($expression->items, fn (ArrayItem $item): bool => ! $item->byRef && ! $item->unpack && $this->isLiteral($item->value) && (! $item->key instanceof Expr || $this->isLiteral($item->key)));
+        }
+
+        return $expression instanceof Scalar && ! $expression instanceof InterpolatedString;
     }
 
     /**
-     * An element of a plain variable is read on the line of its key, and so is one of `$GLOBALS`,
-     * which PHP reads as the global of that name. One appended to (`$items[] = ...`) is written on the
-     * line of the variable.
+     * An element of a plain variable or of a literal is read on the line of its key, and so is one of
+     * `$GLOBALS`, which PHP reads as the global of that name. One appended to (`$items[] = ...`) is
+     * written on the line of the variable.
      */
     private function elementLine(ArrayDimFetch $element): int
     {
@@ -1671,10 +1709,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $this->compiledLine($element->dim);
     }
 
-    /** A plain variable, or `$GLOBALS`, whose element PHP reads with its key alone. */
+    /** What PHP reads an element of with its key alone: what gives no code of its own, and `$GLOBALS`. */
     private function isReadByKey(Expr $variable): bool
     {
-        return $this->isCompiledVariable($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS');
+        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS');
     }
 
     /** A property of a plain variable, or of `$this`, is read on the line of its name. */
@@ -1754,8 +1792,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
     {
+        $this->foldingLine = $this->foldingLines[$expression] ?? null;
+        $line = $this->compiledLine($expression);
+        $this->foldingLine = null;
+
         return $this->probe(new Probe(
-            $this->compiledLine($expression),
+            $line,
             $isBranch,
             $this->currentFunction(),
             $expression->getStartLine(),

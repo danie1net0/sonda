@@ -1830,6 +1830,30 @@ it('counts an if whose condition assigns what code gives on the line of that cod
         ->and($probeOf("while (\$row\n    = \$items[0])"))->toEqual(new Probe(2, false, '{main}', 0, 0));
 });
 
+it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    echo match ($v) {
+        'abc'
+            [-1] => 1,
+        $limit
+            + (2 * 3) => 2,
+        default => 3,
+    };
+    switch (
+        $v
+    ) {
+        case $limit
+            + (2 * 3):
+            break;
+    }
+    PHP . "\n");
+
+    expect($probes[3])->toEqual(new Probe(2, false, '{main}', 3, 4))
+        ->and($probes[5])->toEqual(new Probe(6, false, '{main}', 5, 6))
+        ->and($probes[8])->toEqual(new Probe(10, false, '{main}', 12, 13));
+});
+
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php

@@ -37,6 +37,24 @@ function firstExpressionOf(string $code): Expr
 }
 
 /**
+ * The expressions of a list of conditions, as the instrumenter has them.
+ *
+ * @return list<Expr>
+ */
+function conditionList(string $conditions): array
+{
+    /** @var Array_ $array */
+    $array = firstExpressionOf("<?php\n[{$conditions}];\n");
+    $expressions = [];
+
+    foreach ($array->items as $item) {
+        $expressions[] = $item->value;
+    }
+
+    return $expressions;
+}
+
+/**
  * What PHP compares on a line of its own among the conditions of a switch or a match, by their
  * index, as the source of what it compares there, after the code of a prelude: a namespace and its
  * imports.
@@ -236,9 +254,58 @@ it('compares on its own line the literal a folded ternary or ?? comes down to', 
         ->toBe([0 => '8', 1 => '7', 2 => '8', 3 => '5', 4 => '6']);
 });
 
-it('reads the left operand of a folded ?? as PHP does, a missing key giving null and no warning', function (): void {
-    expect(comparedConditions("[1][5] ?? 'x', [1][0] ?? 'y', \$value", false))->toBe([0 => "'x'", 2 => '$value']);
+it('folds a read of an element PHP knows: a key a constant array has, an offset within a string', function (): void {
+    expect(comparedConditions("[1, 'a'][1], 'b'", false))->toBe([])
+        ->and(comparedConditions("[5 => 'a']['5'], 'b'", false))->toBe([])
+        ->and(comparedConditions("'abc'[1], 'abc'[0], 'abc'['2'], 'abc'['1 '], PHP_EOL[0], 'z'", false))->toBe([])
+        ->and(comparedConditions("['k' => 'z']['k'] ?? 'x', [null][0] ?? 'y', [1][0] ?? 'w', 'b'", false))->toBe([]);
 });
+
+it('leaves to the run a read of an element PHP does not know, under ?? too, and every condition after it', function (string $read): void {
+    expect(comparedConditions("{$read}, 'b'", false))->toBe([0 => $read, 1 => "'b'"]);
+})->with([
+    'a missing key' => ['[1][5]'],
+    'a missing key under ??' => ["[1][5] ?? 'x'"],
+    'a key no array has under ??' => ["[1 => 'a']['01'] ?? 'q'"],
+    'a float key' => ['[1, 2][1.0]'],
+    'a bool key' => ['[1][false]'],
+    'a negative offset' => ["'abc'[-1]"],
+    'an offset past the string' => ["'abc'[3]"],
+    'an offset past the string under ??' => ["'abc'[5] ?? 'q'"],
+    'a float offset' => ["'abc'[1.0]"],
+    'a string offset that is no int' => ["'abc'['1.0']"],
+    'an offset of an int' => ['PHP_INT_MAX[0]'],
+]);
+
+it('reads an element PHP does not know only in the operands it evaluates, as it picks them', function (): void {
+    expect(comparedConditions("true ? 'a' : [1][5], false ? [1][5] : 'b', 1 ?? [1][5], (true || [1][5]) ? 'c' : 'd', (false && [1][5]) ? 'e' : 'f', (true or [1][5]) ? 'g' : 'h', (false and [1][5]) ? 'i' : 'j', 'z'", false))->toBe([])
+        ->and(comparedConditions("null ?? [1][5], 'z'", false))->toBe([0 => 'null ?? [1][5]', 1 => "'z'"])
+        ->and(comparedConditions("(false || [1][5]) ? 'c' : 'd', 'z'", false))->toBe([0 => "(false || [1][5]) ? 'c' : 'd'", 1 => "'z'"])
+        ->and(comparedConditions("(true && [1][5]) ? 'c' : 'd', 'z'", false))->toBe([0 => "(true && [1][5]) ? 'c' : 'd'", 1 => "'z'"])
+        ->and(comparedConditions("[[1][5]][0], 'z'", false))->toBe([0 => '[[1][5]][0]', 1 => "'z'"]);
+});
+
+it('tells the condition PHP evaluates last while compiling, the one that ends the run of folded ones', function (): void {
+    $folding = new ConditionFolding([], [], []);
+
+    expect($folding->lastEvaluated(conditionList("1, 2, \$a, 3"), false))->toBe(2)
+        ->and($folding->lastEvaluated(conditionList('1, true, 3'), false))->toBe(1)
+        ->and($folding->lastEvaluated(conditionList("1, 'a', 3"), true))->toBe(1)
+        ->and($folding->lastEvaluated(conditionList('1, 2'), false))->toBe(2);
+});
+
+it('tells the expressions PHP folds to a value of its own, which a literal is not', function (string $expression, bool $folds): void {
+    expect(new ConditionFolding([], [], [])->foldsToNewValue(firstExpressionOf("<?php\n{$expression};\n")))->toBe($folds);
+})->with([
+    'an operation on literals' => ['2 * 3', true],
+    'a negative number' => ['-1', true],
+    'an array of literals' => ['[1, 2]', true],
+    'a number' => ['1', false],
+    'a string' => ["'a'", false],
+    'a concatenation of strings' => ["'a' . 'b'", false],
+    'a variable' => ['$a', false],
+    'an element PHP does not know' => ['[1][5]', false],
+]);
 
 it('makes a jump table of a match whose every condition folds to an int or a string, two at least', function (): void {
     expect(comparedConditions("-1, 'a', 2 * 3, PHP_INT_MAX, '1', 1", false))->toBe([])
