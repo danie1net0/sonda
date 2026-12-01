@@ -1816,6 +1816,9 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'an assignment of a variable to a variable, on the line of the variable' => ["\$a\n    = \$b", 2],
     'an assignment of a literal to an element, on the line of its key' => ["\$a\n    [0] = 5", 3],
     'an assignment of a literal to an element appended, on the line of the variable' => ["\$a\n    [] = 5", 2],
+    'an assignment of a literal array, on the line of the variable' => ["\$a\n    = [1, 'k' => 2, ...[3]]", 2],
+    'an element of a literal array, on the line of its key' => ["[1, 2]\n    [\$a]", 3],
+    'a property of an element, on the line of its key' => ["\$a\n    [0]->b", 3],
 ]);
 
 it('counts an if whose condition assigns what code gives on the line of that code, and on the line where it writes, when that is another', function (): void {
@@ -1827,7 +1830,10 @@ it('counts an if whose condition assigns what code gives on the line of that cod
         ->and($probeOf("if (\$order\n    ->total = f())"))->toEqual(new Probe(3, false, '{main}', 0, 0))
         ->and($probeOf('if ($row = $items[0])'))->toEqual(new Probe(2, false, '{main}', 0, 0))
         ->and($probeOf("if (\$total\n    += f())"))->toEqual(new Probe(3, false, '{main}', 0, 0))
-        ->and($probeOf("while (\$row\n    = \$items[0])"))->toEqual(new Probe(2, false, '{main}', 0, 0));
+        ->and($probeOf("while (\$row\n    = \$items[0])"))->toEqual(new Probe(2, false, '{main}', 0, 0))
+        ->and($probeOf("if (\$row\n    = [\$a])"))->toEqual(new Probe(3, false, '{main}', 0, 0, [2]))
+        ->and($probeOf("if (\$row\n    = [\$a => 1])"))->toEqual(new Probe(3, false, '{main}', 0, 0, [2]))
+        ->and($probeOf("if (\$row\n    = [1 => [\$a]])"))->toEqual(new Probe(3, false, '{main}', 0, 0, [2]));
 });
 
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
@@ -1852,6 +1858,27 @@ it('probes the condition PHP compares with parts it folded on the line it gives 
     expect($probes[3])->toEqual(new Probe(2, false, '{main}', 3, 4))
         ->and($probes[5])->toEqual(new Probe(6, false, '{main}', 5, 6))
         ->and($probes[8])->toEqual(new Probe(10, false, '{main}', 12, 13));
+});
+
+it('takes as the condition PHP compares with parts it folded the one that ends the run a switch or a match folds', function (): void {
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    switch ($v) {
+        case 1:
+        case 'a':
+        case $x
+            + (2 * 3):
+            break;
+    }
+    echo match ($v) {
+        1, 'a', $x
+            + (2 * 3) => 1,
+        default => 2,
+    };
+    PHP . "\n");
+
+    expect($probes[4])->toEqual(new Probe(6, false, '{main}', 5, 6))
+        ->and($probes[9])->toEqual(new Probe(9, false, '{main}', 10, 11));
 });
 
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
@@ -2701,6 +2728,12 @@ it('probes the line a match ends on where a part of the expression around it sta
         ->and($probes[12])->toEqual(new Probe(14, false, '{main}', 14, 14));
 });
 
+it('takes no line of the subject of a match on lines of its own for a line past it', function (): void {
+    [$code] = instrumentCode("<?php\nreturn match (\n    \$a\n) {\n    1 => 'x',\n    default => 'y',\n};\n");
+
+    expect($code)->toBe(expected("<?php\n{p0}return match (\n    {a}\$a{z1}\n) {\n    {o2}1{c} => {o3}'x'{c},\n    default => {o4}'y'{c},\n};\n"));
+});
+
 it('probes the lines past a match of the expressions an echo goes on with', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -2726,12 +2759,27 @@ it('probes the lines past a match of the expressions an echo goes on with', func
 });
 
 it('probes the lines past a match where no part starts after the code around it, and runs that probe only once that code gives its value', function (): void {
-    $source = "<?php\n\$a = 0;\nreturn implode('', [match (\$a) { 0 => 'zero', default => 'other' }, intdiv(1, \$a)\n]);\n";
-    [$code, $probes] = instrumentCode($source);
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    $a = 0;
+    return implode('', [match ($a) {
+        0 => 'zero',
+        default => 'other',
+    }, intdiv(1, $a)
+    ]);
+    PHP . "\n");
 
-    expect($code)->toBe(expected("<?php\n{p0}\$a = 0;\n{p1}return {a}implode('', [{a}match ({a}\$a{z2}) { {o5}0{c} => {o6}'zero'{c}, default => {o7}'other'{c} }{z3}, intdiv(1, \$a)\n]){z4};\n"))
-        ->and($probes[3])->toEqual(new Probe(3, false, '{main}', 3, 3))
-        ->and($probes[4])->toEqual(new Probe(4, false, '{main}', 4, 4))
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}$a = 0;
+    {p1}return {a}implode('', [{a}match ({a}$a{z2}) {
+        {o5}0{c} => {o6}'zero'{c},
+        default => {o7}'other'{c},
+    }{z3}, intdiv(1, $a)
+    ]){z4};
+    PHP . "\n"))
+        ->and($probes[3])->toEqual(new Probe(6, false, '{main}', 6, 6))
+        ->and($probes[4])->toEqual(new Probe(7, false, '{main}', 7, 7))
         ->and(static fn (): mixed => runInstrumented($code))->toThrow(DivisionByZeroError::class)
         ->and(Hits::$current['t'])->toHaveKey(3)
         ->and(Hits::$current['t'])->not->toHaveKey(4);
@@ -2826,13 +2874,13 @@ it('probes those lines right after the match where the code around it must stay 
         {p70}yield from [{a}match ({a}$a{z76}) { {o78}1{c} => {o79}'one'{c}, default => {o80}'other'{c} }{z77}
             ];
     }
-    {p7}echo {a}match ({a}$a{z81}) { {o84}1{c} => {o85}'one'{c}, default => {o86}'other'{c} }{z82}, {a}implode('', ['x'
-        ]){z83};
-    {p8}echo 'x', {a}implode('', [match ({a}$a{z87}) { {o89}1{c} => {o90}'one'{c}, default => {o91}'other'{c} }
-        ]){z88};
-    {p9}throw new Exception({a}match ({a}$a{z92}) { {o94}1{c} => {o95}'one'{c}, default => {o96}'other'{c} }{z93}
+    {p7}echo match ({a}$a{z81}) { {o83}1{c} => {o84}'one'{c}, default => {o85}'other'{c} }, {a}implode('', ['x'
+        ]){z82};
+    {p8}echo 'x', {a}implode('', [match ({a}$a{z86}) { {o88}1{c} => {o89}'one'{c}, default => {o90}'other'{c} }
+        ]){z87};
+    {p9}throw new Exception({a}match ({a}$a{z91}) { {o93}1{c} => {o94}'one'{c}, default => {o95}'other'{c} }{z92}
         );
-    {p10}exit({a}match ({a}$a{z97}) { {o99}1{c} => {o100}'one'{c}, default => {o101}'other'{c} }{z98}
+    {p10}exit({a}match ({a}$a{z96}) { {o98}1{c} => {o99}'one'{c}, default => {o100}'other'{c} }{z97}
         );
     PHP . "\n"));
 });

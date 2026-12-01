@@ -1267,18 +1267,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The lines where a part of the expression around a match, evaluated whenever it is, starts after
-     * the match: the line the match ends on among them, where the expression goes on after it.
+     * the match, from the line the match ends on, where the expression goes on after it. On the line a
+     * match on a single line ends, which runs with the match, a part may come before it.
      *
-     * @return list<int>
+     * @return array<int, int>
      */
     private function laterPartLines(Node $root, Match_ $node): array
     {
         $conditionalLines = [];
         $parts = [];
         $this->collectEvaluationLines($root, false, $conditionalLines, $parts);
-        $laterParts = array_filter($parts, static fn (Node $part): bool => $part->getStartFilePos() > $node->getEndFilePos());
+        $lines = array_map(static fn (Node $part): int => $part->getStartLine(), $parts);
 
-        return array_values(array_map(static fn (Node $part): int => $part->getStartLine(), $laterParts));
+        return array_filter($lines, static fn (int $line): bool => $line >= $node->getEndLine() && $line > $node->getStartLine());
     }
 
     /**
@@ -1687,7 +1688,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function isLiteral(Expr $expression): bool
     {
         if ($expression instanceof Array_) {
-            return array_all($expression->items, fn (ArrayItem $item): bool => ! $item->byRef && ! $item->unpack && $this->isLiteral($item->value) && (! $item->key instanceof Expr || $this->isLiteral($item->key)));
+            return array_all($expression->items, fn (ArrayItem $item): bool => $this->isLiteral($item->value) && (! $item->key instanceof Expr || $this->isLiteral($item->key)));
         }
 
         return $expression instanceof Scalar && ! $expression instanceof InterpolatedString;
