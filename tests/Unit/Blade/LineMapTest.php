@@ -754,3 +754,10 @@ it('keeps a compiled line on the first construct when it is no multi-line constr
 
     expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3]);
 });
+
+it('keeps a compiled line on a multi-line construct whose text lines up after its first line, though another one follows it', function (): void {
+    // A compiler that joins `@a`, whose arguments go on to line 2, with the `@b` after them: `@a` keeps the line.
+    $compile = fixedCompiler("AB\n", "|---SONDA:1-2-1---|A|---SONDA:2-2-2---|B\n");
+
+    expect(LineMap::of("@a(\n)@b\n", "AB\n", $compile))->toBe([1 => 1, 2 => 2]);
+});
