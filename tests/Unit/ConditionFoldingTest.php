@@ -291,6 +291,7 @@ it('gives the keys of the parts PHP folds in place of a condition it does not fo
     'a ternary of a constant condition, the operand it picks' => ["'abc'['0x'] === 'z' ? 'abc'['2x'] . \$y : 'abc'['1x'] . \$y", [["'0x'", 0], ["'1x'", 1]]],
     'a ternary of a constant condition that holds' => ["'abc'['0x'] ? 'abc'['2x'] . \$y : 'abc'['1x'] . \$y", [["'0x'", 0], ["'2x'", 2]]],
     'a call, which PHP does not fold through' => ["strval('abc'['1x']) . 'abc'['2x'] . \$y", [["'2x'", 2]]],
+    'a folded read of an array, the keys in what it reads' => ["['k' => 'abc'['1x']]['k'] . \$y", [["'1x'", 1]]],
     'a variable' => ['$y', []],
 ]);
 

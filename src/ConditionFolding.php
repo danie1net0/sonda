@@ -534,11 +534,7 @@ final readonly class ConditionFolding
      */
     private function leadingInteger(string $key): ?int
     {
-        if (preg_match('/^[ \t\n\r\x0b\f]*[+-]?\d+(?![.\d]|[eE][+-]?\d)/', $key, $integer) !== 1) {
-            return null;
-        }
-
-        return (int) $integer[0];
+        return preg_match('/^[ \t\n\r\x0b\f]*[+-]?\d+(?![.\d]|[eE][+-]?\d)/', $key, $integer) === 1 ? (int) $integer[0] : null;
     }
 
     /**
