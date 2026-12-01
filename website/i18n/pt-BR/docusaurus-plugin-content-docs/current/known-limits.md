@@ -128,7 +128,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   arquivos-fonte transforma em linhas, enquanto o Sonda registra as sondas de cada teste enquanto
   ele roda. No PHPUnit 11, um teste cujo método tem `@covers` numa classe com `@coversNothing` conta
   para o PHPUnit e fica de fora no Sonda, que lê `#[CoversNothing]` e `@coversNothing` na classe ou
-  no método do mesmo jeito.
+  no método do mesmo jeito. Onde a configuração é estrita com os metadados de cobertura
+  (`beStrictAboutCoverageMetadata`), o PHPUnit não conta nada para um teste que rodou código fora
+  dos seus alvos e do código que eles usam, e o considera arriscado; com o Sonda, o PHPUnit não
+  coleta cobertura própria e não confere nada disso, então o teste não fica arriscado e o Sonda
+  conta toda linha que ele rodou.
 - **Um erro depois de `expectNotToPerformAssertions()`.** Um teste que dá erro antes de qualquer
   asserção não conta nem para o PHPUnit nem para o Sonda, a não ser que não se espere que ele faça
   asserções. O Sonda sabe disso só pelo `#[DoesNotPerformAssertions]`: um teste que chama

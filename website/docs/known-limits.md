@@ -126,7 +126,10 @@ The limits found so far; an issue is welcome for any other.
   analysis of the source files turns into lines, while Sonda records the probes of each test as it
   runs. Under PHPUnit 11, a test whose method has `@covers` in a class with `@coversNothing` counts
   for PHPUnit, and is left out by Sonda, which reads `#[CoversNothing]` and `@coversNothing` on the
-  class or on the method alike.
+  class or on the method alike. Where the configuration is strict about coverage metadata
+  (`beStrictAboutCoverageMetadata`), PHPUnit counts nothing for a test that ran code outside its
+  targets and the code they use, and considers it risky; under Sonda, PHPUnit collects no coverage
+  of its own and checks none of that, so the test is not risky and Sonda counts every line it ran.
 - **An error after `expectNotToPerformAssertions()`.** A test that errors before any assertion
   counts for neither PHPUnit nor Sonda, unless it is not expected to perform assertions. Sonda
   knows that from `#[DoesNotPerformAssertions]` only: a test that calls
