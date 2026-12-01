@@ -36,6 +36,26 @@ final class FinishTestSubscriber implements FinishedSubscriber
      */
     public function finish(Test $test, int $assertions): void
     {
+        if ($this->leftOutByPhpUnit($test, $assertions)) {
+            Hits::leaveOut($test->id());
+        }
+
+        $this->record($test);
+    }
+
+    /**
+     * Records the end of a test whose coverage PHPUnit leaves out whatever it did: the parent of an
+     * isolated test reports it errored once it discarded what the child ran (see ErroredTestSubscriber).
+     */
+    public function finishLeftOut(Test $test): void
+    {
+        Hits::leaveOut($test->id());
+        $this->record($test);
+    }
+
+    /** Records the end of a test, with its file and its size. */
+    private function record(Test $test): void
+    {
         // An exception here would reach PHPUnit as a mere warning and lose the probes of the test:
         // the details of the test give way, the probes are kept, and the command says what went wrong.
         try {
@@ -45,10 +65,6 @@ final class FinishTestSubscriber implements FinishedSubscriber
             Hits::$problems["Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: {$throwable->getMessage()}"] = true;
             $file = $test->file();
             $size = 'unknown';
-        }
-
-        if ($this->leftOutByPhpUnit($test, $assertions)) {
-            Hits::leaveOut($test->id());
         }
 
         Hits::finishTest($test->id(), $file, $size);

@@ -24,8 +24,7 @@ final class ErroredTestSubscriber implements ErroredSubscriber
         Hits::errorTest($test->id());
 
         if (Hits::discarded($test->id())) {
-            Hits::leaveOut($test->id());
-            new FinishTestSubscriber()->finish($test, 0);
+            new FinishTestSubscriber()->finishLeftOut($test);
 
             return;
         }

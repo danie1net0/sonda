@@ -165,6 +165,18 @@ it('tells that a merge left out a test only for the merge that did, not for a la
         ->and(TestRecords::merge([$other, $child, $parent])->leftOutByMerge)->toBeTrue();
 });
 
+it('tells that a merge left out a test also when tests joined after it count in both records', function (): void {
+    $child = new TestRecords();
+    $child->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], true);
+    $child->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V', 2)], true);
+
+    $parent = new TestRecords();
+    $parent->add('A::a', '/tests/A.php', 'small', false, 0.0, [], false);
+    $parent->add('B::b', '/tests/B.php', 'small', true, 0.5, [], true);
+
+    expect(TestRecords::merge([$child, $parent])->leftOutByMerge)->toBeTrue();
+});
+
 it('gathers file by file the probes of the tests that count, each once, and none of those left out', function (): void {
     $records = new TestRecords();
     $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 2), 'def' => pack('V', 7)], true);
