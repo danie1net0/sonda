@@ -37,3 +37,20 @@ it('finds nothing in a project without views', function (): void {
 
     expect(ViewFolders::in($root))->toBe([]);
 });
+
+it('passes over the folders it cannot open, at the top as at the deepest level it opens, and gives the views of the others', function (): void {
+    $root = TemporaryDirectory::create();
+    $locked = [$root . '/secret', $root . '/docker/mysql/data/mysql', $root . '/packages/locked/resources/views'];
+
+    foreach ([...$locked, $root . '/resources/views', $root . '/secret/resources/views', $root . '/docker/mysql/data/mysql/x'] as $directory) {
+        mkdir($directory, 0o777, true);
+    }
+
+    array_map(static fn (string $directory): bool => chmod($directory, 0o000), $locked);
+
+    try {
+        expect(ViewFolders::in($root))->toBe([$root . '/resources/views']);
+    } finally {
+        array_map(static fn (string $directory): bool => chmod($directory, 0o700), $locked);
+    }
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root opens a folder at mode 000');

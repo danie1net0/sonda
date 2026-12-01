@@ -50,9 +50,14 @@ final class ViewFolders
         return $folders;
     }
 
+    /**
+     * A folder that cannot be opened (another user's, as the data a database container keeps in
+     * the project) is left out: going into it would throw, and as `resources/views` it could not
+     * be measured.
+     */
     private static function enters(SplFileInfo $entry, RecursiveDirectoryIterator $directories): bool
     {
-        if (! $entry->isDir() || in_array($entry->getFilename(), self::DEPENDENCIES, true)) {
+        if (! $entry->isDir() || ! $entry->isReadable() || in_array($entry->getFilename(), self::DEPENDENCIES, true)) {
             return false;
         }
 
