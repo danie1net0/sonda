@@ -2187,11 +2187,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
     }
 
+    /** Gives a node as other text, followed by as many line breaks as the node spans, so the code after it keeps its lines. */
     private function replace(Node $node, string $text): void
     {
         $start = $node->getStartFilePos();
+        $lineBreaks = str_repeat("\n", $node->getEndLine() - $node->getStartLine());
 
-        $this->edits[] = Edit::opening($start, $text, $node->getEndFilePos() + 1 - $start);
+        $this->edits[] = Edit::opening($start, $text . $lineBreaks, $node->getEndFilePos() + 1 - $start);
     }
 
     /**

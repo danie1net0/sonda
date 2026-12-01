@@ -1929,6 +1929,31 @@ it('leaves as written a condition PHP folds by the integer its string offset sta
         ->and($code)->toContain("'abc'[1] . 'abc'[0] => ");
 });
 
+it('keeps the lines of a key on several lines it gives as the integer PHP folds it by: the code after it keeps its lines', function (): void {
+    $source = <<<'PHP'
+    <?php
+    $match = static fn ($v) => match ($v) {
+        1 => 'one',
+        'abc'['1'
+            . 'x'] => 'b',
+        'abc'["2
+    y"] => 'c',
+        default => __LINE__,
+    };
+
+    echo $match(1), $match('b'), $match('c'), $match(0), ' ', __LINE__;
+    PHP . "\n";
+    [$code] = instrumentCode($source);
+    ob_start();
+    eval('?>' . $source);
+    $original = (string) ob_get_clean();
+
+    expect($original)->toBe('onebc8 11')
+        ->and(outputOfInstrumented($code))->toBe($original)
+        ->and($code)->toContain("\n    'abc'[1\n] => ")
+        ->and($code)->toContain("\n    'abc'[2\n] => ");
+});
+
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php
