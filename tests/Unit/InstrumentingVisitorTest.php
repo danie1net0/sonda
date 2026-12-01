@@ -3005,6 +3005,39 @@ it('probes the line past a match where a nested closure ends, and the one of the
         ->and($probes[9])->toEqual(new Probe(8, false, '{main}', 8, 8));
 });
 
+it('probes a line where a nested function ends past a match once, with the part that starts there, and leaves out one the match ends on and the body of a nested class', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return g(match ($a) { 1 => 'one', default => 'other' }, function () {
+    }, $b, function () {
+    }
+    );
+    return g(function () {
+    }, match ($a) { 1 => 'one', default => 'other' }, $b
+    );
+    return g(match ($a) { 1 => 'one', default => 'other' }, new class {
+        public function v() { return 1; }
+    }, $b);
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return {a}g({a}match ({a}$a{z3}) { {o6}1{c} => {o7}'one'{c}, default => {o8}'other'{c} }{z4}, function () {
+    {p9}}, $b, function () {
+    {p10}}
+    ){z5};
+    {p1}return g(function () {
+    {p11}}, match ({a}$a{z12}) { {o13}1{c} => {o14}'one'{c}, default => {o15}'other'{c} }, $b
+    );
+    {p2}return g({a}match ({a}$a{z16}) { {o18}1{c} => {o19}'one'{c}, default => {o20}'other'{c} }{z17}, new class {
+        public function v() { {p21}return 1; }
+    }, $b);
+    PHP . "\n"))
+        ->and($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3))
+        ->and($probes[5])->toEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and($probes[17])->toEqual(new Probe(11, false, '{main}', 11, 11));
+});
+
 it('keeps a foreach by reference over an element a match picks working on the array itself', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php

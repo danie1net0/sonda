@@ -1303,7 +1303,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $partLines = $this->laterPartLines($parts, $node);
 
         $this->lineProbeAfter($partLines, $node);
-        $this->lineProbeAfter(array_values(array_diff($this->laterFunctionEnds($parts, $node), $partLines)), $this->continuationTarget($root, $node));
+        $this->lineProbeAfter($this->laterFunctionEnds($parts, $node, $partLines), $this->continuationTarget($root, $node));
     }
 
     /**
@@ -1324,7 +1324,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The lines where a part of the expression around a match, evaluated whenever it is, starts after
      * the match, from the line the match ends on, where the expression goes on after it. On the line a
-     * match on a single line ends, which runs with the match, a part may come before it.
+     * match on a single line ends, which runs with the match, a part may come before it. The parts
+     * come in the order of the code, the lines with them.
      *
      * @param list<Node> $parts
      *
@@ -1339,8 +1340,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $lines[$part->getStartLine()] = $part->getStartLine();
             }
         }
-
-        ksort($lines);
 
         return array_values(array_filter($lines, static fn (int $line): bool => $line >= $node->getEndLine() && $line > $node->getStartLine()));
     }
@@ -1364,23 +1363,32 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The lines past a match where a function nested in the expression around it ends, as PHP sees
-     * it: the code PHP compiles after the function, the rest of the expression, takes its line.
+     * it, and no part starts: the code PHP compiles after the function, the rest of the expression,
+     * takes its line. Two of those functions never end on the same line: the one after the other
+     * would start on it, and a part with it.
      *
      * @param list<Node> $parts
+     * @param list<int>  $partLines
      *
      * @return list<int>
      */
-    private function laterFunctionEnds(array $parts, Match_ $node): array
+    private function laterFunctionEnds(array $parts, Match_ $node, array $partLines): array
     {
         $lines = [];
 
         foreach ($parts as $part) {
-            if ($part instanceof Closure || $part instanceof ArrowFunction) {
-                $lines[] = $this->functionEndLine($part);
+            if (! $part instanceof Closure && ! $part instanceof ArrowFunction) {
+                continue;
+            }
+
+            $line = $this->functionEndLine($part);
+
+            if ($line > $node->getEndLine() && ! in_array($line, $partLines, true)) {
+                $lines[] = $line;
             }
         }
 
-        return array_values(array_unique(array_filter($lines, static fn (int $line): bool => $line > $node->getEndLine())));
+        return $lines;
     }
 
     /**
