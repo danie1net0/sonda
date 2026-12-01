@@ -91,6 +91,7 @@ final class CollectionWindow
     private static function subscribers(): array
     {
         $subscribers = [];
+        $subscribers[] = new StartRetriedTestSubscriber();
         $subscribers[] = new StartTestSubscriber();
         $subscribers[] = new PreparedSubscriber();
         $subscribers[] = new FailedTestSubscriber();

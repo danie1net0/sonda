@@ -9,8 +9,9 @@ use Closure;
 /**
  * Runtime storage written by the probes of the instrumented code.
  *
- * The instrumented code writes `Hits::$current[<file id>][<probe id>] = 1`, so these
- * properties stay public and static: any other access path would cost more per probe.
+ * The instrumented code writes `Hits::$current[<file id>][<probe id>] = 1`, so that property
+ * stays public and static: any other access path would cost more per probe. What lasts from the
+ * first test of the process to its last is kept apart (see $instance).
  */
 final class Hits
 {
@@ -28,39 +29,68 @@ final class Hits
     /** @var array<string, array<int, int>> probes hit in the current collection window; also, while a test runs, the closure of OUT_OF_BACKUP */
     public static array $current = [];
 
-    /** @var array<string, array<int, int>> probes hit across all finished tests */
-    public static array $accumulated = [];
-
     /** @var array<string, true|Closure> what the run could not measure or read, each in a sentence of its own, by sentence, and the closure of OUT_OF_BACKUP */
     public static array $problems = [];
 
     /** @var array<string, true|Closure> tests that failed or errored, until they finish, and the closure of OUT_OF_BACKUP */
     public static array $failed = [];
 
-    /** What each finished test hit, created the first time it is asked for. */
-    private static ?TestRecords $tests = null;
+    /**
+     * What lasts from the first test of the process to its last, given by a closure, which PHPUnit
+     * leaves alone (see OUT_OF_BACKUP). With static properties backed up, PHPUnit walks, serializes
+     * and unserializes the rest before and after every test: the probes of the finished tests and
+     * their records grow with each test, and each test would take longer than the one before.
+     *
+     * @var (Closure(): self)|null
+     */
+    private static ?Closure $instance = null;
 
-    /** When the running test started (hrtime), or null between tests. */
-    private static ?int $startedAt = null;
+    /** @var array<string, array<int, int>> probes hit across all finished tests */
+    private array $accumulated = [];
+
+    /** What each finished test hit, created the first time it is asked for. */
+    private ?TestRecords $tests = null;
+
+    /** The id of the test that started last, until it finishes: the window is that test's; null once it finished. */
+    private ?string $runningTest = null;
+
+    /** When the window of the running test opened (hrtime). */
+    private int $startedAt = 0;
+
+    /** Whether the window opened for a test that PHPUnit retries, which has not started yet (see startRetriedTest()). */
+    private bool $openForRetriedTest = false;
 
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
     {
-        return self::$tests ??= new TestRecords();
+        return self::instance()->tests ??= new TestRecords();
     }
 
-    public static function startTest(): void
+    /** Opens the window of a test that starts, unless it is the test that PHPUnit retries, whose window is open already. */
+    public static function startTest(string $testId): void
     {
-        self::emptyWindow();
+        $instance = self::instance();
+        $instance->runningTest = $testId;
 
-        // Until the test finishes, out of PHPUnit's backup of static properties (see OUT_OF_BACKUP).
-        $outOfBackup = static fn (): null => null;
-        /** @phpstan-ignore assign.propertyType (no probe reads it, and closeWindow() takes it out first) */
-        self::$current[self::OUT_OF_BACKUP] = $outOfBackup;
-        self::$failed[self::OUT_OF_BACKUP] = $outOfBackup;
-        self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
+        if ($instance->openForRetriedTest) {
+            $instance->openForRetriedTest = false;
 
-        self::$startedAt = hrtime(true);
+            return;
+        }
+
+        self::openWindow();
+    }
+
+    /**
+     * Opens the window of a test that PHPUnit 13 retries (`#[Retry]`, `--retry`), before its first
+     * attempt runs. PHPUnit holds back the events of each attempt while it runs, and sends those of
+     * the last one once it has run: the test starts after its probes, and keeps the window opened
+     * here. Every attempt counts, as in PHPUnit's own coverage.
+     */
+    public static function startRetriedTest(): void
+    {
+        self::openWindow();
+        self::instance()->openForRetriedTest = true;
     }
 
     /** Records that a test failed or errored, before it finishes. */
@@ -72,10 +102,13 @@ final class Hits
     /**
      * Adds the probes of the test that finished to the accumulated ones and keeps which probes it hit.
      *
-     * A test can finish without having started: the child of an isolated test that crashed (exit,
-     * a fatal error, the memory exhausted) sends none of its events, and the parent reports the
-     * test errored and finished. What ran since the last test, setUpBeforeClass() for one, is not
-     * that test's: it gets no probes and no time, and those probes stay out, as outside any test.
+     * A test gets the probes of its own window only. A test can finish without having started: the
+     * child of an isolated test that crashed (exit, a fatal error, the memory exhausted) sends none
+     * of its events, and the parent reports the test errored and finished. And a test can start
+     * without finishing: PHPUnit does not finish a test it did not prepare, one skipped or missing a
+     * requirement in setUp(), or whose setUp() threw. A test that finishes with no window of its own
+     * gets no probes and no time: what ran since the last test that finished, setUpBeforeClass()
+     * or the setUp() of a test that never finished, stays out, as outside any test.
      *
      * @param 'small'|'medium'|'large'|'unknown' $size
      */
@@ -86,8 +119,10 @@ final class Hits
         $packedHits = [];
         $seconds = 0.0;
 
-        if (self::$startedAt !== null) {
-            $seconds = (hrtime(true) - self::$startedAt) / 1e9;
+        $instance = self::instance();
+
+        if ($instance->runningTest === $testId) {
+            $seconds = (hrtime(true) - $instance->startedAt) / 1e9;
             $packedHits = self::closeWindow();
         }
 
@@ -151,12 +186,13 @@ final class Hits
      */
     public static function collected(): array
     {
-        return self::$accumulated;
+        return self::instance()->accumulated;
     }
 
     /**
      * What the run could not measure or read, each in a sentence. A test that started and never
-     * finished, its process ended by a fatal error or an exit, leaves the closure of OUT_OF_BACKUP.
+     * finished, one that PHPUnit did not prepare or whose process ended by a fatal error or an exit,
+     * leaves the closure of OUT_OF_BACKUP.
      *
      * @return list<string>
      */
@@ -177,6 +213,7 @@ final class Hits
     {
         unset(self::$current[self::OUT_OF_BACKUP]);
 
+        $instance = self::instance();
         $packedHits = [];
 
         foreach (self::$current as $fileId => $hits) {
@@ -185,14 +222,41 @@ final class Hits
                 continue;
             }
 
-            self::$accumulated[$fileId] = (self::$accumulated[$fileId] ?? []) + $hits;
+            $instance->accumulated[$fileId] = ($instance->accumulated[$fileId] ?? []) + $hits;
             $packedHits[$fileId] = pack('V*', ...array_keys($hits));
         }
 
         self::emptyWindow();
-        self::$startedAt = null;
+        $instance->runningTest = null;
 
         return $packedHits;
+    }
+
+    /** What lasts from the first test of the process to its last, created the first time it is asked for (see $instance). */
+    private static function instance(): self
+    {
+        if (self::$instance instanceof Closure) {
+            return (self::$instance)();
+        }
+
+        $instance = new self();
+        self::$instance = static fn (): self => $instance;
+
+        return $instance;
+    }
+
+    /** Opens an empty window, out of PHPUnit's backup of static properties until the test finishes (see OUT_OF_BACKUP). */
+    private static function openWindow(): void
+    {
+        self::emptyWindow();
+
+        $outOfBackup = static fn (): null => null;
+        /** @phpstan-ignore assign.propertyType (no probe reads it, and closeWindow() takes it out first) */
+        self::$current[self::OUT_OF_BACKUP] = $outOfBackup;
+        self::$failed[self::OUT_OF_BACKUP] = $outOfBackup;
+        self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
+
+        self::instance()->startedAt = hrtime(true);
     }
 
     /**

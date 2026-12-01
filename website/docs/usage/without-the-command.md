@@ -23,7 +23,17 @@ included) saves its own run in `SONDA_OUT`; use a new directory for each measure
 
 ### Variables
 
-Lists are separated by `PATH_SEPARATOR` (`:` on Linux and macOS).
+A list holds its paths separated by `PATH_SEPARATOR` (`:` on Linux and macOS), as in the example
+above, or a JSON array of them, for a path with the separator in it. A value that starts with `[`
+is read as a JSON array:
+
+```bash
+SONDA_TARGET=app:src SONDA_EXCLUDE=app/Providers
+SONDA_TARGET='["/projects/a:b/app","/projects/a:b/src"]'
+```
+
+The command writes the JSON array; in it, a path that is not UTF-8 goes as `{"base64": "..."}`,
+its bytes in base64.
 
 | Variable | Required | Meaning |
 |---|---|---|

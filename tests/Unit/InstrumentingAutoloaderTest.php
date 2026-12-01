@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Composer\Autoload\ClassLoader;
 use Sonda\{Hits, Instrumenter, InstrumentingAutoloader, Run, Scope, Settings};
+use SebastianBergmann\GlobalState\{ExcludeList, Snapshot};
 
 /**
  * A project with one class in the target directory and one outside it, under a namespace
@@ -163,7 +164,7 @@ it('refuses to register over a cache directory open to other users', function ()
 });
 
 it('reports a run with the probes collected so far', function (): void {
-    Hits::$accumulated = ['abc' => [1 => 1]];
+    new ReflectionProperty(Hits::class, 'accumulated')->setValue(hitsOfTheRun(), ['abc' => [1 => 1]]);
     ['directory' => $directory, 'loader' => $loader] = fixtureProject();
 
     $run = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter())->run();
@@ -442,6 +443,34 @@ it('shares one autoloader in the process, made from the settings the first time,
         ->and(is_dir($directory . '/other-cache'))->toBeFalse()
         ->and(array_column($files, 0))->toBe([$directory . '/app/Order.php'])
         ->and($copy)->toContain('$__sonda = &\\' . Hits::class . '::$current[');
+});
+
+it('keeps the autoloader it shares out of the backup of static properties that PHPUnit takes around each test', function (): void {
+    ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
+    $settings = new Settings($directory . '/vendor/autoload.php', [$directory . '/app'], [], [], $directory . '/cache', $directory . '/runs', false, false, null);
+    // What PHPUnit does with backupStaticProperties, here to this class alone.
+    $autoloaderAlone = new ExcludeList();
+
+    foreach (get_declared_classes() as $class) {
+        if ($class !== InstrumentingAutoloader::class) {
+            $autoloaderAlone->addClass($class);
+        }
+    }
+
+    try {
+        $autoloader = InstrumentingAutoloader::shared($settings);
+        $autoloader->load($loader, $namespace . '\App\Order');
+        $backup = new Snapshot($autoloaderAlone, false, true, false, false, false, false, false, false, false);
+        // PHPUnit walks all that a property holds before it finds what it cannot serialize: a closure ends the walk at once.
+        $held = new ReflectionProperty(InstrumentingAutoloader::class, 'shared')->getValue();
+        $again = InstrumentingAutoloader::shared($settings);
+    } finally {
+        new ReflectionProperty(InstrumentingAutoloader::class, 'shared')->setValue(null, null);
+    }
+
+    expect($backup->staticProperties())->not->toHaveKey(InstrumentingAutoloader::class)
+        ->and($held)->toBeInstanceOf(Closure::class)
+        ->and($again)->toBe($autoloader);
 });
 
 it('refuses to share an autoloader over a cache directory open to other users', function (): void {

@@ -11,6 +11,6 @@ final class StartTestSubscriber implements PreparationStartedSubscriber
 {
     public function notify(PreparationStarted $event): void
     {
-        Hits::startTest();
+        Hits::startTest($event->test()->id());
     }
 }

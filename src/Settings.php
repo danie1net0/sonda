@@ -6,6 +6,8 @@ namespace Sonda;
 
 use InvalidArgumentException;
 
+use function preg_match, str_starts_with;
+
 /** What the bootstrap reads from the environment. */
 final readonly class Settings
 {
@@ -36,7 +38,8 @@ final readonly class Settings
      * one per process). Optional: SONDA_EXCLUDE (directories and files left out), SONDA_ONLY (the only files
      * measured), SONDA_STRICT=1, SONDA_FAST=1, SONDA_CHAIN (the project's own bootstrap),
      * SONDA_VIEWS (directories of Blade views to measure) and SONDA_INCLUDES=1 (instrument the
-     * files of the scope included by their path too). Lists are in JSON (see listValue()).
+     * files of the scope included by their path too). A list holds paths separated by
+     * PATH_SEPARATOR, or a JSON array of them, which a path with the separator in it needs (see list()).
      *
      * @param array<string, string> $environment
      */
@@ -60,14 +63,22 @@ final readonly class Settings
     }
 
     /**
-     * The value of a list of paths in the environment: a JSON array, which no path breaks. A list
-     * separated by PATH_SEPARATOR would cut in two a path with a colon in it.
+     * The value of a list of paths in the environment, as sonda gives it to the runs it starts: a
+     * JSON array, which keeps whole a path with PATH_SEPARATOR in it. A path is any bytes but NUL,
+     * and JSON holds text in UTF-8 alone: a path that is not UTF-8 goes as an object that holds
+     * its bytes in base64.
      *
      * @param list<string> $paths
      */
     public static function listValue(array $paths): string
     {
-        return json_encode($paths, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $items = [];
+
+        foreach ($paths as $path) {
+            $items[] = self::listItem($path);
+        }
+
+        return json_encode($items, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }
 
     public function scope(): Scope
@@ -87,18 +98,39 @@ final readonly class Settings
         return $value;
     }
 
+    /** @return string|array{base64: string} a path in the JSON array of listValue() */
+    private static function listItem(string $path): string|array
+    {
+        if (preg_match('//u', $path) === 1) {
+            return $path;
+        }
+
+        $item = [];
+        $item['base64'] = base64_encode($path);
+
+        return $item;
+    }
+
     /**
-     * A list of paths in the form listValue() gives it, or none for an empty value.
+     * A list of paths, or none for an empty value. A value that starts with `[` is a JSON array,
+     * the form of listValue(); any other holds the paths separated by PATH_SEPARATOR, the form
+     * written by hand, where an empty path is none.
      *
      * @return list<string>
      */
     private static function list(string $name, string $value): array
     {
-        if ($value === '') {
-            return [];
+        if (str_starts_with($value, '[')) {
+            return self::jsonList($name, $value);
         }
 
-        $decoded = json_decode($value);
+        return array_values(array_filter(explode(PATH_SEPARATOR, $value), static fn (string $path): bool => $path !== ''));
+    }
+
+    /** @return list<string> */
+    private static function jsonList(string $name, string $value): array
+    {
+        $decoded = json_decode($value, true);
 
         if (! is_array($decoded)) {
             throw self::notAList($name);
@@ -106,15 +138,28 @@ final readonly class Settings
 
         $paths = [];
 
-        foreach ($decoded as $path) {
-            if (! is_string($path)) {
-                throw self::notAList($name);
-            }
-
-            $paths[] = $path;
+        foreach ($decoded as $item) {
+            $paths[] = self::path($name, $item);
         }
 
         return $paths;
+    }
+
+    /** A path of a JSON array: a string, or the bytes of an object of listValue(). */
+    private static function path(string $name, mixed $item): string
+    {
+        if (is_string($item)) {
+            return $item;
+        }
+
+        $base64 = is_array($item) ? ($item['base64'] ?? null) : null;
+        $bytes = is_string($base64) ? base64_decode($base64, true) : false;
+
+        if ($bytes === false) {
+            throw self::notAList($name);
+        }
+
+        return $bytes;
     }
 
     private static function notAList(string $name): InvalidArgumentException
