@@ -208,8 +208,10 @@ final readonly class ConditionFolding
     {
         $offset = $node instanceof ArrayDimFetch ? $this->leadingIntegerOffset($node) : null;
 
-        if ($node instanceof ArrayDimFetch && $node->dim instanceof Expr && $offset !== null) {
-            $offsets[$node->dim] = $offset;
+        if ($node instanceof ArrayDimFetch && $offset !== null) {
+            /** @var Expr $key a read by a leading integer has a key */
+            $key = $node->dim;
+            $offsets[$key] = $offset;
             $this->collectLeadingIntegerOffsets($node->var, $offsets);
 
             return;

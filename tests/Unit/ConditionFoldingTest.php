@@ -262,7 +262,7 @@ it('folds a read of an element PHP knows: a key a constant array has, an offset 
 });
 
 it('gives the keys of the reads of a string by an offset the key only starts with, the outermost one as a whole, by the integer PHP folds them by', function (): void {
-    $code = "<?php\n'abc'['2x'] . 'abc'['1'] . 'abc'[0] . ['1x' => 'k']['1x'] . 'abc'['abc'[' 1x'] . 'x'] . 'abc'[('abc'['1x'] === 'b') . 'x'];\n";
+    $code = "<?php\n'abc'['2x'] . 'abc'['1'] . 'abc'[0] . ['1x' => 'k']['1x'] . 'abc'['abc'[' 1x'] . 'x'] . 'abc'[('abc'['1x'] === 'b') . 'x'] . 'abc'['1x']['0y'];\n";
     $offsets = new ConditionFolding([], [], [])->leadingIntegerOffsets(firstExpressionOf($code));
     $keys = [];
 
@@ -270,7 +270,7 @@ it('gives the keys of the reads of a string by an offset the key only starts wit
         $keys[] = [substr($code, $key->getStartFilePos(), $key->getEndFilePos() + 1 - $key->getStartFilePos()), $offsets[$key]];
     }
 
-    expect($keys)->toBe([["'2x'", 2], ["' 1x'", 1], ["('abc'['1x'] === 'b') . 'x'", 1]]);
+    expect($keys)->toBe([["'2x'", 2], ["' 1x'", 1], ["('abc'['1x'] === 'b') . 'x'", 1], ["'0y'", 0], ["'1x'", 1]]);
 });
 
 it('folds an offset of a string by the integer its string starts with, as PHP reads it while folding, without the warning of the run', function (): void {
