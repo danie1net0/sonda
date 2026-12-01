@@ -1335,12 +1335,31 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lines = [];
 
         foreach ($parts as $part) {
-            $lines[$part->getStartLine()] = $part->getStartLine();
+            if ($this->givesCodeOnItsLine($part)) {
+                $lines[$part->getStartLine()] = $part->getStartLine();
+            }
         }
 
         ksort($lines);
 
         return array_values(array_filter($lines, static fn (int $line): bool => $line >= $node->getEndLine() && $line > $node->getStartLine()));
+    }
+
+    /**
+     * Whether PHP compiles code of a part on the line it starts. Not for the class an instanceof
+     * names, which it takes as a constant (`INSTANCEOF` on the line of what it checks), nor for a
+     * literal an assignment writes, held in the `OP_DATA` of a write PHP compiles on the line of what
+     * it assigns to.
+     */
+    private function givesCodeOnItsLine(Node $part): bool
+    {
+        $parent = $part->getAttribute('parent');
+
+        if ($parent instanceof Instanceof_) {
+            return ! $part instanceof Name;
+        }
+
+        return ! ($parent instanceof Assign || $parent instanceof AssignOp) || $part !== $parent->expr || ! $this->isLiteral($parent->expr);
     }
 
     /**

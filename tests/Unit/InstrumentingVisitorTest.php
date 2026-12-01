@@ -2915,6 +2915,28 @@ it('wraps the code around a match outside the edits the code makes at its start 
     PHP . "\n"));
 });
 
+it('probes no line past a match where only a part PHP compiles no code for starts: the class an instanceof names, a literal an assignment writes', function (string $source, int $line): void {
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->not->toContain($line);
+})->with([
+    // php -p: `INSTANCEOF` and `RETURN` on the line of `default => ...`; `ASSIGN_DIM` on the line of the key, the 5 in its `OP_DATA`.
+    'the class of an instanceof on the line the match ends' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n} instanceof A;\n", 5],
+    'the class of an instanceof past a match on a line' => ["<?php\nreturn match (\$a) { 1 => new A(), default => new B() }\n    instanceof A;\n", 3],
+    'the class of an instanceof past the match' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n}\n    instanceof A;\n", 6],
+    'a literal assigned to an element a match picks' => ["<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = 5;\n", 3],
+    'a literal compound-assigned to an element a match picks' => ["<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] .= 'x';\n", 3],
+]);
+
+it('probes the line past a match where an assignment computes its value, and where an operation takes a literal', function (): void {
+    // php -p: `INIT_FCALL_BY_NAME` and `DO_FCALL` on the line of `g()`, `CONCAT` on the line of `'x'`.
+    [, $probes] = instrumentCode("<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = g();\nreturn match (\$a) { 1 => 'one', default => 'other' }\n    . 'x';\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->toContain(3)->toContain(5);
+});
+
 it('probes no line past a match that holds only closing parentheses or brackets, where PHP compiles nothing', function (string $source): void {
     [, $probes] = instrumentCode($source);
     $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
