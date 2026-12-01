@@ -32,8 +32,10 @@ it('leaves the window alone as any other suite ends', function (): void {
     Hits::$current = ['abc' => []];
     Hits::startRetriedTest();
     Hits::$current['abc'][1] = 1;
+    // Built without its constructor, whose parameters differ from PHPUnit 11 and 12 to 13: the subscriber reads its type alone.
+    $suite = new ReflectionClass(TestSuiteForTestClass::class)->newInstanceWithoutConstructor();
 
-    new FinishRetriedTestSubscriber()->notify(suiteFinished(new TestSuiteForTestClass('Tests\\OrderTest', 1, TestCollection::fromArray([]), 'Order', '/tests/OrderTest.php', 8)));
+    new FinishRetriedTestSubscriber()->notify(suiteFinished($suite));
     Hits::startTest('Tests\\OrderTest::test_total');
 
     expect(Hits::$current['abc'])->toBe([1 => 1]);
