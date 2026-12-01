@@ -3372,8 +3372,9 @@ it('keeps the line of the last arm where PHP compiles right after the value what
     'the subject of a switch with only a default' => ["<?php\nswitch (match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n    default:\n        break;\n}\n"],
     'the ternary subject of a switch whose first case PHP folds' => ["<?php\nswitch (\$a\n    ? 8\n    : 4) {\n    case PHP_INT_SIZE:\n        break;\n}\n"],
     'the ternary subject of a switch whose first case is on that line' => ["<?php\nswitch (\$a\n    ? 'x'\n    : 'y') { case \$b:\n        break;\n}\n"],
-    // php -p: `INSTANCEOF` on the line of the class, right after the value.
+    // php -p: `INSTANCEOF` right after the value, of a class on that line or of one by name, which PHP takes as a constant.
     'a ternary instanceof of a class on that line' => ["<?php\nreturn (\$a\n    ? new A()\n    : new B()) instanceof \$class;\n"],
+    'an instanceof of a class by name past it' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n} instanceof\n    A;\n"],
 ]);
 
 it('leaves the line of the last arm, and the line a ternary or a `??` ends on, to their own code where what uses the value is compiled elsewhere', function (): void {
