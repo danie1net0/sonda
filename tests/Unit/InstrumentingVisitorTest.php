@@ -3015,12 +3015,12 @@ it('probes no line past a match where only a part PHP compiles no code for start
     'a literal compound-assigned to an element a match picks' => ["<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] .= 'x';\n", 3],
 ]);
 
-it('probes the line past a match where an assignment computes its value, and where an operation takes a literal', function (): void {
-    // php -p: `INIT_FCALL_BY_NAME` and `DO_FCALL` on the line of `g()`, `CONCAT` on the line of `'x'`.
-    [, $probes] = instrumentCode("<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = g();\nreturn match (\$a) { 1 => 'one', default => 'other' }\n    . 'x';\n");
+it('probes the line past a match where an assignment computes its value, where an operation takes a literal, and where instanceof reads a class from a value', function (): void {
+    // php -p: `INIT_FCALL_BY_NAME` and `DO_FCALL` on the line of `g()`, `CONCAT` on the line of `'x'`, `FETCH_CLASS` and `INSTANCEOF` on the line of `$class`.
+    [, $probes] = instrumentCode("<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = g();\nreturn match (\$a) { 1 => 'one', default => 'other' }\n    . 'x';\nreturn match (\$a) { 1 => 'one', default => 'other' }\n    instanceof\n    \$class;\n");
     $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
 
-    expect($lines)->toContain(3)->toContain(5);
+    expect($lines)->toContain(3)->toContain(5)->toContain(8);
 });
 
 it('probes no line past a match that holds only closing parentheses or brackets, where PHP compiles nothing', function (string $source): void {

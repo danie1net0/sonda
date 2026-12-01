@@ -1213,12 +1213,30 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         return match (true) {
             $parent instanceof BinaryOp && $node === $parent->left && ! $this->isShortCircuit($parent) && ! $parent instanceof Pipe => $parent->right->getStartLine(),
-            $parent instanceof ArrayDimFetch && $node === $parent->var && $parent->dim instanceof Expr => $parent->dim->getStartLine(),
+            $parent instanceof ArrayDimFetch && $node === $parent->var => $this->keyLine($parent),
             ($parent instanceof PropertyFetch || $parent instanceof MethodCall) && $node === $parent->var => $parent->name->getStartLine(),
             $parent instanceof ArrayItem && $node === $parent->key && ! $parent->getAttribute('parent') instanceof List_ => $parent->value->getStartLine(),
-            $parent instanceof Yield_ && $parent->value instanceof Expr && $node === $parent->key => $parent->value->getStartLine(),
+            $parent instanceof Yield_ && $node === $parent->key => $this->yieldedLine($parent),
             default => null,
         };
+    }
+
+    /** The line of the key an element is read by: a value is never appended to, which only a variable can be. */
+    private function keyLine(ArrayDimFetch $element): int
+    {
+        /** @var Expr $key */
+        $key = $element->dim;
+
+        return $key->getStartLine();
+    }
+
+    /** The line of what a yield with a key yields, which it always has. */
+    private function yieldedLine(Yield_ $yield): int
+    {
+        /** @var Expr $value */
+        $value = $yield->value;
+
+        return $value->getStartLine();
     }
 
     /** A value a statement only computes is used by nothing. */
