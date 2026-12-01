@@ -852,7 +852,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A condition PHP folds is left alone, its operands included: it runs on the line of the switch
-     * or match, which has a probe of its own, but for the literal it may come down to.
+     * or match, which has a probe of its own, but for the literal it may come down to. PHP folds it
+     * only in a run of conditions it folds from the first one on, which a probe around a condition
+     * before it ends in the copy: there PHP compiles it as written, and a read of a string by an
+     * offset its key only starts with warns, where the folding is silent. The key becomes the integer
+     * PHP folds it by, which gives the same value without the warning.
      */
     private function leaveFoldedAlone(Expr $condition, ?Expr $compared): void
     {
@@ -861,6 +865,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->leaveAlone($condition);
+
+        $offsets = $this->conditionFolding()->leadingIntegerOffsets($condition);
+
+        foreach ($offsets as $key) {
+            $this->replace($key, (string) $offsets[$key]);
+        }
     }
 
     /** What PHP folds in the conditions of a switch or a match here, and in the constants a class declares. */

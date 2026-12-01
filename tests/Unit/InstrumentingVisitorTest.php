@@ -1887,6 +1887,41 @@ it('gives the folded parts of the condition that ends the run of a match the lin
     'an element of a folded container' => ["[[1]][0][5]\n    ?? 'q'", 4],
 ]);
 
+it('leaves as written a condition PHP folds by the integer its string offset starts with: the copy prints what the original prints, without the warning of the run', function (): void {
+    $source = <<<'PHP'
+    <?php
+    $pick = static function ($v) {
+        switch ($v) {
+            case 1:
+                return 'one';
+            case 'abc'['2x']:
+                return 'c';
+            case 'z':
+                return 'z';
+        }
+
+        return 'none';
+    };
+    $match = static fn ($v, $other) => match ($v) {
+        1 => 'one',
+        'abc'['1abc'] . 'abc'[' 0x1'] => 'ba',
+        $other => 'other',
+        default => 'none',
+    };
+
+    echo $pick(1), $pick('c'), $pick('z'), $pick(0), $match(1, 'o'), $match('ba', 'o'), $match('o', 'o'), $match(0, 'o');
+    PHP . "\n";
+    [$code] = instrumentCode($source);
+    ob_start();
+    eval('?>' . $source);
+    $original = (string) ob_get_clean();
+
+    expect($original)->toBe('onecznoneonebaothernone')
+        ->and(outputOfInstrumented($code))->toBe($original)
+        ->and($code)->toContain("case 'abc'[2]:")
+        ->and($code)->toContain("'abc'[1] . 'abc'[0] => ");
+});
+
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php

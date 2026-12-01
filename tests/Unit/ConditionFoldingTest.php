@@ -261,6 +261,23 @@ it('folds a read of an element PHP knows: a key a constant array has, an offset 
         ->and(comparedConditions("['k' => 'z']['k'] ?? 'x', [null][0] ?? 'y', [1][0] ?? 'w', 'b'", false))->toBe([]);
 });
 
+it('gives the keys of the reads of a string by an offset the key only starts with, the outermost one as a whole, by the integer PHP folds them by', function (): void {
+    $code = "<?php\n'abc'['2x'] . 'abc'['1'] . 'abc'[0] . ['1x' => 'k']['1x'] . 'abc'['abc'[' 1x'] . 'x'] . 'abc'[('abc'['1x'] === 'b') . 'x'];\n";
+    $offsets = new ConditionFolding([], [], [])->leadingIntegerOffsets(firstExpressionOf($code));
+    $keys = [];
+
+    foreach ($offsets as $key) {
+        $keys[] = [substr($code, $key->getStartFilePos(), $key->getEndFilePos() + 1 - $key->getStartFilePos()), $offsets[$key]];
+    }
+
+    expect($keys)->toBe([["'2x'", 2], ["' 1x'", 1], ["('abc'['1x'] === 'b') . 'x'", 1]]);
+});
+
+it('folds an offset of a string by the integer its string starts with, as PHP reads it while folding, without the warning of the run', function (): void {
+    // php -p: a MATCH jump table, no FETCH_DIM_R: PHP reads the offset with is_numeric_string(), errors allowed.
+    expect(comparedConditions("'abc'['2x'], 'abc'[' 2x'], 'abc'['+1x'], 'abc'['0x1'], 'abc'['1ex'], 'abc'['1e+x'], 'abc'[\"\\n1x\"], 'abc'[\"\\t\\v2x\"], 'abc'['1 x'], 'z'", false))->toBe([]);
+});
+
 it('leaves to the run a read of an element PHP does not know, under ?? too, and every condition after it', function (string $read): void {
     expect(comparedConditions("{$read}, 'b'", false))->toBe([0 => $read, 1 => "'b'"]);
 })->with([
@@ -275,6 +292,13 @@ it('leaves to the run a read of an element PHP does not know, under ?? too, and 
     'a float offset' => ["'abc'[1.0]"],
     'a string offset that is no int' => ["'abc'['1.0']"],
     'a string offset that is no number' => ["'abc'['x']"],
+    'a string offset that starts with no number' => ["'abc'['x2']"],
+    'a string offset that starts with a float' => ["'abc'['1.5x']"],
+    'a string offset that starts with an int and a point' => ["'abc'['1.x']"],
+    'a string offset that starts with an exponent' => ["'abc'['1e1x']"],
+    'a string offset that starts with a negative int' => ["'abc'['-1x']"],
+    'a string offset that starts with an int past the string' => ["'abc'['9x']"],
+    'a string offset that starts with an int past PHP_INT_MAX' => ["'abc'['99999999999999999999x']"],
     'an offset of an int' => ['PHP_INT_MAX[0]'],
     'a string offset past the string' => ["'abc'['3']"],
     'an offset right past the string under ??' => ["'abc'[3] ?? 'q'"],
