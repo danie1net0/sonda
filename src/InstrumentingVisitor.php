@@ -1396,7 +1396,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return ! $part instanceof Name;
         }
 
-        return ! ($parent instanceof Assign || $parent instanceof AssignOp) || $part !== $parent->expr || ! $this->isLiteral($parent->expr);
+        return ! $parent instanceof Assign && ! $parent instanceof AssignOp || $part !== $parent->expr || ! $this->isLiteral($parent->expr);
     }
 
     /**

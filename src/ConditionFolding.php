@@ -192,7 +192,7 @@ final readonly class ConditionFolding
         /** @var SplObjectStorage<Expr, int> $offsets */
         $offsets = new SplObjectStorage();
 
-        set_error_handler(self::onError(...));
+        set_error_handler($this->onError(...));
 
         try {
             $this->collectLeadingIntegerOffsets($condition, $offsets);
@@ -390,7 +390,7 @@ final readonly class ConditionFolding
      */
     private function value(Expr $expression): mixed
     {
-        set_error_handler(self::onError(...));
+        set_error_handler($this->onError(...));
 
         try {
             $this->checkElements($expression);
@@ -411,7 +411,7 @@ final readonly class ConditionFolding
      *
      * @throws ConstExprEvaluationException
      */
-    private static function onError(int $level, string $message): true
+    private function onError(int $level, string $message): true
     {
         if (! str_starts_with($message, 'Illegal string offset')) {
             throw new ConstExprEvaluationException();
