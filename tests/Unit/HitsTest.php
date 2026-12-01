@@ -460,3 +460,21 @@ it('takes the reference of the fast mode out of the variables of a function', fu
     expect(Hits::definedVariables($variables))->toBe(['first' => 1, 'second' => 'two'])
         ->and(Hits::definedVariables(['only' => true]))->toBe(['only' => true]);
 });
+
+it('ends with its error a running test that PHPUnit has not prepared, and no other', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_total');
+    $unprepared = Hits::endsWithError('Tests\\OrderTest::test_total');
+    $another = Hits::endsWithError('Tests\\OrderTest::test_other');
+    Hits::prepareTest('Tests\\OrderTest::test_total');
+
+    expect($unprepared)->toBeTrue()
+        ->and($another)->toBeFalse()
+        ->and(Hits::endsWithError('Tests\\OrderTest::test_total'))->toBeFalse();
+});
+
+it('leaves the end of a test whose setUp() errored to the child, when the events are those of an isolated test', function (): void {
+    Hits::startChildProcess();
+    Hits::startTest('Tests\\OrderTest::test_total');
+
+    expect(Hits::endsWithError('Tests\\OrderTest::test_total'))->toBeFalse();
+});

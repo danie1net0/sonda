@@ -19,8 +19,15 @@ final class FinishTestSubscriber implements FinishedSubscriber
 {
     public function notify(Finished $event): void
     {
-        $test = $event->test();
+        $this->finish($event->test(), $event->numberOfAssertionsPerformed());
+    }
 
+    /**
+     * Records the end of a test that performed some assertions: also of one that PHPUnit does not
+     * finish, which its error ends (see ErroredTestSubscriber).
+     */
+    public function finish(Test $test, int $assertions): void
+    {
         // An exception here would reach PHPUnit as a mere warning and lose the probes of the test:
         // the details of the test give way, the probes are kept, and the command says what went wrong.
         try {
@@ -32,7 +39,7 @@ final class FinishTestSubscriber implements FinishedSubscriber
             $size = 'unknown';
         }
 
-        if ($this->leftOutByPhpUnit($test, $event->numberOfAssertionsPerformed())) {
+        if ($this->leftOutByPhpUnit($test, $assertions)) {
             Hits::leaveOut($test->id());
         }
 

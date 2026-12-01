@@ -135,6 +135,12 @@ The limits found so far; an issue is welcome for any other.
   knows that from `#[DoesNotPerformAssertions]` only: a test that calls
   `$this->expectNotToPerformAssertions()` and then errors keeps its coverage in PHPUnit, and Sonda
   leaves it out.
+- **A test whose `setUp()` errors.** PHPUnit does not finish a test whose `setUp()`, or what runs
+  before it, errored, but counts what the test ran, as for any test that errored. Sonda ends the
+  test as it errors, with the assertions it performed by then: what its `tearDown()` runs after
+  that counts for PHPUnit and not for Sonda. A throwable of a type the test registered as a failure
+  (`registerFailureType()`) thrown there ends the test with no event that tells Sonda so: PHPUnit
+  counts what the test ran, Sonda does not.
 - **Retried tests under PHPUnit 13 before 13.4.2.** Before 13.4.2, PHPUnit holds back the events of
   each attempt of a retried test (`#[Retry]`, `--retry`) and sends only those of the last attempt,
   once all ran. Sonda then counts what every attempt hit under the last one, and does not measure
