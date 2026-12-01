@@ -27,8 +27,7 @@ use function dirname, implode, in_array, preg_match, str_starts_with, substr, tr
  * Opening edits at the same offset keep the order they are created in, which is already
  * outer before inner (the traversal enters parents first). Closing edits at the same offset
  * must go inner before outer, so they are ordered by the visit index, latest first; the
- * outermost edit of a node, which it opens first, closes after its other ones, and the probe
- * after the code around a match, which wraps the node it is in, closes after those.
+ * outermost edit of a node, which it opens first, closes after its other ones.
  */
 final class InstrumentingVisitor extends NodeVisitorAbstract
 {
@@ -1330,17 +1329,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * `([code, probe][0] ?? null)` around the code a match is in: inside the edits of the node around
-     * that code, and around those of the code itself and of what it holds, which the traversal made
-     * before entering the match. Its opening goes where the edits stood as the traversal entered the
-     * code; code the traversal has yet to enter, the last expression of an echo, has none of its own.
+     * A probe right after the code a match is in, the outermost edit of that code as if the traversal
+     * made it entering the code: around the edits the code and what it holds made before the match
+     * (see wrapAfterAt). Code the traversal has yet to enter, the last expression of an echo, has
+     * none of its own yet.
      */
     private function wrapContinuation(int $id, Expr $target): void
     {
         [$index, $visitIndex] = $this->rootEntries[$target] ?? [count($this->edits), $this->visitIndex];
 
-        array_splice($this->edits, $index, 0, [Edit::opening($target->getStartFilePos(), '([')]);
-        $this->edits[] = Edit::closing($target->getEndFilePos() + 1, 2 - 3 * $visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
+        $this->wrapAfterAt($id, $target, $index, $visitIndex);
     }
 
     /** The part of the code evaluated whenever a match is: an echo goes on into the expressions after it. */
@@ -1821,8 +1819,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function wrapAfter(int $id, Expr $expression): void
     {
-        $this->edits[] = Edit::opening($expression->getStartFilePos(), '([');
-        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 3 * $this->visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
+        $this->wrapAfterAt($id, $expression, count($this->edits), $this->visitIndex);
+    }
+
+    /**
+     * The same, with its opening among the edits at an index and its closing in the order of a visit:
+     * where the edits stood and the visit index as the traversal entered the expression, for a probe
+     * made later that still has to be the outermost edit of the expression.
+     */
+    private function wrapAfterAt(int $id, Expr $expression, int $index, int $visitIndex): void
+    {
+        array_splice($this->edits, $index, 0, [Edit::opening($expression->getStartFilePos(), '([')]);
+        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
     }
 
     /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
@@ -2103,7 +2111,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Closing edits of nodes visited later (inner ones) go first. */
     private function close(int $position, string $text): void
     {
-        $this->edits[] = Edit::closing($position, -3 * $this->visitIndex, $text);
+        $this->edits[] = Edit::closing($position, -2 * $this->visitIndex, $text);
     }
 
     private function previousSignificantToken(int $position): Token

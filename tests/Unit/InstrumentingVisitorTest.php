@@ -2837,7 +2837,7 @@ it('probes those lines right after the match where the code around it must stay 
     PHP . "\n"));
 });
 
-it('wraps the code around a match outside the edits the code makes at its start, inside those of its statement', function (): void {
+it('wraps the code around a match outside the edits the code makes at its start or end, inside those of its statement', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php
     if ($o?->f(match ($a) { 1 => 'one', default => 'other' }
@@ -2846,16 +2846,22 @@ it('wraps the code around a match outside the edits the code makes at its start,
     return g(match ($a) { 1 => 'one', default => 'other' }
         )
         && $b;
+    return g(match ($a) { 1 => 'one', default => 'other' }
+        )
+        ?? 'z';
     PHP . "\n", strict: true);
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if ({a}\Sonda\Hits::nullsafe('f', 4, 5, $o)?->f(match ({a}$a{z6}) { {o8}1{c} => {o9}'one'{c}, default => {o10}'other'{c} }
-        ){z7}) {
-    {p2}} else { {p3} }
-    {p1}return {a}{s12:false}g(match ({a}$a{z13}) { {o15}1{c} => {o16}'one'{c}, default => {o17}'other'{c} }
+    {p0}if ({a}\Sonda\Hits::nullsafe('f', 5, 6, $o)?->f(match ({a}$a{z7}) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }
+        ){z8}) {
+    {p3}} else { {p4} }
+    {p1}return {a}{s13:false}g(match ({a}$a{z14}) { {o16}1{c} => {o17}'one'{c}, default => {o18}'other'{c} }
         ))
-        && {o11}$b{c}{z14};
+        && {o12}$b{c}{z15};
+    {p2}return {a}{a}g(match ({a}$a{z21}) { {o23}1{c} => {o24}'one'{c}, default => {o25}'other'{c} }
+        )
+        ?? {o20}'z'{c}{z19}{z22};
     PHP . "\n"));
 });
 
