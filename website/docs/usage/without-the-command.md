@@ -24,16 +24,21 @@ included) saves its own run in `SONDA_OUT`; use a new directory for each measure
 ### Variables
 
 A list holds its paths separated by `PATH_SEPARATOR` (`:` on Linux and macOS), as in the example
-above, or a JSON array of them, for a path with the separator in it. A value that starts with `[`
-is read as a JSON array:
+above, or a JSON array of them, for a path with the separator in it, or `@` and the path of a file
+that holds the JSON array, for a list longer than the environment takes in one variable (128 KiB
+on Linux, 1 MiB for all of them on macOS). A value that starts with `[` is read as a JSON array,
+and one that starts with `@` as the file of one (write `./@dir` for a directory whose name starts
+with `@`):
 
 ```bash
 SONDA_TARGET=app:src SONDA_EXCLUDE=app/Providers
 SONDA_TARGET='["/projects/a:b/app","/projects/a:b/src"]'
+SONDA_ONLY=@/tmp/sonda/only.json
 ```
 
-The command writes the JSON array; in it, a path that is not UTF-8 goes as `{"base64": "..."}`,
-its bytes in base64.
+The command writes each list as a JSON array into a file of the runs directory, which it removes
+with the runs; in the array, a path that is not UTF-8 goes as `{"base64": "..."}`, its bytes in
+base64.
 
 | Variable | Required | Meaning |
 |---|---|---|

@@ -444,6 +444,10 @@ final readonly class TestCommand
     }
 
     /**
+     * The settings of the runs. The lists of paths go in files of the runs directory, which goes
+     * away with it (see Sonda\Settings::listFile()): the list of the files a large change touches
+     * would pass what the environment takes in one variable.
+     *
      * @param list<string> $onlyFiles       the files to instrument, or all of the source when empty
      * @param list<string> $viewDirectories
      *
@@ -453,13 +457,14 @@ final readonly class TestCommand
     {
         $autoload = $projectRoot . '/vendor/autoload.php';
         $chained = $this->chainedBootstrap($options, $configuration, $projectRoot, $autoload);
+        Filesystem::privateDirectory($runsDirectory);
 
         $environment = [];
         $environment['SONDA_AUTOLOAD'] = $autoload;
-        $environment['SONDA_TARGET'] = Settings::listValue([...$configuration->sourceDirectories, ...$configuration->sourceFiles, ...$viewDirectories]);
-        $environment['SONDA_VIEWS'] = Settings::listValue($viewDirectories);
-        $environment['SONDA_EXCLUDE'] = Settings::listValue($configuration->excludedPaths);
-        $environment['SONDA_ONLY'] = Settings::listValue($onlyFiles);
+        $environment['SONDA_TARGET'] = Settings::listFile($runsDirectory . '/target.json', [...$configuration->sourceDirectories, ...$configuration->sourceFiles, ...$viewDirectories]);
+        $environment['SONDA_VIEWS'] = Settings::listFile($runsDirectory . '/views.json', $viewDirectories);
+        $environment['SONDA_EXCLUDE'] = Settings::listFile($runsDirectory . '/exclude.json', $configuration->excludedPaths);
+        $environment['SONDA_ONLY'] = Settings::listFile($runsDirectory . '/only.json', $onlyFiles);
         $environment['SONDA_CACHE'] = $cacheDirectory;
         $environment['SONDA_OUT'] = $runsDirectory;
         $environment['SONDA_STRICT'] = $options->strict ? '1' : '0';

@@ -282,6 +282,14 @@ class RecordingRunner implements ProcessRunner
     /** @var array<string, string> */
     public array $environment = [];
 
+    /**
+     * The lists of paths that the environment names by their files, as the files held them while
+     * the runner ran: they go away with the runs.
+     *
+     * @var array<string, string>
+     */
+    public array $lists = [];
+
     public string $directory = '';
 
     public function __construct(private readonly int $status = 0)
@@ -293,6 +301,12 @@ class RecordingRunner implements ProcessRunner
         $this->command = $command;
         $this->environment = $environment;
         $this->directory = $directory;
+
+        foreach ($environment as $name => $value) {
+            if (str_starts_with($value, '@')) {
+                $this->lists[$name] = (string) file_get_contents(substr($value, 1));
+            }
+        }
 
         return $this->status;
     }
