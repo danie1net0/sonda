@@ -273,6 +273,28 @@ it('gives the keys of the reads of a string by an offset the key only starts wit
     expect($keys)->toBe([["'2x'", 2], ["' 1x'", 1], ["('abc'['1x'] === 'b') . 'x'", 1], ["'0y'", 0], ["'1x'", 1]]);
 });
 
+it('gives the keys of the parts PHP folds in place of a condition it does not fold as a whole, as far as it folds through what holds them', function (string $condition, array $expected): void {
+    $code = "<?php\n{$condition};\n";
+    $offsets = new ConditionFolding([], [], [])->leadingIntegerOffsets(firstExpressionOf($code));
+    $keys = [];
+
+    foreach ($offsets as $key) {
+        $keys[] = [substr($code, $key->getStartFilePos(), $key->getEndFilePos() + 1 - $key->getStartFilePos()), $offsets[$key]];
+    }
+
+    expect($keys)->toBe($expected);
+})->with([
+    'an operation' => ["'abc'['1x'] . \$y . 'abc'['2x']", [["'1x'", 1], ["'2x'", 2]]],
+    'a read by a variable key' => ["'abc'['abc'['1x'] . \$y]", [["'1x'", 1]]],
+    'a ternary of a variable condition' => ["\$y ? 'abc'['1x'] : 'abc'['2x']", [["'1x'", 1], ["'2x'", 2]]],
+    'a short ternary of a variable condition' => ["\$y ?: 'abc'['1x']", [["'1x'", 1]]],
+    'a ternary of a constant condition, the operand it picks' => ["'abc'['0x'] === 'z' ? 'abc'['2x'] . \$y : 'abc'['1x'] . \$y", [["'0x'", 0], ["'1x'", 1]]],
+    'a ternary of a constant condition that holds' => ["'abc'['0x'] ? 'abc'['2x'] . \$y : 'abc'['1x'] . \$y", [["'0x'", 0], ["'2x'", 2]]],
+    'a call, which PHP does not fold through' => ["strval('abc'['1x']) . 'abc'['2x'] . \$y", [["'2x'", 2]]],
+    'a folded read of an array, the keys in what it reads' => ["['k' => 'abc'['1x']]['k'] . \$y", [["'1x'", 1]]],
+    'a variable' => ['$y', []],
+]);
+
 it('folds an offset of a string by the integer its string starts with, as PHP reads it while folding, without the warning of the run', function (): void {
     // php -p: a MATCH jump table, no FETCH_DIM_R: PHP reads the offset with is_numeric_string(), errors allowed.
     expect(comparedConditions("'abc'['2x'], 'abc'[' 2x'], 'abc'['+1x'], 'abc'['0x1'], 'abc'['1ex'], 'abc'['1e+x'], 'abc'[\"\\n1x\"], 'abc'[\"\\t\\v2x\"], 'abc'['1 x'], 'z'", false))->toBe([]);

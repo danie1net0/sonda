@@ -8,7 +8,7 @@ use ArithmeticError;
 use PhpParser\{ConstExprEvaluationException, ConstExprEvaluator};
 use PhpParser\Node;
 use PhpParser\Node\{Const_, Expr, Identifier, Name};
-use PhpParser\Node\Expr\{ArrayDimFetch, Cast, ClassConstFetch, ConstFetch, Ternary};
+use PhpParser\Node\Expr\{ArrayDimFetch, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, ConstFetch, NullsafePropertyFetch, PropertyFetch, Ternary, UnaryMinus, UnaryPlus};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr};
 use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
@@ -57,6 +57,16 @@ use function is_numeric, preg_match, str_starts_with;
  */
 final readonly class ConditionFolding
 {
+    /**
+     * The nodes PHP folds the parts of while it evaluates the conditions of a switch or a match ahead
+     * (php -p shows a folded constant under them on the line of the subject): not `@`, `print`,
+     * `isset()`, `instanceof`, an assignment, an increment, a call, whose parts keep their lines.
+     */
+    public const array FOLDED_THROUGH = [
+        BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Cast::class,
+        Ternary::class, ArrayDimFetch::class, PropertyFetch::class, NullsafePropertyFetch::class,
+    ];
+
     private ConstExprEvaluator $evaluator;
 
     /**
@@ -179,11 +189,13 @@ final readonly class ConditionFolding
     }
 
     /**
-     * The keys of the reads of a string a folded condition holds by an offset the key only starts
-     * with, by the integer PHP folds them by (see leadingInteger), outermost first: where the code
-     * compiles the condition as written, which the run does after a condition the code changes, the
-     * read warns, and the integer in place of the key gives the value without the warning. Not the
-     * keys inside such a key, which goes as a whole.
+     * The keys of the reads of a string by an offset the key only starts with, by the integer PHP
+     * folds them by (see leadingInteger), outermost first, in a condition PHP evaluates while
+     * compiling: in all of it where it folds, and where it does not, the one that ends the run, in
+     * the parts PHP folds in place, as far as it folds through what holds them (FOLDED_THROUGH).
+     * Where the code compiles the condition as written, which the run does after a condition the code
+     * changes, the read warns, and the integer in place of the key gives the value without the
+     * warning. Not the keys inside such a key, which goes as a whole.
      *
      * @return SplObjectStorage<Expr, int>
      */
@@ -195,12 +207,51 @@ final readonly class ConditionFolding
         set_error_handler($this->onError(...));
 
         try {
-            $this->collectLeadingIntegerOffsets($condition, $offsets);
+            $this->collectFoldedInPlace($condition, $offsets);
         } finally {
             restore_error_handler();
         }
 
         return $offsets;
+    }
+
+    /**
+     * Keeps the keys of the parts of a node PHP folds in place: of the whole node where it folds, of
+     * those it folds through otherwise.
+     *
+     * @param SplObjectStorage<Expr, int> $offsets
+     */
+    private function collectFoldedInPlace(Node $node, SplObjectStorage $offsets): void
+    {
+        if ($node instanceof Expr && $this->folds($node)) {
+            $this->collectLeadingIntegerOffsets($node, $offsets);
+
+            return;
+        }
+
+        foreach ($this->operandsFoldedInPlace($node) as $operand) {
+            $this->collectFoldedInPlace($operand, $offsets);
+        }
+    }
+
+    /**
+     * The parts PHP folds in place of a node it does not fold as a whole, if it folds through it:
+     * every one, but those of a ternary of a constant condition, which only folds the operand it
+     * picks.
+     *
+     * @return list<Node>
+     */
+    private function operandsFoldedInPlace(Node $node): array
+    {
+        if (! array_any(self::FOLDED_THROUGH, static fn (string $kind): bool => $node instanceof $kind)) {
+            return [];
+        }
+
+        if ($node instanceof Ternary && $this->folds($node->cond)) {
+            return $this->evaluatedOperands($node);
+        }
+
+        return $this->subNodes($node);
     }
 
     /** @param SplObjectStorage<Expr, int> $offsets */
@@ -483,11 +534,7 @@ final readonly class ConditionFolding
      */
     private function leadingInteger(string $key): ?int
     {
-        if (preg_match('/^[ \t\n\r\x0b\f]*[+-]?\d+(?![.\d]|[eE][+-]?\d)/', $key, $integer) !== 1) {
-            return null;
-        }
-
-        return (int) $integer[0];
+        return preg_match('/^[ \t\n\r\x0b\f]*[+-]?\d+(?![.\d]|[eE][+-]?\d)/', $key, $integer) === 1 ? (int) $integer[0] : null;
     }
 
     /**
@@ -511,6 +558,18 @@ final readonly class ConditionFolding
         if ($node instanceof Coalesce || $node instanceof BooleanAnd || $node instanceof BooleanOr || $node instanceof LogicalAnd || $node instanceof LogicalOr) {
             return $this->shortCircuitOperands($node);
         }
+
+        return $this->subNodes($node);
+    }
+
+    /**
+     * Every node right under a node, in order.
+     *
+     * @return list<Node>
+     */
+    private function subNodes(Node $node): array
+    {
+        $operands = [];
 
         foreach ($node->getSubNodeNames() as $name) {
             foreach (is_array($node->$name) ? $node->$name : [$node->$name] as $child) {

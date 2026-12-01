@@ -38,16 +38,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
 
-    /**
-     * The nodes PHP folds the parts of while it evaluates the conditions of a switch or a match ahead
-     * (php -p shows a folded constant under them on the line of the subject): not `@`, `print`,
-     * `isset()`, `instanceof`, an assignment, an increment, a call, whose parts keep their lines.
-     */
-    private const array FOLDED_THROUGH = [
-        BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Cast::class,
-        Ternary::class, ArrayDimFetch::class, PropertyFetch::class, NullsafePropertyFetch::class,
-    ];
-
     /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
     private const array EVALUATED_AHEAD = [
         Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
@@ -825,7 +815,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $comparisons = $this->conditionFolding()->switchComparisons($conditions);
-        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, true), $node->cond);
+        $lastEvaluated = $this->conditionFolding()->lastEvaluated($conditions, true);
+        $this->keepFoldingLine($comparisons, $lastEvaluated, $node->cond);
+        $this->foldLeadingIntegerOffsets($conditions, $lastEvaluated);
 
         foreach ($cases as $index => $case) {
             $this->leaveFoldedAlone($conditions[$index], $comparisons[$index] ?? null);
@@ -852,11 +844,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A condition PHP folds is left alone, its operands included: it runs on the line of the switch
-     * or match, which has a probe of its own, but for the literal it may come down to. PHP folds it
-     * only in a run of conditions it folds from the first one on, which a probe around a condition
-     * before it ends in the copy: there PHP compiles it as written, and a read of a string by an
-     * offset its key only starts with warns, where the folding is silent. The key becomes the integer
-     * PHP folds it by, which gives the same value without the warning.
+     * or match, which has a probe of its own, but for the literal it may come down to.
      */
     private function leaveFoldedAlone(Expr $condition, ?Expr $compared): void
     {
@@ -865,11 +853,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->leaveAlone($condition);
+    }
 
-        $offsets = $this->conditionFolding()->leadingIntegerOffsets($condition);
+    /**
+     * PHP folds the conditions of a switch or a match in a run from the first one on, and the parts
+     * it can of the one that ends the run, which a probe around a condition before them ends in the
+     * copy: there PHP compiles them as written, and a read of a string by an offset its key only
+     * starts with warns, where the folding is silent. The key becomes the integer PHP folds it by,
+     * which gives the same value without the warning, left alone.
+     *
+     * @param list<Expr> $conditions
+     */
+    private function foldLeadingIntegerOffsets(array $conditions, int $lastEvaluated): void
+    {
+        foreach (array_slice($conditions, 0, $lastEvaluated + 1) as $condition) {
+            $offsets = $this->conditionFolding()->leadingIntegerOffsets($condition);
 
-        foreach ($offsets as $key) {
-            $this->replace($key, (string) $offsets[$key]);
+            foreach ($offsets as $key) {
+                $this->leaveAlone($key);
+                $this->replace($key, (string) $offsets[$key]);
+            }
         }
     }
 
@@ -1202,10 +1205,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * (`ADD` on the line of the right operand), the key an element of the value is read by and the
      * name of a property or method of it (`FETCH_DIM_R`, `FETCH_OBJ_R`, `INIT_METHOD_CALL` there), and
      * the value of an array item or a yield the value is the key of (`INIT_ARRAY`, `YIELD`), but not of
-     * a destructuring, which reads the item by its key as soon as it has it (`FETCH_LIST_R`). Not a
-     * short-circuit, which decides on the left operand first, nor a pipe, which sends its left operand
-     * to the call on its right as soon as it has it, on the line it gives it (`SEND_VAL` there). Null
-     * where PHP uses the value right after it.
+     * a destructuring, which reads the item by its key as soon as it has it (`FETCH_LIST_R`), the class
+     * an instanceof reads from a value (`FETCH_CLASS` and `INSTANCEOF` there), and the first case a
+     * switch compares its subject with (see firstComparisonLine). Not a short-circuit, which decides
+     * on the left operand first, nor a pipe, which sends its left operand to the call on its right as
+     * soon as it has it, on the line it gives it (`SEND_VAL` there). Null where PHP uses the value
+     * right after it.
      */
     private function laterOperandLine(Expr $node): ?int
     {
@@ -1217,8 +1222,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             ($parent instanceof PropertyFetch || $parent instanceof MethodCall) && $node === $parent->var => $parent->name->getStartLine(),
             $parent instanceof ArrayItem && $node === $parent->key && ! $parent->getAttribute('parent') instanceof List_ => $parent->value->getStartLine(),
             $parent instanceof Yield_ && $node === $parent->key => $this->yieldedLine($parent),
+            $parent instanceof Instanceof_ && $node === $parent->expr && $parent->class instanceof Expr => $parent->class->getStartLine(),
+            $parent instanceof Switch_ && $node === $parent->cond => $this->firstComparisonLine($parent),
             default => null,
         };
+    }
+
+    /**
+     * The line where a switch compares its subject first, with its first case that has a condition
+     * (`CASE` there): that of the condition, but the line where the subject ends for one PHP folds to
+     * a value of its own (see ConditionFolding). Null where no case has a condition: PHP jumps right
+     * after the subject.
+     */
+    private function firstComparisonLine(Switch_ $switch): ?int
+    {
+        foreach ($switch->cases as $case) {
+            if ($case->cond instanceof Expr) {
+                return $this->conditionFolding()->foldsToNewValue($case->cond) ? $switch->cond->getEndLine() : $case->cond->getStartLine();
+            }
+        }
+
+        return null;
     }
 
     /** The line of the key an element is read by: a value is never appended to, which only a variable can be. */
@@ -1292,7 +1316,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->continuationProbe($node);
 
         $comparisons = $this->conditionFolding()->matchComparisons($conditions);
-        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, false), $node->cond);
+        $lastEvaluated = $this->conditionFolding()->lastEvaluated($conditions, false);
+        $this->keepFoldingLine($comparisons, $lastEvaluated, $node->cond);
+        $this->foldLeadingIntegerOffsets($conditions, $lastEvaluated);
         $index = 0;
 
         foreach ($node->arms as $arm) {
@@ -1385,8 +1411,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP compiles code of a part on the line it starts. Not for the class an instanceof
      * names, which it takes as a constant (`INSTANCEOF` on the line of what it checks), nor for a
-     * literal an assignment writes, held in the `OP_DATA` of a write PHP compiles on the line of what
-     * it assigns to.
+     * literal an assignment writes, an operand of a write PHP compiles on the line of what it assigns
+     * to (in its `OP_DATA`, for an element or a property): but for a compound assignment to a
+     * variable, which PHP computes after its value, on the line of it (`ASSIGN_OP`).
      */
     private function givesCodeOnItsLine(Node $part): bool
     {
@@ -1396,7 +1423,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return ! $part instanceof Name;
         }
 
-        return ! $parent instanceof Assign && ! $parent instanceof AssignOp || $part !== $parent->expr || ! $this->isLiteral($parent->expr);
+        if (! $parent instanceof Assign && ! $parent instanceof AssignOp || $part !== $parent->expr) {
+            return true;
+        }
+
+        return ! $this->isLiteral($part) || $this->isComputedAfterValue($parent);
+    }
+
+    /** A compound assignment to a variable, but `??=`, which reads the variable first: PHP computes it after its value. */
+    private function isComputedAfterValue(Assign|AssignOp $assignment): bool
+    {
+        return $assignment instanceof AssignOp && ! $assignment instanceof CoalesceAssignment && $assignment->var instanceof Variable;
     }
 
     /**
@@ -1702,8 +1739,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line where the condition of an if, an elseif or a do writes, when it assigns a value whose
      * code comes first, on another line: PHP runs both, and the condition counts on the line of the
-     * value (see compiledLine). An assignment by reference writes where it refers to (`ASSIGN_REF`
-     * there): it has no line of its own.
+     * value (see compiledLine). A compound assignment to a variable writes as it computes, after the
+     * value, on the line of it, and an assignment by reference where it refers to (`ASSIGN_REF`
+     * there): they have no line of their own.
      *
      * @return list<int>
      */
@@ -1711,7 +1749,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $lines = [];
 
-        if (! $condition instanceof Assign || ! $this->givesCode($condition->expr)) {
+        if (! $condition instanceof Assign && ! $condition instanceof AssignOp || $this->isComputedAfterValue($condition) || ! $this->givesCode($condition->expr)) {
             return $lines;
         }
 
@@ -1780,11 +1818,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function compiledLine(Expr $expression): int
     {
-        if ($this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($expression)) {
+        if ($this->isFoldedValue($expression)) {
             return $this->foldingLine;
         }
 
-        if (array_any(self::FOLDED_THROUGH, static fn (string $kind): bool => $expression instanceof $kind)) {
+        if (array_any(ConditionFolding::FOLDED_THROUGH, static fn (string $kind): bool => $expression instanceof $kind)) {
             return $this->firstCodeLine($expression);
         }
 
@@ -1838,15 +1876,28 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * An operation is compiled after its operands, on the line of the right one when the left one is
-     * a plain variable. A short-circuit decides on the left one first.
+     * a plain variable. A short-circuit decides on the left one first, but where PHP folded it, in a
+     * condition it compares with parts it folded: there the left operand is a value, which gives no
+     * code, and a short-circuit it does not decide comes down to its right one (`BOOL` there).
      */
     private function operationLine(BinaryOp $operation): int
     {
-        if ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation)) {
+        if ($this->isFoldedValue($operation->left) || ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation))) {
             return $this->compiledLine($operation->right);
         }
 
         return $this->compiledLine($operation->left);
+    }
+
+    /**
+     * In a condition PHP compares with parts it folded, whether an expression is such a part, a value
+     * of its own (see keepFoldingLine).
+     *
+     * @phpstan-assert-if-true int $this->foldingLine
+     */
+    private function isFoldedValue(Expr $expression): bool
+    {
+        return $this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($expression);
     }
 
     /**
@@ -1904,7 +1955,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function isReadByKey(Expr $variable): bool
     {
-        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS') || ($this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($variable));
+        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS') || $this->isFoldedValue($variable);
     }
 
     /** A property of a plain variable, or of `$this`, is read on the line of its name. */
@@ -2187,11 +2238,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
     }
 
+    /** Gives a node as other text, followed by as many line breaks as the node spans, so the code after it keeps its lines. */
     private function replace(Node $node, string $text): void
     {
         $start = $node->getStartFilePos();
+        $lineBreaks = str_repeat("\n", $node->getEndLine() - $node->getStartLine());
 
-        $this->edits[] = Edit::opening($start, $text, $node->getEndFilePos() + 1 - $start);
+        $this->edits[] = Edit::opening($start, $text . $lineBreaks, $node->getEndFilePos() + 1 - $start);
     }
 
     /**

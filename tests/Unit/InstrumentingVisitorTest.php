@@ -1846,6 +1846,11 @@ it('counts an elseif or a do whose condition assigns what code gives on the line
     // php -p: the call on the line of `f()`, the `ASSIGN` on the line of the variable.
     'an elseif' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (\$y\n    = f()) {\n    echo 2;\n}\n", 5, 4],
     'a do' => ["<?php\ndo {\n    echo 1;\n} while (\$y\n    = f());\n", 5, 4],
+    // php -p: the call on the line of `f()`, the `ASSIGN_DIM_OP`, `ASSIGN_OBJ_OP` or `ASSIGN_STATIC_PROP_OP` on the line of what it writes.
+    'an elseif that compound-assigns an element' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (\$r['k']\n    += f()) {\n    echo 2;\n}\n", 5, 4],
+    'an elseif that compound-assigns a property' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (\$o->p\n    .= f()) {\n    echo 2;\n}\n", 5, 4],
+    'an elseif that compound-assigns a static property' => ["<?php\nif (\$x) {\n    echo 1;\n} elseif (D::\$s\n    *= f()) {\n    echo 2;\n}\n", 5, 4],
+    'an if that compound-assigns an element' => ["<?php\nif (\$r['k']\n    += f()) {\n    echo 2;\n}\n", 3, 2],
 ]);
 
 it('counts an assignment by reference on the line of what it refers to, where PHP compiles it, and not on the line of its variable', function (): void {
@@ -1929,6 +1934,101 @@ it('leaves as written a condition PHP folds by the integer its string offset sta
         ->and($code)->toContain("'abc'[1] . 'abc'[0] => ");
 });
 
+it('gives as the integer PHP folds it by a key in the parts PHP folds of the condition that ends the run, and leaves the others as written: the copy warns where the original does', function (string $condition): void {
+    $warnings = static function (string $code): array {
+        $messages = [];
+        set_error_handler(static function (int $level, string $message) use (&$messages): bool {
+            $messages[] = $message;
+
+            return true;
+        });
+
+        ob_start();
+
+        try {
+            (static function (string $__code): void {
+                eval('?>' . $__code);
+            })($code);
+        } finally {
+            ob_end_clean();
+            restore_error_handler();
+        }
+
+        return $messages;
+    };
+    $source = <<<PHP
+    <?php
+    \$object = new class { public \$b = 'p'; };
+    \$match = static fn (\$v, \$y, \$k = 0) => match (\$v) {
+        1 => 'one',
+        {$condition} => 'x',
+        'abc'['2z'] . \$y => 'z',
+        default => 'none',
+    };
+    \$switch = static function (\$v, \$y, \$k = 0) use (\$object) {
+        switch (\$v) {
+            case 1:
+                return 'one';
+            case {$condition}:
+                return 'x';
+            case 'abc'['2z'] . \$y:
+                return 'z';
+        }
+
+        return 'none';
+    };
+    echo \$match(0, 'y'), \$match(0, null), \$switch(0, 'y'), \$switch(0, null);
+    PHP . "\n";
+
+    foreach ([false, true] as $strict) {
+        [$code] = instrumentCode($source, $strict);
+
+        expect($warnings(withRunnableProbes($code)))->toBe($warnings($source));
+    }
+})->with([
+    'a concatenation' => ["'abc'['1x'] . \$y"],
+    'a key of code the copy would probe' => ["'abc'[\$k === 0 ? '1x' : '2x'] . 'abc'[true ? '1x' : '2x'] . \$y"],
+    'a ternary of a variable condition' => ["(\$y ? 'abc'['1x'] : 'abc'['2x'])"],
+    'a short ternary' => ["(\$y ?: 'abc'['1x'])"],
+    'a ternary of a constant condition' => ["('abc'['1x'] ? \$y : 2)"],
+    'a ternary of a constant condition that picks the else' => ["('abc'['0x'] === 'z' ? 2 : 'abc'['1x'] . \$y)"],
+    'a ?? of a variable left side' => ["\$y ?? 'abc'['1x']"],
+    'a ?? of a null left side' => ["null ?? 'abc'['1x'] . \$y"],
+    'a key of a variable' => ["\$k['abc'['1x']]"],
+    'a property' => ["\$object->{'abc'['1x']}"],
+    'a property after ?->' => ["\$object?->{'abc'['1x']}"],
+    'a negation' => ["-'012'['1x'] . \$y"],
+    'a cast' => ["(int) 'abc'['1x'] . \$y"],
+    'an && whose left side does not decide' => ["(true && 'abc'['1x']) . \$y"],
+    'a call, which PHP does not fold through' => ["strval('abc'['1x']) . \$y"],
+    'isset, which PHP does not fold through' => ["isset(\$y['abc'['1x']])"],
+]);
+
+it('keeps the lines of a key on several lines it gives as the integer PHP folds it by: the code after it keeps its lines', function (): void {
+    $source = <<<'PHP'
+    <?php
+    $match = static fn ($v) => match ($v) {
+        1 => 'one',
+        'abc'['1'
+            . 'x'] => 'b',
+        'abc'["2
+    y"] => 'c',
+        default => __LINE__,
+    };
+
+    echo $match(1), $match('b'), $match('c'), $match(0), ' ', __LINE__;
+    PHP . "\n";
+    [$code] = instrumentCode($source);
+    ob_start();
+    eval('?>' . $source);
+    $original = (string) ob_get_clean();
+
+    expect($original)->toBe('onebc8 11')
+        ->and(outputOfInstrumented($code))->toBe($original)
+        ->and($code)->toContain("\n    'abc'[1\n] => ")
+        ->and($code)->toContain("\n    'abc'[2\n] => ");
+});
+
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -1973,6 +2073,24 @@ it('takes as the condition PHP compares with parts it folded the one that ends t
     expect($probes[4])->toEqual(new Probe(6, false, '{main}', 5, 6))
         ->and($probes[9])->toEqual(new Probe(9, false, '{main}', 10, 11));
 });
+
+it('probes an operation whose left operand PHP folded in the condition that ends the run on the line of its right operand, where PHP computes it', function (string $condition, int $line): void {
+    // php -p: `CONCAT string("1") CV($y)` on the line of `$y`, the folded `[1][0]` a value.
+    $probes = instrumentCode("<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case {$condition}:\n        break;\n}\n")[1];
+    $conditions = array_values(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->lineStart === 5));
+
+    expect($conditions[0]->line)->toBe($line);
+})->with([
+    'a read of a literal array' => ['[1][0] . $y', 5],
+    'a negation' => ['-PHP_INT_SIZE . $y', 5],
+    'a cast' => ['(string) PHP_INT_SIZE . $y', 5],
+    'a chain of concatenations' => ["PHP_INT_SIZE . 'a' . \$y . 'z'", 5],
+    'a read by a key PHP only starts with an integer' => ["'abc'['1x'] . \$y", 5],
+    'a right operand on the next line' => ["[1][0]\n        . \$y", 6],
+    // php -p: `BOOL CV($y)` on the line of `$y`: a folded left side that does not decide leaves the right one.
+    'a short-circuit' => ["[1][0]\n        && \$y", 6],
+    'a ??' => ["[null][0]\n        ?? \$y", 6],
+]);
 
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
@@ -3020,6 +3138,26 @@ it('probes no line past a match where only a part PHP compiles no code for start
     'the class of an instanceof past the match' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n}\n    instanceof A;\n", 6],
     'a literal assigned to an element a match picks' => ["<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = 5;\n", 3],
     'a literal compound-assigned to an element a match picks' => ["<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] .= 'x';\n", 3],
+    'a literal assigned to a variable variable a match names' => ["<?php\n\${match (\$a) { 1 => 'one', default => 'other' }} =\n    'x';\n", 3],
+]);
+
+it('probes the line of a literal ??= assigns to a variable past a match only as the right side of ??=, which PHP evaluates on some paths', function (): void {
+    // php -p: `COALESCE`, then `ASSIGN V6 string("x")` on the line of the variable, which `??=` reads first.
+    [, $probes] = instrumentCode("<?php\n\${match (\$a) { 1 => 'one', default => 'other' }} ??=\n    'x';\n");
+    $probesOfTheLine = array_filter($probes, static fn (Probe $probe): bool => in_array(3, $probe->lines(), true));
+
+    expect($probesOfTheLine)->toEqual([1 => new Probe(3, true, '{main}', 3, 3)]);
+});
+
+it('probes the line past a match where a compound assignment to a variable takes a literal, which it computes there', function (string $source, int $line): void {
+    // php -p: `ASSIGN_OP (CONCAT) V7 string("x")` on the line of `'x'`, after the variable the match names.
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->toContain($line);
+})->with([
+    'a variable variable' => ["<?php\n\${match (\$a) {\n    1 => 'one',\n    default => 'two',\n}} .=\n    'x';\n", 6],
+    'a variable variable on a line' => ["<?php\n\${match (\$a) { 1 => 'one', default => 'two' }} .=\n    'x';\n", 3],
 ]);
 
 it('probes the line past a match where an assignment computes its value, where an operation takes a literal, and where instanceof reads a class from a value', function (): void {
@@ -3210,6 +3348,12 @@ it('leaves the line of the last arm and the one a ternary ends on to their own c
     // php -p: INIT_ARRAY and YIELD on the line of the value, compiled after the key.
     'the key of an array item' => ["<?php\nreturn [match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => 'x'];\n"],
     'the key of a yield' => ["<?php\nfunction g(\$a) { yield match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => 'v'; }\n"],
+    // php -p: `CASE` on the line of the first case, where the switch compares its subject first.
+    'the subject of a switch with a case' => ["<?php\nswitch (match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n    case 'one':\n        break;\n}\n"],
+    'the ternary subject of a switch with a case past it' => ["<?php\nswitch (\$a\n    ? 'x'\n    : 'y') {\n    default:\n    case\n        \$b:\n        break;\n}\n"],
+    // php -p: `FETCH_CLASS` and `INSTANCEOF` on the line of the class, compiled after the value.
+    'an instanceof of a class past it' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n} instanceof\n    \$class;\n"],
+    'a ternary instanceof of a class past it' => ["<?php\nreturn (\$a\n    ? new A()\n    : new B()) instanceof\n    \$o->class;\n"],
 ]);
 
 it('keeps the line of the last arm where PHP compiles right after the value what uses it: a compound assignment to a variable, a `?->`, a key on that line', function (string $source): void {
@@ -3224,6 +3368,13 @@ it('keeps the line of the last arm where PHP compiles right after the value what
     'an element read by a key on that line' => ["<?php\nreturn (match (\$a) {\n    1 => ['k' => 'one'],\n    default => ['k' => 'other'] })['k'];\n"],
     'the key of a destructured item' => ["<?php\n[match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => \$x] = \$source;\n"],
     'the value of an array item' => ["<?php\nreturn ['k' => match (\$a) {\n    1 => 'one',\n    default => 'other',\n}];\n"],
+    // php -p: the `JMP` to the default right after the subject; `CASE` on the line the subject ends, of a case PHP folds to a value.
+    'the subject of a switch with only a default' => ["<?php\nswitch (match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n    default:\n        break;\n}\n"],
+    'the ternary subject of a switch whose first case PHP folds' => ["<?php\nswitch (\$a\n    ? 8\n    : 4) {\n    case PHP_INT_SIZE:\n        break;\n}\n"],
+    'the ternary subject of a switch whose first case is on that line' => ["<?php\nswitch (\$a\n    ? 'x'\n    : 'y') { case \$b:\n        break;\n}\n"],
+    // php -p: `INSTANCEOF` right after the value, of a class on that line or of one by name, which PHP takes as a constant.
+    'a ternary instanceof of a class on that line' => ["<?php\nreturn (\$a\n    ? new A()\n    : new B()) instanceof \$class;\n"],
+    'an instanceof of a class by name past it' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n} instanceof\n    A;\n"],
 ]);
 
 it('leaves the line of the last arm, and the line a ternary or a `??` ends on, to their own code where what uses the value is compiled elsewhere', function (): void {
