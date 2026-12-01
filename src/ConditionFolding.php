@@ -341,7 +341,7 @@ final readonly class ConditionFolding
      * PHP folds a read of an element only where it knows the element, in the operands it evaluates,
      * as it picks them: a key, an int or a string, that a constant array has, or an offset, an int or
      * a string that is one, within a string from its start. A missing key is left to the run, under
-     * `??` too, as a key of another type and a negative offset are.
+     * `??` too, as a key of another type and a negative offset are (see isKnownElement).
      *
      * @throws ConstExprEvaluationException where PHP leaves a read to the run
      */
@@ -367,15 +367,21 @@ final readonly class ConditionFolding
         }
     }
 
+    /**
+     * A key of an array is an int or a string, and an offset an int, or a string that is one, from
+     * the start. What the read itself warns about, a missing key, an offset past the end, a read of
+     * what is neither an array nor a string, the error handler of value() leaves to the run: PHP reads
+     * the left side of a `??` as any other while folding (see shortCircuitOperands).
+     */
     private function isKnownElement(mixed $container, mixed $key): bool
     {
         if (is_array($container)) {
-            return (is_int($key) || is_string($key)) && array_key_exists($key, $container);
+            return is_int($key) || is_string($key);
         }
 
-        $offset = is_string($key) && is_numeric($key) ? $key + 0 : $key;
+        $offset = is_numeric($key) ? 0 + $key : $key;
 
-        return is_string($container) && is_int($offset) && $offset >= 0 && $offset < strlen($container);
+        return is_int($offset) && $offset >= 0;
     }
 
     /**
@@ -420,7 +426,7 @@ final readonly class ConditionFolding
         $decides = match (true) {
             $node instanceof Coalesce => $left !== null,
             $node instanceof BooleanAnd, $node instanceof LogicalAnd => ! $left,
-            default => (bool) $left,
+            default => $left,
         };
 
         if (! $decides) {

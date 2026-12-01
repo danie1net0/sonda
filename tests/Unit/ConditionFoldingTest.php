@@ -275,14 +275,27 @@ it('leaves to the run a read of an element PHP does not know, under ?? too, and 
     'a float offset' => ["'abc'[1.0]"],
     'a string offset that is no int' => ["'abc'['1.0']"],
     'an offset of an int' => ['PHP_INT_MAX[0]'],
+    'a string offset past the string' => ["'abc'['3']"],
+    'an offset right past the string under ??' => ["'abc'[3] ?? 'q'"],
+    'a negative offset under ??' => ["'abc'[-1] ?? 'q'"],
+    'a float offset under ??' => ["'abc'[1.0] ?? 'q'"],
+    'a float key under ??' => ["[1, 2][1.0] ?? 'q'"],
+    'a bool key under ??' => ["[1][false] ?? 'q'"],
+    'an offset of an int under ??' => ["PHP_INT_MAX[0] ?? 'q'"],
+    'a string offset that is no int under ??' => ["'abc'['1.0'] ?? 'q'"],
+    'a read in an operation' => ["'abc'[-1] . 'x'"],
+    'a read in an array' => ["['abc'[-1]][0]"],
+    'a read on the right of &&' => ["(true && 'abc'[-1]) ? 'c' : 'd'"],
+    'a read on the right of ?? after null' => ["null ?? 'abc'[-1]"],
 ]);
 
 it('reads an element PHP does not know only in the operands it evaluates, as it picks them', function (): void {
-    expect(comparedConditions("true ? 'a' : [1][5], false ? [1][5] : 'b', 1 ?? [1][5], (true || [1][5]) ? 'c' : 'd', (false && [1][5]) ? 'e' : 'f', (true or [1][5]) ? 'g' : 'h', (false and [1][5]) ? 'i' : 'j', 'z'", false))->toBe([])
-        ->and(comparedConditions("null ?? [1][5], 'z'", false))->toBe([0 => 'null ?? [1][5]', 1 => "'z'"])
-        ->and(comparedConditions("(false || [1][5]) ? 'c' : 'd', 'z'", false))->toBe([0 => "(false || [1][5]) ? 'c' : 'd'", 1 => "'z'"])
-        ->and(comparedConditions("(true && [1][5]) ? 'c' : 'd', 'z'", false))->toBe([0 => "(true && [1][5]) ? 'c' : 'd'", 1 => "'z'"])
-        ->and(comparedConditions("[[1][5]][0], 'z'", false))->toBe([0 => '[[1][5]][0]', 1 => "'z'"]);
+    expect(comparedConditions("0 ?? 'abc'[-1], 'z'", false))->toBe([])
+        ->and(comparedConditions("true ? 'a' : 'abc'[-1], false ? 'abc'[-1] : 'b', 1 ?? 'abc'[-1], (true || 'abc'[-1]) ? 'c' : 'd', (false && 'abc'[-1]) ? 'e' : 'f', (true or 'abc'[-1]) ? 'g' : 'h', (false and 'abc'[-1]) ? 'i' : 'j', 'z'", false))->toBe([])
+        ->and(comparedConditions("null ?? 'abc'[-1], 'z'", false))->toBe([0 => "null ?? 'abc'[-1]", 1 => "'z'"])
+        ->and(comparedConditions("(false || 'abc'[-1]) ? 'c' : 'd', 'z'", false))->toBe([0 => "(false || 'abc'[-1]) ? 'c' : 'd'", 1 => "'z'"])
+        ->and(comparedConditions("(true && 'abc'[-1]) ? 'c' : 'd', 'z'", false))->toBe([0 => "(true && 'abc'[-1]) ? 'c' : 'd'", 1 => "'z'"])
+        ->and(comparedConditions("['abc'[-1]][0], 'z'", false))->toBe([0 => "['abc'[-1]][0]", 1 => "'z'"]);
 });
 
 it('tells the condition PHP evaluates last while compiling, the one that ends the run of folded ones', function (): void {
