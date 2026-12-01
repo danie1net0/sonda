@@ -2266,12 +2266,12 @@ it('folds the self:: constants of a class in its methods, not in another class, 
                 }
             };
 
-            {p1}return [match ({a}$value{z8}) {
-                self::LOW => {o9}'low'{c},
-                -1 => {o10}'none'{c},
-            }, fn () => {o11}match ({a}$value{z12}) {
-                {o13}self::LOW{c} => {o14}'low'{c},
-                {o15}-1{c} => {o16}'none'{c},
+            {p1}return [{a}match ({a}$value{z8}) {
+                self::LOW => {o10}'low'{c},
+                -1 => {o11}'none'{c},
+            }{z9}, fn () => {o12}match ({a}$value{z13}) {
+                {o14}self::LOW{c} => {o15}'low'{c},
+                {o16}-1{c} => {o17}'none'{c},
             }{c}];
         }
     }
@@ -2281,9 +2281,9 @@ it('folds the self:: constants of a class in its methods, not in another class, 
 
         public function rate($value)
         {
-            {p17}return match ({a}$value{z18}) {
-                {o19}self::LOW{c} => {o20}'low'{c},
-                {o21}-1{c} => {o22}'none'{c},
+            {p18}return match ({a}$value{z19}) {
+                {o20}self::LOW{c} => {o21}'low'{c},
+                {o22}-1{c} => {o23}'none'{c},
             };
         }
     }
@@ -2585,7 +2585,7 @@ it('leaves out of the lines past a match those of the code around the function i
     PHP . "\n"));
 });
 
-it('leaves out of the lines past a match those of nested functions but the first, and of operands evaluated on some paths', function (): void {
+it('leaves out of the lines past a match those inside nested functions, and of operands evaluated on some paths', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     return g(match ($a) { 1 => 1, default => 2 },
@@ -2598,10 +2598,72 @@ it('leaves out of the lines past a match those of nested functions but the first
     match ($a) { 1 => 1, default => 2 };
     PHP . "\n");
 
-    expect($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3, [6]))
+    expect($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3, [5, 6]))
         ->and(instrumentCode("<?php\nreturn \$c ? g(match (\$a) { 1 => 1, default => 2 },\n    \$a) : 0;\n")[1][5])->toEqual(new Probe(3, false, '{main}', 3, 3))
         ->and($code)->toContain(expected("{p1}\$y = match ({a}\$a{z10})"))
         ->and($code)->toContain(expected("{p2}match (\$a) { {o14}1{c} => {o15}1{c}, default => {o16}2{c} };"));
+});
+
+it('probes the line a match ends on where a part of the expression around it starts after the match, not another part', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return match ($a) {
+        1 => 'one',
+        default => 'other',
+    } . 'x';
+    $y = match ($a) {
+        1 => true,
+        default => false,
+    } && $b;
+    $z = match ($a) {
+        1 => 'one',
+        default => 'other',
+    }
+        . 'x';
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return {a}match ($a) {
+        {o4}1{c} => {o5}'one'{c},
+        default => {o6}'other'{c},
+    }{z3} . 'x';
+    {p1}$y = match ({a}$a{z8}) {
+        {o9}1{c} => {o10}true{c},
+        default => {o11}false{c},
+    } && {o7}$b{c};
+    {p2}$z = {a}match ($a) {
+        {o13}1{c} => {o14}'one'{c},
+        default => {o15}'other'{c},
+    }{z12}
+        . 'x';
+    PHP . "\n"))
+        ->and($probes[3])->toEqual(new Probe(5, false, '{main}', 5, 5))
+        ->and($probes[12])->toEqual(new Probe(14, false, '{main}', 14, 14));
+});
+
+it('probes the lines past a match of the expressions an echo goes on with', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    echo match ($a) {
+        1 => 'one',
+        default => 'other',
+    }, "\n";
+    echo match ($a) { 1 => 'one', default => 'other' }
+        , 'z';
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}echo {a}match ({a}$a{z2}) {
+        {o4}1{c} => {o5}'one'{c},
+        default => {o6}'other'{c},
+    }{z3}, "\n";
+    {p1}echo {a}match ({a}$a{z7}) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }{z8}
+        , 'z';
+    PHP . "\n"))
+        ->and($probes[3])->toEqual(new Probe(5, false, '{main}', 5, 5))
+        ->and($probes[8])->toEqual(new Probe(7, false, '{main}', 7, 7));
 });
 
 it('marks the line of the last arm whenever the match runs, where what uses its value is compiled right after it', function (): void {

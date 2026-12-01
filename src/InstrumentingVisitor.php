@@ -1222,16 +1222,45 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function continuationProbe(Match_ $node): void
     {
-        $lines = array_values(array_filter(
-            $this->evaluatedLines($this->evaluationRoot($node), []),
-            static fn (int $line): bool => $line > $node->getEndLine(),
-        ));
+        $lines = $this->continuationLines($node);
 
         if ($lines === []) {
             return;
         }
 
         $this->wrapAfter($this->probe(new Probe($lines[0], false, $this->currentFunction(), $lines[0], $lines[0], array_slice($lines, 1))), $node);
+    }
+
+    /**
+     * The lines where the expression around a match goes on past it: those past the line the match
+     * ends on, and that line too when a part of the expression evaluated whenever it is starts there
+     * after the match. A function in the expression keeps its last line: what uses its value is
+     * compiled there.
+     *
+     * @return list<int>
+     */
+    private function continuationLines(Match_ $node): array
+    {
+        $root = $this->continuationRoot($node);
+        $end = $node->getEndLine();
+        $conditionalLines = [];
+        $parts = [];
+        $this->collectEvaluationLines($root, false, $conditionalLines, $parts);
+        $goesOnOnEndLine = array_any($parts, static fn (Node $part): bool => $part->getStartLine() === $end && $part->getStartFilePos() > $node->getEndFilePos());
+
+        return array_values(array_filter(
+            $this->evaluatedLines($root, [], true),
+            static fn (int $line): bool => $line > $end || ($line === $end && $goesOnOnEndLine),
+        ));
+    }
+
+    /** The part of the code evaluated whenever a match is: an echo goes on into the expressions after it. */
+    private function continuationRoot(Match_ $node): Node
+    {
+        $root = $this->evaluationRoot($node);
+        $parent = $root->getAttribute('parent');
+
+        return $parent instanceof Echo_ ? $parent : $root;
     }
 
     /**
@@ -1777,14 +1806,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The lines a node runs on whenever it is evaluated: not those of nested functions but the first,
-     * nor those only an operand evaluated on some paths holds, unless a part evaluated whenever the
-     * node is starts there, or the line is one of those given.
+     * and the last when asked, nor those only an operand evaluated on some paths holds, unless a part
+     * evaluated whenever the node is starts there, or the line is one of those given.
      *
      * @param list<int> $unconditionalLines
      *
      * @return list<int>
      */
-    private function evaluatedLines(Node $node, array $unconditionalLines): array
+    private function evaluatedLines(Node $node, array $unconditionalLines, bool $keepsFunctionEnds = false): array
     {
         $lines = range($node->getStartLine(), $node->getEndLine());
         $functions = new NodeFinder()->find(
@@ -1793,23 +1822,25 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         );
 
         foreach ($functions as $function) {
-            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1));
+            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1, $keepsFunctionEnds ? -1 : null));
         }
 
         $conditionalLines = [];
-        $this->collectEvaluationLines($node, false, $conditionalLines, $unconditionalLines);
+        $parts = [];
+        $this->collectEvaluationLines($node, false, $conditionalLines, $parts);
+        $partLines = array_map(static fn (Node $part): int => $part->getStartLine(), $parts);
 
-        return array_values(array_diff($lines, array_diff($conditionalLines, $unconditionalLines)));
+        return array_values(array_diff($lines, array_diff($conditionalLines, [...$unconditionalLines, ...$partLines])));
     }
 
     /**
-     * The lines of the operands evaluated only on some paths, and those where a part evaluated
-     * whenever the expression is starts: a line may hold both.
+     * The lines of the operands evaluated only on some paths, and the parts evaluated whenever the
+     * expression is: a line may hold both.
      *
-     * @param list<int> $conditionalLines
-     * @param list<int> $unconditionalLines
+     * @param list<int>  $conditionalLines
+     * @param list<Node> $parts
      */
-    private function collectEvaluationLines(Node $node, bool $isConditional, array &$conditionalLines, array &$unconditionalLines): void
+    private function collectEvaluationLines(Node $node, bool $isConditional, array &$conditionalLines, array &$parts): void
     {
         if ($isConditional) {
             $conditionalLines = [...$conditionalLines, ...range($node->getStartLine(), $node->getEndLine())];
@@ -1817,14 +1848,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $unconditionalLines[] = $node->getStartLine();
+        $parts[] = $node;
 
         foreach ($node->getSubNodeNames() as $name) {
             $child = $node->$name;
 
             foreach (is_array($child) ? $child : [$child] as $item) {
                 if ($item instanceof Node) {
-                    $this->collectEvaluationLines($item, $this->isConditionalOperand($node, $name), $conditionalLines, $unconditionalLines);
+                    $this->collectEvaluationLines($item, $this->isConditionalOperand($node, $name), $conditionalLines, $parts);
                 }
             }
         }
