@@ -9,7 +9,6 @@ on:
       - 'scripts/**'
       - 'tools/**'
       - 'tests/Fixtures/**'
-      - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
       - 'phpstan.neon.dist'
       - 'pint.json'
@@ -18,9 +17,8 @@ on:
       - '.gitattributes'
       - '.gitignore'
       - '.husky/**'
-      - '.github/workflows/semantic-release.yml'
-      - '.github/workflows/dependencies.yml'
-      - '.github/workflows/docs.yml'
+      # Every workflow, those added later too: run-tests.yml itself, and WorkflowCheckoutsTest holds each one.
+      - '.github/workflows/**'
   push:
     branches: [master]
     paths:
@@ -29,7 +27,6 @@ on:
       - 'scripts/**'
       - 'tools/**'
       - 'tests/Fixtures/**'
-      - '.github/workflows/run-tests.yml'
       - 'phpunit.xml.dist'
       - 'phpstan.neon.dist'
       - 'pint.json'
@@ -38,9 +35,8 @@ on:
       - '.gitattributes'
       - '.gitignore'
       - '.husky/**'
-      - '.github/workflows/semantic-release.yml'
-      - '.github/workflows/dependencies.yml'
-      - '.github/workflows/docs.yml'
+      # Every workflow, those added later too: run-tests.yml itself, and WorkflowCheckoutsTest holds each one.
+      - '.github/workflows/**'
 
 # The jobs run composer update with no lock and with the plugins of the packages, and read the repository only: the
 # token gets no permission to write (the annotations of Pint, PHPStan and the problem matchers need none), and no
