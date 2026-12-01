@@ -256,7 +256,7 @@ it("sweeps past what it cannot open, someone else's to remove", function (): voi
     }
 
     expect($left)->toEqualCanonicalizing(['runs-0000000a.lock', basename($runs->path) . '.lock']);
-})->skip(getmyuid() === 0, 'root opens anything');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root opens anything');
 
 it('claims a directory of its own in the work directory, held by its lock until it is removed', function (): void {
     $work = TemporaryDirectory::create();
@@ -336,7 +336,7 @@ it('says so when it cannot open the lock of a run', function (): void {
     } finally {
         chmod($work, 0o700);
     }
-})->skip(getmyuid() === 0, 'root writes anywhere');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
 
 it('names in its lock the file the run generates in the project, which the run removes itself', function (): void {
     $work = TemporaryDirectory::create();

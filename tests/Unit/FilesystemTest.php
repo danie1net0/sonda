@@ -64,12 +64,12 @@ it('refuses a directory open to other users', function (): void {
 it('refuses a directory of another user', function (): void {
     expect(fn () => Filesystem::privateDirectory('/usr'))
         ->toThrow(RuntimeException::class, 'The directory /usr must belong to the current user and be private: chmod 700 on it fixes that.');
-})->skip(getmyuid() === 0, 'root owns everything');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root owns everything');
 
 it('fails when the directory cannot be created', function (): void {
     expect(fn () => Filesystem::privateDirectory('/usr/sonda-cannot-create'))
         ->toThrow(RuntimeException::class, 'The directory /usr/sonda-cannot-create could not be created.');
-})->skip(getmyuid() === 0, 'root creates anywhere');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root creates anywhere');
 
 it('refuses a directory other users can enter', function (): void {
     $directory = TemporaryDirectory::create() . '/enterable';
@@ -97,7 +97,7 @@ it('fails when a directory cannot be ensured, without letting the warning throug
     expect(fn () => Filesystem::ensureDirectory('/usr/sonda-cannot-ensure'))
         ->toThrow(RuntimeException::class, 'The directory /usr/sonda-cannot-ensure could not be created.')
         ->and(error_get_last())->toBeNull();
-})->skip(getmyuid() === 0, 'root creates anywhere');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root creates anywhere');
 
 it('makes a path absolute under a base, leaving an absolute one as it is', function (string $path, string $absolute): void {
     expect(Filesystem::absolute($path, '/project'))->toBe($absolute);
@@ -245,7 +245,7 @@ it('refuses to write where the directory cannot be written, instead of falling b
     }
 
     expect(scandir($directory))->toBe(['.', '..']);
-})->skip(getmyuid() === 0, 'root writes anywhere');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
 
 it('removes a link to a directory as a link, leaving the directory it points to', function (): void {
     $outside = TemporaryDirectory::create();

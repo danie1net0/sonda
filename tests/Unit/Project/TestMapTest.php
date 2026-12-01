@@ -71,7 +71,7 @@ it('starts empty when the file cannot be read', function (): void {
     }
 
     expect($sources)->toBe([]);
-})->skip(getmyuid() === 0, 'root reads anything');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root reads anything');
 
 it('saves and loads a map, leaving no temporary file behind', function (): void {
     $directory = TemporaryDirectory::create();

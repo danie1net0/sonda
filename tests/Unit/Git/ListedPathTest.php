@@ -108,7 +108,7 @@ it('keeps the name in a directory it cannot list, and keeps quiet about it', fun
     } finally {
         chmod($root . '/locked', 0755);
     }
-})->skip(getmyuid() === 0, 'root lists anything');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root lists anything');
 
 it('compares names under normalization with intl, and by inode alone without it', function (): void {
     $root = realpath(TemporaryDirectory::create());
