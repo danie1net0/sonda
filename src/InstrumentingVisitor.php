@@ -1247,22 +1247,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The expression around a match goes on past it, whenever the match gives a value. A line where a
      * part of that expression starts runs as the evaluation gets to that part: a probe right after the
      * match, the closest point before it that leaves the part alone, runs with it. A line where no part
-     * starts, a closing parenthesis or the end of a nested function, holds what PHP compiles after the
-     * parts before it, which runs once they gave their values: a probe after the expression runs with
-     * it, and not when one of those parts throws. php-code-coverage counts those lines with the first
-     * line of the statement, which an arm on that line takes into its own branch.
+     * starts, a line of closing parentheses or brackets, holds no code: PHP compiles nothing there.
+     * Only the line where a nested function ends does, where PHP goes on with the code after the
+     * function, which runs once the parts before it gave their values: a probe after the expression
+     * runs with it, and not when one of those parts throws. php-code-coverage counts those lines with
+     * the first line of the statement, which an arm on that line takes into its own branch.
      */
     private function continuationProbe(Match_ $node): void
     {
         $root = $this->continuationRoot($node);
-        $partLines = $this->laterPartLines($root, $node);
-        $lines = array_filter(
-            $this->evaluatedLines($root, [], true),
-            static fn (int $line): bool => $line > $node->getEndLine() || in_array($line, $partLines, true),
-        );
+        $parts = $this->evaluatedParts($root);
+        $partLines = $this->laterPartLines($parts, $node);
 
-        $this->lineProbeAfter(array_values(array_intersect($lines, $partLines)), $node);
-        $this->lineProbeAfter(array_values(array_diff($lines, $partLines)), $this->continuationTarget($root, $node));
+        $this->lineProbeAfter($partLines, $node);
+        $this->lineProbeAfter(array_values(array_diff($this->laterFunctionEnds($parts, $node), $partLines)), $this->continuationTarget($root, $node));
+    }
+
+    /**
+     * The parts of a node evaluated whenever it is: not those of an operand evaluated on some paths,
+     * nor those inside a nested function or class.
+     *
+     * @return list<Node>
+     */
+    private function evaluatedParts(Node $node): array
+    {
+        $conditionalLines = [];
+        $parts = [];
+        $this->collectEvaluationLines($node, false, $conditionalLines, $parts);
+
+        return $parts;
     }
 
     /**
@@ -1270,16 +1283,55 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * the match, from the line the match ends on, where the expression goes on after it. On the line a
      * match on a single line ends, which runs with the match, a part may come before it.
      *
-     * @return array<int, int>
+     * @param list<Node> $parts
+     *
+     * @return list<int>
      */
-    private function laterPartLines(Node $root, Match_ $node): array
+    private function laterPartLines(array $parts, Match_ $node): array
     {
-        $conditionalLines = [];
-        $parts = [];
-        $this->collectEvaluationLines($root, false, $conditionalLines, $parts);
-        $lines = array_map(static fn (Node $part): int => $part->getStartLine(), $parts);
+        $lines = [];
 
-        return array_filter($lines, static fn (int $line): bool => $line >= $node->getEndLine() && $line > $node->getStartLine());
+        foreach ($parts as $part) {
+            $lines[$part->getStartLine()] = $part->getStartLine();
+        }
+
+        ksort($lines);
+
+        return array_values(array_filter($lines, static fn (int $line): bool => $line >= $node->getEndLine() && $line > $node->getStartLine()));
+    }
+
+    /**
+     * The lines past a match where a function nested in the expression around it ends, as PHP sees
+     * it: the code PHP compiles after the function, the rest of the expression, takes its line.
+     *
+     * @param list<Node> $parts
+     *
+     * @return list<int>
+     */
+    private function laterFunctionEnds(array $parts, Match_ $node): array
+    {
+        $lines = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof Closure || $part instanceof ArrowFunction) {
+                $lines[] = $this->functionEndLine($part);
+            }
+        }
+
+        return array_values(array_unique(array_filter($lines, static fn (int $line): bool => $line > $node->getEndLine())));
+    }
+
+    /**
+     * The line PHP ends a nested function on: that of the `}` of a closure, and for an arrow function,
+     * which the parser ends only when it reads the token after its expression, the line of that token.
+     */
+    private function functionEndLine(Closure|ArrowFunction $function): int
+    {
+        if ($function instanceof Closure) {
+            return $function->getEndLine();
+        }
+
+        return $this->tokens[$this->nextSignificantToken($function->getEndTokenPos())]->line;
     }
 
     /**
@@ -2017,14 +2069,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The lines a node runs on whenever it is evaluated: not those of nested functions but the first,
-     * and the last when asked, nor those only an operand evaluated on some paths holds, unless a part
+     * nor those only an operand evaluated on some paths holds, unless a part
      * evaluated whenever the node is starts there, or the line is one of those given.
      *
      * @param list<int> $unconditionalLines
      *
      * @return list<int>
      */
-    private function evaluatedLines(Node $node, array $unconditionalLines, bool $keepsFunctionEnds = false): array
+    private function evaluatedLines(Node $node, array $unconditionalLines): array
     {
         $lines = range($node->getStartLine(), $node->getEndLine());
         $functions = new NodeFinder()->find(
@@ -2033,7 +2085,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         );
 
         foreach ($functions as $function) {
-            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1, $keepsFunctionEnds ? -1 : null));
+            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1));
         }
 
         $conditionalLines = [];
@@ -2060,6 +2112,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $parts[] = $node;
+
+        if ($node instanceof FunctionLike || $node instanceof ClassLike) {
+            return;
+        }
 
         foreach ($node->getSubNodeNames() as $name) {
             $child = $node->$name;

@@ -37,10 +37,14 @@ The limits found so far; an issue is welcome for any other.
   the expression around a `match` starts, past the `match` or on the line it ends, as run once the
   `match` gives its value: that line shows as covered even when an operand between the `match` and
   that part throws first, and as uncovered when a `?->` before the `match` skips it and the
-  expression goes on. A line of closing parentheses or brackets counts once the whole expression
-  gives its value, except where the expression must stay a variable or a reference (the array of a
-  `foreach` by reference, an `unset()`, what a function returns by reference) or gives no value
-  back (`throw`, `exit`, `yield`): there it counts with the `match` too.
+  expression goes on. A line that holds only closing parentheses or brackets has no code: PHP
+  compiles nothing there, so Sonda, like PCOV, never counts it as run (php-code-coverage may still
+  list it, as uncovered). The line where a closure nested in the expression ends, or the line of
+  the token that follows a nested arrow function, holds the code PHP compiles after that function:
+  it counts once the whole expression gives its value, except where the expression must stay a
+  variable or a reference (the array of a `foreach` by reference, an `unset()`, what a function
+  returns by reference) or gives no value back (`throw`, `exit`, `yield`): there it counts with the
+  `match` too.
 - **Another stream wrapper for files.** PHP reads the instrumented code under the name of the
   original file, so reflection and stack traces show the file of the project. Where another stream
   wrapper answers for `file://` (the one of `dg/bypass-finals`, for example), the instrumented

@@ -2758,14 +2758,15 @@ it('probes the lines past a match of the expressions an echo goes on with', func
         ->and($probes[8])->toEqual(new Probe(7, false, '{main}', 7, 7));
 });
 
-it('probes the lines past a match where no part starts after the code around it, and runs that probe only once that code gives its value', function (): void {
+it('probes the line past a match where a nested function ends after the code around it, and runs that probe only once that code gives its value', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     $a = 0;
     return implode('', [match ($a) {
         0 => 'zero',
         default => 'other',
-    }, intdiv(1, $a)
+    }, intdiv(1, $a), function () {
+    }
     ]);
     PHP . "\n");
 
@@ -2775,7 +2776,8 @@ it('probes the lines past a match where no part starts after the code around it,
     {p1}return {a}implode('', [{a}match ({a}$a{z2}) {
         {o5}0{c} => {o6}'zero'{c},
         default => {o7}'other'{c},
-    }{z3}, intdiv(1, $a)
+    }{z3}, intdiv(1, $a), function () {
+    {p8}}
     ]){z4};
     PHP . "\n"))
         ->and($probes[3])->toEqual(new Probe(6, false, '{main}', 6, 6))
@@ -2788,129 +2790,176 @@ it('probes the lines past a match where no part starts after the code around it,
 it('probes those lines right after the match where the code around it must stay a variable or a reference, or gives no value back', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php
-    foreach ($lists[match ($a) { 1 => 'one', default => 'other' }
+    foreach ($lists[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
         ] as &$value) {
     }
-    foreach ($lists[match ($a) { 1 => 'one', default => 'other' }
+    foreach ($lists[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
         ] as $value) {
     }
-    foreach ($items as $map[match ($a) { 1 => 'one', default => 'other' }
+    foreach ($items as $map[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
         ]) {
     }
-    unset($map[match ($a) { 1 => 'one', default => 'other' }
+    unset($map[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
         ]);
-    return $map[match ($a) { 1 => 'one', default => 'other' }
+    return $map[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
         ];
     function &reference(array &$map, $a)
     {
-        return $map[match ($a) { 1 => 'one', default => 'other' }
+        return $map[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
             ];
     }
     function value(array $map, $a)
     {
-        static $first = [match ($a) { 1 => 'one', default => 'other' }
+        static $first = [match ($a) { 1 => 'one', default => 'other' }, fn () => 1
             ];
 
-        return $map[match ($a) { 1 => 'one', default => 'other' }
+        return $map[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
             ];
     }
-    $reference = fn &(array &$map) => $map[match ($a) { 1 => 'one', default => 'other' }
+    $reference = fn &(array &$map) => $map[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
         ];
-    $value = fn (array $map) => $map[match ($a) { 1 => 'one', default => 'other' }
+    $value = fn (array $map) => $map[match ($a) { 1 => 'one', default => 'other' }][fn () => 1
         ];
     function generate($a)
     {
-        yield [match ($a) { 1 => 'one', default => 'other' }
+        yield [match ($a) { 1 => 'one', default => 'other' }, fn () => 1
             ];
-        yield from [match ($a) { 1 => 'one', default => 'other' }
+        yield from [match ($a) { 1 => 'one', default => 'other' }, fn () => 1
             ];
     }
-    echo match ($a) { 1 => 'one', default => 'other' }, implode('', ['x'
+    echo match ($a) { 1 => 'one', default => 'other' }, implode('', ['x', fn () => 1
         ]);
-    echo 'x', implode('', [match ($a) { 1 => 'one', default => 'other' }
+    echo 'x', implode('', [match ($a) { 1 => 'one', default => 'other' }, fn () => 1
         ]);
-    throw new Exception(match ($a) { 1 => 'one', default => 'other' }
+    throw new Exception(match ($a) { 1 => 'one', default => 'other' }, fn () => 1
         );
-    exit(match ($a) { 1 => 'one', default => 'other' }
-        );
+    exit([match ($a) { 1 => 'one', default => 'other' }, fn () => 1
+        ]);
     PHP . "\n");
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}foreach ($lists[{a}match ({a}$a{z12}) { {o14}1{c} => {o15}'one'{c}, default => {o16}'other'{c} }{z13}
+    {p0}foreach ($lists[{a}match ({a}$a{z12}) { {o14}1{c} => {o15}'one'{c}, default => {o16}'other'{c} }{z13}][fn () => {o17}1{c}
         ] as &$value) {
     {p11}}
-    {p1}foreach ({a}$lists[match ({a}$a{z18}) { {o20}1{c} => {o21}'one'{c}, default => {o22}'other'{c} }
-        ]{z19} as $value) {
-    {p17}}
-    {p2}foreach ($items as $map[{a}match ({a}$a{z24}) { {o26}1{c} => {o27}'one'{c}, default => {o28}'other'{c} }{z25}
+    {p1}foreach ({a}$lists[match ({a}$a{z19}) { {o21}1{c} => {o22}'one'{c}, default => {o23}'other'{c} }][fn () => {o24}1{c}
+        ]{z20} as $value) {
+    {p18}}
+    {p2}foreach ($items as $map[{a}match ({a}$a{z26}) { {o28}1{c} => {o29}'one'{c}, default => {o30}'other'{c} }{z27}][fn () => {o31}1{c}
         ]) {
-    {p23}}
-    {p3}unset($map[{a}match ({a}$a{z29}) { {o31}1{c} => {o32}'one'{c}, default => {o33}'other'{c} }{z30}
+    {p25}}
+    {p3}unset($map[{a}match ({a}$a{z32}) { {o34}1{c} => {o35}'one'{c}, default => {o36}'other'{c} }{z33}][fn () => {o37}1{c}
         ]);
-    {p4}return {a}$map[match ({a}$a{z34}) { {o36}1{c} => {o37}'one'{c}, default => {o38}'other'{c} }
-        ]{z35};
+    {p4}return {a}$map[match ({a}$a{z38}) { {o40}1{c} => {o41}'one'{c}, default => {o42}'other'{c} }][fn () => {o43}1{c}
+        ]{z39};
     function &reference(array &$map, $a)
     {
-        {p39}return $map[{a}match ({a}$a{z40}) { {o42}1{c} => {o43}'one'{c}, default => {o44}'other'{c} }{z41}
+        {p44}return $map[{a}match ({a}$a{z45}) { {o47}1{c} => {o48}'one'{c}, default => {o49}'other'{c} }{z46}][fn () => {o50}1{c}
             ];
     }
     function value(array $map, $a)
     {
-        {p45}static $first = [{a}match ({a}$a{z47}) { {o49}1{c} => {o50}'one'{c}, default => {o51}'other'{c} }{z48}
+        {p51}static $first = [{a}match ({a}$a{z53}) { {o55}1{c} => {o56}'one'{c}, default => {o57}'other'{c} }{z54}, fn () => {o58}1{c}
             ];
 
-        {p46}return {a}$map[match ({a}$a{z52}) { {o54}1{c} => {o55}'one'{c}, default => {o56}'other'{c} }
-            ]{z53};
+        {p52}return {a}$map[match ({a}$a{z59}) { {o61}1{c} => {o62}'one'{c}, default => {o63}'other'{c} }][fn () => {o64}1{c}
+            ]{z60};
     }
-    {p5}$reference = @function &(array &$map) use ($a) { {p57} return  $map[{a}match ({a}$a{z58}) { {o60}1{c} => {o61}'one'{c}, default => {o62}'other'{c} }{z59}
+    {p5}$reference = @function &(array &$map) use ($a) { {p65} return  $map[{a}match ({a}$a{z66}) { {o68}1{c} => {o69}'one'{c}, default => {o70}'other'{c} }{z67}][fn () => {o71}1{c}
         ]; };
-    {p6}$value = fn (array $map) => {o63}{a}$map[match ({a}$a{z64}) { {o66}1{c} => {o67}'one'{c}, default => {o68}'other'{c} }
-        ]{z65}{c};
+    {p6}$value = fn (array $map) => {o72}{a}$map[match ({a}$a{z73}) { {o75}1{c} => {o76}'one'{c}, default => {o77}'other'{c} }][fn () => {o78}1{c}
+        ]{z74}{c};
     function generate($a)
     {
-        {p69}yield [{a}match ({a}$a{z71}) { {o73}1{c} => {o74}'one'{c}, default => {o75}'other'{c} }{z72}
+        {p79}yield [{a}match ({a}$a{z81}) { {o83}1{c} => {o84}'one'{c}, default => {o85}'other'{c} }{z82}, fn () => {o86}1{c}
             ];
-        {p70}yield from [{a}match ({a}$a{z76}) { {o78}1{c} => {o79}'one'{c}, default => {o80}'other'{c} }{z77}
+        {p80}yield from [{a}match ({a}$a{z87}) { {o89}1{c} => {o90}'one'{c}, default => {o91}'other'{c} }{z88}, fn () => {o92}1{c}
             ];
     }
-    {p7}echo match ({a}$a{z81}) { {o83}1{c} => {o84}'one'{c}, default => {o85}'other'{c} }, {a}implode('', ['x'
-        ]){z82};
-    {p8}echo 'x', {a}implode('', [match ({a}$a{z86}) { {o88}1{c} => {o89}'one'{c}, default => {o90}'other'{c} }
-        ]){z87};
-    {p9}throw new Exception({a}match ({a}$a{z91}) { {o93}1{c} => {o94}'one'{c}, default => {o95}'other'{c} }{z92}
+    {p7}echo match ({a}$a{z93}) { {o95}1{c} => {o96}'one'{c}, default => {o97}'other'{c} }, {a}implode('', ['x', fn () => {o98}1{c}
+        ]){z94};
+    {p8}echo 'x', {a}implode('', [match ({a}$a{z99}) { {o101}1{c} => {o102}'one'{c}, default => {o103}'other'{c} }, fn () => {o104}1{c}
+        ]){z100};
+    {p9}throw new Exception({a}match ({a}$a{z105}) { {o107}1{c} => {o108}'one'{c}, default => {o109}'other'{c} }{z106}, fn () => {o110}1{c}
         );
-    {p10}exit({a}match ({a}$a{z96}) { {o98}1{c} => {o99}'one'{c}, default => {o100}'other'{c} }{z97}
-        );
+    {p10}exit([{a}match ({a}$a{z111}) { {o113}1{c} => {o114}'one'{c}, default => {o115}'other'{c} }{z112}, fn () => {o116}1{c}
+        ]);
     PHP . "\n"));
 });
 
 it('wraps the code around a match outside the edits the code makes at its start or end, inside those of its statement', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php
-    if ($o?->f(match ($a) { 1 => 'one', default => 'other' }
-        )) {
+    if ($o?->f(match ($a) { 1 => 'one', default => 'other' }, function () {
+    })) {
     }
-    return g(match ($a) { 1 => 'one', default => 'other' }
-        )
+    return g(match ($a) { 1 => 'one', default => 'other' }, function () {
+    })
         && $b;
-    return g(match ($a) { 1 => 'one', default => 'other' }
-        )
+    return g(match ($a) { 1 => 'one', default => 'other' }, function () {
+    })
         ?? 'z';
     PHP . "\n", strict: true);
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if ({a}\Sonda\Hits::nullsafe('f', 5, 6, $o)?->f(match ({a}$a{z7}) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }
-        ){z8}) {
+    {p0}if ({a}\Sonda\Hits::nullsafe('f', 5, 6, $o)?->f(match ({a}$a{z7}) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }, function () {
+    {p12}}){z8}) {
     {p3}} else { {p4} }
-    {p1}return {a}{s13:false}g(match ({a}$a{z14}) { {o16}1{c} => {o17}'one'{c}, default => {o18}'other'{c} }
-        ))
-        && {o12}$b{c}{z15};
-    {p2}return {a}{a}g(match ({a}$a{z21}) { {o23}1{c} => {o24}'one'{c}, default => {o25}'other'{c} }
-        )
-        ?? {o20}'z'{c}{z19}{z22};
+    {p1}return {a}{s14:false}g(match ({a}$a{z15}) { {o17}1{c} => {o18}'one'{c}, default => {o19}'other'{c} }, function () {
+    {p20}}))
+        && {o13}$b{c}{z16};
+    {p2}return {a}{a}g(match ({a}$a{z23}) { {o25}1{c} => {o26}'one'{c}, default => {o27}'other'{c} }, function () {
+    {p28}})
+        ?? {o22}'z'{c}{z21}{z24};
     PHP . "\n"));
+});
+
+it('probes no line past a match that holds only closing parentheses or brackets, where PHP compiles nothing', function (string $source): void {
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->not->toContain(3);
+})->with([
+    'a call' => ["<?php\nreturn g(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
+    'a method call' => ["<?php\nreturn \$o->m(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
+    'a new' => ["<?php\nreturn new A(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
+    'an array' => ["<?php\nreturn [\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    ];\n"],
+    'an element' => ["<?php\nreturn \$list[match (\$a) { 1 => 'one', default => 'other' }\n    ];\n"],
+    'an isset' => ["<?php\nreturn isset(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
+    'an empty' => ["<?php\nreturn empty(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
+    'an unset' => ["<?php\nunset(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
+    'a throw' => ["<?php\nthrow new Exception(match (\$a) { 1 => 'one', default => 'other' }\n    );\n"],
+    'a yield' => ["<?php\nfunction g(\$a) { yield [match (\$a) { 1 => 'one', default => 'other' }\n    ];\n}\n"],
+    'the array of a foreach' => ["<?php\nforeach (\$lists[match (\$a) { 1 => 'one', default => 'other' }\n    ] as &\$value) {\n}\n"],
+    'the target of a foreach' => ["<?php\nforeach (\$items as \$map[match (\$a) { 1 => 'one', default => 'other' }\n    ]) {\n}\n"],
+    'an argument by reference' => ["<?php\nsort(\$lists[match (\$a) { 1 => 'one', default => 'other' }\n    ]);\n"],
+]);
+
+it('probes the line past a match where a nested closure ends, and the one of the token after an arrow function, where PHP compiles the code after it', function (): void {
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    return g(match ($a) { 1 => 'one', default => 'other' }, function () {
+        return 'f';
+    }
+    );
+    return g(match ($a) { 1 => 'one', default => 'other' }, fn () =>
+        'f'
+    );
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return {a}g(match ({a}$a{z2}) { {o4}1{c} => {o5}'one'{c}, default => {o6}'other'{c} }, function () {
+        {p7}return 'f';
+    }
+    ){z3};
+    {p1}return {a}g(match ({a}$a{z8}) { {o10}1{c} => {o11}'one'{c}, default => {o12}'other'{c} }, fn () =>
+        {o13}'f'{c}
+    ){z9};
+    PHP . "\n"))
+        ->and($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and($probes[9])->toEqual(new Probe(8, false, '{main}', 8, 8));
 });
 
 it('keeps a foreach by reference over an element a match picks working on the array itself', function (): void {
@@ -3025,16 +3074,16 @@ it('keeps the line of the last arm, and the line a ternary or a `??` ends on, wh
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}[{a}match ({a}$status{z1}) {
-        {o4}1{c} => {o5}'a'{c},
-        default => {o6}'b'{c} }{z2} . 'x', ({a}$a
-        ? {o8}'x'{c}
-        : {o9}'y'{c}{z7}) . 'z', ({a}$b
-        ?? {o11}'y'{c}{z10}) . 'z', match ({a}$status{z13}) {
-        {o14}1{c} => {o15}'a'{c},
-        default => {o16}'b'{c},
+    {p0}return [{a}match ({a}$status{z1}) {
+        {o3}1{c} => {o4}'a'{c},
+        default => {o5}'b'{c} }{z2} . 'x', ({a}$a
+        ? {o7}'x'{c}
+        : {o8}'y'{c}{z6}) . 'z', ({a}$b
+        ?? {o10}'y'{c}{z9}) . 'z', match ({a}$status{z12}) {
+        {o13}1{c} => {o14}'a'{c},
+        default => {o15}'b'{c},
     }
-        && {o12}$c{c}]{z3};
+        && {o11}$c{c}];
     PHP . "\n"));
 });
 
