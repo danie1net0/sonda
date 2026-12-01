@@ -1929,6 +1929,76 @@ it('leaves as written a condition PHP folds by the integer its string offset sta
         ->and($code)->toContain("'abc'[1] . 'abc'[0] => ");
 });
 
+it('gives as the integer PHP folds it by a key in the parts PHP folds of the condition that ends the run, and leaves the others as written: the copy warns where the original does', function (string $condition): void {
+    $warnings = static function (string $code): array {
+        $messages = [];
+        set_error_handler(static function (int $level, string $message) use (&$messages): bool {
+            $messages[] = $message;
+
+            return true;
+        });
+
+        ob_start();
+
+        try {
+            (static function (string $__code): void {
+                eval('?>' . $__code);
+            })($code);
+        } finally {
+            ob_end_clean();
+            restore_error_handler();
+        }
+
+        return $messages;
+    };
+    $source = <<<PHP
+    <?php
+    \$object = new class { public \$b = 'p'; };
+    \$match = static fn (\$v, \$y, \$k = 0) => match (\$v) {
+        1 => 'one',
+        {$condition} => 'x',
+        'abc'['2z'] . \$y => 'z',
+        default => 'none',
+    };
+    \$switch = static function (\$v, \$y, \$k = 0) use (\$object) {
+        switch (\$v) {
+            case 1:
+                return 'one';
+            case {$condition}:
+                return 'x';
+            case 'abc'['2z'] . \$y:
+                return 'z';
+        }
+
+        return 'none';
+    };
+    echo \$match(0, 'y'), \$match(0, null), \$switch(0, 'y'), \$switch(0, null);
+    PHP . "\n";
+
+    foreach ([false, true] as $strict) {
+        [$code] = instrumentCode($source, $strict);
+
+        expect($warnings(withRunnableProbes($code)))->toBe($warnings($source));
+    }
+})->with([
+    'a concatenation' => ["'abc'['1x'] . \$y"],
+    'a key of code the copy would probe' => ["'abc'[\$k === 0 ? '1x' : '2x'] . 'abc'[true ? '1x' : '2x'] . \$y"],
+    'a ternary of a variable condition' => ["(\$y ? 'abc'['1x'] : 'abc'['2x'])"],
+    'a short ternary' => ["(\$y ?: 'abc'['1x'])"],
+    'a ternary of a constant condition' => ["('abc'['1x'] ? \$y : 2)"],
+    'a ternary of a constant condition that picks the else' => ["('abc'['0x'] === 'z' ? 2 : 'abc'['1x'] . \$y)"],
+    'a ?? of a variable left side' => ["\$y ?? 'abc'['1x']"],
+    'a ?? of a null left side' => ["null ?? 'abc'['1x'] . \$y"],
+    'a key of a variable' => ["\$k['abc'['1x']]"],
+    'a property' => ["\$object->{'abc'['1x']}"],
+    'a property after ?->' => ["\$object?->{'abc'['1x']}"],
+    'a negation' => ["-'012'['1x'] . \$y"],
+    'a cast' => ["(int) 'abc'['1x'] . \$y"],
+    'an && whose left side does not decide' => ["(true && 'abc'['1x']) . \$y"],
+    'a call, which PHP does not fold through' => ["strval('abc'['1x']) . \$y"],
+    'isset, which PHP does not fold through' => ["isset(\$y['abc'['1x']])"],
+]);
+
 it('keeps the lines of a key on several lines it gives as the integer PHP folds it by: the code after it keeps its lines', function (): void {
     $source = <<<'PHP'
     <?php

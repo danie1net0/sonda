@@ -38,16 +38,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
 
-    /**
-     * The nodes PHP folds the parts of while it evaluates the conditions of a switch or a match ahead
-     * (php -p shows a folded constant under them on the line of the subject): not `@`, `print`,
-     * `isset()`, `instanceof`, an assignment, an increment, a call, whose parts keep their lines.
-     */
-    private const array FOLDED_THROUGH = [
-        BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Cast::class,
-        Ternary::class, ArrayDimFetch::class, PropertyFetch::class, NullsafePropertyFetch::class,
-    ];
-
     /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
     private const array EVALUATED_AHEAD = [
         Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
@@ -825,7 +815,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $comparisons = $this->conditionFolding()->switchComparisons($conditions);
-        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, true), $node->cond);
+        $lastEvaluated = $this->conditionFolding()->lastEvaluated($conditions, true);
+        $this->keepFoldingLine($comparisons, $lastEvaluated, $node->cond);
+        $this->foldLeadingIntegerOffsets($conditions, $lastEvaluated);
 
         foreach ($cases as $index => $case) {
             $this->leaveFoldedAlone($conditions[$index], $comparisons[$index] ?? null);
@@ -852,11 +844,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A condition PHP folds is left alone, its operands included: it runs on the line of the switch
-     * or match, which has a probe of its own, but for the literal it may come down to. PHP folds it
-     * only in a run of conditions it folds from the first one on, which a probe around a condition
-     * before it ends in the copy: there PHP compiles it as written, and a read of a string by an
-     * offset its key only starts with warns, where the folding is silent. The key becomes the integer
-     * PHP folds it by, which gives the same value without the warning.
+     * or match, which has a probe of its own, but for the literal it may come down to.
      */
     private function leaveFoldedAlone(Expr $condition, ?Expr $compared): void
     {
@@ -865,11 +853,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->leaveAlone($condition);
+    }
 
-        $offsets = $this->conditionFolding()->leadingIntegerOffsets($condition);
+    /**
+     * PHP folds the conditions of a switch or a match in a run from the first one on, and the parts
+     * it can of the one that ends the run, which a probe around a condition before them ends in the
+     * copy: there PHP compiles them as written, and a read of a string by an offset its key only
+     * starts with warns, where the folding is silent. The key becomes the integer PHP folds it by,
+     * which gives the same value without the warning, left alone.
+     *
+     * @param list<Expr> $conditions
+     */
+    private function foldLeadingIntegerOffsets(array $conditions, int $lastEvaluated): void
+    {
+        foreach (array_slice($conditions, 0, $lastEvaluated + 1) as $condition) {
+            $offsets = $this->conditionFolding()->leadingIntegerOffsets($condition);
 
-        foreach ($offsets as $key) {
-            $this->replace($key, (string) $offsets[$key]);
+            foreach ($offsets as $key) {
+                $this->leaveAlone($key);
+                $this->replace($key, (string) $offsets[$key]);
+            }
         }
     }
 
@@ -1292,7 +1295,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->continuationProbe($node);
 
         $comparisons = $this->conditionFolding()->matchComparisons($conditions);
-        $this->keepFoldingLine($comparisons, $this->conditionFolding()->lastEvaluated($conditions, false), $node->cond);
+        $lastEvaluated = $this->conditionFolding()->lastEvaluated($conditions, false);
+        $this->keepFoldingLine($comparisons, $lastEvaluated, $node->cond);
+        $this->foldLeadingIntegerOffsets($conditions, $lastEvaluated);
         $index = 0;
 
         foreach ($node->arms as $arm) {
@@ -1784,7 +1789,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $this->foldingLine;
         }
 
-        if (array_any(self::FOLDED_THROUGH, static fn (string $kind): bool => $expression instanceof $kind)) {
+        if (array_any(ConditionFolding::FOLDED_THROUGH, static fn (string $kind): bool => $expression instanceof $kind)) {
             return $this->firstCodeLine($expression);
         }
 
