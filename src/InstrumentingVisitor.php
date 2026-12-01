@@ -38,6 +38,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
 
+    /**
+     * The nodes PHP folds the parts of while it evaluates the conditions of a switch or a match ahead
+     * (php -p shows a folded constant under them on the line of the subject): not `@`, `print`,
+     * `isset()`, `instanceof`, an assignment, an increment, a call, whose parts keep their lines.
+     */
+    private const array FOLDED_THROUGH = [
+        BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Cast::class,
+        Ternary::class, ArrayDimFetch::class, PropertyFetch::class, NullsafePropertyFetch::class,
+    ];
+
     /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
     private const array EVALUATED_AHEAD = [
         Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
@@ -1732,12 +1742,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
-     * cast, an increment and the like take the line of their operand, a ternary or an instanceof that
+     * cast, an increment and the like take the line of their operand, `@` that of the start of its
+     * operand, where it begins to silence it (`BEGIN_SILENCE`), a ternary or an instanceof that
      * of its first operand, `isset()` and `empty()` that of their first one too, a `?->` that of what
      * it reads first, an assignment by reference that of what it refers to, which it reads before it
      * writes (`ASSIGN_REF` there). A plain variable gives no code of its own: the code that reads it does, on the
      * line of what comes after it. In a condition PHP compares with parts it folded, those parts are
-     * on the line PHP gives them (see keepFoldingLine).
+     * on the line PHP gives them (see keepFoldingLine), as far as PHP folds through what holds them.
      */
     private function compiledLine(Expr $expression): int
     {
@@ -1745,9 +1756,34 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $this->foldingLine;
         }
 
+        if (array_any(self::FOLDED_THROUGH, static fn (string $kind): bool => $expression instanceof $kind)) {
+            return $this->firstCodeLine($expression);
+        }
+
+        return $this->lineOutOfFolding($expression);
+    }
+
+    /**
+     * PHP folds nothing under a node it does not fold through while compiling a condition: there,
+     * every part keeps its own line.
+     */
+    private function lineOutOfFolding(Expr $expression): int
+    {
+        $foldingLine = $this->foldingLine;
+        $this->foldingLine = null;
+        $line = $this->firstCodeLine($expression);
+        $this->foldingLine = $foldingLine;
+
+        return $line;
+    }
+
+    /** The line of the first code an expression gives, by its kind (see compiledLine). */
+    private function firstCodeLine(Expr $expression): int
+    {
         return match (true) {
+            $expression instanceof ErrorSuppress => $expression->expr->getStartLine(),
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
-            $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Clone_, $expression instanceof Print_,
+            $expression instanceof Cast, $expression instanceof Clone_, $expression instanceof Print_,
             $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
             $expression instanceof PreInc, $expression instanceof PreDec, $expression instanceof PostInc, $expression instanceof PostDec,
             $expression instanceof NullsafePropertyFetch, $expression instanceof NullsafeMethodCall => $this->compiledLine($expression->var),
@@ -1834,10 +1870,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $this->compiledLine($element->dim);
     }
 
-    /** What PHP reads an element of with its key alone: what gives no code of its own, and `$GLOBALS`. */
+    /**
+     * What PHP reads an element of with its key alone: what gives no code of its own, and `$GLOBALS`.
+     * In a condition PHP compares with parts it folded, a folded part is a value too.
+     */
     private function isReadByKey(Expr $variable): bool
     {
-        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS');
+        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS') || ($this->foldingLine !== null && $this->conditionFolding()->foldsToNewValue($variable));
     }
 
     /** A property of a plain variable, or of `$this`, is read on the line of its name. */

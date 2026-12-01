@@ -1857,6 +1857,36 @@ it('counts an assignment by reference on the line of what it refers to, where PH
         ->and($probeOf("if ((\$a\n    = &\$p) ? 1 : 0)"))->toEqual(new Probe(3, false, '{main}', 0, 0));
 });
 
+it('gives the folded parts of the condition that ends the run of a match the line of the subject only through what PHP folds through', function (string $condition, int $line): void {
+    [, $probes] = instrumentCode("<?php\nreturn match (\$v) {\n    1 => 'one',\n    {$condition} => 'c',\n    default => 'none',\n};\n");
+    $compared = array_values(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->lineStart === 4 && $probe->lineEnd === 5));
+
+    expect($compared)->toHaveCount(1)
+        ->and($compared[0]->line)->toBe($line);
+})->with([
+    // php -p: the CONCAT of `$w` and the folded `PHP_INT_SIZE`, or the FETCH, on the line of the match, or on its own.
+    'a cast' => ["(string) (\$w\n    . PHP_INT_SIZE)", 2],
+    'a unary minus' => ["-(\$w\n    . PHP_INT_SIZE)", 2],
+    'a unary plus' => ["+(\$w\n    . PHP_INT_SIZE)", 2],
+    'a not' => ["!(\$w\n    . PHP_INT_SIZE)", 2],
+    'a bitwise not' => ["~(\$w\n    . PHP_INT_SIZE)", 2],
+    'an operation' => ["\$w\n    . PHP_INT_SIZE", 2],
+    'a ternary' => ["(\$w\n    . PHP_INT_SIZE) ? 1 : 2", 2],
+    'an element' => ["\$w[\n    PHP_INT_SIZE]", 2],
+    'a property' => ["(\$w\n    . PHP_INT_SIZE)->p", 2],
+    'a property after ?->' => ["(\$w\n    . PHP_INT_SIZE)?->p", 2],
+    // php -p: BEGIN_SILENCE first, on the line of what it silences.
+    'an @' => ["@(\$w\n    . PHP_INT_SIZE)", 4],
+    'a print' => ["print (\$w\n    . PHP_INT_SIZE)", 5],
+    'an isset' => ["isset(\$w[\n    PHP_INT_SIZE])", 5],
+    'an instanceof' => ["(\$w\n    . PHP_INT_SIZE) instanceof X", 5],
+    'an assignment' => ["\$x = \$w\n    . PHP_INT_SIZE", 5],
+    'an increment' => ["\$w[\n    PHP_INT_SIZE]++", 5],
+    'a method after ?->' => ["(\$w\n    . PHP_INT_SIZE)?->m()", 5],
+    // php -p: `FETCH_DIM_IS array(...) int(5)` on the line of `[5]`: the folded `[[1]][0]` is a value, read by its key.
+    'an element of a folded container' => ["[[1]][0][5]\n    ?? 'q'", 4],
+]);
+
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php
