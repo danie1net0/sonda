@@ -13,11 +13,8 @@ use function str_replace, str_starts_with;
  */
 final class TemplateLinesOfCode
 {
-    /**
-     * A Blade comment, or a block Blade keeps as it stands before it removes the comments, those
-     * inside it included: `@verbatim` (text) or `@php` (code).
-     */
-    private const string COMMENT_PATTERN = '/(?<!@)@verbatim.*?@endverbatim|(?<!@)@php.*?@endphp|\{\{--.*?--\}\}/s';
+    /** A Blade comment, or a block Blade keeps as it stands before it removes the comments, those inside it included. */
+    private const string COMMENT_PATTERN = '/' . RawBlock::PATTERN . '|\{\{--.*?--\}\}/s';
 
     /** @return array{linesOfCode: positive-int, commentLinesOfCode: non-negative-int, nonCommentLinesOfCode: non-negative-int} */
     public static function of(string $template): array

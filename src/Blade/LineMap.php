@@ -37,7 +37,9 @@ use function max, preg_match, str_contains, str_replace, substr, trim;
  * value). A comment, which Blade removes with its line breaks, and `@props`, which it expands to
  * lines of its own, go the same way. Only a tag Blade compiles is a component tag: a namespaced XML
  * element (`<v:roundrect>`) or a prefix without its precompiler stays text once compiled, and the
- * constructs inside it get their own markers, as inside a custom HTML element.
+ * constructs inside it get their own markers, as inside a custom HTML element. A block Blade keeps
+ * as it stands (`@php`, `@verbatim`) is one construct, which keeps its line breaks: Blade stores it
+ * before it compiles anything, so a comment opener or `@props` inside it is none.
  *
  * The two compilations are lined up by their text without the markers, not by line number: a
  * construct that a marker still changes moves no line around it. Its own compiled lines take no
@@ -67,15 +69,17 @@ final class LineMap
         . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:\'(?:[^\'\\\\]|\\\\.)*+\'|"(?:[^"\\\\]|\\\\.)*+"|\/\*.*?\*\/|(?:\/\/|#)[^\n]*+|[^()\'"\/#]++|\/|(?&parentheses))*+\))|[^>"\'{(]++|[{(])*+>?';
 
     /**
-     * A comment up to its own end, past an echo inside it, an echo up to its end, a directive and its
-     * arguments, a whole component tag or the start of another tag with a prefix: matching the
-     * component tag whole leaves its attributes without a construct of their own. Only the tags start with `<`. An escaped echo or directive (`@{{`,
-     * `@@if`) is matched with its escape, as Blade matches it, so the marker goes before the escape:
-     * between the two `@` of a directive, it would make the marked compilation compile the directive
-     * that the real one keeps as text. A directive name may hold a namespace (`@money::sum`), as
-     * Blade's own pattern and its custom directives allow.
+     * A block Blade keeps as it stands (`@php`, `@verbatim`) up to its end, a comment up to its own
+     * end, past an echo inside it, an echo up to its end, a directive and its arguments, a whole
+     * component tag or the start of another tag with a prefix: matching the block or the component
+     * tag whole leaves what is inside it without a construct of its own. Blade stores the blocks
+     * before it compiles anything, so a comment opener inside one is no comment. Only the tags start
+     * with `<`. An escaped echo or directive (`@{{`, `@@if`) is matched with its escape, as Blade
+     * matches it, so the marker goes before the escape: between the two `@` of a directive, it would
+     * make the marked compilation compile the directive that the real one keeps as text. A directive
+     * name may hold a namespace (`@money::sum`), as Blade's own pattern and its custom directives allow.
      */
-    private const string CONSTRUCT_PATTERN = '/@?\{\{--.*?--\}\}|@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
+    private const string CONSTRUCT_PATTERN = '/' . RawBlock::PATTERN . '|@?\{\{--.*?--\}\}|@?\{\{(?:.*?\}\})?|@?\{!!(?:.*?!!\})?|\B@@?\w+(?:::\w+)?(?:[ \t]*(?&parentheses))?|'
         . self::COMPONENT_TAG . '|' . self::TAG_START . '/s';
 
     /** The constructs Blade compiles to lines of their own: a tag, a comment and `@props`. */
