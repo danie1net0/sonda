@@ -35,10 +35,9 @@ use function max, preg_match, str_contains, str_replace, substr, trim;
  * tag to lines of its own, not to the lines of its attributes, and none of them lines up with the
  * text of the tag, which the compiled component repeats as it stands (a multi-line attribute
  * value). A comment, which Blade removes with its line breaks, and `@props`, which it expands to
- * lines of its own, go the same way. Only a tag Blade compiles is a
- * component tag: a namespaced XML element (`<v:roundrect>`) or a prefix without its precompiler
- * stays text once compiled, and the constructs inside it get their own markers, as inside a custom
- * HTML element.
+ * lines of its own, go the same way. Only a tag Blade compiles is a component tag: a namespaced XML
+ * element (`<v:roundrect>`) or a prefix without its precompiler stays text once compiled, and the
+ * constructs inside it get their own markers, as inside a custom HTML element.
  *
  * The two compilations are lined up by their text without the markers, not by line number: a
  * construct that a marker still changes moves no line around it. Its own compiled lines take no
@@ -61,16 +60,16 @@ final class LineMap
     /**
      * An opening component tag up to its `>`, which a quoted value, an echo or parentheses may hold.
      * The parentheses end at their own closing one, past those inside a quoted string or a PHP
-     * comment, as Blade counts them with the PHP tokenizer. A custom HTML element is no component tag: Blade compiles
-     * it as text, so the constructs inside it get their own markers.
+     * comment, as Blade counts them with the PHP tokenizer. A custom HTML element is no component
+     * tag: Blade compiles it as text, so the constructs inside it get their own markers.
      */
     private const string COMPONENT_TAG = self::COMPONENT_START . '[a-zA-Z]\w*[-:][\w\-:.]*+'
         . '(?:"[^"]*"|\'[^\']*\'|\{\{.*?\}\}|\{!!.*?!!\}|(?<parentheses>\((?:\'(?:[^\'\\\\]|\\\\.)*+\'|"(?:[^"\\\\]|\\\\.)*+"|\/\*.*?\*\/|(?:\/\/|#)[^\n]*+|[^()\'"\/#]++|\/|(?&parentheses))*+\))|[^>"\'{(]++|[{(])*+>?';
 
     /**
-     * An echo up to its end, a directive and its arguments, a whole component tag or the start of
-     * another tag with a prefix: matching the component tag whole leaves its attributes without a
-     * construct of their own. Only the tags start with `<`. An escaped echo or directive (`@{{`,
+     * A comment up to its own end, past an echo inside it, an echo up to its end, a directive and its
+     * arguments, a whole component tag or the start of another tag with a prefix: matching the
+     * component tag whole leaves its attributes without a construct of their own. Only the tags start with `<`. An escaped echo or directive (`@{{`,
      * `@@if`) is matched with its escape, as Blade matches it, so the marker goes before the escape:
      * between the two `@` of a directive, it would make the marked compilation compile the directive
      * that the real one keeps as text. A directive name may hold a namespace (`@money::sum`), as
