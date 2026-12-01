@@ -3348,6 +3348,12 @@ it('leaves the line of the last arm and the one a ternary ends on to their own c
     // php -p: INIT_ARRAY and YIELD on the line of the value, compiled after the key.
     'the key of an array item' => ["<?php\nreturn [match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => 'x'];\n"],
     'the key of a yield' => ["<?php\nfunction g(\$a) { yield match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => 'v'; }\n"],
+    // php -p: `CASE` on the line of the first case, where the switch compares its subject first.
+    'the subject of a switch with a case' => ["<?php\nswitch (match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n    case 'one':\n        break;\n}\n"],
+    'the ternary subject of a switch with a case past it' => ["<?php\nswitch (\$a\n    ? 'x'\n    : 'y') {\n    default:\n    case\n        \$b:\n        break;\n}\n"],
+    // php -p: `FETCH_CLASS` and `INSTANCEOF` on the line of the class, compiled after the value.
+    'an instanceof of a class past it' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n} instanceof\n    \$class;\n"],
+    'a ternary instanceof of a class past it' => ["<?php\nreturn (\$a\n    ? new A()\n    : new B()) instanceof\n    \$o->class;\n"],
 ]);
 
 it('keeps the line of the last arm where PHP compiles right after the value what uses it: a compound assignment to a variable, a `?->`, a key on that line', function (string $source): void {
@@ -3362,6 +3368,12 @@ it('keeps the line of the last arm where PHP compiles right after the value what
     'an element read by a key on that line' => ["<?php\nreturn (match (\$a) {\n    1 => ['k' => 'one'],\n    default => ['k' => 'other'] })['k'];\n"],
     'the key of a destructured item' => ["<?php\n[match (\$a) {\n    1 => 'one',\n    default => 'other',\n} => \$x] = \$source;\n"],
     'the value of an array item' => ["<?php\nreturn ['k' => match (\$a) {\n    1 => 'one',\n    default => 'other',\n}];\n"],
+    // php -p: the `JMP` to the default right after the subject; `CASE` on the line the subject ends, of a case PHP folds to a value.
+    'the subject of a switch with only a default' => ["<?php\nswitch (match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n    default:\n        break;\n}\n"],
+    'the ternary subject of a switch whose first case PHP folds' => ["<?php\nswitch (\$a\n    ? 8\n    : 4) {\n    case PHP_INT_SIZE:\n        break;\n}\n"],
+    'the ternary subject of a switch whose first case is on that line' => ["<?php\nswitch (\$a\n    ? 'x'\n    : 'y') { case \$b:\n        break;\n}\n"],
+    // php -p: `INSTANCEOF` on the line of the class, right after the value.
+    'a ternary instanceof of a class on that line' => ["<?php\nreturn (\$a\n    ? new A()\n    : new B()) instanceof \$class;\n"],
 ]);
 
 it('leaves the line of the last arm, and the line a ternary or a `??` ends on, to their own code where what uses the value is compiled elsewhere', function (): void {

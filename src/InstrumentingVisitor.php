@@ -1205,10 +1205,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * (`ADD` on the line of the right operand), the key an element of the value is read by and the
      * name of a property or method of it (`FETCH_DIM_R`, `FETCH_OBJ_R`, `INIT_METHOD_CALL` there), and
      * the value of an array item or a yield the value is the key of (`INIT_ARRAY`, `YIELD`), but not of
-     * a destructuring, which reads the item by its key as soon as it has it (`FETCH_LIST_R`). Not a
-     * short-circuit, which decides on the left operand first, nor a pipe, which sends its left operand
-     * to the call on its right as soon as it has it, on the line it gives it (`SEND_VAL` there). Null
-     * where PHP uses the value right after it.
+     * a destructuring, which reads the item by its key as soon as it has it (`FETCH_LIST_R`), the class
+     * an instanceof reads from a value (`FETCH_CLASS` and `INSTANCEOF` there), and the first case a
+     * switch compares its subject with (see firstComparisonLine). Not a short-circuit, which decides
+     * on the left operand first, nor a pipe, which sends its left operand to the call on its right as
+     * soon as it has it, on the line it gives it (`SEND_VAL` there). Null where PHP uses the value
+     * right after it.
      */
     private function laterOperandLine(Expr $node): ?int
     {
@@ -1220,8 +1222,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             ($parent instanceof PropertyFetch || $parent instanceof MethodCall) && $node === $parent->var => $parent->name->getStartLine(),
             $parent instanceof ArrayItem && $node === $parent->key && ! $parent->getAttribute('parent') instanceof List_ => $parent->value->getStartLine(),
             $parent instanceof Yield_ && $node === $parent->key => $this->yieldedLine($parent),
+            $parent instanceof Instanceof_ && $node === $parent->expr && $parent->class instanceof Expr => $parent->class->getStartLine(),
+            $parent instanceof Switch_ && $node === $parent->cond => $this->firstComparisonLine($parent),
             default => null,
         };
+    }
+
+    /**
+     * The line where a switch compares its subject first, with its first case that has a condition
+     * (`CASE` there): that of the condition, but the line where the subject ends for one PHP folds to
+     * a value of its own (see ConditionFolding). Null where no case has a condition: PHP jumps right
+     * after the subject.
+     */
+    private function firstComparisonLine(Switch_ $switch): ?int
+    {
+        foreach ($switch->cases as $case) {
+            if ($case->cond instanceof Expr) {
+                return $this->conditionFolding()->foldsToNewValue($case->cond) ? $switch->cond->getEndLine() : $case->cond->getStartLine();
+            }
+        }
+
+        return null;
     }
 
     /** The line of the key an element is read by: a value is never appended to, which only a variable can be. */
