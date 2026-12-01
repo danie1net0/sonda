@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda;
 
+use ReflectionClass;
 use RuntimeException;
 use TypeError;
 
@@ -44,6 +45,11 @@ final readonly class Run
 
         if (! $run instanceof self) {
             throw new RuntimeException("The file {$path} does not hold a sonda run.");
+        }
+
+        // Saved by sonda 1.0 to 1.10, which kept no test records: what the file lacks stays uninitialized.
+        if (count(get_object_vars($run)) !== count(new ReflectionClass(self::class)->getProperties())) {
+            throw new RuntimeException("The file {$path} holds a run of another version of sonda; run the tests again.");
         }
 
         return $run;
