@@ -3115,6 +3115,26 @@ it('probes no line past a match where only a part PHP compiles no code for start
     'the class of an instanceof past the match' => ["<?php\nreturn match (\$a) {\n    1 => new A(),\n    default => new B(),\n}\n    instanceof A;\n", 6],
     'a literal assigned to an element a match picks' => ["<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = 5;\n", 3],
     'a literal compound-assigned to an element a match picks' => ["<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] .= 'x';\n", 3],
+    'a literal assigned to a variable variable a match names' => ["<?php\n\${match (\$a) { 1 => 'one', default => 'other' }} =\n    'x';\n", 3],
+]);
+
+it('probes the line of a literal ??= assigns to a variable past a match only as the right side of ??=, which PHP evaluates on some paths', function (): void {
+    // php -p: `COALESCE`, then `ASSIGN V6 string("x")` on the line of the variable, which `??=` reads first.
+    [, $probes] = instrumentCode("<?php\n\${match (\$a) { 1 => 'one', default => 'other' }} ??=\n    'x';\n");
+    $probesOfTheLine = array_filter($probes, static fn (Probe $probe): bool => in_array(3, $probe->lines(), true));
+
+    expect($probesOfTheLine)->toEqual([1 => new Probe(3, true, '{main}', 3, 3)]);
+});
+
+it('probes the line past a match where a compound assignment to a variable takes a literal, which it computes there', function (string $source, int $line): void {
+    // php -p: `ASSIGN_OP (CONCAT) V7 string("x")` on the line of `'x'`, after the variable the match names.
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->toContain($line);
+})->with([
+    'a variable variable' => ["<?php\n\${match (\$a) {\n    1 => 'one',\n    default => 'two',\n}} .=\n    'x';\n", 6],
+    'a variable variable on a line' => ["<?php\n\${match (\$a) { 1 => 'one', default => 'two' }} .=\n    'x';\n", 3],
 ]);
 
 it('probes the line past a match where an assignment computes its value, where an operation takes a literal, and where instanceof reads a class from a value', function (): void {

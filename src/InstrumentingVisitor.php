@@ -1390,8 +1390,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP compiles code of a part on the line it starts. Not for the class an instanceof
      * names, which it takes as a constant (`INSTANCEOF` on the line of what it checks), nor for a
-     * literal an assignment writes, held in the `OP_DATA` of a write PHP compiles on the line of what
-     * it assigns to.
+     * literal an assignment writes, an operand of a write PHP compiles on the line of what it assigns
+     * to (in its `OP_DATA`, for an element or a property): but for a compound assignment to a
+     * variable, which PHP computes after its value, on the line of it (`ASSIGN_OP`).
      */
     private function givesCodeOnItsLine(Node $part): bool
     {
@@ -1401,7 +1402,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return ! $part instanceof Name;
         }
 
-        return ! $parent instanceof Assign && ! $parent instanceof AssignOp || $part !== $parent->expr || ! $this->isLiteral($parent->expr);
+        if (! $parent instanceof Assign && ! $parent instanceof AssignOp || $part !== $parent->expr) {
+            return true;
+        }
+
+        return ! $this->isLiteral($part) || $this->isComputedAfterValue($parent);
+    }
+
+    /** A compound assignment to a variable, but `??=`, which reads the variable first: PHP computes it after its value. */
+    private function isComputedAfterValue(Assign|AssignOp $assignment): bool
+    {
+        return $assignment instanceof AssignOp && ! $assignment instanceof CoalesceAssignment && $assignment->var instanceof Variable;
     }
 
     /**
