@@ -13,10 +13,18 @@ use PHPUnit\Event\Test\{Finished, FinishedSubscriber};
 use PHPUnit\Metadata\Api\Groups;
 use PHPUnit\TextUI\Configuration\Registry;
 
+use function in_array;
 use function property_exists;
 
 final class FinishTestSubscriber implements FinishedSubscriber
 {
+    /**
+     * The yes-or-no options of the configuration that make PHPUnit collect the coverage of every test
+     * whatever its metadata says, by whether the configuration has them: only PHPUnit 13 has one,
+     * `--disable-coverage-targeting`.
+     */
+    private const array TARGETING_OPTIONS = [[], ['disableCoverageTargeting']];
+
     public function notify(Finished $event): void
     {
         $this->finish($event->test(), $event->numberOfAssertionsPerformed());
@@ -77,8 +85,9 @@ final class FinishTestSubscriber implements FinishedSubscriber
     {
         $configuration = Registry::get();
         // A lookup, not a condition: each test run sees one version, and a branch would show one side
-        // untested. Before PHPUnit 13 the configuration has no such method, and nothing is asked.
-        $answers = array_map(static fn (string $method): mixed => $configuration->{$method}(), array_intersect(['disableCoverageTargeting'], get_class_methods($configuration)));
+        // untested. The answer is the index, false 0 and true 1.
+        $options = self::TARGETING_OPTIONS[in_array('disableCoverageTargeting', get_class_methods($configuration), true)];
+        $answers = array_map(static fn (string $option): mixed => $configuration->{$option}(), $options);
 
         return $answers === [true];
     }
