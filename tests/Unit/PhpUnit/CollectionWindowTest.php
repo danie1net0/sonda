@@ -2,9 +2,10 @@
 
 declare(strict_types=1);
 
-use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishRetriedTestSubscriber, FinishTestSubscriber, IncompleteTestSubscriber, PreparedSubscriber, RiskyTestSubscriber, SkippedTestSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
+use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishChildProcessSubscriber, FinishRetriedTestSubscriber, FinishTestSubscriber, IncompleteTestSubscriber, PreparedSubscriber, RiskyTestSubscriber, SkippedTestSubscriber, StartChildProcessSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
 use PHPUnit\Event\Test\{ConsideredRisky, Errored, Failed, Finished, MarkedIncomplete, Prepared, PreparationStarted, Skipped};
 use PHPUnit\Event\TestSuite\{Finished as SuiteFinished, Started};
+use PHPUnit\Event\TestRunner\{ChildProcessFinished, ChildProcessStarted};
 use PHPUnit\Event\Facade;
 use PHPUnit\Event\Telemetry\HRTime;
 use PHPUnit\Runner\DeprecationCollector\Facade as DeprecationCollector;
@@ -99,6 +100,8 @@ function everySubscriber(): array
     $subscribers[ConsideredRisky::class] = [RiskyTestSubscriber::class];
     $subscribers[Finished::class] = [FinishTestSubscriber::class];
     $subscribers[SuiteFinished::class] = [FinishRetriedTestSubscriber::class];
+    $subscribers[ChildProcessStarted::class] = [StartChildProcessSubscriber::class];
+    $subscribers[ChildProcessFinished::class] = [FinishChildProcessSubscriber::class];
 
     return $subscribers;
 }
@@ -171,7 +174,7 @@ function isolatedSubscribers(object $collecting): array
     return new ReflectionProperty($direct, 'subscribers')->getValue($direct);
 }
 
-it('subscribes to the start, the preparation, the outcome and the end of each test, and to the start and the end of the attempts of a retried one', function (): void {
+it('subscribes to the start, the preparation, the outcome and the end of each test, to the start and the end of the attempts of a retried one, and to those of each child process', function (): void {
     [$opened, $subscribers] = openingTheWindowOnAFreshFacade(false);
 
     expect($opened)->toBeTrue()

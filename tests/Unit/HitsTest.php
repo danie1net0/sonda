@@ -460,3 +460,54 @@ it('takes the reference of the fast mode out of the variables of a function', fu
     expect(Hits::definedVariables($variables))->toBe(['first' => 1, 'second' => 'two'])
         ->and(Hits::definedVariables(['only' => true]))->toBe(['only' => true]);
 });
+
+it('ends with its error a running test that PHPUnit has not prepared, and no other', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_total');
+    $unprepared = Hits::endsWithError('Tests\\OrderTest::test_total');
+    $another = Hits::endsWithError('Tests\\OrderTest::test_other');
+    Hits::prepareTest('Tests\\OrderTest::test_total');
+
+    expect($unprepared)->toBeTrue()
+        ->and($another)->toBeFalse()
+        ->and(Hits::endsWithError('Tests\\OrderTest::test_total'))->toBeFalse();
+});
+
+it('leaves the end of a test whose setUp() errored to the child, when the events are those of an isolated test', function (): void {
+    Hits::startChildProcess();
+    Hits::startTest('Tests\\OrderTest::test_total');
+
+    expect(Hits::endsWithError('Tests\\OrderTest::test_total'))->toBeFalse();
+});
+
+it('takes a test that errored with no event of its own while a child process runs as discarded by PHPUnit', function (): void {
+    $beforeTheChild = Hits::discarded('Tests\\OrderTest::test_total');
+    Hits::startChildProcess();
+    $whileItRuns = Hits::discarded('Tests\\OrderTest::test_total');
+    Hits::finishChildProcess();
+
+    expect($beforeTheChild)->toBeFalse()
+        ->and($whileItRuns)->toBeTrue()
+        ->and(Hits::discarded('Tests\\OrderTest::test_total'))->toBeFalse();
+});
+
+it('takes as discarded the test of a child process while an earlier test that never finished still holds the window', function (): void {
+    // Skipped in its setUp(): PHPUnit never prepared it, nor finished it.
+    Hits::startTest('Tests\\OrderTest::test_skipped');
+    Hits::startChildProcess();
+
+    expect(Hits::discarded('Tests\\OrderTest::test_total'))->toBeTrue();
+});
+
+it('does not take as discarded the test of a child process whose events PHPUnit sent, one that ran inside a test, or one recorded already', function (): void {
+    Hits::startChildProcess();
+    Hits::startTest('Tests\\OrderTest::test_sent');
+    $sent = Hits::discarded('Tests\\OrderTest::test_sent');
+    Hits::prepareTest('Tests\\OrderTest::test_sent');
+    $inside = Hits::discarded('Tests\\OrderTest::test_inner');
+    Hits::finishTest('Tests\\OrderTest::test_sent', '/tests/OrderTest.php', 'unknown');
+
+    expect($sent)->toBeFalse()
+        ->and($inside)->toBeFalse()
+        ->and(Hits::discarded('Tests\\OrderTest::test_sent'))->toBeFalse()
+        ->and(Hits::discarded('Tests\\OrderTest::test_total'))->toBeTrue();
+});

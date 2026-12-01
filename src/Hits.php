@@ -63,6 +63,14 @@ final class Hits
     /** Whether the window opened for a test that PHPUnit retries, which has not started yet (see startRetriedTest()). */
     private bool $openForRetriedTest = false;
 
+    /**
+     * Whether a child process runs, between PHPUnit telling that it started and that it finished. The
+     * child of an isolated test (`processIsolation`, `#[RunInSeparateProcess]`) records what its test
+     * hit in a run of its own, and PHPUnit sends the events of that test in the parent once the child
+     * is gone, before it tells that the child finished.
+     */
+    private bool $childProcessRunning = false;
+
     /** @var array<string, true> tests that errored, until they finish */
     private array $errored = [];
 
@@ -156,6 +164,46 @@ final class Hits
     }
 
     /**
+     * Whether the error of a test ends it: the test runs, and PHPUnit has not prepared it, its setUp()
+     * or what comes before it errored. PHPUnit finishes no test it did not prepare, but counts what
+     * such a test ran. In the parent of an isolated test the child recorded it already.
+     */
+    public static function endsWithError(string $testId): bool
+    {
+        $instance = self::instance();
+
+        return $instance->runningTest === $testId && ! $instance->runningTestPrepared && ! $instance->childProcessRunning;
+    }
+
+    /**
+     * Whether PHPUnit discarded what a test that errored ran in a process of its own: the child ran,
+     * and the parent reports the test errored with none of the events of the child, as when the child
+     * wrote to its error output, crashed or left a result that cannot be read. The child may have
+     * recorded the test and saved its probes, which then count for nothing, as in PHPUnit's coverage.
+     */
+    public static function discarded(string $testId): bool
+    {
+        $instance = self::instance();
+
+        return $instance->childProcessRunning
+            && $instance->runningTest !== $testId
+            && ! $instance->runningTestPrepared
+            && ! isset(self::tests()->records[$testId]);
+    }
+
+    /** Records that PHPUnit started a child process (see $childProcessRunning). */
+    public static function startChildProcess(): void
+    {
+        self::instance()->childProcessRunning = true;
+    }
+
+    /** Records that the child process PHPUnit started finished (see $childProcessRunning). */
+    public static function finishChildProcess(): void
+    {
+        self::instance()->childProcessRunning = false;
+    }
+
+    /**
      * Leaves out of the coverage what a test hit, as PHPUnit does for a test it marks incomplete,
      * skips or considers risky, and for one that covers nothing. The test keeps its record and its
      * probes, for --affected to know what it runs, but no line counts as covered by it.
@@ -171,12 +219,14 @@ final class Hits
      *
      * A test gets the probes of its own window only. A test can finish without having started: the
      * child of an isolated test that crashed (exit, a fatal error, the memory exhausted) sends none
-     * of its events, and the parent reports the test errored and finished. And a test can start
-     * without finishing: PHPUnit does not finish a test it did not prepare, one skipped or missing a
-     * requirement in setUp(), or whose setUp() threw. A test that finishes with no window of its own
-     * gets no probes and no time: what ran since the last test that finished, setUpBeforeClass()
-     * or the setUp() of a test that never finished, stays out, as outside any test. A test that ran
-     * inside the running one, or that finished already, changes nothing (see startTest()).
+     * of its events, and the parent reports the test errored, which records it (see discarded()),
+     * and finished. And a test can start without finishing: PHPUnit does not finish a test it did
+     * not prepare, one skipped or missing a requirement in setUp(), or whose setUp() threw; the one
+     * that threw finishes as it errors (see endsWithError()). A test that finishes with no window of
+     * its own gets no probes and no time: what ran since the last test that finished,
+     * setUpBeforeClass() or the setUp() of a test that never finished, stays out, as outside any
+     * test. A test that ran inside the running one, or that finished already, changes nothing (see
+     * startTest()).
      *
      * @param 'small'|'medium'|'large'|'unknown' $size
      */

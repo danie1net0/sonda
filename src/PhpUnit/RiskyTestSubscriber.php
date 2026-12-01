@@ -12,8 +12,13 @@ use function str_starts_with;
 /**
  * PHPUnit leaves out the coverage of a test it considers risky before it stops collecting: one that
  * performed no assertion, one without a coverage target where the configuration asks for one, and
- * one it aborted at its time limit. A test it considers risky for what it finds after (code the test
- * was not meant to cover, output, a changed global state) keeps its coverage.
+ * one it aborted at its time limit. It also counts nothing for a test that ran code outside its
+ * coverage targets where the configuration is strict about them (`beStrictAboutCoverageMetadata`):
+ * php-code-coverage finds that code as the collection stops, and throws before it adds what the
+ * test ran. PHPUnit checks that only while it collects coverage of its own, with a coverage option
+ * given to the runner as well (`sonda test -- --coverage-text`). A test it considers risky for what
+ * it finds after (output, a changed global state, assertions it was not expected to perform) keeps
+ * its coverage.
  */
 final class RiskyTestSubscriber implements ConsideredRiskySubscriber
 {
@@ -22,6 +27,7 @@ final class RiskyTestSubscriber implements ConsideredRiskySubscriber
         'This test did not perform any assertions',
         'This test does not define a code coverage target but is expected to do so',
         'This test was aborted after ',
+        'This test executed code that is not listed as code to be covered or used:',
     ];
 
     public function notify(ConsideredRisky $event): void

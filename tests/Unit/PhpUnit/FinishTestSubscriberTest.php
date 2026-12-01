@@ -10,7 +10,13 @@ use PHPUnit\Event\Code\{Test, TestDox, TestMethod};
 use PHPUnit\Event\TestData\TestDataCollection;
 use PHPUnit\Metadata\{Metadata, MetadataCollection};
 use PHPUnit\TextUI\Configuration\{Configuration, Registry};
+use Tests\Fixtures\Inherited\{MemoryRepositoryTest, RepositoryContract, SharedTests};
 use Tests\Fixtures\Sizes\{LargeSizedTest, MediumSizedTest, OddFilenameTest, OlderPestLikeTest, PestLikeTest, SmallSizedTest, UnsizedTest};
+
+// Test classes whose test methods are declared in other files, which no autoloader of the suite finds.
+require_once dirname(__DIR__, 2) . '/Fixtures/Inherited/RepositoryContract.php';
+require_once dirname(__DIR__, 2) . '/Fixtures/Inherited/SharedTests.php';
+require_once dirname(__DIR__, 2) . '/Fixtures/Inherited/MemoryRepositoryTest.php';
 
 /** The end of a test that performed some assertions, without the telemetry the subscriber never reads. */
 function finished(Test $test, int $assertions = 1): Finished
@@ -31,7 +37,7 @@ it('keeps the probes hit by a finished test, under its id and file', function ()
     expect(Hits::collected())->toBe(['abc' => [1 => 1]])
         ->and(Hits::$current)->toBe(['abc' => []])
         ->and(Hits::tests()->records)->toHaveKey($test->id())
-        ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/UnsizedTest.php')
+        ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe(new ReflectionClass(UnsizedTest::class)->getFileName())
         ->and(recordsOf(Hits::tests())[$test->id()][4])->toBe(['abc' => pack('V', 1)]);
 });
 
@@ -67,13 +73,25 @@ it('takes the real file of a Pest test, whose class PHPUnit sees as evaluated co
     expect(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/Feature/OrderTest.php');
 });
 
-it('keeps the file PHPUnit gives when the property Pest uses holds no file', function (): void {
+it('takes the file of the class when the property Pest uses holds no file', function (): void {
     $test = testMethod(OddFilenameTest::class, 'test_it', '/project/tests/OddFilenameTest.php');
 
     new FinishTestSubscriber()->notify(finished($test));
 
-    expect(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/OddFilenameTest.php');
+    expect(recordsOf(Hits::tests())[$test->id()][0])->toBe(new ReflectionClass(OddFilenameTest::class)->getFileName());
 });
+
+it('takes the file of the test class for a test method declared in another file, of an abstract class or a trait', function (string $methodName, string $declaredIn): void {
+    $test = testMethod(MemoryRepositoryTest::class, $methodName, $declaredIn);
+
+    new FinishTestSubscriber()->notify(finished($test));
+
+    expect(recordsOf(Hits::tests())[$test->id()][0])->toBe(new ReflectionClass(MemoryRepositoryTest::class)->getFileName())
+        ->and(Hits::$problems)->toBe([]);
+})->with([
+    'from an abstract class' => ['test_find', (string) new ReflectionClass(RepositoryContract::class)->getFileName()],
+    'from a trait' => ['test_shared', (string) new ReflectionClass(SharedTests::class)->getFileName()],
+]);
 
 it('takes the real file of a test of Pest before 4.7, which keeps it private', function (): void {
     $test = testMethod(OlderPestLikeTest::class, 'test_it', "/project/vendor/pestphp/pest/src/Factories/TestCaseFactory.php(178) : eval()'d code");
@@ -108,13 +126,19 @@ function testMethodWith(Metadata ...$metadata): TestMethod
 /** Runs a callback with the configuration of the running suite, but for whether it reports tests that perform no assertions. */
 function withUselessTestsReported(bool $reported, Closure $callback): void
 {
+    withConfigured('reportUselessTests', $reported, $callback);
+}
+
+/** Runs a callback with the configuration of the running suite, but for one of its yes-or-no options, read by the method of its name. */
+function withConfigured(string $option, bool $value, Closure $callback): void
+{
     $instance = new ReflectionProperty(Registry::class, 'instance');
     $running = $instance->getValue();
-    $from = 'reportUselessTests";b:' . (int) ! $reported . ';';
-    $to = 'reportUselessTests";b:' . (int) $reported . ';';
+    $from = $option . '";b:' . (int) ! $value . ';';
+    $to = $option . '";b:' . (int) $value . ';';
     $changed = unserialize(str_replace($from, $to, serialize($running)));
     expect($changed)->toBeInstanceOf(Configuration::class)
-        ->and($changed->reportUselessTests())->toBe($reported);
+        ->and($changed->{$option}())->toBe($value);
     $instance->setValue(null, $changed);
 
     try {
@@ -138,6 +162,33 @@ it('leaves out the coverage of a test that covers nothing, on its class or on it
     'on its class' => [Metadata::coversNothingOnClass()],
     'on itself' => [Metadata::coversNothingOnMethod()],
 ]);
+
+it('keeps the coverage of a test that covers nothing where PHPUnit 13 collects the coverage of every test whatever its metadata says', function (): void {
+    $test = testMethodWith(Metadata::coversNothingOnClass());
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+
+    withConfigured('disableCoverageTargeting', true, static function () use ($test): void {
+        new FinishTestSubscriber()->notify(finished($test));
+    });
+
+    expect(Hits::collected())->toBe(['abc' => [1 => 1]])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeTrue();
+})->skip(! method_exists(Configuration::class, 'disableCoverageTargeting'), 'PHPUnit 11 and 12 have no --disable-coverage-targeting');
+
+it('leaves out the coverage of a test that covers nothing and errored without performing an assertion where PHPUnit 13 collects the coverage of every test', function (): void {
+    $test = testMethodWith(Metadata::coversNothingOnMethod());
+    Hits::startTest($test->id());
+    Hits::$current = ['abc' => [1 => 1]];
+    Hits::errorTest($test->id());
+
+    withConfigured('disableCoverageTargeting', true, static function () use ($test): void {
+        new FinishTestSubscriber()->notify(finished($test, 0));
+    });
+
+    expect(Hits::collected())->toBe([])
+        ->and(Hits::tests()->records[$test->id()][5])->toBeFalse();
+})->skip(! method_exists(Configuration::class, 'disableCoverageTargeting'), 'PHPUnit 11 and 12 have no --disable-coverage-targeting');
 
 it('leaves out the coverage of a test that errored without performing an assertion, which PHPUnit considers risky', function (): void {
     $test = testMethodWith();

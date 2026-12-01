@@ -30,6 +30,7 @@ it('leaves out the coverage of a test that PHPUnit considers risky before it sto
     'no assertions' => ['This test did not perform any assertions'],
     'no coverage target' => ['This test does not define a code coverage target but is expected to do so'],
     'aborted at its time limit' => ['This test was aborted after 1 second'],
+    'code outside its coverage targets' => ["This test executed code that is not listed as code to be covered or used:\n- App\\Order::total"],
 ]);
 
 it('keeps the coverage of a test that PHPUnit considers risky for what it finds once it stopped collecting', function (string $message): void {

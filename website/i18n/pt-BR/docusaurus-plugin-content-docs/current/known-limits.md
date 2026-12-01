@@ -128,12 +128,22 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   arquivos-fonte transforma em linhas, enquanto o Sonda registra as sondas de cada teste enquanto
   ele roda. No PHPUnit 11, um teste cujo método tem `@covers` numa classe com `@coversNothing` conta
   para o PHPUnit e fica de fora no Sonda, que lê `#[CoversNothing]` e `@coversNothing` na classe ou
-  no método do mesmo jeito.
+  no método do mesmo jeito. Onde a configuração é estrita com os metadados de cobertura
+  (`beStrictAboutCoverageMetadata`), o PHPUnit não conta nada para um teste que rodou código fora
+  dos seus alvos e do código que eles usam, e o considera arriscado; com o Sonda, o PHPUnit não
+  coleta cobertura própria e não confere nada disso, então o teste não fica arriscado e o Sonda
+  conta toda linha que ele rodou.
 - **Um erro depois de `expectNotToPerformAssertions()`.** Um teste que dá erro antes de qualquer
   asserção não conta nem para o PHPUnit nem para o Sonda, a não ser que não se espere que ele faça
   asserções. O Sonda sabe disso só pelo `#[DoesNotPerformAssertions]`: um teste que chama
   `$this->expectNotToPerformAssertions()` e depois dá erro mantém a cobertura no PHPUnit, e o Sonda
   a deixa de fora.
+- **Um teste cujo `setUp()` dá erro.** O PHPUnit não finaliza um teste cujo `setUp()`, ou o que roda
+  antes dele, deu erro, mas conta o que o teste rodou, como para qualquer teste que deu erro. O
+  Sonda encerra o teste quando ele dá erro, com as asserções que ele fez até ali: o que o
+  `tearDown()` dele roda depois disso conta para o PHPUnit e não para o Sonda. Um throwable de um
+  tipo que o teste registrou como falha (`registerFailureType()`) lançado ali encerra o teste sem
+  nenhum evento que diga isso ao Sonda: o PHPUnit conta o que o teste rodou, o Sonda não.
 - **Testes repetidos no PHPUnit 13 antes do 13.4.2.** Antes do 13.4.2, o PHPUnit segura os eventos
   de cada tentativa de um teste repetido (`#[Retry]`, `--retry`) e manda só os da última tentativa,
   depois que todas rodaram. O Sonda então conta o que todas as tentativas executaram na última, e não

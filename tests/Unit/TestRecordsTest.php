@@ -127,19 +127,66 @@ it('keeps whether what a test hit counts for the coverage', function (): void {
         ->and(unserialize(serialize($records))->records['A::a'][5])->toBeFalse();
 });
 
-it('joins what two runs recorded of the same test as counting only where both say so', function (bool $first, bool $second, bool $counted): void {
+it('joins what two runs recorded of the same test as counting only where both say so, and tells when the merge left it out', function (bool $first, bool $second, bool $counted, bool $leftOutByMerge): void {
     $records = new TestRecords();
     $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], $first);
 
     $other = new TestRecords();
     $other->add('A::a', '/tests/A.php', 'small', true, 0.5, [], $second);
 
-    expect(TestRecords::merge([$records, $other])->records['A::a'][5])->toBe($counted);
+    $merged = TestRecords::merge([$records, $other]);
+
+    expect($merged->records['A::a'][5])->toBe($counted)
+        ->and($merged->leftOutByMerge)->toBe($leftOutByMerge);
 })->with([
-    'both count' => [true, true, true],
-    'the first leaves it out' => [false, true, false],
-    'the second leaves it out' => [true, false, false],
+    'both count' => [true, true, true, false],
+    'neither counts' => [false, false, false, false],
+    'the first leaves it out' => [false, true, false, true],
+    'the second leaves it out' => [true, false, false, true],
 ]);
+
+it('tells that a merge left out a test only for the merge that did, not for a later one', function (): void {
+    $child = new TestRecords();
+    $child->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], true);
+
+    $parent = new TestRecords();
+    $parent->add('A::a', '/tests/A.php', 'small', false, 0.0, [], false);
+
+    $other = new TestRecords();
+    $other->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V', 2)], true);
+
+    $sameAgain = new TestRecords();
+    $sameAgain->add('B::b', '/tests/B.php', 'small', true, 0.5, [], true);
+
+    $leftOut = TestRecords::merge([$child, $parent]);
+
+    expect(TestRecords::merge([$leftOut, $other])->leftOutByMerge)->toBeFalse()
+        ->and(TestRecords::merge([$leftOut, $other, $sameAgain])->leftOutByMerge)->toBeFalse()
+        ->and(TestRecords::merge([$other, $child, $parent])->leftOutByMerge)->toBeTrue();
+});
+
+it('tells that a merge left out a test also when tests joined after it count in both records', function (): void {
+    $child = new TestRecords();
+    $child->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], true);
+    $child->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V', 2)], true);
+
+    $parent = new TestRecords();
+    $parent->add('A::a', '/tests/A.php', 'small', false, 0.0, [], false);
+    $parent->add('B::b', '/tests/B.php', 'small', true, 0.5, [], true);
+
+    expect(TestRecords::merge([$child, $parent])->leftOutByMerge)->toBeTrue();
+});
+
+it('gathers file by file the probes of the tests that count, each once, and none of those left out', function (): void {
+    $records = new TestRecords();
+    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 2), 'def' => pack('V', 7)], true);
+    $records->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V*', 2, 3)], true);
+    $records->add('C::c', '/tests/C.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 2)], true);
+    $records->add('D::d', '/tests/D.php', 'small', false, 0.5, ['abc' => pack('V', 9), 'ghi' => pack('V', 4)], false);
+
+    expect($records->countedHits())->toBe(['abc' => [1 => 1, 2 => 1, 3 => 1], 'def' => [7 => 1]])
+        ->and(new TestRecords()->countedHits())->toBe([]);
+});
 
 it('refuses records saved by a version of sonda whose records did not say whether they count', function (): void {
     $serialized = 'O:17:"Sonda\\TestRecords":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}';

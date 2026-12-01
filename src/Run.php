@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda;
 
+use ReflectionClass;
 use RuntimeException;
 use TypeError;
 
@@ -44,6 +45,11 @@ final readonly class Run
 
         if (! $run instanceof self) {
             throw new RuntimeException("The file {$path} does not hold a sonda run.");
+        }
+
+        // Saved by sonda 1.0 to 1.10, which kept no test records: what the file lacks stays uninitialized.
+        if (count(get_object_vars($run)) !== count(new ReflectionClass(self::class)->getProperties())) {
+            throw new RuntimeException("The file {$path} holds a run of another version of sonda; run the tests again.");
         }
 
         return $run;
@@ -88,7 +94,15 @@ final readonly class Run
             }
         }
 
-        return new self($runs[0]->cacheDirectory, $files, $hits, TestRecords::merge($tests), array_values(array_unique($problems)));
+        $merged = TestRecords::merge($tests);
+
+        // What a test hit counts where every run that recorded it counts it: once one leaves it out
+        // (the parent of an isolated test whose child PHPUnit discarded), only the tests that count make the total.
+        if ($merged->leftOutByMerge) {
+            $hits = $merged->countedHits();
+        }
+
+        return new self($runs[0]->cacheDirectory, $files, $hits, $merged, array_values(array_unique($problems)));
     }
 
     /** Saves whole or not at all: the command reads every run after the suite, and a cut one would not load. */
