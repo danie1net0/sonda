@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Sonda;
 
 use InvalidArgumentException;
+use RuntimeException;
 
-use function preg_match, str_starts_with;
+use function preg_match, str_starts_with, substr;
 
 /** What the bootstrap reads from the environment. */
 final readonly class Settings
@@ -39,7 +40,9 @@ final readonly class Settings
      * measured), SONDA_STRICT=1, SONDA_FAST=1, SONDA_CHAIN (the project's own bootstrap),
      * SONDA_VIEWS (directories of Blade views to measure) and SONDA_INCLUDES=1 (instrument the
      * files of the scope included by their path too). A list holds paths separated by
-     * PATH_SEPARATOR, or a JSON array of them, which a path with the separator in it needs (see list()).
+     * PATH_SEPARATOR, or a JSON array of them, which a path with the separator in it needs, or `@`
+     * and the path of a file that holds the JSON array, which a list too long for the environment
+     * needs (see list()).
      *
      * @param array<string, string> $environment
      */
@@ -81,6 +84,23 @@ final readonly class Settings
         return json_encode($items, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }
 
+    /**
+     * Writes a list of paths into a file, as the JSON array of listValue(), and gives the value of
+     * the environment that names the file. The environment caps the length of a variable (128 KiB
+     * on Linux, 1 MiB for all of them on macOS), which the list of every file a large change
+     * touches can pass: the file has no cap.
+     *
+     * @param list<string> $paths
+     *
+     * @throws RuntimeException when the file cannot be written whole
+     */
+    public static function listFile(string $file, array $paths): string
+    {
+        Filesystem::writeAtomically($file, self::listValue($paths));
+
+        return '@' . $file;
+    }
+
     public function scope(): Scope
     {
         return new Scope($this->targetDirectories, $this->excludedPaths, $this->onlyFiles);
@@ -112,41 +132,54 @@ final readonly class Settings
     }
 
     /**
-     * A list of paths, or none for an empty value. A value that starts with `[` is a JSON array,
-     * the form of listValue(); any other holds the paths separated by PATH_SEPARATOR, the form
-     * written by hand, where an empty path is none.
+     * A list of paths, or none for an empty value. A value that starts with `@` names a file that
+     * holds a JSON array, the form of listFile(); one that starts with `[` is a JSON array, the
+     * form of listValue(); any other holds the paths separated by PATH_SEPARATOR, the form written
+     * by hand, where an empty path is none.
      *
      * @return list<string>
+     *
+     * @throws RuntimeException when the file named cannot be read
      */
     private static function list(string $name, string $value): array
     {
+        if (str_starts_with($value, '@')) {
+            $file = substr($value, 1);
+
+            return self::jsonList("The file {$file} that {$name} names", Filesystem::read($file));
+        }
+
         if (str_starts_with($value, '[')) {
-            return self::jsonList($name, $value);
+            return self::jsonList("The environment variable {$name}", $value);
         }
 
         return array_values(array_filter(explode(PATH_SEPARATOR, $value), static fn (string $path): bool => $path !== ''));
     }
 
-    /** @return list<string> */
-    private static function jsonList(string $name, string $value): array
+    /**
+     * @param string $holder what holds the JSON array, for the message of one that is not a list
+     *
+     * @return list<string>
+     */
+    private static function jsonList(string $holder, string $value): array
     {
         $decoded = json_decode($value, true);
 
         if (! is_array($decoded)) {
-            throw self::notAList($name);
+            throw self::notAList($holder);
         }
 
         $paths = [];
 
         foreach ($decoded as $item) {
-            $paths[] = self::path($name, $item);
+            $paths[] = self::path($holder, $item);
         }
 
         return $paths;
     }
 
     /** A path of a JSON array: a string, or the bytes of an object of listValue(). */
-    private static function path(string $name, mixed $item): string
+    private static function path(string $holder, mixed $item): string
     {
         if (is_string($item)) {
             return $item;
@@ -156,14 +189,14 @@ final readonly class Settings
         $bytes = is_string($base64) ? base64_decode($base64, true) : false;
 
         if ($bytes === false) {
-            throw self::notAList($name);
+            throw self::notAList($holder);
         }
 
         return $bytes;
     }
 
-    private static function notAList(string $name): InvalidArgumentException
+    private static function notAList(string $holder): InvalidArgumentException
     {
-        return new InvalidArgumentException("The environment variable {$name} must hold a JSON array of paths.");
+        return new InvalidArgumentException("{$holder} must hold a JSON array of paths.");
     }
 }

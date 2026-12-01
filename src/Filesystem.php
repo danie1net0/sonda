@@ -161,6 +161,27 @@ final class Filesystem
         }
     }
 
+    /**
+     * The user the process runs as, read from a file it creates in the directory: getmyuid() gives
+     * the owner of the script instead, which differs when root runs a sonda mounted from the host
+     * (Docker), and PHP has posix_geteuid() only with that extension. Null when the process cannot
+     * write there, so the directory is not its own.
+     */
+    public static function processOwner(string $directory): ?int
+    {
+        // Where it cannot write, tempnam() puts the probe in the system's temporary directory instead: another
+        // filesystem, which may give its files another owner (a directory mounted into Docker).
+        if (! is_writable($directory)) {
+            return null;
+        }
+
+        $probe = tempnam($directory, __FUNCTION__);
+        $owner = new SplFileInfo($probe)->getOwner();
+        unlink($probe);
+
+        return $owner;
+    }
+
     /** Whether rename() moved the file, without the warning of a move it could not make: the exception tells. */
     private static function moved(string $from, string $to): bool
     {
@@ -183,25 +204,5 @@ final class Filesystem
         } finally {
             restore_error_handler();
         }
-    }
-
-    /**
-     * The user the process runs as, read from a file it creates in the directory: getmyuid() gives
-     * the owner of the script instead, which differs when root runs a sonda mounted from the host
-     * (Docker). Null when the process cannot write there, so the directory is not its own.
-     */
-    private static function processOwner(string $directory): ?int
-    {
-        // Where it cannot write, tempnam() puts the probe in the system's temporary directory instead: another
-        // filesystem, which may give its files another owner (a directory mounted into Docker).
-        if (! is_writable($directory)) {
-            return null;
-        }
-
-        $probe = tempnam($directory, __FUNCTION__);
-        $owner = new SplFileInfo($probe)->getOwner();
-        unlink($probe);
-
-        return $owner;
     }
 }

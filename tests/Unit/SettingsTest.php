@@ -153,3 +153,47 @@ it('rejects a list that starts as a JSON array and is not one of paths', functio
     'with bytes that are not a string' => ['SONDA_EXCLUDE', '[{"base64": 1}]'],
     'with bytes that are not base64' => ['SONDA_TARGET', '[{"base64": "a!b"}]'],
 ]);
+
+it('writes a list of paths into a file and names it, for a list longer than the environment takes', function (): void {
+    $directory = TemporaryDirectory::create();
+    $paths = ['/projects/a:b/src', "/tmp/caf\xe9/src"];
+
+    expect(Settings::listFile($directory . '/only.json', $paths))->toBe('@' . $directory . '/only.json')
+        ->and(file_get_contents($directory . '/only.json'))->toBe(Settings::listValue($paths))
+        ->and(fileperms($directory . '/only.json') & 0o777)->toBe(0o600)
+        ->and(Settings::fromEnvironment(environment(['SONDA_ONLY' => '@' . $directory . '/only.json']))->onlyFiles)->toBe($paths);
+});
+
+it('reads each list from the file that a value starting with @ names', function (): void {
+    $directory = TemporaryDirectory::create();
+    $settings = Settings::fromEnvironment(environment([
+        'SONDA_TARGET' => Settings::listFile($directory . '/target.json', ['app', 'src']),
+        'SONDA_EXCLUDE' => Settings::listFile($directory . '/exclude.json', ['app/Providers']),
+        'SONDA_ONLY' => Settings::listFile($directory . '/only.json', []),
+        'SONDA_VIEWS' => Settings::listFile($directory . '/views.json', ['resources/views']),
+    ]));
+
+    expect($settings)
+        ->targetDirectories->toBe(['app', 'src'])
+        ->excludedPaths->toBe(['app/Providers'])
+        ->onlyFiles->toBe([])
+        ->viewDirectories->toBe(['resources/views']);
+});
+
+it('rejects a file named for a list that does not hold a JSON array of paths', function (string $contents): void {
+    $file = TemporaryDirectory::create() . '/target.json';
+    file_put_contents($file, $contents);
+
+    expect(fn (): Settings => Settings::fromEnvironment(environment(['SONDA_TARGET' => '@' . $file])))
+        ->toThrow(InvalidArgumentException::class, "The file {$file} that SONDA_TARGET names must hold a JSON array of paths.");
+})->with([
+    'paths written by hand' => ['app' . PATH_SEPARATOR . 'src'],
+    'a path that is not a string' => ['["app", 1]'],
+]);
+
+it('refuses a file named for a list that cannot be read', function (): void {
+    $file = TemporaryDirectory::create() . '/missing.json';
+
+    expect(fn (): Settings => Settings::fromEnvironment(environment(['SONDA_ONLY' => '@' . $file])))
+        ->toThrow(RuntimeException::class, "The file {$file} could not be read.");
+});

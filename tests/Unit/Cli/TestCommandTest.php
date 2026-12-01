@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run, Settings};
 use Sonda\Project\TestMap;
 use Sonda\Git\Git;
-use Sonda\Cli\{Interrupted, TestCommand, TestOptions};
+use Sonda\Cli\{Interrupted, SystemProcessRunner, TestCommand, TestOptions};
 
 /**
  * Stands in for the test runner: records the call and, like the bootstrap would, saves a run
@@ -108,10 +108,10 @@ it('runs the project tests instrumented and reports the coverage of its source',
         ->and($runner->directory)->toBe($root)
         ->and($runner->environment)->toBe([
             'SONDA_AUTOLOAD' => $root . '/vendor/autoload.php',
-            'SONDA_TARGET' => Settings::listValue([$root . '/app']),
-            'SONDA_VIEWS' => '[]',
-            'SONDA_EXCLUDE' => Settings::listValue([$root . '/app/Providers']),
-            'SONDA_ONLY' => '[]',
+            'SONDA_TARGET' => '@' . $runner->environment['SONDA_OUT'] . '/target.json',
+            'SONDA_VIEWS' => '@' . $runner->environment['SONDA_OUT'] . '/views.json',
+            'SONDA_EXCLUDE' => '@' . $runner->environment['SONDA_OUT'] . '/exclude.json',
+            'SONDA_ONLY' => '@' . $runner->environment['SONDA_OUT'] . '/only.json',
             'SONDA_CACHE' => $work . '/cache',
             'SONDA_OUT' => $runner->environment['SONDA_OUT'],
             'SONDA_STRICT' => '1',
@@ -119,6 +119,12 @@ it('runs the project tests instrumented and reports the coverage of its source',
             'SONDA_CHAIN' => '',
             'SONDA_INCLUDES' => '0',
             'PHP_BINARY' => PHP_BINARY,
+        ])
+        ->and($runner->lists)->toBe([
+            'SONDA_TARGET' => Settings::listValue([$root . '/app']),
+            'SONDA_VIEWS' => '[]',
+            'SONDA_EXCLUDE' => Settings::listValue([$root . '/app/Providers']),
+            'SONDA_ONLY' => '[]',
         ])
         ->and($runner->environment['SONDA_OUT'])->toMatch('#^' . preg_quote($work . '/runs-', '#') . '[0-9a-f]{8}$#')
         ->and(is_dir($runner->environment['SONDA_OUT']))->toBeFalse()
@@ -170,7 +176,7 @@ it('chains the project bootstrap when it is not the autoload, and honours the fl
         ->toHaveKey('SONDA_CHAIN', $root . '/tests/bootstrap.php')
         ->toHaveKey('SONDA_STRICT', '0')
         ->toHaveKey('SONDA_FAST', '0')
-        ->toHaveKey('SONDA_EXCLUDE', '[]');
+        ->and($runner->lists)->toHaveKey('SONDA_EXCLUDE', '[]');
 });
 
 it('chains the bootstrap given to the runner in place of the configuration one, and keeps it off the command', function (array $arguments): void {
@@ -227,7 +233,7 @@ it('uses the configuration file given, relative to the project', function (array
 
     runTestCommand($runner, $root, TestOptions::parse($arguments), TemporaryDirectory::create());
 
-    expect($runner->environment)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app/Providers']))
+    expect($runner->lists)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app/Providers']))
         ->and(array_slice($runner->command, -count($forRunner)))->toBe($forRunner);
 })->with([
     'before the separator' => [['-c', 'phpunit.ci.xml'], ['-c', 'phpunit.ci.xml']],
@@ -245,7 +251,7 @@ it('reads the configuration file of a directory given as the configuration, as t
 
     runTestCommand($runner, $root, TestOptions::parse($arguments), TemporaryDirectory::create());
 
-    expect($runner->environment)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/conf/../app/Providers']));
+    expect($runner->lists)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/conf/../app/Providers']));
 })->with([
     'short' => [['-c', 'conf']],
     'long, with a slash' => [['--configuration', 'conf/']],
@@ -267,7 +273,7 @@ it('reads the configuration as the runner does when -c is the value of another o
     // PHPUnit takes -c as the filter and phpunit.ci.xml as a test path, keeping its own phpunit.xml.
     runTestCommand($runner, $root, TestOptions::parse(['--filter', '-c', 'phpunit.ci.xml']), TemporaryDirectory::create());
 
-    expect($runner->environment)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app']))
+    expect($runner->lists)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app']))
         ->and(array_slice($runner->command, -3))->toBe(['--filter', '-c', 'phpunit.ci.xml']);
 });
 
@@ -280,10 +286,10 @@ it('instruments, reports and judges a file the source includes one by one', func
     [$namedStatus, $namedOutput] = runTestCommand($named, $root, TestOptions::parse(['--files=app/Order.php']), TemporaryDirectory::create());
 
     expect($wholeStatus)->toBe(0)
-        ->and($whole->environment)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app/Providers', $root . '/app/Order.php']))
+        ->and($whole->lists)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app/Providers', $root . '/app/Order.php']))
         ->and($wholeOutput)->toBe("\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n")
         ->and($namedStatus)->toBe(1)
-        ->and($named->environment)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Order.php']))
+        ->and($named->lists)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Order.php']))
         ->and($namedOutput)->toBe("\nCoverage: lines 2/3 (66.67%), branches 1/2 (50.00%)\nUncovered:\napp/Order.php: lines 8; branches 8\n");
 });
 
@@ -294,7 +300,7 @@ it('measures only the given files and fails on what they leave uncovered', funct
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--files=app/Order.php']), TemporaryDirectory::create());
 
     expect($status)->toBe(1)
-        ->and($runner->environment)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Order.php']))
+        ->and($runner->lists)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Order.php']))
         ->and($output)->toBe("\nCoverage: lines 2/3 (66.67%), branches 1/2 (50.00%)\nUncovered:\napp/Order.php: lines 8; branches 8\n");
 });
 
@@ -377,7 +383,7 @@ it('keeps the views in the whole-project run a floor asks for', function (): voi
     runTestCommand($runner, $root, TestOptions::parse(['--files=app/Providers/AppProvider.php', '--min-lines=1']), TemporaryDirectory::create());
 
     expect($runner->calls)->toBe(1)
-        ->and($runner->environment)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app', $root . '/resources/views']))
+        ->and($runner->lists)->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app', $root . '/resources/views']))
         ->toHaveKey('SONDA_VIEWS', Settings::listValue([$root . '/resources/views']));
 });
 
@@ -426,6 +432,33 @@ it('fails when the run left no coverage data', function (): void {
     expect($status)->toBe(3);
 });
 
+it('hands the runner a list of files longer than the environment takes in one variable', function (): void {
+    // Linux takes 128 KiB in one variable, macOS 1 MiB in all of them: 1300 paths of some 900 bytes pass both.
+    $root = fakeProject();
+    $directory = $root . '/app/' . str_repeat('d', 200) . '/' . str_repeat('e', 200) . '/' . str_repeat('g', 200);
+    mkdir($directory, 0o777, true);
+    $files = [];
+
+    foreach (range(1, 1300) as $number) {
+        $file = $directory . '/' . str_repeat('f', 200) . $number . '.php';
+        file_put_contents($file, '<?php');
+        $files[] = realpath($file);
+    }
+
+    // The runner writes the files it was told to measure, as the bootstrap reads them.
+    $script = "<?php\n\nrequire %s;\n\nfile_put_contents(getcwd() . '/received.json', json_encode(\\%s::fromEnvironment(getenv())->onlyFiles));\n";
+    file_put_contents($root . '/vendor/bin/phpunit', sprintf($script, var_export(dirname(__DIR__, 3) . '/autoload.php', true), Settings::class));
+    $temporary = TemporaryDirectory::create();
+    $error = fopen($temporary . '/error.txt', 'w');
+    $command = new TestCommand(new SystemProcessRunner(STDIN, $error, $error), dirname(__DIR__, 3), $temporary . '/sonda');
+
+    $status = $command->run(TestOptions::parse(['--files=' . implode(',', $files)]), $root, memoryStream());
+
+    expect(strlen(Settings::listValue($files)))->toBeGreaterThan(1024 * 1024)
+        ->and($status)->toBe(1)
+        ->and(json_decode((string) file_get_contents($root . '/received.json'), true))->toEqualCanonicalizing($files);
+});
+
 it('writes the reports asked for', function (): void {
     $root = fakeProject();
 
@@ -453,7 +486,7 @@ it('measures the files changed since a reference together with the ones given', 
     [$status] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--files=app/Kept.php,app/Providers/AppProvider.php']), TemporaryDirectory::create());
 
     expect($status)->toBe(1)
-        ->and($runner->environment)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Extra.php', $root . '/app/Kept.php', $root . '/app/Order.php']));
+        ->and($runner->lists)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Extra.php', $root . '/app/Kept.php', $root . '/app/Order.php']));
 });
 
 /** The fake project under git, with the base commit done. */
@@ -496,7 +529,7 @@ it('checks a file named explicitly whole even when its change touches no method'
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--files=app/Order.php']), TemporaryDirectory::create());
 
     expect($status)->toBe(1)
-        ->and($runner->environment)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Order.php']))
+        ->and($runner->lists)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/app/Order.php']))
         ->and($output)->toEndWith("Coverage: lines 2/3 (66.67%), branches 1/2 (50.00%)\nOf what changed: lines 2/3 (66.67%), branches 1/2 (50.00%)\nUncovered:\napp/Order.php: lines 8; branches 8\n");
 });
 
@@ -679,7 +712,7 @@ it('measures the Blade views of a Laravel project along with its source', functi
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse([]), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($runner->environment)->toHaveKey('SONDA_VIEWS', Settings::listValue([$root . '/resources/views']))
+        ->and($runner->lists)->toHaveKey('SONDA_VIEWS', Settings::listValue([$root . '/resources/views']))
         ->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app', $root . '/resources/views']))
         ->and($output)->toContain("Coverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n");
 });
@@ -690,7 +723,7 @@ it('narrows to a Blade view named explicitly, and not to a plain PHP file under 
 
     runTestCommand($runner, $root, TestOptions::parse(['--files=resources/views/home.blade.php,resources/views/plain.php']), TemporaryDirectory::create());
 
-    expect($runner->environment)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/resources/views/home.blade.php']));
+    expect($runner->lists)->toHaveKey('SONDA_ONLY', Settings::listValue([$root . '/resources/views/home.blade.php']));
 });
 
 it('fails on a checked view no test rendered, which it cannot measure, and names it', function (): void {
@@ -736,7 +769,7 @@ it('measures the views of the packages and modules kept in the project, not of i
 
     runTestCommand($runner, $root, TestOptions::parse([]), TemporaryDirectory::create());
 
-    expect($runner->environment)->toHaveKey('SONDA_VIEWS', Settings::listValue([$root . '/packages/ui/resources/views', $root . '/resources/views']))
+    expect($runner->lists)->toHaveKey('SONDA_VIEWS', Settings::listValue([$root . '/packages/ui/resources/views', $root . '/resources/views']))
         ->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app', $root . '/packages/ui/resources/views', $root . '/resources/views']));
 });
 
@@ -751,7 +784,7 @@ it('measures the views of the directories given with --views, relative to the pr
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--views=app/views,' . $root . '/app/views']), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($runner->environment)->toHaveKey('SONDA_VIEWS', Settings::listValue([$root . '/app/views']))
+        ->and($runner->lists)->toHaveKey('SONDA_VIEWS', Settings::listValue([$root . '/app/views']))
         ->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app', $root . '/app/views']))
         ->and($output)->toContain('Coverage: lines 3/4 (75.00%)');
 });
@@ -806,7 +839,7 @@ it('leaves the views out with --no-blade', function (): void {
 
     runTestCommand($runner, $root, TestOptions::parse(['--no-blade']), TemporaryDirectory::create());
 
-    expect($runner->environment)->toHaveKey('SONDA_VIEWS', '[]')
+    expect($runner->lists)->toHaveKey('SONDA_VIEWS', '[]')
         ->toHaveKey('SONDA_TARGET', Settings::listValue([$root . '/app']));
 });
 
@@ -886,11 +919,11 @@ it('measures the whole project when a floor is asked for, and keeps the verdict 
     [$narrowStatus, $narrowOutput] = runTestCommand($narrow = new FakeRunner(), $root, TestOptions::parse(['--files=app/Order.php']), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($runner->environment['SONDA_ONLY'])->toBe('[]')
+        ->and($runner->lists['SONDA_ONLY'])->toBe('[]')
         ->and($output)->toContain("\nCoverage: lines 3/4 (75.00%), branches 2/2 (100.00%)\n")
         ->toContain("The changed files are 100% covered.\n")
         ->and($narrowStatus)->toBe(0)
-        ->and($narrow->environment['SONDA_ONLY'])->toBe(Settings::listValue([$root . '/app/Order.php']))
+        ->and($narrow->lists['SONDA_ONLY'])->toBe(Settings::listValue([$root . '/app/Order.php']))
         ->and($narrowOutput)->toContain("\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n");
 });
 
@@ -974,7 +1007,7 @@ it('instruments the whole project for the affected tests, for the map to learn a
 
     expect($status)->toBe(0, $output)
         ->and($output)->toStartWith("Running only the affected tests: tests/NewTest.php, tests/OrderTest.php\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n")
-        ->and($runner->environment['SONDA_ONLY'])->toBe('[]')
+        ->and($runner->lists['SONDA_ONLY'])->toBe('[]')
         ->and($output)->not->toContain('Invoice.php')
         ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/NewTest.php' => [$root . '/app/Order.php'], $root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
 });
@@ -988,7 +1021,7 @@ it('teaches the map nothing from a run that instruments only some files', functi
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--no-parallel']), $temporaryRoot);
 
     expect($status)->toBe(0, $output)
-        ->and($runner->environment['SONDA_ONLY'])->toBe(Settings::listValue([$root . '/app/Order.php']))
+        ->and($runner->lists['SONDA_ONLY'])->toBe(Settings::listValue([$root . '/app/Order.php']))
         ->and(is_file($mapPath))->toBeFalse();
 });
 
@@ -1033,7 +1066,7 @@ it('runs the whole suite and measures the whole project when the map cannot tell
     expect($status)->toBe(0, $output)
         ->and($output)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; this run creates it.\n")
         ->and($runner->command)->not->toContain($root . '/tests/OrderTest.php')
-        ->and($runner->environment['SONDA_ONLY'])->toBe('[]')
+        ->and($runner->lists['SONDA_ONLY'])->toBe('[]')
         ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']]);
 });
 
