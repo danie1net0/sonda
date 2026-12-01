@@ -106,7 +106,9 @@ it('starts empty', function (): void {
         ->and($default('runningTest'))->toBeNull()
         ->and($default('runningTestPrepared'))->toBeFalse()
         ->and($default('startedAt'))->toBe(0)
-        ->and($default('openForRetriedTest'))->toBeFalse();
+        ->and($default('openForRetriedTest'))->toBeFalse()
+        ->and($default('errored'))->toBe([])
+        ->and($default('leftOut'))->toBe([]);
 });
 
 it('keeps the probes each test hit, with its file, size, outcome and duration', function (): void {
@@ -322,7 +324,8 @@ it('keeps in the running test a test that runs inside it once it is prepared, as
     Hits::startTest('Tests\\InnerTest::test_it');
     Hits::prepareTest('Tests\\InnerTest::test_it');
     Hits::$current['a'][2] = 1;
-    Hits::failTest('Tests\\InnerTest::test_it');
+    Hits::errorTest('Tests\\InnerTest::test_it');
+    Hits::leaveOut('Tests\\InnerTest::test_it');
     Hits::finishTest('Tests\\InnerTest::test_it', '/tests/InnerTest.php', 'unknown');
     $failedMeanwhile = Hits::$failed;
     Hits::$current['a'][3] = 1;
@@ -330,10 +333,12 @@ it('keeps in the running test a test that runs inside it once it is prepared, as
 
     expect(Hits::tests()->records)->not->toHaveKey('Tests\\InnerTest::test_it')
         ->and(Hits::tests()->records['Tests\\OuterTest::test_it'][2])->toBeTrue()
+        ->and(Hits::tests()->records['Tests\\OuterTest::test_it'][5])->toBeTrue()
         ->and(recordsOf(Hits::tests())['Tests\\OuterTest::test_it'][4])->toBe(['a' => pack('V*', 1, 2, 3)])
         // The running test stays out of the backup of static properties.
         ->and($failedMeanwhile)->toHaveKey('')
-        ->and($failedMeanwhile)->not->toHaveKey('Tests\\InnerTest::test_it');
+        ->and($failedMeanwhile)->not->toHaveKey('Tests\\InnerTest::test_it')
+        ->and(Hits::errored('Tests\\InnerTest::test_it'))->toBeFalse();
 });
 
 it('opens a window of its own for a test that starts after one that started and was not prepared, whose setUp() threw', function (): void {
@@ -347,6 +352,35 @@ it('opens a window of its own for a test that starts after one that started and 
     Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
 
     expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_total'][4])->toBe(['a' => pack('V', 2)]);
+});
+
+it('keeps the probes of a test whose coverage PHPUnit leaves out in its record, out of the coverage', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_first');
+    Hits::$current['a'] = [1 => 1];
+    Hits::leaveOut('Tests\\OrderTest::test_first');
+    Hits::finishTest('Tests\\OrderTest::test_first', '/tests/OrderTest.php', 'unknown');
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::$current['a'][2] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_first'][4])->toBe(['a' => pack('V', 1)])
+        ->and(Hits::tests()->records['Tests\\OrderTest::test_first'][5])->toBeFalse()
+        ->and(Hits::tests()->records['Tests\\OrderTest::test_total'][5])->toBeTrue()
+        ->and(Hits::collected())->toBe(['a' => [2 => 1]]);
+});
+
+it('marks a test that errored as failed, and forgets the error once it finishes', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::errorTest('Tests\\OrderTest::test_total');
+    $erroredMeanwhile = Hits::errored('Tests\\OrderTest::test_total');
+    $failedMeanwhile = Hits::$failed;
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+
+    expect($erroredMeanwhile)->toBeTrue()
+        ->and($failedMeanwhile)->toHaveKey('Tests\\OrderTest::test_total')
+        ->and(Hits::errored('Tests\\OrderTest::test_total'))->toBeFalse()
+        ->and(Hits::errored('Tests\\OrderTest::test_other'))->toBeFalse()
+        ->and(Hits::tests()->records['Tests\\OrderTest::test_total'][2])->toBeFalse();
 });
 
 it('counts for the test that resumes it a generator of the fast mode started in an earlier test', function (): void {

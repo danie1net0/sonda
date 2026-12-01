@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishRetriedTestSubscriber, FinishTestSubscriber, PreparedSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
-use PHPUnit\Event\Test\{Errored, Failed, Finished, Prepared, PreparationStarted};
+use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishRetriedTestSubscriber, FinishTestSubscriber, IncompleteTestSubscriber, PreparedSubscriber, RiskyTestSubscriber, SkippedTestSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
+use PHPUnit\Event\Test\{ConsideredRisky, Errored, Failed, Finished, MarkedIncomplete, Prepared, PreparationStarted, Skipped};
 use PHPUnit\Event\TestSuite\{Finished as SuiteFinished, Started};
 use PHPUnit\Event\Facade;
 use PHPUnit\Event\Telemetry\HRTime;
@@ -79,6 +79,9 @@ function everySubscriber(): array
     $subscribers[Prepared::class] = [PreparedSubscriber::class];
     $subscribers[Failed::class] = [FailedTestSubscriber::class];
     $subscribers[Errored::class] = [ErroredTestSubscriber::class];
+    $subscribers[MarkedIncomplete::class] = [IncompleteTestSubscriber::class];
+    $subscribers[Skipped::class] = [SkippedTestSubscriber::class];
+    $subscribers[ConsideredRisky::class] = [RiskyTestSubscriber::class];
     $subscribers[Finished::class] = [FinishTestSubscriber::class];
     $subscribers[SuiteFinished::class] = [FinishRetriedTestSubscriber::class];
 
@@ -153,7 +156,7 @@ function isolatedSubscribers(object $collecting): array
     return new ReflectionProperty($direct, 'subscribers')->getValue($direct);
 }
 
-it('subscribes to the start, the preparation, the failure and the end of each test, and to the start and the end of the attempts of a retried one', function (): void {
+it('subscribes to the start, the preparation, the outcome and the end of each test, and to the start and the end of the attempts of a retried one', function (): void {
     [$opened, $subscribers] = openingTheWindowOnAFreshFacade(false);
 
     expect($opened)->toBeTrue()

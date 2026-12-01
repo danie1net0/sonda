@@ -23,10 +23,16 @@ os arquivos originais mantêm os números de linha, e o relatório sai do php-co
    atribuição num array (`Hits::$current[<id do arquivo>][<id da sonda>] = 1`); com o modo rápido,
    que é o padrão, uma referência local é ligada uma vez por função, e cada sonda vira uma única
    atribuição.
-3. **A janela de cada teste.** Só as sondas executadas durante cada teste contam, a mesma janela
-   que o PHPUnit dá ao Xdebug: código executado num data provider não conta como coberto. Cada
-   tentativa de um teste que o PHPUnit 13 repete conta por si, e um teste que roda outro teste
-   dentro dele fica com o que os dois rodaram.
+3. **A janela de cada teste.** Só as sondas executadas durante cada teste contam, como na janela
+   que o PHPUnit dá ao Xdebug ou ao PCOV: código executado num data provider não conta como coberto.
+   Como o PHPUnit, o Sonda também deixa de fora o que um teste executou quando o PHPUnit o marca como
+   incompleto, o pula, o considera arriscado antes de parar de coletar (sem asserção, um erro antes de
+   qualquer asserção, sem alvo de cobertura onde a configuração pede um, o limite de tempo), ou quando
+   o teste não cobre nada (`#[CoversNothing]`); esse teste guarda as sondas para o `--affected`, que
+   precisa do que ele roda. Cada tentativa de um teste que o PHPUnit 13 repete conta por si, e um
+   teste que roda outro teste dentro dele fica com o que os dois rodaram. Diferente do PHPUnit, o
+   Sonda não restringe o que um teste cobre aos alvos de cobertura dele (`#[CoversClass]` e afins):
+   veja as limitações conhecidas.
 4. **Arquivos carregados pelo caminho.** O que o autoloader nunca vê vem instrumentado também: um
    arquivo PHP do diretório alvo que o código carrega pelo caminho, com `include` ou `require` (uma
    migration do Laravel, um arquivo de rotas, um teste que faz `require` do arquivo), abre a cópia
@@ -40,9 +46,9 @@ os arquivos originais mantêm os números de linha, e o relatório sai do php-co
    testes, ele só entrega ali instrumentados os arquivos que o pai carregou assim, que o pai lista
    para ele: um teste isolado mede os mesmos arquivos que os outros.
 5. **O que cada teste executou.** No fim de cada teste, o Sonda registra quais sondas ele executou,
-   com o arquivo, o tamanho (`#[Small]`, `#[Medium]`, `#[Large]`), a duração e se falhou. Conjuntos
-   iguais de sondas são guardados uma vez, porque os testes de uma suíte quase todos passam pelo
-   mesmo código. É isso que o `--affected` e o `--covered-by` leem.
+   com o arquivo, o tamanho (`#[Small]`, `#[Medium]`, `#[Large]`), a duração, se falhou e se conta.
+   Conjuntos iguais de sondas são guardados uma vez, porque os testes de uma suíte quase todos passam
+   pelo mesmo código. É isso que o `--affected` e o `--covered-by` leem.
 6. **Uma execução por processo, um relatório.** No fim de cada processo (cada worker do ParaTest
    incluído), a execução é gravada. O comando junta as execuções de todos os workers e monta o
    relatório com o php-code-coverage. Com `--covered-by`, cada linha e branch cobertos levam os nomes

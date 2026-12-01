@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run};
+use Sonda\{InstrumentationCache, InstrumentationResult, Probe, Run, TestRecords};
 use Sonda\Report\TestAttribution;
 
 /**
@@ -65,4 +65,20 @@ it('keeps a test that ran nothing of the report among the tests', function (): v
     expect($attribution->lines)->toBe([])
         ->and($attribution->branches)->toBe([])
         ->and($attribution->tests)->toHaveKey('A::a');
+});
+
+it('leaves out of the lines, the branches and the tests a test whose coverage PHPUnit leaves out', function (): void {
+    // Left out before a test that counts: the tests after it still count.
+    $records = new TestRecords();
+    $records->add('B::b', '/tests/B.php', 'small', true, 0.5, ['o' => pack('V*', 1, 2)], false);
+    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['o' => pack('V', 0)], true);
+
+    $base = attributedRun([]);
+    $run = new Run($base->cacheDirectory, $base->files, [], $records);
+
+    $attribution = TestAttribution::of($run, ['/app/Order.php']);
+
+    expect($attribution->lines)->toBe(['/app/Order.php' => [3 => ['A::a']]])
+        ->and($attribution->branches)->toBe(['/app/Order.php' => [0 => ['A::a']]])
+        ->and(array_keys($attribution->tests))->toBe(['A::a']);
 });

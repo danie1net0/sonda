@@ -114,6 +114,9 @@ final class CollectionWindow
         $subscribers[] = new PreparedSubscriber();
         $subscribers[] = new FailedTestSubscriber();
         $subscribers[] = new ErroredTestSubscriber();
+        $subscribers[] = new IncompleteTestSubscriber();
+        $subscribers[] = new SkippedTestSubscriber();
+        $subscribers[] = new RiskyTestSubscriber();
         $subscribers[] = new FinishTestSubscriber();
         $subscribers[] = new FinishRetriedTestSubscriber();
 

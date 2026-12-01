@@ -742,7 +742,7 @@ function testRecords(array $tests): TestRecords
     $records = new TestRecords();
 
     foreach ($tests as $testId => [$testFile, $size, $passed, $seconds, $packedHits]) {
-        $records->add($testId, $testFile, $size, $passed, $seconds, $packedHits);
+        $records->add($testId, $testFile, $size, $passed, $seconds, $packedHits, true);
     }
 
     return $records;

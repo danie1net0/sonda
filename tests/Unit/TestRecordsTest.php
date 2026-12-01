@@ -14,9 +14,9 @@ it('starts with no records nor pairs', function (): void {
 it('keeps what each test hit, with its file, size, outcome and duration', function (): void {
     $records = new TestRecords();
 
-    $records->add('A::a', '/tests/A.php', 'small', false, 0.5, ['abc' => pack('V*', 0, 3), 'def' => pack('V', 1)]);
+    $records->add('A::a', '/tests/A.php', 'small', false, 0.5, ['abc' => pack('V*', 0, 3), 'def' => pack('V', 1)], true);
 
-    expect($records->records)->toBe(['A::a' => ['/tests/A.php', 'small', false, 0.5, pack('V*', 0, 1)]])
+    expect($records->records)->toBe(['A::a' => ['/tests/A.php', 'small', false, 0.5, pack('V*', 0, 1), true]])
         ->and($records->pairs)->toBe([['abc', pack('V*', 0, 3)], ['def', pack('V', 1)]])
         ->and($records->pairsOf($records->records['A::a'][4]))->toBe([0 => ['abc', pack('V*', 0, 3)], 1 => ['def', pack('V', 1)]]);
 });
@@ -24,8 +24,8 @@ it('keeps what each test hit, with its file, size, outcome and duration', functi
 it('keeps once a pair of a file and its probes that several tests hit', function (): void {
     $records = new TestRecords();
 
-    $records->add('A::a', '/tests/A.php', 'unknown', true, 0.0, ['abc' => pack('V', 1), 'def' => pack('V', 2)]);
-    $records->add('B::b', '/tests/B.php', 'unknown', true, 0.0, ['def' => pack('V', 2), 'abc' => pack('V', 3)]);
+    $records->add('A::a', '/tests/A.php', 'unknown', true, 0.0, ['abc' => pack('V', 1), 'def' => pack('V', 2)], true);
+    $records->add('B::b', '/tests/B.php', 'unknown', true, 0.0, ['def' => pack('V', 2), 'abc' => pack('V', 3)], true);
 
     expect($records->pairs)->toBe([['abc', pack('V', 1)], ['def', pack('V', 2)], ['abc', pack('V', 3)]])
         ->and($records->records['B::b'][4])->toBe(pack('V*', 1, 2));
@@ -34,7 +34,7 @@ it('keeps once a pair of a file and its probes that several tests hit', function
 it('keeps a test that hit nothing, with no pairs', function (): void {
     $records = new TestRecords();
 
-    $records->add('A::a', '/tests/A.php', 'unknown', true, 0.0, []);
+    $records->add('A::a', '/tests/A.php', 'unknown', true, 0.0, [], true);
 
     expect($records->records['A::a'][4])->toBe('')
         ->and($records->pairsOf(''))->toBe([]);
@@ -43,18 +43,18 @@ it('keeps a test that hit nothing, with no pairs', function (): void {
 it('keeps a file id made only of digits as the text it is', function (): void {
     $records = new TestRecords();
 
-    $records->add('A::a', '/tests/A.php', 'unknown', true, 0.0, ['123' => pack('V', 1)]);
+    $records->add('A::a', '/tests/A.php', 'unknown', true, 0.0, ['123' => pack('V', 1)], true);
 
     expect($records->pairs)->toBe([['123', pack('V', 1)]]);
 });
 
 it('saves the records and the pairs, and finds the saved pairs again once loaded', function (): void {
     $records = new TestRecords();
-    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)]);
+    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], true);
 
     $serialized = serialize($records);
     $loaded = unserialize($serialized);
-    $loaded->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V', 1)]);
+    $loaded->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V', 1)], true);
 
     expect($serialized)->not->toContain('pairIdLookup')
         ->and($loaded->records['A::a'])->toBe($records->records['A::a'])
@@ -64,19 +64,19 @@ it('saves the records and the pairs, and finds the saved pairs again once loaded
 
 it('merges the records of several runs, moving their pairs into one table', function (): void {
     $first = new TestRecords();
-    $first->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)]);
+    $first->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], true);
 
     $second = new TestRecords();
-    $second->add('B::b', '/tests/B.php', 'large', false, 1.5, ['def' => pack('V', 2), 'abc' => pack('V', 1)]);
-    $second->add('C::c', '/tests/C.php', 'unknown', true, 0.0, ['def' => pack('V', 2)]);
+    $second->add('B::b', '/tests/B.php', 'large', false, 1.5, ['def' => pack('V', 2), 'abc' => pack('V', 1)], true);
+    $second->add('C::c', '/tests/C.php', 'unknown', true, 0.0, ['def' => pack('V', 2)], true);
 
     $merged = TestRecords::merge([$first, $second]);
 
     expect($merged->pairs)->toBe([['abc', pack('V', 1)], ['def', pack('V', 2)]])
         ->and($merged->records)->toBe([
-            'A::a' => ['/tests/A.php', 'small', true, 0.5, pack('V', 0)],
-            'B::b' => ['/tests/B.php', 'large', false, 1.5, pack('V*', 1, 0)],
-            'C::c' => ['/tests/C.php', 'unknown', true, 0.0, pack('V', 1)],
+            'A::a' => ['/tests/A.php', 'small', true, 0.5, pack('V', 0), true],
+            'B::b' => ['/tests/B.php', 'large', false, 1.5, pack('V*', 1, 0), true],
+            'C::c' => ['/tests/C.php', 'unknown', true, 0.0, pack('V', 1), true],
         ])
         ->and($first->records)->toHaveCount(1)
         ->and($first->pairs)->toHaveCount(1);
@@ -84,36 +84,66 @@ it('merges the records of several runs, moving their pairs into one table', func
 
 it('joins what two runs recorded of the same test: the probes of both, failed if one says so, the longest time', function (): void {
     $first = new TestRecords();
-    $first->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 4), 'ghi' => pack('V', 7)]);
+    $first->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 4), 'ghi' => pack('V', 7)], true);
 
     $second = new TestRecords();
-    $second->add('A::a', '/tests/A.php', 'small', false, 9.0, ['def' => pack('V', 2), 'abc' => pack('V*', 4, 3)]);
-    $second->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 4)]);
+    $second->add('A::a', '/tests/A.php', 'small', false, 9.0, ['def' => pack('V', 2), 'abc' => pack('V*', 4, 3)], true);
+    $second->add('B::b', '/tests/B.php', 'small', true, 0.5, ['abc' => pack('V*', 1, 4)], true);
 
     $merged = TestRecords::merge([$first, $second]);
 
     expect($merged->records)->toBe([
-        'A::a' => ['/tests/A.php', 'small', false, 9.0, pack('V*', 2, 3, 1)],
-        'B::b' => ['/tests/B.php', 'small', true, 0.5, pack('V', 0)],
+        'A::a' => ['/tests/A.php', 'small', false, 9.0, pack('V*', 2, 3, 1), true],
+        'B::b' => ['/tests/B.php', 'small', true, 0.5, pack('V', 0), true],
     ])
         ->and($merged->pairs)->toBe([['abc', pack('V*', 1, 4)], ['ghi', pack('V', 7)], ['def', pack('V', 2)], ['abc', pack('V*', 1, 4, 3)]]);
 });
 
 it('keeps the probes and the time of the first run when the second recorded the test without probes', function (): void {
     $first = new TestRecords();
-    $first->add('A::a', '/tests/A.php', 'small', true, 2.5, ['abc' => pack('V', 1)]);
+    $first->add('A::a', '/tests/A.php', 'small', true, 2.5, ['abc' => pack('V', 1)], true);
 
     $second = new TestRecords();
-    $second->add('A::a', '/tests/A.php', 'small', true, 0.0, []);
+    $second->add('A::a', '/tests/A.php', 'small', true, 0.0, [], true);
 
     $merged = TestRecords::merge([$first, $second]);
 
-    expect($merged->records['A::a'])->toBe(['/tests/A.php', 'small', true, 2.5, pack('V', 0)]);
+    expect($merged->records['A::a'])->toBe(['/tests/A.php', 'small', true, 2.5, pack('V', 0), true]);
 });
 
 it('gives back the records of a single run as they are', function (): void {
     $records = new TestRecords();
-    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)]);
+    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], true);
 
     expect(TestRecords::merge([$records]))->toEqual($records);
+});
+
+it('keeps whether what a test hit counts for the coverage', function (): void {
+    $records = new TestRecords();
+
+    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], false);
+
+    expect($records->records['A::a'][5])->toBeFalse()
+        ->and(unserialize(serialize($records))->records['A::a'][5])->toBeFalse();
+});
+
+it('joins what two runs recorded of the same test as counting only where both say so', function (bool $first, bool $second, bool $counted): void {
+    $records = new TestRecords();
+    $records->add('A::a', '/tests/A.php', 'small', true, 0.5, ['abc' => pack('V', 1)], $first);
+
+    $other = new TestRecords();
+    $other->add('A::a', '/tests/A.php', 'small', true, 0.5, [], $second);
+
+    expect(TestRecords::merge([$records, $other])->records['A::a'][5])->toBe($counted);
+})->with([
+    'both count' => [true, true, true],
+    'the first leaves it out' => [false, true, false],
+    'the second leaves it out' => [true, false, false],
+]);
+
+it('refuses records saved by a version of sonda whose records did not say whether they count', function (): void {
+    $serialized = 'O:17:"Sonda\\TestRecords":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}';
+
+    expect(fn (): mixed => unserialize($serialized))
+        ->toThrow(TypeError::class, 'These test records do not say whether each counts for the coverage.');
 });

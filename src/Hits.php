@@ -63,6 +63,12 @@ final class Hits
     /** Whether the window opened for a test that PHPUnit retries, which has not started yet (see startRetriedTest()). */
     private bool $openForRetriedTest = false;
 
+    /** @var array<string, true> tests that errored, until they finish */
+    private array $errored = [];
+
+    /** @var array<string, true> tests whose probes PHPUnit leaves out of its coverage, until they finish (see leaveOut()) */
+    private array $leftOut = [];
+
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
     {
@@ -136,8 +142,32 @@ final class Hits
         self::$failed[$testId] = true;
     }
 
+    /** Records that a test errored, before it finishes: it failed, and an error is not an assertion that failed. */
+    public static function errorTest(string $testId): void
+    {
+        self::failTest($testId);
+        self::instance()->errored[$testId] = true;
+    }
+
+    /** Whether a test that has not finished yet errored. */
+    public static function errored(string $testId): bool
+    {
+        return self::instance()->errored[$testId] ?? false;
+    }
+
     /**
-     * Adds the probes of the test that finished to the accumulated ones and keeps which probes it hit.
+     * Leaves out of the coverage what a test hit, as PHPUnit does for a test it marks incomplete,
+     * skips or considers risky, and for one that covers nothing. The test keeps its record and its
+     * probes, for --affected to know what it runs, but no line counts as covered by it.
+     */
+    public static function leaveOut(string $testId): void
+    {
+        self::instance()->leftOut[$testId] = true;
+    }
+
+    /**
+     * Adds the probes of the test that finished to the accumulated ones, unless PHPUnit leaves them
+     * out, and keeps which probes it hit.
      *
      * A test gets the probes of its own window only. A test can finish without having started: the
      * child of an isolated test that crashed (exit, a fatal error, the memory exhausted) sends none
@@ -164,13 +194,14 @@ final class Hits
 
         $packedHits = [];
         $seconds = 0.0;
+        $counted = ! ($instance->leftOut[$testId] ?? false);
 
         if ($instance->runningTest === $testId) {
             $seconds = (hrtime(true) - $instance->startedAt) / 1e9;
-            $packedHits = self::closeWindow();
+            $packedHits = self::closeWindow($counted);
         }
 
-        self::tests()->add($testId, $testFile, $size, ! isset(self::$failed[$testId]), $seconds, $packedHits);
+        self::tests()->add($testId, $testFile, $size, ! isset(self::$failed[$testId]), $seconds, $packedHits, $counted);
         $instance->forget($testId);
     }
 
@@ -224,7 +255,8 @@ final class Hits
     }
 
     /**
-     * The probes of the finished tests: only probes hit inside a test count, the window PHPUnit gives Xdebug.
+     * The probes of the finished tests: only probes hit inside a test count, as in the window
+     * PHPUnit gives Xdebug or PCOV, and not those of a test whose coverage PHPUnit leaves out.
      *
      * @return array<string, array<int, int>>
      */
@@ -249,11 +281,11 @@ final class Hits
     }
 
     /**
-     * Ends the window of the running test: its probes join the accumulated ones.
+     * Ends the window of the running test: its probes join the accumulated ones, when they count.
      *
      * @return array<string, string> file id => the probes the test hit, packed
      */
-    private static function closeWindow(): array
+    private static function closeWindow(bool $counted): array
     {
         unset(self::$current[self::OUT_OF_BACKUP]);
 
@@ -266,8 +298,11 @@ final class Hits
                 continue;
             }
 
-            $instance->accumulated[$fileId] = ($instance->accumulated[$fileId] ?? []) + $hits;
             $packedHits[$fileId] = pack('V*', ...array_keys($hits));
+        }
+
+        if ($counted) {
+            $instance->accumulate(array_keys($packedHits));
         }
 
         self::emptyWindow();
@@ -275,6 +310,18 @@ final class Hits
         $instance->runningTestPrepared = false;
 
         return $packedHits;
+    }
+
+    /**
+     * Adds the probes the window holds for some files to the accumulated ones.
+     *
+     * @param list<string> $fileIds
+     */
+    private function accumulate(array $fileIds): void
+    {
+        foreach ($fileIds as $fileId) {
+            $this->accumulated[$fileId] = ($this->accumulated[$fileId] ?? []) + self::$current[$fileId];
+        }
     }
 
     /** Whether a test that finishes ran inside the running one, prepared before it started. */
@@ -286,7 +333,7 @@ final class Hits
     /** Forgets what was recorded of a test until it finished. */
     private function forget(string $testId): void
     {
-        unset(self::$failed[$testId]);
+        unset(self::$failed[$testId], $this->errored[$testId], $this->leftOut[$testId]);
     }
 
     /** What lasts from the first test of the process to its last, created the first time it is asked for (see $instance). */

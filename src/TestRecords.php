@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Sonda;
 
+use TypeError;
+
 use function max;
 
 /**
@@ -14,13 +16,17 @@ use function max;
  * of its pairs. On a suite of 18 thousand tests, the 1.2 million pairs its tests hit are 24
  * thousand distinct ones, and the saved records take 15 MB instead of 75 MB.
  *
+ * A record also says whether what the test hit counts for the coverage: PHPUnit leaves out the
+ * coverage of a test it marks incomplete, skips or considers risky, and of one that covers nothing.
+ * The probes of such a test stay in its record for the test map: they are what it runs.
+ *
  * @phpstan-type Size 'small'|'medium'|'large'|'unknown'
- * @phpstan-type TestRecord array{0: string, 1: Size, 2: bool, 3: float, 4: string}
+ * @phpstan-type TestRecord array{0: string, 1: Size, 2: bool, 3: float, 4: string, 5: bool}
  * @phpstan-type Pair array{0: string, 1: string}
  */
 final class TestRecords
 {
-    /** @var array<string, TestRecord> test id => [test file, size, passed, seconds, pair ids packed] */
+    /** @var array<string, TestRecord> test id => [test file, size, passed, seconds, pair ids packed, whether it counts for the coverage] */
     public private(set) array $records = [];
 
     /** @var array<int, Pair> pair id => [file id, probe ids packed] */
@@ -29,11 +35,11 @@ final class TestRecords
     /** @var array<string, array<string, int>> file id => probe ids packed => pair id */
     private array $pairIdLookup = [];
 
-    /** @return array{records: array<string, TestRecord>, pairs: array<int, Pair>} */
+    /** @return array{tests: array<string, TestRecord>, pairs: array<int, Pair>} */
     public function __serialize(): array
     {
         $data = [];
-        $data['records'] = $this->records;
+        $data['tests'] = $this->records;
         $data['pairs'] = $this->pairs;
 
         return $data;
@@ -42,11 +48,13 @@ final class TestRecords
     /**
      * The lookup of the pair ids is left out of the saved records and built again here.
      *
-     * @param array{records: array<string, TestRecord>, pairs: array<int, Pair>} $data
+     * @param array{tests?: array<string, TestRecord>, pairs: array<int, Pair>} $data
+     *
+     * @throws TypeError saved by a version of sonda whose records, under another key, did not say whether they count (see Run::load())
      */
     public function __unserialize(array $data): void
     {
-        $this->records = $data['records'];
+        $this->records = $data['tests'] ?? throw new TypeError('These test records do not say whether each counts for the coverage.');
         $this->pairs = $data['pairs'];
 
         foreach ($this->pairs as $pairId => [$fileId, $packed]) {
@@ -56,9 +64,9 @@ final class TestRecords
 
     /**
      * The records of several runs in one, starting from the first. A test that more than one run
-     * recorded hit what each of them saw, passed only where each says so, and took the longest
-     * of their times: PHPUnit runs an isolated test in a child process, and the parent records it
-     * too, from the events of the child, without its probes.
+     * recorded hit what each of them saw, passed and counts only where each says so, and took the
+     * longest of their times: PHPUnit runs an isolated test in a child process, and the parent
+     * records it too, from the events of the child, without its probes.
      *
      * @param non-empty-list<self> $all
      */
@@ -77,8 +85,9 @@ final class TestRecords
     /**
      * @param Size                  $size
      * @param array<string, string> $packedHits file id => probe ids packed
+     * @param bool                  $counted    whether what the test hit counts for the coverage
      */
-    public function add(string $testId, string $testFile, string $size, bool $passed, float $seconds, array $packedHits): void
+    public function add(string $testId, string $testFile, string $size, bool $passed, float $seconds, array $packedHits, bool $counted): void
     {
         $pairIds = [];
 
@@ -86,7 +95,7 @@ final class TestRecords
             $pairIds[] = $this->pairId((string) $fileId, $packed);
         }
 
-        $this->records[$testId] = [$testFile, $size, $passed, $seconds, pack('V*', ...$pairIds)];
+        $this->records[$testId] = [$testFile, $size, $passed, $seconds, pack('V*', ...$pairIds), $counted];
     }
 
     /**
@@ -108,16 +117,16 @@ final class TestRecords
     /** Adds the records of another table, their pairs moved into this one, joining those of a test both have. */
     private function absorb(self $other): void
     {
-        foreach ($other->records as $testId => [$testFile, $size, $passed, $seconds, $packedPairIds]) {
+        foreach ($other->records as $testId => [$testFile, $size, $passed, $seconds, $packedPairIds, $counted]) {
             $packedHits = $other->packedHitsOf($packedPairIds);
 
             if (isset($this->records[$testId])) {
-                $this->join($testId, $passed, $seconds, $packedHits);
+                $this->join($testId, $passed, $seconds, $packedHits, $counted);
 
                 continue;
             }
 
-            $this->add($testId, $testFile, $size, $passed, $seconds, $packedHits);
+            $this->add($testId, $testFile, $size, $passed, $seconds, $packedHits, $counted);
         }
     }
 
@@ -127,16 +136,16 @@ final class TestRecords
      *
      * @param array<string, string> $packedHits file id => probe ids packed
      */
-    private function join(string $testId, bool $passed, float $seconds, array $packedHits): void
+    private function join(string $testId, bool $passed, float $seconds, array $packedHits, bool $counted): void
     {
-        [$testFile, $size, $passedHere, $secondsHere, $packedPairIds] = $this->records[$testId];
+        [$testFile, $size, $passedHere, $secondsHere, $packedPairIds, $countedHere] = $this->records[$testId];
 
         foreach ($this->packedHitsOf($packedPairIds) as $fileId => $packed) {
             $probes = [...$this->unpacked($packed), ...$this->unpacked($packedHits[$fileId] ?? '')];
             $packedHits[$fileId] = pack('V*', ...array_unique($probes));
         }
 
-        $this->add($testId, $testFile, $size, $passed && $passedHere, max($seconds, $secondsHere), $packedHits);
+        $this->add($testId, $testFile, $size, $passed && $passedHere, max($seconds, $secondsHere), $packedHits, $counted && $countedHere);
     }
 
     /** @return array<int, int> the ids of a packed list */
