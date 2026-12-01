@@ -723,3 +723,34 @@ it('reports the lines and branches after a comment opener that a @php or @verbat
     'a comment in a string of a @php block over lines' => ["<div>\n@php\n    \$s = '{{-- a\n    --}}'; \$y = strlen(\$s);\n    \$z = \$y + 1;\n@endphp\n<p>{{ \$z }}</p>\n</div>\n", [], [1, 3, 4, 5, 7], []],
     'an opener in one @verbatim block, the closer in another' => ["<p>Type @verbatim<code>{{--</code>@endverbatim to open a comment.</p>\n@if (\$more)\n    <p>{{ \$more }}</p>\n@endif\n<p>Type @verbatim<code>--}}</code>@endverbatim to close it.</p>\n", ['more' => false], [1, 2, 3, 5], ['lines' => [3], 'branches' => [[3, 3]]]],
 ]);
+
+it('maps a compiled line to the construct after a multi-line comment or tag that Blade compiled into it', function (): void {
+    $container = new Container();
+    $container->instance(Factory::class, test()->createStub(Factory::class));
+    Container::setInstance($container);
+    $compiler = bladeCompiler();
+    $compiler->component(LineMapCard::class, 'card');
+
+    $comment = "<div>\n{{-- the total, shown\n     only to admins --}}@if (\$admin)\n    <span>{{ \$total }}</span>\n@endif\n</div>\n";
+    $slot = "<x-card>\n    <x-slot:title\n        class=\"font-bold\">{{ \$heading ?: 'none' }}</x-slot:title>\n    body\n</x-card>\n";
+    $compiledSlot = $compiler->compileString($slot);
+
+    expect(LineMap::of($comment, $compiler->compileString($comment), static fn (string $template): string => $compiler->compileString($template)))
+        ->toBe([1 => 1, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 6])
+        ->and(array_values(linesContaining($compiledSlot, LineMap::of($slot, $compiledSlot, static fn (string $template): string => $compiler->compileString($template)), "echo e(\$heading ?: 'none')")))->toBe([3]);
+});
+
+it('reports the code after a multi-line comment on the last line of the comment', function (): void {
+    expect(renderedCoverage("<div>\n{{-- the total, shown\n     only to admins --}}@if (\$admin)\n    <span>{{ \$total }}</span>\n@endif\n</div>\n", ['admin' => false]))->toBe([
+        'lines' => [1 => ['sonda'], 3 => ['sonda'], 4 => [], 6 => ['sonda']],
+        'uncovered' => ['lines' => [4], 'branches' => [[4, 4]]],
+    ]);
+});
+
+it('keeps a compiled line on the first construct when it is no multi-line construct compiled to lines of its own', function (): void {
+    $compiler = bladeCompiler();
+    $template = "@if (\$a) {{-- one\ntwo --}}{{ \$b }}\n@endif\n";
+    $compiled = $compiler->compileString($template);
+
+    expect(LineMap::of($template, $compiled, static fn (string $template): string => $compiler->compileString($template)))->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3]);
+});

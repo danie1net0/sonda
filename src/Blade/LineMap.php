@@ -342,8 +342,8 @@ final class LineMap
 
     /**
      * For each compiled line whose matching line of the marked compilation has markers, the template
-     * line the first marker names, and the last line of the construct of the last one, which goes on
-     * past the line, with the line after which the text that follows it lines up.
+     * line of the construct the line comes from, and the last line of the construct of the last
+     * marker, which goes on past the line, with the line after which the text that follows it lines up.
      *
      * @param list<string> $compiledLines
      * @param list<string> $markedLines
@@ -357,11 +357,31 @@ final class LineMap
 
         foreach (self::lineUp($compiledLines, $unmarkedLines) as $compiledIndex => $markedIndex) {
             if (preg_match_all(self::MARKER_PATTERN, $markedLines[$markedIndex], $matches, PREG_SET_ORDER) > 0) {
-                $markers[$compiledIndex] = [(int) $matches[0][1], (int) $matches[count($matches) - 1][2], (int) $matches[count($matches) - 1][3]];
+                $markers[$compiledIndex] = [self::firstLine($matches), (int) $matches[count($matches) - 1][2], (int) $matches[count($matches) - 1][3]];
             }
         }
 
         return $markers;
+    }
+
+    /**
+     * The template line of the construct a compiled line comes from: the line the first marker on it
+     * names, past each construct compiled to lines of its own that goes on past its first line (its
+     * text lines up after another line than its first) while another marker follows it. Blade removes
+     * a comment with its line breaks and compiles a slot tag to one line: the construct after it,
+     * which starts on its last line, is the code of the line.
+     *
+     * @param list<array{string, numeric-string, numeric-string, numeric-string}> $matches the markers on the line, one at least, each with its three lines
+     */
+    private static function firstLine(array $matches): int
+    {
+        $index = 0;
+
+        while ($index < count($matches) - 1 && $matches[$index][3] !== $matches[$index][1]) {
+            $index++;
+        }
+
+        return (int) $matches[$index][1];
     }
 
     /**
