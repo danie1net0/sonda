@@ -619,17 +619,17 @@ function expected(string $template): string
     return (string) preg_replace_callback(
         '/\{(p|o|l|L|z|Z)(\d+)\}|\{s(\d+):(true|false)\}|\{c\}|\{a\}|\{ref\}/',
         static fn (array $match): string => match ($match[0]) {
-            '{c}' => ') : null)',
-            '{a}' => '([',
+            '{c}' => '))',
+            '{a}' => '(null ?? [',
             '{ref}' => '$__sonda = &\\' . Hits::class . '::$current[\'f\'];',
             default => match ($match[1]) {
                 '' => '\\' . Hits::class . "::shortCircuit('f', " . $match[3] . ', ' . $match[4] . ', ',
                 'p' => '\\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1;',
-                'o' => '((\\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1) ? (',
-                'z' => ', \\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1][0] ?? null)',
+                'o' => '(!(\\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1) ? null : (',
+                'z' => ', \\' . Hits::class . '::$current[\'f\'][' . $match[2] . ']=1][0])',
                 'l' => '$__sonda[' . $match[2] . ']=1;',
-                'Z' => ', $__sonda[' . $match[2] . ']=1][0] ?? null)',
-                default => '(($__sonda[' . $match[2] . ']=1) ? (',
+                'Z' => ', $__sonda[' . $match[2] . ']=1][0])',
+                default => '(!($__sonda[' . $match[2] . ']=1) ? null : (',
             },
         },
         $template,

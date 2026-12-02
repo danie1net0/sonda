@@ -103,6 +103,15 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   sequência: o PHP compila a condição como está escrita, e o aviso, `Undefined array key` de
   `$lista[PHP_EOL]` ou o `DivisionByZeroError` de `$valor % ZERO`, por exemplo, cita a linha da
   condição. A cobertura é a mesma; só muda a linha que a mensagem dá.
+- **A linha de um aviso do código logo depois de um ternário, de um `??` ou de um match.** O PHP dá
+  ao código que compila depois de uma expressão, a comparação de um `case`, um `echo`, a linha da
+  última parte da expressão que compilou. O Sonda sonda um ternário, um `??` ou um match logo
+  depois de ele dar o valor, e o código depois dele fica com a linha em que a expressão termina.
+  As duas diferem quando essa última parte termina antes: o argumento de uma chamada numa linha só
+  dele, acima da linha que fecha o parêntese, ou o último braço de um match, acima do seu `}`. Um
+  aviso desse código, `Object of class stdClass could not be converted to int` ou
+  `Array to string conversion`, por exemplo, cita então a linha seguinte. A cobertura é a mesma; só
+  muda a linha que a mensagem dá.
 - **Um php-parser mais antigo que o PHP.** O Sonda lê o código com o php-parser, que aprende a
   sintaxe de cada PHP depois dele (o operador pipe `|>` do PHP 8.5 pede o php-parser 5.5). Um
   arquivo do alvo que o PHP roda e o php-parser não lê roda sem sondas: o comando avisa que ele

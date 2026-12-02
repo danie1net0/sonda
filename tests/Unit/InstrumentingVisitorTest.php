@@ -38,10 +38,9 @@ function switchOn(string $condition): string
 function firstCaseOf(string $code): string
 {
     [$instrumented] = instrumentCode($code);
-    $marked = str_replace(') : null)', '»', (string) preg_replace('/\(\(\\\\Sonda\\\\Hits::\$current\[\'f\'\]\[\d+\]=1\) \? \(/', '«', $instrumented));
-    preg_match('/case (.*):\n/', $marked, $case);
+    preg_match('/case (.*):\n/', $instrumented, $case);
 
-    return $case[1];
+    return (string) preg_replace('/\(!\(\\\\Sonda\\\\Hits::\$current\[\'f\'\]\[\d+\]=1\) \? null : \((.*?)\)\)/', '«$1»', $case[1]);
 }
 
 it('puts a probe before each statement', function (): void {
@@ -1535,6 +1534,38 @@ it('keeps the probes inside a case PHP compares as written', function (): void {
     }
     PHP_WRAP . "\n"));
 });
+
+it('keeps the line PHP gives the warning of the comparison of a case, its output with it, as without probes', function (string $condition): void {
+    // php -p: PHP compiles the comparison (`IS_EQUAL`) on the line of the last part of the case it compiles.
+    $source = "<?php\nreturn (static function (\$value, \$object) {\n    switch (\$value) {\n        case -1:\n            return 'minus';\n        case {$condition}:\n            return 'object';\n    }\n\n    return 'none';\n})(-2, new stdClass());\n";
+    [$code] = instrumentCode($source);
+    $warningLines = static function (callable $run): array {
+        $lines = [];
+        set_error_handler(static function (int $level, string $message, string $file, int $line) use (&$lines): bool {
+            $lines[] = $line;
+
+            return true;
+        });
+
+        try {
+            $lines[] = $run();
+        } finally {
+            restore_error_handler();
+        }
+
+        return $lines;
+    };
+
+    expect($warningLines(static fn (): mixed => runInstrumented($code)))->toBe($warningLines(static fn (): mixed => eval('?>' . $source)))
+        ->and($warningLines(static fn (): mixed => runInstrumented($code)))->toContain('none');
+})->with([
+    'a variable' => ['$object'],
+    'a variable on lines of its own' => ["\n            \$object\n        "],
+    'a cast' => ["(object)\n            []"],
+    'a call' => ["current([\n            \$object,\n        ])"],
+    'a short ternary' => ["\$object\n            ?: 1"],
+    'an element' => ["[\$object]\n            [0]"],
+]);
 
 it('probes every case after one that runs code, which PHP compares on its own line, constants included', function (): void {
     [$code] = instrumentCode(<<<'PHP_WRAP'

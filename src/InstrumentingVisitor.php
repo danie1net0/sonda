@@ -2245,18 +2245,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         ));
     }
 
-    /** `((probe) ? (expression) : null)`: the probe runs exactly when the expression is evaluated. */
+    /**
+     * `(!(probe) ? null : (expression))`: the probe runs exactly when the expression is evaluated.
+     * The expression is the last part PHP compiles, as without the probe: the code PHP compiles after
+     * it takes the line PHP is at then, which a warning of that code gives (the comparison of a
+     * case, `IS_EQUAL`), where a `null` after it would take that code to the line of the statement.
+     */
     private function wrap(int $id, Expr $expression): void
     {
-        $this->edits[] = Edit::opening($expression->getStartFilePos(), '((' . $this->probeCode($id) . ') ? (');
-        $this->close($expression->getEndFilePos() + 1, ') : null)');
+        $this->edits[] = Edit::opening($expression->getStartFilePos(), '(!(' . $this->probeCode($id) . ') ? null : (');
+        $this->close($expression->getEndFilePos() + 1, '))');
     }
 
     /**
-     * `([expression, probe][0] ?? null)`: the probe runs right after the expression gives its value,
+     * `(null ?? [expression, probe][0])`: the probe runs right after the expression gives its value,
      * not when it throws. The `??` keeps it a value, as the expression is, which no reference takes:
-     * a foreach by reference over an element of a temporary array would not compile. The outermost
-     * edit of its node, it closes after the other edits there.
+     * a foreach by reference over an element of a temporary array would not compile. The element is
+     * the last part PHP compiles, its key on the line the expression ends: the code PHP compiles after
+     * it stays on the line of the code before it, where a `null` after it would take that code to the
+     * line of the statement (see wrap). The outermost edit of its node, it closes after the other
+     * edits there.
      */
     private function wrapAfter(int $id, Expr $expression): void
     {
@@ -2270,8 +2278,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function wrapAfterAt(int $id, Expr $expression, int $index, int $visitIndex): void
     {
-        array_splice($this->edits, $index, 0, [Edit::opening($expression->getStartFilePos(), '([')]);
-        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
+        array_splice($this->edits, $index, 0, [Edit::opening($expression->getStartFilePos(), '(null ?? [')]);
+        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $visitIndex, ', ' . $this->probeCode($id) . '][0])');
     }
 
     /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */
