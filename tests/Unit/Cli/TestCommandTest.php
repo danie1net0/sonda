@@ -85,7 +85,7 @@ function fakeProject(string $configuration = ''): string
 function runTestCommand(FakeRunner $runner, string $root, TestOptions $options, string $temporaryRoot): array
 {
     $output = memoryStream();
-    $status = new TestCommand($runner, '/opt/sonda', $temporaryRoot . '/sonda')->run($options, $root, $output);
+    $status = new TestCommand($runner, '/opt/sonda', ['XDG_CACHE_HOME' => $temporaryRoot])->run($options, $root, $output);
 
     $result = [];
     $result[] = $status;
@@ -357,7 +357,7 @@ it('fails when the Code Quality report cannot be written, instead of saying it w
     mkdir($root . '/gl.json');
     $output = memoryStream();
 
-    expect(fn (): int => new TestCommand(new FakeRunner(hits: [0 => 1, 2 => 1]), '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['--code-quality=gl.json']), $root, $output))
+    expect(fn (): int => new TestCommand(new FakeRunner(hits: [0 => 1, 2 => 1]), '/opt/sonda', ['XDG_CACHE_HOME' => TemporaryDirectory::create()])->run(TestOptions::parse(['--code-quality=gl.json']), $root, $output))
         ->toThrow(RuntimeException::class, "The file {$root}/gl.json could not be put in place: is it a directory?")
         ->and(streamContents($output))->not->toContain('Code Quality report in');
 });
@@ -450,7 +450,7 @@ it('hands the runner a list of files longer than the environment takes in one va
     file_put_contents($root . '/vendor/bin/phpunit', sprintf($script, var_export(dirname(__DIR__, 3) . '/autoload.php', true), Settings::class));
     $temporary = TemporaryDirectory::create();
     $error = fopen($temporary . '/error.txt', 'w');
-    $command = new TestCommand(new SystemProcessRunner(STDIN, $error, $error), dirname(__DIR__, 3), $temporary . '/sonda');
+    $command = new TestCommand(new SystemProcessRunner(STDIN, $error, $error), dirname(__DIR__, 3), ['XDG_CACHE_HOME' => $temporary]);
 
     $status = $command->run(TestOptions::parse(['--files=' . implode(',', $files)]), $root, memoryStream());
 
@@ -585,7 +585,7 @@ it('removes the generated configuration and the runs of a run a signal cuts shor
     $runner = new FakeRunner(interruptedBy: 2);
     $output = memoryStream();
 
-    expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda')->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, $output))
+    expect(fn (): int => new TestCommand($runner, '/opt/sonda', ['XDG_CACHE_HOME' => TemporaryDirectory::create()])->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, $output))
         ->toThrow(new Interrupted(2))
         ->and($runner->generatedConfiguration)->not->toBe('')
         ->and(glob($root . '/.sonda-*'))->toBe([])
@@ -618,7 +618,7 @@ it('holds off a signal while the tests run, then removes the generated configura
         $system->send(2);
     });
 
-    expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda', $system->signals())->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, memoryStream()))
+    expect(fn (): int => new TestCommand($runner, '/opt/sonda', ['XDG_CACHE_HOME' => TemporaryDirectory::create()], $system->signals())->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, memoryStream()))
         ->toThrow(new Interrupted(2))
         ->and($runner->generatedConfiguration)->not->toBe('')
         ->and($handlers)->each->toBeInstanceOf(Closure::class)
@@ -638,7 +638,7 @@ it('generates no configuration and starts no runner once a signal came', functio
 
     $runner = new FakeRunner();
 
-    expect(fn (): int => new TestCommand($runner, '/opt/sonda', TemporaryDirectory::create() . '/sonda', $system->signals())->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, memoryStream()))
+    expect(fn (): int => new TestCommand($runner, '/opt/sonda', ['XDG_CACHE_HOME' => TemporaryDirectory::create()], $system->signals())->run(TestOptions::parse(['tests/Unit', 'tests/Feature']), $root, memoryStream()))
         ->toThrow(new Interrupted(15))
         ->and($runner->calls)->toBe(0)
         ->and(glob($root . '/.sonda-*'))->toBe([]);

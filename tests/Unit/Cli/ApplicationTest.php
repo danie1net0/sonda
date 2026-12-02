@@ -11,7 +11,7 @@ function application(): array
     $output = memoryStream();
     $error = memoryStream();
     $result = [];
-    $result[] = new Application(new TestCommand($processes, '/sonda', TemporaryDirectory::create() . '/sonda'), new CompareCommand($processes, '/sonda'), '1.2.3');
+    $result[] = new Application(new TestCommand($processes, '/sonda', ['XDG_CACHE_HOME' => TemporaryDirectory::create()]), new CompareCommand($processes, '/sonda'), '1.2.3');
     $result[] = $output;
     $result[] = $error;
     $result[] = $processes;
@@ -107,7 +107,7 @@ it('ends as the signal that cut the run short asked, saying so', function (): vo
     file_put_contents($project . '/phpunit.xml', '<phpunit><source><include><directory>app</directory></include></source></phpunit>');
     $output = memoryStream();
     $error = memoryStream();
-    $application = new Application(new TestCommand($interrupting, '/sonda', TemporaryDirectory::create() . '/sonda'), new CompareCommand($interrupting, '/sonda'), '1.2.3');
+    $application = new Application(new TestCommand($interrupting, '/sonda', ['XDG_CACHE_HOME' => TemporaryDirectory::create()]), new CompareCommand($interrupting, '/sonda'), '1.2.3');
 
     expect($application->run(['test', '--no-parallel'], $project, $output, $error))->toBe(143)
         ->and(streamContents($error))->toBe("Interrupted by signal 15.\n");

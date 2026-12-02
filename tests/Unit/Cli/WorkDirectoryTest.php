@@ -18,17 +18,31 @@ function userOfThisProcess(): int
 }
 
 it('prefers the XDG cache directory', function (): void {
-    expect(WorkDirectory::default(['XDG_CACHE_HOME' => '/xdg', 'HOME' => '/home/user']))->toBe('/xdg/sonda');
+    expect(WorkDirectory::default(['XDG_CACHE_HOME' => '/xdg', 'HOME' => '/home/user'], '/tmp'))->toBe('/xdg/sonda');
 });
 
 it('falls back to the cache directory under HOME', function (): void {
-    expect(WorkDirectory::default(['XDG_CACHE_HOME' => '', 'HOME' => '/home/user']))->toBe('/home/user/.cache/sonda');
+    expect(WorkDirectory::default(['XDG_CACHE_HOME' => '', 'HOME' => '/home/user'], '/tmp'))->toBe('/home/user/.cache/sonda');
 });
 
 it('falls back to a temporary directory of the user the process runs as when there is no HOME', function (): void {
-    expect(WorkDirectory::default(['HOME' => '']))->toBe(sys_get_temp_dir() . '/sonda-' . userOfThisProcess());
+    $temporary = TemporaryDirectory::create();
+
+    expect(WorkDirectory::default(['HOME' => ''], $temporary))->toBe($temporary . '/sonda-' . userOfThisProcess());
 });
 
 it('falls back to the temporary directory of the user the process runs as without any environment', function (): void {
-    expect(WorkDirectory::default([]))->toBe(sys_get_temp_dir() . '/sonda-' . userOfThisProcess());
+    expect(WorkDirectory::default([], sys_get_temp_dir()))->toBe(sys_get_temp_dir() . '/sonda-' . userOfThisProcess());
 });
+
+it('fails, naming the temporary directory, when the process can create nothing in it', function (): void {
+    $temporary = TemporaryDirectory::create() . '/write-only';
+    mkdir($temporary, 0o200);
+
+    try {
+        expect(static fn (): string => WorkDirectory::default([], $temporary))
+            ->toThrow(RuntimeException::class, "The work directory could not be created in {$temporary}: set XDG_CACHE_HOME or HOME to a directory of your own.");
+    } finally {
+        chmod($temporary, 0o700);
+    }
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root enters anything');

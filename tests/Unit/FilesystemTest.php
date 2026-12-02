@@ -71,6 +71,44 @@ it('fails when the directory cannot be created', function (): void {
         ->toThrow(RuntimeException::class, 'The directory /usr/sonda-cannot-create could not be created.');
 })->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root creates anywhere');
 
+it('gives the user the process runs as, from a probe it leaves nowhere', function (): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/mine.txt', 'x');
+    $user = fileowner($directory . '/mine.txt');
+    unlink($directory . '/mine.txt');
+
+    expect(Filesystem::processOwner($directory))->toBe($user)
+        ->and(scandir($directory))->toBe(['.', '..']);
+});
+
+it('gives no user for a directory the process can write but not enter, without looking elsewhere and without a warning', function (): void {
+    $directory = TemporaryDirectory::create() . '/write-only';
+    mkdir($directory, 0o200);
+    $warnings = [];
+    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+        $warnings[] = $message;
+
+        return true;
+    });
+
+    $displayed = (string) ini_get('display_errors');
+    ini_set('display_errors', '0');
+    error_clear_last();
+
+    try {
+        $owner = Filesystem::processOwner($directory);
+    } finally {
+        restore_error_handler();
+        ini_set('display_errors', $displayed);
+        chmod($directory, 0o700);
+    }
+
+    expect($owner)->toBeNull()
+        ->and($warnings)->toBe([])
+        ->and(error_get_last())->toBeNull()
+        ->and(scandir($directory))->toBe(['.', '..']);
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root enters anything');
+
 it('refuses a directory other users can enter', function (): void {
     $directory = TemporaryDirectory::create() . '/enterable';
     mkdir($directory, 0o701);

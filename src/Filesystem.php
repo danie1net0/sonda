@@ -165,21 +165,37 @@ final class Filesystem
      * The user the process runs as, read from a file it creates in the directory: getmyuid() gives
      * the owner of the script instead, which differs when root runs a sonda mounted from the host
      * (Docker), and PHP has posix_geteuid() only with that extension. Null when the process cannot
-     * write there, so the directory is not its own.
+     * create a file there, so the directory is not its own.
      */
     public static function processOwner(string $directory): ?int
     {
-        // Where it cannot write, tempnam() puts the probe in the system's temporary directory instead: another
-        // filesystem, which may give its files another owner (a directory mounted into Docker).
-        if (! is_writable($directory)) {
+        // Created right there, under a name nobody else picks: tempnam() puts a file it cannot create there in
+        // the system's temporary directory instead, another filesystem, which may give its files another owner
+        // (a directory mounted into Docker), and gives false where it cannot create one there either.
+        $probe = $directory . '/' . bin2hex(random_bytes(PHP_INT_SIZE));
+
+        if (! self::created($probe)) {
             return null;
         }
 
-        $probe = tempnam($directory, __FUNCTION__);
         $owner = new SplFileInfo($probe)->getOwner();
         unlink($probe);
 
         return $owner;
+    }
+
+    /** Whether fopen() created the file, new, without the warning of one it could not create: the caller tells. */
+    private static function created(string $path): bool
+    {
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            $handle = fopen($path, 'x');
+        } finally {
+            restore_error_handler();
+        }
+
+        return $handle !== false && fclose($handle);
     }
 
     /** Whether rename() moved the file, without the warning of a move it could not make: the exception tells. */

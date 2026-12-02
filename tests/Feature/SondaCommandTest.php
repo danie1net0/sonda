@@ -877,3 +877,24 @@ it('measures a file of the source that a test requires by its path, outside the 
     'in parallel' => [],
     'in series' => ['--no-parallel'],
 ]);
+
+it('answers --version, and refuses to test with a message, without HOME and in a temporary directory it can create nothing in', function (): void {
+    $root = sondaProject();
+    $temporary = TemporaryDirectory::create() . '/write-only';
+    mkdir($temporary, 0o200);
+    $environment = inheritedEnvironment();
+    unset($environment['HOME'], $environment['XDG_CACHE_HOME']);
+    $environment['TMPDIR'] = $temporary;
+
+    try {
+        [$versionStatus, $versionOutput] = commandStatusAndOutput([PHP_BINARY, dirname(__DIR__, 2) . '/bin/sonda', '--version'], $root, $environment);
+        [$testStatus, $testOutput] = commandStatusAndOutput([PHP_BINARY, dirname(__DIR__, 2) . '/bin/sonda', 'test'], $root, $environment);
+    } finally {
+        chmod($temporary, 0o700);
+    }
+
+    expect($versionStatus)->toBe(0, $versionOutput)
+        ->and($versionOutput)->toStartWith('sonda ')
+        ->and($testStatus)->toBe(1, $testOutput)
+        ->and($testOutput)->toBe("The work directory could not be created in {$temporary}: set XDG_CACHE_HOME or HOME to a directory of your own.\n");
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root enters anything');

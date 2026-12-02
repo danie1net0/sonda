@@ -28,10 +28,15 @@ use function dirname, implode, str_starts_with, substr, trim;
  */
 final readonly class TestCommand
 {
+    /**
+     * @param array<string, string> $startEnvironment the environment sonda started in, which gives the work
+     *                                                directory (WorkDirectory::default()): worked out only when a
+     *                                                run measures, so `--version` and `compare` never touch it
+     */
     public function __construct(
         private ProcessRunner $processes,
         private string $sondaRoot,
-        private string $temporaryRoot,
+        private array $startEnvironment,
         private ?Signals $signals = null,
     ) {
     }
@@ -164,8 +169,9 @@ final readonly class TestCommand
     /** The private directory of the project's runs, as the real path php-code-coverage keeps. */
     private function projectWorkDirectory(string $projectRoot): string
     {
-        $workDirectory = $this->temporaryRoot . '/' . substr(sha1($projectRoot), 0, 12);
-        Filesystem::privateDirectory($this->temporaryRoot);
+        $workRoot = WorkDirectory::default($this->startEnvironment, sys_get_temp_dir());
+        $workDirectory = $workRoot . '/' . substr(sha1($projectRoot), 0, 12);
+        Filesystem::privateDirectory($workRoot);
         Filesystem::privateDirectory($workDirectory);
 
         // php-code-coverage keeps real paths: a symlinked temporary directory would lose the views' data.
