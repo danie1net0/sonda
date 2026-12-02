@@ -781,12 +781,19 @@ it('leaves alone a static variable that PHP evaluates ahead, made of literals, c
     'bitwise not' => '~0 ?: 2',
     'minus' => '-1 ?: 2',
     'plus' => '+1 ?: 2',
-    'cast' => "(int) '1' ?: 2",
     'array' => '[1 ?: 2]',
     'element' => 'ITEMS[0] ?: 2',
     'constant' => 'PHP_EOL ?: 2',
     'class constant' => 'Box::LIMIT ?: 2',
 ]);
+
+it('leaves alone a static variable of a cast from PHP 8.5 on, which evaluates it ahead, and probes it before, where the statement runs it', function (): void {
+    // getStaticVariables() before the first call: 1 on 8.5, null on 8.4.
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = (int) '1' ?: 2;\n}\n");
+    $initializer = PHP_VERSION_ID >= 80500 ? "(int) '1' ?: 2" : "(int) '1' ?: {o1}2{c}";
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer};\n}\n"));
+});
 
 it('probes a static variable that starts from what PHP runs with the statement', function (string $initializer): void {
     [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer} ?: 2;\n}\n");
@@ -1870,7 +1877,8 @@ it('gives the folded parts of the condition that ends the run of a match the lin
         ->and($compared[0]->line)->toBe($line);
 })->with([
     // php -p: the CONCAT of `$w` and the folded `PHP_INT_SIZE`, or the FETCH, on the line of the match, or on its own.
-    'a cast' => ["(string) (\$w\n    . PHP_INT_SIZE)", 2],
+    // PHP 8.4 folds no cast, nor what is under one: the CONCAT on the line of `PHP_INT_SIZE`.
+    'a cast' => ["(string) (\$w\n    . PHP_INT_SIZE)", PHP_VERSION_ID >= 80500 ? 2 : 5],
     'a unary minus' => ["-(\$w\n    . PHP_INT_SIZE)", 2],
     'a unary plus' => ["+(\$w\n    . PHP_INT_SIZE)", 2],
     'a not' => ["!(\$w\n    . PHP_INT_SIZE)", 2],

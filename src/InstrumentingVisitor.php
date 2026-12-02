@@ -41,7 +41,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
     private const array EVALUATED_AHEAD = [
         Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
-        Cast::class, Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
+        Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
+        ...ConditionFolding::FOLDED_CASTS,
     ];
 
     /** @var list<Edit> */
@@ -646,8 +647,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether an expression holds anything but what PHP evaluates ahead in a static variable: literals,
-     * constants, operators, casts and arrays. `new`, `match`, `isset()`, a call or a closure, among
-     * others, wait for the statement.
+     * constants, operators, casts from PHP 8.5 on (see ConditionFolding::FOLDED_CASTS) and arrays.
+     * `new`, `match`, `isset()`, a call or a closure, among others, wait for the statement.
      */
     private function runsCode(Expr $expression): bool
     {
