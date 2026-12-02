@@ -857,7 +857,7 @@ it('refuses to work under a directory open to other users, before running anythi
     $refused = $shared === 'root' ? $temporary . '/sonda' : $work;
 
     expect(fn (): array => runTestCommand($runner, $root, TestOptions::parse([]), $temporary))
-        ->toThrow(RuntimeException::class, "The directory {$refused} must belong to the current user and be private: chmod 700 on it fixes that.")
+        ->toThrow(RuntimeException::class, "The directory {$refused} is open to other users: chmod 700 on it fixes that.")
         ->and($runner->calls)->toBe(0);
 })->with(['root', 'project']);
 

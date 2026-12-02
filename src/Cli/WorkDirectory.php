@@ -30,11 +30,11 @@ final class WorkDirectory
 
         // Named after the user the process runs as, whose directory privateDirectory() accepts: not
         // the owner of the script, another user's when root runs a sonda installed by someone else.
-        $owner = Filesystem::processOwner($temporaryDirectory);
-
         // Where the process can create nothing, it cannot create its directory either.
-        if ($owner === null) {
-            throw new RuntimeException("The work directory could not be created in {$temporaryDirectory}: set XDG_CACHE_HOME or HOME to a directory of your own.");
+        try {
+            $owner = Filesystem::processOwner($temporaryDirectory);
+        } catch (RuntimeException $runtimeException) {
+            throw new RuntimeException("{$runtimeException->getMessage()} For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.", $runtimeException->getCode(), previous: $runtimeException);
         }
 
         return $temporaryDirectory . '/sonda-' . $owner;

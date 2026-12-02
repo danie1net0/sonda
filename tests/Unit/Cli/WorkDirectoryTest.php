@@ -41,7 +41,7 @@ it('fails, naming the temporary directory, when the process can create nothing i
 
     try {
         expect(static fn (): string => WorkDirectory::default([], $temporary))
-            ->toThrow(RuntimeException::class, "The work directory could not be created in {$temporary}: set XDG_CACHE_HOME or HOME to a directory of your own.");
+            ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$temporary}: Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.");
     } finally {
         chmod($temporary, 0o700);
     }

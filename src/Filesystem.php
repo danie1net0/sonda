@@ -36,8 +36,13 @@ final class Filesystem
 
         $details = new SplFileInfo($directory);
 
-        if ($details->getOwner() !== self::processOwner($directory) || ($details->getPerms() & 0o077) !== 0) {
-            throw new RuntimeException("The directory {$directory} must belong to the current user and be private: chmod 700 on it fixes that.");
+        // The owner before the mode: chmod 700 would not make a directory of another user the process's own.
+        if ($details->getOwner() !== self::processOwner($directory)) {
+            throw new RuntimeException("The directory {$directory} belongs to another user: chown it to the current user, or use a directory of your own.");
+        }
+
+        if (($details->getPerms() & 0o077) !== 0) {
+            throw new RuntimeException("The directory {$directory} is open to other users: chmod 700 on it fixes that.");
         }
     }
 
@@ -164,18 +169,22 @@ final class Filesystem
     /**
      * The user the process runs as, read from a file it creates in the directory: getmyuid() gives
      * the owner of the script instead, which differs when root runs a sonda mounted from the host
-     * (Docker), and PHP has posix_geteuid() only with that extension. Null when the process cannot
-     * create a file there, so the directory is not its own.
+     * (Docker), and PHP has posix_geteuid() only with that extension.
+     *
+     * @throws RuntimeException when the process cannot create a file there, with the reason the system gives
+     *                          (permission denied, no space left on device, read-only file system...)
      */
-    public static function processOwner(string $directory): ?int
+    public static function processOwner(string $directory): int
     {
         // Created right there, under a name nobody else picks: tempnam() puts a file it cannot create there in
         // the system's temporary directory instead, another filesystem, which may give its files another owner
         // (a directory mounted into Docker), and gives false where it cannot create one there either.
         $probe = $directory . '/' . bin2hex(random_bytes(PHP_INT_SIZE));
 
-        if (! self::created($probe)) {
-            return null;
+        $failure = self::creationFailure($probe);
+
+        if ($failure !== null) {
+            throw new RuntimeException("Nothing can be created in the directory {$directory}: {$failure}.");
         }
 
         $owner = new SplFileInfo($probe)->getOwner();
@@ -184,10 +193,18 @@ final class Filesystem
         return $owner;
     }
 
-    /** Whether fopen() created the file, new, without the warning of one it could not create: the caller tells. */
-    private static function created(string $path): bool
+    /**
+     * Why fopen() could not create the file, new, taken from its warning, which goes no further; null
+     * when it did.
+     */
+    private static function creationFailure(string $path): ?string
     {
-        set_error_handler(static fn (): bool => true);
+        $warning = '';
+        set_error_handler(static function (int $level, string $message) use (&$warning): bool {
+            $warning = $message;
+
+            return true;
+        });
 
         try {
             $handle = fopen($path, 'x');
@@ -195,7 +212,14 @@ final class Filesystem
             restore_error_handler();
         }
 
-        return $handle !== false && fclose($handle);
+        if ($handle === false) {
+            // "fopen(<path>): Failed to open stream: <the system's reason>", where the path is the probe's.
+            return substr($warning, strlen("fopen({$path}): Failed to open stream: "));
+        }
+
+        fclose($handle);
+
+        return null;
     }
 
     /** Whether rename() moved the file, without the warning of a move it could not make: the exception tells. */
