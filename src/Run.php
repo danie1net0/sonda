@@ -145,8 +145,12 @@ final readonly class Run
     }
 
     /**
-     * The run files of a directory, in name order. Listed and picked by name, not with glob(),
-     * which would read a directory such as `runs [ci]` as a pattern and find no runs in it.
+     * The run files of a directory, by the number of the process that saved each: the processes of
+     * a run start in that order (but for the rare wrap of the numbers), a parent before the children
+     * of its isolated tests, so the tests come merged in the order they ran, as PHPUnit's own
+     * coverage lists them. By name, the child of process 13 would come before its parent, process 9.
+     * Listed and picked by name, not with glob(), which would read a directory such as `runs [ci]`
+     * as a pattern and find no runs in it.
      *
      * @return list<string>
      */
@@ -161,6 +165,9 @@ final readonly class Run
                 $files[] = $directory . '/' . $name;
             }
         }
+
+        // The number of the process starts every name (run-<process>-<random>.ser).
+        sort($files, SORT_NATURAL);
 
         return $files;
     }

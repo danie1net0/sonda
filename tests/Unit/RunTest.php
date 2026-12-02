@@ -43,6 +43,22 @@ it('takes the cache directory of the first run in name order when loading a dire
     expect(Run::loadDirectory($directory)->cacheDirectory)->toBe('/first-cache');
 });
 
+it('merges the runs of a directory by the number of their process, for the tests to come in the order they ran', function (): void {
+    $directory = TemporaryDirectory::create();
+    $parentRecords = new TestRecords();
+    $parentRecords->add('T::calculates', '/tests/T.php', 'unknown', true, 0.1, ['a' => pack('V', 1)], true);
+    $parentRecords->add('T::isolated', '/tests/T.php', 'unknown', true, 0.1, [], true);
+    $parentRecords->add('T::calculatesAgain', '/tests/T.php', 'unknown', true, 0.1, ['a' => pack('V', 1)], true);
+
+    $childRecords = new TestRecords();
+    $childRecords->add('T::isolated', '/tests/T.php', 'unknown', true, 0.1, ['a' => pack('V', 2)], true);
+    // By name, the child of process 13 comes before its parent, process 9.
+    new Run('/cache', ['a' => ['/app/A.php', 'ka']], ['a' => [1 => 1]], $parentRecords)->save($directory . '/run-9-ffffffff.ser');
+    new Run('/cache', ['a' => ['/app/A.php', 'ka']], ['a' => [2 => 1]], $childRecords)->save($directory . '/run-13-00000000.ser');
+
+    expect(array_keys(Run::loadDirectory($directory)->tests->records))->toBe(['T::calculates', 'T::isolated', 'T::calculatesAgain']);
+});
+
 it('keeps once the probes that the tests of different processes hit', function (): void {
     $directory = TemporaryDirectory::create();
     // Made at run time: unserialize() would reuse an interned literal instead of copying it.
