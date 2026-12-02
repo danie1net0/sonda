@@ -161,6 +161,13 @@ The limits found so far; an issue is welcome for any other.
   the tests of PHPUnit itself do) keeps everything both ran, before and after the inner test, and
   passes or fails by its own outcome. PHPUnit's own coverage credits the outer test only with what
   ran up to the end of the inner one, and marks it failed.
+- **A test that uses only the constants of a class already loaded, under `--affected`.** A class
+  file loads once a process, and a test that only reads its constants or its enum cases runs none
+  of its code: Sonda sees such a use only in the test that loads the file. The map keeps that test
+  among those a change of the file runs once a test also runs the file's code; with no test running
+  it, the file is mapped to none, and a change of it runs the whole suite. A later test of the same
+  process that also uses only its constants, after another test loaded the file, stays unseen, and
+  `--affected` leaves it out when the file changes.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of

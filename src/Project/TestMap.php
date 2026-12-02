@@ -81,32 +81,31 @@ final readonly class TestMap
      */
     public function updatedWith(Run $run): self
     {
-        $ran = [];
+        $hit = [];
+        $touched = [];
 
         foreach ($run->tests->records as [$testFile, , , , $packedPairIds]) {
-            $ran[$testFile] ??= [];
+            $hit[$testFile] ??= [];
 
             foreach ($run->tests->pairsOf($packedPairIds) as [$fileId, $packedProbes]) {
-                // A file only loaded, no probe of it hit: a class file loads once a process, so a later
-                // test that uses its constants or cases goes unseen. Mapped to the first test alone, a
-                // change of it would leave the later ones out; mapped to none, it runs the whole suite.
-                if ($packedProbes === '') {
-                    continue;
-                }
+                $touched[$testFile][] = $run->files[$fileId][0];
 
-                $ran[$testFile][] = $run->files[$fileId][0];
+                if ($packedProbes !== '') {
+                    $hit[$testFile][] = $run->files[$fileId][0];
+                }
             }
         }
 
-        $sources = $this->sources;
+        $sources = self::merged($this->sources, $hit);
+        // A file only loaded, no probe of it hit, by a test that uses its constants or cases: a class
+        // file loads once a process, so a later test that does the same goes unseen. Mapped to the
+        // test that loaded it alone, a change of it would leave the later ones out; mapped to none,
+        // it runs the whole suite. So the test that loaded it maps to it only once a test that runs
+        // its code does, of a test file still there: the change then runs the tests known to use it.
+        $ranCode = array_flip(array_merge(...array_values(array_filter($sources, is_file(...), ARRAY_FILTER_USE_KEY))));
+        $known = array_map(static fn (array $files): array => array_filter($files, static fn (string $file): bool => isset($ranCode[$file])), $touched);
 
-        foreach ($ran as $testFile => $hit) {
-            $merged = array_unique([...$sources[$testFile] ?? [], ...$hit]);
-            sort($merged);
-            $sources[$testFile] = $merged;
-        }
-
-        $sources = array_filter($sources, is_file(...), ARRAY_FILTER_USE_KEY);
+        $sources = array_filter(self::merged($sources, $known), is_file(...), ARRAY_FILTER_USE_KEY);
         ksort($sources);
 
         return new self($sources);
@@ -177,6 +176,25 @@ final readonly class TestMap
             }
 
             $sources[$testFile] = $paths;
+        }
+
+        return $sources;
+    }
+
+    /**
+     * The sources with what the test files ran added, each source file once and sorted.
+     *
+     * @param array<string, list<string>>       $sources
+     * @param array<string, array<int, string>> $ran     test file => source files its tests ran
+     *
+     * @return array<string, list<string>>
+     */
+    private static function merged(array $sources, array $ran): array
+    {
+        foreach ($ran as $testFile => $files) {
+            $merged = array_unique([...$sources[$testFile] ?? [], ...$files]);
+            sort($merged);
+            $sources[$testFile] = $merged;
         }
 
         return $sources;

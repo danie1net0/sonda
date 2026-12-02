@@ -67,11 +67,13 @@ Two other cases set `--affected` aside without a map lookup:
   `--affected ignored: the tests to run were given.`
 
 A stale map never leaves an affected test out: it starts from a run of the whole suite, which ran
-every test file there was, and every run that instruments the whole `<source>` adds what the test files that ran execute, and takes away only the test files that are gone, never
-what a test file executes, since a run with `--filter`, `--group` or a stop at the first failure
-runs only some tests of a file. A file of the `<source>` the map does not know makes
-the whole suite run, and so does one any of whose known tests was renamed or deleted since. What it
-can do is run extra tests.
+every test file there was, and every run that instruments the whole `<source>` adds what the test
+files that ran execute, and takes away only the test files that are gone, never what a test file
+executes, since a run with `--filter`, `--group` or a stop at the first failure runs only some
+tests of a file. A file of the `<source>` the map does not know makes the whole suite run, and so
+does one any of whose known tests was renamed or deleted since. What it can do is run extra tests.
+What no run shows is a test that uses only the constants of a class another test already loaded
+(see the [known limits](../known-limits.md)).
 
 ## `--map=<file>`
 

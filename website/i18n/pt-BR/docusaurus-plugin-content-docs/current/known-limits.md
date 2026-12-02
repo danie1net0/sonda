@@ -165,6 +165,14 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   os testes do próprio PHPUnit fazem) fica com tudo o que os dois rodaram, antes e depois do teste de
   dentro, e passa ou falha pelo próprio resultado. A cobertura do próprio PHPUnit credita ao teste de
   fora só o que rodou até o fim do de dentro, e o marca como falho.
+- **Um teste que usa só as constantes de uma classe já carregada, no `--affected`.** O arquivo de
+  uma classe carrega uma vez por processo, e um teste que só lê as constantes dela ou os cases do
+  enum não roda nada do código dela: o Sonda vê esse uso só no teste que carrega o arquivo. O mapa
+  guarda esse teste entre os que uma mudança do arquivo roda quando algum teste também roda o
+  código do arquivo; sem teste que o rode, o arquivo não fica mapeado a nenhum, e uma mudança nele
+  roda a suíte inteira. Um teste posterior do mesmo processo que também usa só as constantes, depois
+  que outro teste carregou o arquivo, continua invisível, e o `--affected` o deixa de fora quando o
+  arquivo muda.
 - **Memória do relatório.** Depois da suíte, o processo do `sonda` junta as execuções de todos os
   workers e monta o relatório, e uma suíte grande precisa de memória ali também. Ele usa o
   `memory_limit` do `<php><ini>` do `phpunit.xml` quando esse é maior que o dele. Sem um, uma

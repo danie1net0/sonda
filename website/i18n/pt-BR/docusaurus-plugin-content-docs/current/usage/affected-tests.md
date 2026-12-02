@@ -72,7 +72,9 @@ inteiro acrescenta o que os arquivos de teste que rodaram executam, e só tira o
 de teste que sumiram, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
 não conhece faz a suíte inteira rodar, e também um de cujos testes conhecidos algum foi renomeado ou
-apagado desde então. O que ele pode fazer é rodar testes a mais.
+apagado desde então. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
+teste que usa só as constantes de uma classe que outro teste já carregou (veja as
+[limitações conhecidas](../known-limits.md)).
 
 ## `--map=<arquivo>`
 

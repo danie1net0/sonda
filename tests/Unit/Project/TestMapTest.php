@@ -212,6 +212,41 @@ it('maps no test file to a source file its tests only loaded, which a later test
     expect(new TestMap()->updatedWith($run)->sources)->toBe([$firstTest => ['/app/Order.php']]);
 });
 
+it('maps the test file that only loaded a source file to it once a test runs its code, for a change of it to run both', function (): void {
+    [$firstTest, $secondTest] = existingTestFiles();
+    $run = new Run('/cache', ['o' => ['/app/Order.php', 'k'], 'z' => ['/app/Zone.php', 'k']], [], testRecords([
+        $firstTest . '::limit' => [$firstTest, 'unknown', true, 0.0, ['z' => '', 'o' => '']],
+        $secondTest . '::total' => [$secondTest, 'unknown', true, 0.0, ['o' => pack('V', 0)]],
+    ]));
+
+    $map = new TestMap()->updatedWith($run);
+
+    expect($map->sources)->toBe([$firstTest => ['/app/Order.php'], $secondTest => ['/app/Order.php']])
+        ->and($map->testsOf(['/app/Order.php']))->toBe([$firstTest, $secondTest]);
+});
+
+it('maps the test file that only loaded a source file to it when the map already knows a test that runs its code', function (): void {
+    [$firstTest, $secondTest] = existingTestFiles();
+    $run = new Run('/cache', ['o' => ['/app/Order.php', 'k']], [], testRecords([
+        $firstTest . '::limit' => [$firstTest, 'unknown', true, 0.0, ['o' => '']],
+    ]));
+
+    $map = new TestMap([$secondTest => ['/app/Order.php']])->updatedWith($run);
+
+    expect($map->sources)->toBe([$firstTest => ['/app/Order.php'], $secondTest => ['/app/Order.php']]);
+});
+
+it('maps no test file to a source file it only loaded when the test that ran its code is gone', function (): void {
+    [$firstTest] = existingTestFiles();
+    $run = new Run('/cache', ['o' => ['/app/Order.php', 'k']], [], testRecords([
+        $firstTest . '::limit' => [$firstTest, 'unknown', true, 0.0, ['o' => '']],
+    ]));
+
+    $map = new TestMap(['/gone/OrderTest.php' => ['/app/Order.php']])->updatedWith($run);
+
+    expect($map->sources)->toBe([$firstTest => []]);
+});
+
 it('adds what a test file ran to what it ran before, and keeps the test files the run did not run', function (): void {
     [$firstTest, $secondTest] = existingTestFiles();
     $before = new TestMap([$firstTest => ['/app/Kept.php', '/app/Measured.php'], $secondTest => ['/app/Other.php']]);
