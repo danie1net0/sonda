@@ -999,7 +999,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterShortCircuit(BinaryOp $node): void
     {
         $isCoalesce = $node instanceof Coalesce;
-        $leftNeedsLineProbe = ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left);
+        $leftNeedsLineProbe = ! $this->isFoldedLeftOperand($node) && ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left);
         $probesShortCircuit = $this->strict && ! $isCoalesce;
 
         $this->wrapConditional($node->right, true);
@@ -1020,6 +1020,44 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         if ($probesShortCircuit) {
             $this->close($node->left->getEndFilePos() + 1, ')');
         }
+    }
+
+    /**
+     * Whether PHP folded the left operand of a short-circuit, in the condition that ends the run of a
+     * switch or a match: a value there, which gives no code on its line (see keepFoldingLine).
+     */
+    private function isFoldedLeftOperand(BinaryOp $node): bool
+    {
+        return $this->isInFoldingCondition($node) && $this->conditionFolding()->foldsToNewValue($node->left);
+    }
+
+    /**
+     * Whether a node is a part PHP folds of the condition that ends the run of a switch or a match:
+     * the condition itself, or a part of a part, as far as PHP folds through what holds them.
+     */
+    private function isInFoldingCondition(Expr $expression): bool
+    {
+        $node = $expression;
+
+        while (! isset($this->foldingLines[$node])) {
+            $node = $node->getAttribute('parent');
+
+            if (! $this->isFoldedThrough($node)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a node is one PHP folds the parts of in a condition (see ConditionFolding::FOLDED_THROUGH).
+     *
+     * @phpstan-assert-if-true Expr $node
+     */
+    private function isFoldedThrough(mixed $node): bool
+    {
+        return array_any(ConditionFolding::FOLDED_THROUGH, static fn (string $kind): bool => $node instanceof $kind);
     }
 
     /**

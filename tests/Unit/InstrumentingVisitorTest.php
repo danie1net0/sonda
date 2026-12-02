@@ -2136,6 +2136,31 @@ it('probes an operation whose left operand PHP folded in the condition that ends
     'a ??' => ["[null][0]\n        ?? \$y", 6],
 ]);
 
+it('probes no line of a left operand of && or || PHP folded in the condition that ends the run, where it compiles nothing', function (string $source): void {
+    // php -p: `BOOL CV($y)` on the line of `$y`, and no code on the line of the folded left operand.
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->not->toContain(5)->toContain(6);
+})->with([
+    'a read of a literal array' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case [1][0]\n        && \$y:\n        break;\n}\n"],
+    'a comparison of a constant' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case PHP_INT_SIZE > 4\n        && \$y:\n        break;\n}\n"],
+    'an || of a match' => ["<?php\necho match (\$v) {\n    5 => 1,\n    'a' => 2,\n    PHP_INT_SIZE < 4\n        || \$y => 3,\n    default => 4,\n};\n"],
+    'under a not' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case !([1][0]\n        && \$y):\n        break;\n}\n"],
+]);
+
+it('probes the line of a left operand of && PHP compiles as written in the condition that ends the run', function (string $condition): void {
+    [, $probes] = instrumentCode("<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case {$condition}\n        && \$y:\n        break;\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->toContain(5);
+})->with([
+    'a variable' => ['$x'],
+    'a call' => ['f()'],
+    'a literal, which the parser gives a line' => ['1'],
+    'a fold inside a call, which PHP does not fold through' => ['f([1][0])'],
+]);
+
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php
