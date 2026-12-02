@@ -141,9 +141,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 - **Um teste cujo `setUp()` dá erro.** O PHPUnit não finaliza um teste cujo `setUp()`, ou o que roda
   antes dele, deu erro, mas conta o que o teste rodou, como para qualquer teste que deu erro. O
   Sonda encerra o teste quando ele dá erro, com as asserções que ele fez até ali: o que o
-  `tearDown()` dele roda depois disso conta para o PHPUnit e não para o Sonda. Um throwable de um
-  tipo que o teste registrou como falha (`registerFailureType()`) lançado ali encerra o teste sem
-  nenhum evento que diga isso ao Sonda: o PHPUnit conta o que o teste rodou, o Sonda não.
+  `tearDown()` dele roda depois disso conta para o PHPUnit e não para o Sonda, assim como o que o
+  `tearDownAfterClass()` roda num teste em processo separado cujo `setUpBeforeClass()` deu erro
+  ali. Um throwable de um tipo que o teste registrou como falha (`registerFailureType()`) lançado
+  no `setUp()` encerra o teste sem nenhum evento que diga isso ao Sonda: o PHPUnit conta o que o
+  teste rodou, o Sonda não.
 - **Testes repetidos no PHPUnit 13 antes do 13.4.2.** Antes do 13.4.2, o PHPUnit segura os eventos
   de cada tentativa de um teste repetido (`#[Retry]`, `--retry`) e manda só os da última tentativa,
   depois que todas rodaram. O Sonda então conta o que todas as tentativas executaram na última, e não
