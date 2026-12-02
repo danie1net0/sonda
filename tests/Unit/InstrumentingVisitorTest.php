@@ -3456,7 +3456,7 @@ it('leaves the line of the last arm and the one a ternary ends on to their own c
 
     expect($lineProbes)->toBe([]);
 })->with([
-    // php -p: the ASSIGN on the line of the variable, the ASSIGN_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_OP and ASSIGN_OBJ_OP on that of the element or property.
+    // php -p: the ASSIGN on the line of the variable, the ASSIGN_DIM_OP and ASSIGN_OBJ_OP on that of the element or property.
     'an assignment returned' => ["<?php\nreturn \$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'an assignment passed' => ["<?php\nreturn g(\$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n});\n"],
     'an assignment as a condition' => ["<?php\nif (\$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n}\n"],
@@ -3466,7 +3466,7 @@ it('leaves the line of the last arm and the one a ternary ends on to their own c
     'a compound assignment to an element' => ["<?php\n\$list['k'] .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'a compound assignment to a property' => ["<?php\n\$o->p .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'a ternary compound-assigned to an element' => ["<?php\n\$list['k'] .= \$a\n    ? 'x'\n    : 'y';\n"],
-    // php -p: FETCH_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_R, FETCH_OBJ_R and INIT_match (\$a) {\n    1 => 'one',\n    default => 'other',\n}ETHOD_CALL on the line of the key or the name.
+    // php -p: FETCH_DIM_R, FETCH_OBJ_R and INIT_METHOD_CALL on the line of the key or the name.
     'an element read by a key past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})['k'];\n"],
     'an element of a ternary read by a key past it' => ["<?php\nreturn (\$a\n    ? ['k' => 'x']\n    : ['k' => 'y'])[\n    'k'];\n"],
     'a property past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})\n    ->p;\n"],
@@ -3488,7 +3488,7 @@ it('keeps the line of the last arm where PHP compiles right after the value what
 
     expect($lineProbes)->not->toBe([]);
 })->with([
-    // php -p: ASSIGN_OP, Jmatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}P_NULL and FETCH_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_R on the line of `default => ...`.
+    // php -p: ASSIGN_OP, JMP_NULL and FETCH_DIM_R on the line of `default => ...`.
     'a compound assignment to a variable' => ["<?php\n\$s .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'a ?-> past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})\n    ?->p;\n"],
     'an element read by a key on that line' => ["<?php\nreturn (match (\$a) {\n    1 => ['k' => 'one'],\n    default => ['k' => 'other'] })['k'];\n"],
