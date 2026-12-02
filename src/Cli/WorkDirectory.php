@@ -20,27 +20,39 @@ final class WorkDirectory
      */
     public static function default(array $environment, string $temporaryDirectory): string
     {
-        $cacheHome = $environment['XDG_CACHE_HOME'] ?? '';
+        $cacheHome = self::variable($environment, 'XDG_CACHE_HOME');
 
-        if ($cacheHome !== '') {
+        if ($cacheHome !== null) {
             return self::under($cacheHome, 'sonda');
         }
 
-        $homeCache = self::homeCache($environment['HOME'] ?? '');
+        $home = self::variable($environment, 'HOME');
+
+        if ($home === null) {
+            return self::temporary($temporaryDirectory);
+        }
+
+        $homeCache = self::under($home, '.cache/sonda');
 
         // A HOME set by the environment need not be the user's: `docker run -u` gives `/`, where the user
         // makes nothing. The temporary directory serves then, as it does without HOME.
-        if ($homeCache !== null && Filesystem::madeDirectory($homeCache)) {
+        if (Filesystem::madeDirectory($homeCache)) {
             return $homeCache;
         }
 
         return self::temporary($temporaryDirectory);
     }
 
-    /** The cache directory under HOME, none when HOME is not set. */
-    private static function homeCache(string $home): ?string
+    /**
+     * A variable of the environment, none when it is not set or empty.
+     *
+     * @param array<string, string> $environment
+     */
+    private static function variable(array $environment, string $name): ?string
     {
-        return $home === '' ? null : self::under($home, '.cache/sonda');
+        $value = $environment[$name] ?? '';
+
+        return $value === '' ? null : $value;
     }
 
     /**
