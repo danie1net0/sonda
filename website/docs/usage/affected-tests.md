@@ -44,7 +44,7 @@ The reasons:
 
 | Reason printed | When |
 |---|---|
-| `this project has no test map yet; this run creates it` | the first run, or the map file is missing |
+| `this project has no test map yet; this run creates it` | the first run, the map file is missing, or it was saved by an older version of Sonda whose map this one does not read |
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
 | `<path> changed and is neither a <source> file nor a test` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it |
@@ -68,7 +68,8 @@ can do is run extra tests.
 
 The map lives outside the project, in Sonda's work directory. It is never rebuilt: each run that
 instruments the whole `<source>` adds to it, and a run narrowed by `--changed` or `--files` alone
-leaves it as it was.
+leaves it as it was. Only a map saved by an older version of Sonda, in a format this one does not
+read, counts as none, and the next run builds it again.
 `--map=<file>` keeps it elsewhere, for example inside the project, so the CI cache carries it from
 one job to the next. The file stores paths relative to the project, so it serves a checkout in
 another directory, and it does not count as a change itself:

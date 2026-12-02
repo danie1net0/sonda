@@ -31,6 +31,16 @@ function runOfTests(array $hitsByTestFile): Run
     return new Run('/cache', $files, [], testRecords($tests));
 }
 
+/** What a map of this format holds, with the sources given, as the file saves it. */
+function savedMap(mixed $sources): string
+{
+    $saved = [];
+    $saved['format'] = 2;
+    $saved['sources'] = $sources;
+
+    return serialize($saved);
+}
+
 /** Test files that exist, for the map to keep. @return array{0: string, 1: string, 2: string} */
 function existingTestFiles(): array
 {
@@ -52,7 +62,36 @@ it('starts empty when nothing was saved, and when the file holds something else'
 
     expect(TestMap::load($path, '/project')->sources)->toBe([]);
 
-    file_put_contents($path, serialize(['not' => 'a map']));
+    file_put_contents($path, savedMap(['not' => 'a map']));
+
+    expect(TestMap::load($path, '/project')->sources)->toBe([]);
+});
+
+it('saves the format of the map with its sources', function (): void {
+    $path = TemporaryDirectory::create() . '/tests.map';
+
+    new TestMap(['/project/tests/ATest.php' => ['/project/app/A.php']])->save($path, '/project');
+
+    expect(file_get_contents($path))->toBe(savedMap(['tests/ATest.php' => ['app/A.php']]));
+});
+
+it('reads a map of another format as an empty one, for the run to build it again', function (string $contents): void {
+    $path = TemporaryDirectory::create() . '/tests.map';
+    file_put_contents($path, $contents);
+
+    expect(TestMap::load($path, '/project')->sources)->toBe([]);
+})->with([
+    'a map saved before the format had a number' => [serialize(['tests/Contract/RepositoryContract.php' => ['src/MemoryRepository.php']])],
+    'an older format' => [serialize(['format' => 1, 'sources' => ['tests/ATest.php' => ['app/A.php']]])],
+    'a newer format' => [serialize(['format' => 3, 'sources' => ['tests/ATest.php' => ['app/A.php']]])],
+    'a format that is no number' => [serialize(['format' => '2', 'sources' => ['tests/ATest.php' => ['app/A.php']]])],
+    'no format' => [serialize(['sources' => ['tests/ATest.php' => ['app/A.php']]])],
+    'an object with a format and sources' => ['O:8:"stdClass":2:{s:6:"format";i:2;s:7:"sources";a:1:{s:15:"tests/ATest.php";a:1:{i:0;s:9:"app/A.php";}}}'],
+]);
+
+it('reads a map of this format without sources as an empty one', function (): void {
+    $path = TemporaryDirectory::create() . '/tests.map';
+    file_put_contents($path, serialize(['format' => 2]));
 
     expect(TestMap::load($path, '/project')->sources)->toBe([]);
 });
@@ -97,7 +136,7 @@ it('saves a map in a directory it creates, leaving no temporary file behind', fu
 
 it('reads a map holding objects as an empty one, without reviving them', function (): void {
     $path = TemporaryDirectory::create() . '/tests.map';
-    file_put_contents($path, serialize(new TestMap(['tests/ATest.php' => [new RevivalWitness()]])));
+    file_put_contents($path, savedMap(['tests/ATest.php' => [new RevivalWitness()]]));
     RevivalWitness::$revived = false;
 
     expect(TestMap::load($path, '/project')->sources)->toBe([])
@@ -124,17 +163,17 @@ it('reads anything but test files mapped to lists of source files as an empty ma
         ->and($warnings)->toBe([]);
 })->with([
     'no serialization' => ['not serialized'],
-    'a cut file' => [substr(serialize(['tests/ATest.php' => ['app/A.php']]), 0, 20)],
-    'a scalar' => [serialize('tests/ATest.php')],
-    'a list of paths' => [serialize(['tests/ATest.php'])],
-    'a map object without its properties' => ['O:21:"Sonda\\Project\\TestMap":0:{}'],
-    'a map object with another property' => ['O:21:"Sonda\\Project\\TestMap":1:{s:5:"tests";a:0:{}}'],
-    'a map object with its sources' => [serialize(new TestMap(['tests/ATest.php' => ['app/A.php']]))],
-    'sources that are no array' => [serialize(['tests/ATest.php' => 'app/A.php'])],
-    'a test file that is no string' => [serialize([7 => []])],
-    'a source file that is no string' => [serialize(['tests/ATest.php' => [['app/A.php']]])],
-    'source files that are no list' => [serialize(['tests/ATest.php' => ['first' => 'app/A.php']])],
-    'a null source file' => [serialize(['tests/ATest.php' => [null]])],
+    'a cut file' => [substr(savedMap(['tests/ATest.php' => ['app/A.php']]), 0, 40)],
+    'a scalar' => [savedMap('tests/ATest.php')],
+    'a list of paths' => [savedMap(['tests/ATest.php'])],
+    'a map object without its properties' => [savedMap(new TestMap())],
+    'a map object with its sources' => [savedMap(new TestMap(['tests/ATest.php' => ['app/A.php']]))],
+    'a whole map object' => [serialize(new TestMap(['tests/ATest.php' => ['app/A.php']]))],
+    'sources that are no array' => [savedMap(['tests/ATest.php' => 'app/A.php'])],
+    'a test file that is no string' => [savedMap([7 => []])],
+    'a source file that is no string' => [savedMap(['tests/ATest.php' => [['app/A.php']]])],
+    'source files that are no list' => [savedMap(['tests/ATest.php' => ['first' => 'app/A.php']])],
+    'a null source file' => [savedMap(['tests/ATest.php' => [null]])],
 ]);
 
 it('maps each test file of a run to the source files its tests ran, sorted', function (): void {
