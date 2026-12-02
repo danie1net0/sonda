@@ -465,7 +465,7 @@ it('writes the reports asked for', function (): void {
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--html=build/html', '--clover=build/clover.xml', '--cov=' . $root . '/build/coverage.cov', '--cobertura=build/cobertura.xml']), TemporaryDirectory::create());
 
     expect(is_file($root . '/build/html/index.html'))->toBeTrue()
-        ->and(is_file($root . '/build/clover.xml'))->toBeTrue()
+        ->and((string) file_get_contents($root . '/build/clover.xml'))->toMatch('/<project timestamp="\d+" name="Clover Coverage">/')
         ->and(is_file($root . '/build/coverage.cov'))->toBeTrue()
         ->and((string) file_get_contents($root . '/build/cobertura.xml'))->toContain('<coverage ')
         ->and($output)->toContain("HTML report in {$root}/build/html\n")
