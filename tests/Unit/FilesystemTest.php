@@ -150,6 +150,18 @@ it('creates a directory with its parents, and leaves an existing one as it is', 
         ->and(fileperms($root . '/shared') & 0o777)->toBe(0o755);
 });
 
+it('tells whether a directory is there, made with its parents when it was missing', function (): void {
+    $root = TemporaryDirectory::create();
+    file_put_contents($root . '/a-file', 'x');
+    error_clear_last();
+
+    expect(Filesystem::madeDirectory($root . '/nested/deeper'))->toBeTrue()
+        ->and(is_dir($root . '/nested/deeper'))->toBeTrue()
+        ->and(Filesystem::madeDirectory($root . '/nested/deeper'))->toBeTrue()
+        ->and(Filesystem::madeDirectory($root . '/a-file/below'))->toBeFalse()
+        ->and(error_get_last())->toBeNull();
+});
+
 it('fails when a directory cannot be ensured, without letting the warning through', function (): void {
     error_clear_last();
 

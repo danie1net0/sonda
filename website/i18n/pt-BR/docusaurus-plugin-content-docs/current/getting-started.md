@@ -88,7 +88,11 @@ com cada linha e branch marcados. Todas as opções estão na [Referência da CL
 
 ## Onde as coisas ficam
 
-Cache e execuções ficam fora do projeto, em `$XDG_CACHE_HOME/sonda` ou `~/.cache/sonda`, num
-diretório privado do usuário (modo 0700): as cópias instrumentadas rodam como código, então ninguém
-mais pode escrever ali. O Sonda recusa um diretório de cache que pertença a outro usuário ou esteja
-aberto a outros.
+Cache e execuções ficam fora do projeto, num diretório privado do usuário (modo 0700): as cópias
+instrumentadas rodam como código, então ninguém mais pode escrever ali. O Sonda recusa um diretório
+de cache que pertença a outro usuário ou esteja aberto a outros. O diretório é o primeiro destes:
+
+1. `$XDG_CACHE_HOME/sonda`, quando `XDG_CACHE_HOME` está definido (usado como está, nunca pulado);
+2. `~/.cache/sonda`, quando `HOME` está definido e esse diretório existe ou pode ser criado;
+3. `sonda-<uid>` no diretório temporário do sistema (`$TMPDIR`, em geral `/tmp`): sem `HOME`, ou
+   com um `HOME` onde o usuário não grava, como o `/` que o `docker run -u` dá.

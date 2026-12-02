@@ -49,6 +49,14 @@ final class Filesystem
     /** Creates a directory with its parents when it is missing; an existing one is left as it is. */
     public static function ensureDirectory(string $directory): void
     {
+        if (! self::madeDirectory($directory)) {
+            throw new RuntimeException("The directory {$directory} could not be created.");
+        }
+    }
+
+    /** Whether the directory is there, made with its parents when it was missing, without the warning of one that could not be. */
+    public static function madeDirectory(string $directory): bool
+    {
         if (! is_dir($directory)) {
             // Parallel test workers may create it at the same time: the loser's warning is noise.
             set_error_handler(static fn (): bool => true);
@@ -60,9 +68,7 @@ final class Filesystem
             }
         }
 
-        if (! is_dir($directory)) {
-            throw new RuntimeException("The directory {$directory} could not be created.");
-        }
+        return is_dir($directory);
     }
 
     /** Removes a directory with everything in it; a missing one is fine. */

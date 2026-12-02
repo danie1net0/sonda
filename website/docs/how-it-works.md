@@ -65,7 +65,13 @@ without coverage, and 40s against 42s with 10 ParaTest workers. Peak memory per 
 
 ## Where the pieces are
 
-Cache and runs stay outside the project, in `$XDG_CACHE_HOME/sonda` or `~/.cache/sonda`, in a
-directory private to the user (mode 0700): the instrumented copies run as code, so nobody else may
-write there. Sonda refuses a cache directory owned by another user or open to others. The test map
-of `--affected` lives there too, unless `--map` moves it.
+Cache and runs stay outside the project, in a directory private to the user (mode 0700): the
+instrumented copies run as code, so nobody else may write there. Sonda refuses a cache directory
+owned by another user or open to others. The directory is the first of these:
+
+1. `$XDG_CACHE_HOME/sonda`, when `XDG_CACHE_HOME` is set (used as it is, never skipped);
+2. `~/.cache/sonda`, when `HOME` is set and that directory is there or can be made;
+3. `sonda-<uid>` in the system's temporary directory (`$TMPDIR`, usually `/tmp`): without `HOME`,
+   or with a `HOME` the user cannot write in, such as the `/` that `docker run -u` gives.
+
+The test map of `--affected` lives there too, unless `--map` moves it.
