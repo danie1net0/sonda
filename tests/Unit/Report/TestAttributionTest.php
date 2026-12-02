@@ -72,6 +72,18 @@ it('leaves out of the tests a test that ran nothing of the report, as php-code-c
         ->and($attribution->tests)->toBe(['C::c' => ['size' => 'small', 'status' => 'success', 'time' => 0.25]]);
 });
 
+it('lists among the tests one that only loaded a file of the report, with no line, as php-code-coverage does', function (): void {
+    // The driver sees the code of a file run as it loads, and php-code-coverage lists the test, with no line of it.
+    $attribution = TestAttribution::of(attributedRun([
+        'A::a' => ['/tests/A.php', 'small', true, 0.25, ['o' => '']],
+        'B::b' => ['/tests/B.php', 'unknown', true, 0.0, ['l' => '']],
+    ]), ['/app/Order.php']);
+
+    expect($attribution->lines)->toBe([])
+        ->and($attribution->branches)->toBe([])
+        ->and($attribution->tests)->toBe(['A::a' => ['size' => 'small', 'status' => 'success', 'time' => 0.25]]);
+});
+
 it('leaves out of the lines, the branches and the tests a test whose coverage PHPUnit leaves out', function (): void {
     // Left out before a test that counts: the tests after it still count.
     $records = new TestRecords();

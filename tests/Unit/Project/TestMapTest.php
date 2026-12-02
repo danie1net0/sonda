@@ -194,6 +194,15 @@ it('merges the tests of one test file, each source file once', function (): void
     expect(new TestMap()->updatedWith($run)->sources)->toBe([$firstTest => ['/app/X.php', '/app/Y.php', '/app/Z.php']]);
 });
 
+it('maps no test file to a source file its tests only loaded, which a later test uses unseen', function (): void {
+    [$firstTest] = existingTestFiles();
+    $run = new Run('/cache', ['s' => ['/app/Status.php', 'k'], 'o' => ['/app/Order.php', 'k']], [], testRecords([
+        $firstTest . '::first' => [$firstTest, 'unknown', true, 0.0, ['s' => '', 'o' => pack('V', 0)]],
+    ]));
+
+    expect(new TestMap()->updatedWith($run)->sources)->toBe([$firstTest => ['/app/Order.php']]);
+});
+
 it('adds what a test file ran to what it ran before, and keeps the test files the run did not run', function (): void {
     [$firstTest, $secondTest] = existingTestFiles();
     $before = new TestMap([$firstTest => ['/app/Kept.php', '/app/Measured.php'], $secondTest => ['/app/Other.php']]);

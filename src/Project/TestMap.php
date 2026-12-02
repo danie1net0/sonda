@@ -74,7 +74,14 @@ final readonly class TestMap
         foreach ($run->tests->records as [$testFile, , , , $packedPairIds]) {
             $ran[$testFile] ??= [];
 
-            foreach ($run->tests->pairsOf($packedPairIds) as [$fileId]) {
+            foreach ($run->tests->pairsOf($packedPairIds) as [$fileId, $packedProbes]) {
+                // A file only loaded, no probe of it hit: a class file loads once a process, so a later
+                // test that uses its constants or cases goes unseen. Mapped to the first test alone, a
+                // change of it would leave the later ones out; mapped to none, it runs the whole suite.
+                if ($packedProbes === '') {
+                    continue;
+                }
+
                 $ran[$testFile][] = $run->files[$fileId][0];
             }
         }

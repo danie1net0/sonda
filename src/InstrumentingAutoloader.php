@@ -214,7 +214,8 @@ final class InstrumentingAutoloader
     }
 
     /**
-     * The path of the instrumented copy of a file of the scope, which the run then counts as loaded.
+     * The path of the instrumented copy of a file of the scope, which the run then counts as loaded,
+     * and the window of the running test too.
      * The copy is the one of the code the file has now: its modification time would let an edit in
      * the same second, or a copy that keeps the time (cp -p, rsync -a), find the copy of the code
      * before it. xxh128 is the fastest of PHP's hashes: tens of microseconds a file, mostly the read.
@@ -233,6 +234,7 @@ final class InstrumentingAutoloader
 
         $this->loadedFiles[$fileId] = [$path, $key];
         $this->addToLoadedList($path);
+        Hits::load($fileId);
 
         return $this->cache->codePath($key);
     }
