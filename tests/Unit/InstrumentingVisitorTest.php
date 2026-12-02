@@ -1886,6 +1886,8 @@ it('gives the folded parts of the condition that ends the run of a match the lin
     'an operation' => ["\$w\n    . PHP_INT_SIZE", 2],
     'a ternary' => ["(\$w\n    . PHP_INT_SIZE) ? 1 : 2", 2],
     'an element' => ["\$w[\n    PHP_INT_SIZE]", 2],
+    // php -p: `FETCH_OBJ_R CV($w) string("Darwin")` on the line of the match, the name folded.
+    'a property by a name PHP folds' => ["\$w->{\n    PHP_OS_FAMILY}", 2],
     'a property' => ["(\$w\n    . PHP_INT_SIZE)->p", 2],
     'a property after ?->' => ["(\$w\n    . PHP_INT_SIZE)?->p", 2],
     // php -p: BEGIN_SILENCE first, on the line of what it silences.

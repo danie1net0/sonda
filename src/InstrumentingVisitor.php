@@ -2063,10 +2063,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function propertyLine(PropertyFetch $property): int
     {
         if ($this->isCompiledVariable($property->var) || ($property->var instanceof Variable && $property->var->name === 'this')) {
-            return $property->name->getStartLine();
+            return $this->nameLine($property->name);
         }
 
         return $this->compiledLine($property->var);
+    }
+
+    /**
+     * The line of the name of a property, where PHP gives it: in a condition PHP compares with parts
+     * it folded, a folded name is a value on the line of those parts.
+     */
+    private function nameLine(Identifier|Expr $name): int
+    {
+        if ($name instanceof Expr && $this->isFoldedValue($name)) {
+            return $this->foldingLine;
+        }
+
+        return $name->getStartLine();
     }
 
     /** A static property of a class by its name is read on the line of the property; of a class in a value, where that value is. */
