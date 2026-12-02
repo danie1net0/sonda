@@ -17,6 +17,14 @@ use function dirname;
  */
 final readonly class TestMap
 {
+    /**
+     * The format of a saved map, raised whenever what a saved map holds changes meaning: a map of
+     * another format reads as none, and the run that follows builds it again, since a run only ever
+     * adds to a map. The maps saved before the format had a number may name an abstract test case or
+     * a trait as a test file, which PHPUnit refuses to run.
+     */
+    private const int FORMAT = 2;
+
     /** @param array<string, list<string>> $sources test file => source files its tests ran, sorted */
     public function __construct(public array $sources = [])
     {
@@ -45,7 +53,11 @@ final readonly class TestMap
     public function save(string $path, string $projectRoot): void
     {
         Filesystem::ensureDirectory(dirname($path));
-        Filesystem::writeAtomically($path, serialize($this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))->sources));
+        $saved = [];
+        $saved['format'] = self::FORMAT;
+        $saved['sources'] = $this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))->sources;
+
+        Filesystem::writeAtomically($path, serialize($saved));
     }
 
     /**
@@ -62,7 +74,14 @@ final readonly class TestMap
         foreach ($run->tests->records as [$testFile, , , , $packedPairIds]) {
             $ran[$testFile] ??= [];
 
-            foreach ($run->tests->pairsOf($packedPairIds) as [$fileId]) {
+            foreach ($run->tests->pairsOf($packedPairIds) as [$fileId, $packedProbes]) {
+                // A file only loaded, no probe of it hit: a class file loads once a process, so a later
+                // test that uses its constants or cases goes unseen. Mapped to the first test alone, a
+                // change of it would leave the later ones out; mapped to none, it runs the whole suite.
+                if ($packedProbes === '') {
+                    continue;
+                }
+
                 $ran[$testFile][] = $run->files[$fileId][0];
             }
         }
@@ -111,12 +130,27 @@ final readonly class TestMap
     }
 
     /**
-     * The sources of a map read: test files, each with the list of the source files its tests ran.
-     * Anything else is no map this command wrote, and reads as an empty one.
+     * The sources of a map read, when it is of this format. Anything else is no map this version of
+     * the command wrote, and reads as an empty one.
      *
      * @return array<string, list<string>>
      */
     private static function validated(mixed $read): array
+    {
+        if (! is_array($read) || ($read['format'] ?? null) !== self::FORMAT) {
+            return [];
+        }
+
+        return self::validatedSources($read['sources'] ?? null);
+    }
+
+    /**
+     * The sources of a map of this format: test files, each with the list of the source files its
+     * tests ran. Anything else is no map this command wrote, and reads as an empty one.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function validatedSources(mixed $read): array
     {
         $sources = [];
 

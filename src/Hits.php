@@ -74,6 +74,9 @@ final class Hits
     /** @var array<string, true> tests that errored, until they finish */
     private array $errored = [];
 
+    /** @var array<string, string> the ids of the files of the scope loaded in the current collection window, each keyed by itself (see load()) */
+    private array $loaded = [];
+
     /** @var array<string, true> tests whose probes PHPUnit leaves out of its coverage, until they finish (see leaveOut()) */
     private array $leftOut = [];
 
@@ -132,6 +135,17 @@ final class Hits
     public static function finishRetriedTest(): void
     {
         self::instance()->openForRetriedTest = false;
+    }
+
+    /**
+     * Records that a file of the scope was loaded, its code run from the top, in the current
+     * collection window. A file with no probe (an enum of cases alone, a class of constants or of
+     * properties) is hit by no test, but PCOV and Xdebug see its code run as it loads, and
+     * php-code-coverage lists the test that loaded it among the tests of the report.
+     */
+    public static function load(string $fileId): void
+    {
+        self::instance()->loaded[$fileId] = $fileId;
     }
 
     /** Records that PHPUnit prepared a test: once it did, a test that starts before it finishes runs inside it. */
@@ -355,6 +369,11 @@ final class Hits
             $instance->accumulate(array_keys($packedHits));
         }
 
+        // A file the test loaded and hit no probe of: no probes, which cover no line and list the test.
+        foreach ($instance->loaded as $fileId) {
+            $packedHits[$fileId] ??= '';
+        }
+
         self::emptyWindow();
         $instance->runningTest = null;
         $instance->runningTestPrepared = false;
@@ -424,5 +443,7 @@ final class Hits
         foreach (array_keys(self::$current) as $fileId) {
             self::$current[$fileId] = [];
         }
+
+        self::instance()->loaded = [];
     }
 }

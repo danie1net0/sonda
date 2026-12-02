@@ -511,3 +511,34 @@ it('does not take as discarded the test of a child process whose events PHPUnit 
         ->and(Hits::discarded('Tests\\OrderTest::test_sent'))->toBeFalse()
         ->and(Hits::discarded('Tests\\OrderTest::test_total'))->toBeTrue();
 });
+
+it('gives a test the files it loaded and hit no probe of, with no probes, and leaves them out of what the tests hit', function (): void {
+    Hits::load('before');
+    Hits::startTest('Tests\\OrderTest::test_first');
+    Hits::load('status');
+    Hits::load('order');
+    Hits::$current['order'][3] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_first', '/tests/OrderTest.php', 'unknown');
+    Hits::startTest('Tests\\OrderTest::test_second');
+    Hits::finishTest('Tests\\OrderTest::test_second', '/tests/OrderTest.php', 'unknown');
+    Hits::load('between');
+    Hits::startTest('Tests\\OrderTest::test_third');
+    Hits::finishTest('Tests\\OrderTest::test_third', '/tests/OrderTest.php', 'unknown');
+
+    $records = recordsOf(Hits::tests());
+
+    expect($records['Tests\\OrderTest::test_first'][4])->toBe(['order' => pack('V', 3), 'status' => ''])
+        ->and($records['Tests\\OrderTest::test_second'][4])->toBe([])
+        ->and($records['Tests\\OrderTest::test_third'][4])->toBe([])
+        ->and(Hits::collected())->toBe(['order' => [3 => 1]]);
+});
+
+it('gives a test whose coverage PHPUnit leaves out the files it loaded, without adding them to what the tests hit', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_skipped');
+    Hits::load('status');
+    Hits::leaveOut('Tests\\OrderTest::test_skipped');
+    Hits::finishTest('Tests\\OrderTest::test_skipped', '/tests/OrderTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_skipped'][4])->toBe(['status' => ''])
+        ->and(Hits::collected())->toBe([]);
+});

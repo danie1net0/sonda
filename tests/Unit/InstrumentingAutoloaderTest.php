@@ -115,6 +115,20 @@ it('hands the tests recorded so far to the run', function (): void {
     expect(new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter())->run()->problems)->toBe(['broken']);
 });
 
+it('tells the window of the running test that it loaded a file of the scope, though the file has no probe', function (): void {
+    ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
+    file_put_contents($directory . '/app/Status.php', "<?php\n\nnamespace {$namespace}\\App;\n\nenum Status\n{\n    case Active;\n}\n");
+    $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
+    $fileId = substr(sha1($directory . '/app/Status.php'), 0, 12);
+
+    Hits::startTest('Tests\\StatusTest::test_active');
+    $autoloader->load($loader, $namespace . '\App\Status');
+    Hits::finishTest('Tests\\StatusTest::test_active', '/tests/StatusTest.php', 'unknown');
+
+    expect(recordsOf(Hits::tests())['Tests\\StatusTest::test_active'][4])->toBe([$fileId => ''])
+        ->and(Hits::collected())->toBe([]);
+});
+
 it('reuses the instrumented copy already in the cache', function (): void {
     ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
     $instrumenter = new Instrumenter();
