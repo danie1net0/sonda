@@ -2151,16 +2151,16 @@ it('probes no line of a left operand of && or || PHP folded in the condition tha
     'under a not' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case !([1][0]\n        && \$y):\n        break;\n}\n"],
 ]);
 
-it('probes the line of a left operand of && PHP compiles as written in the condition that ends the run', function (string $condition): void {
-    [, $probes] = instrumentCode("<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case {$condition}\n        && \$y:\n        break;\n}\n");
-    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+it('probes the line of a left operand of && that PHP compiles as written, or folds outside the condition that ends the run, with a probe of its own', function (string $source, int $line): void {
+    [, $probes] = instrumentCode($source);
+    $leftProbes = array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->lineStart === $line && $probe->lineEnd === $line);
 
-    expect($lines)->toContain(5);
+    expect(array_values($leftProbes))->toEqual([new Probe($line, false, '{main}', $line, $line)]);
 })->with([
-    'a variable' => ['$x'],
-    'a call' => ['f()'],
-    'a literal, which the parser gives a line' => ['1'],
-    'a fold inside a call, which PHP does not fold through' => ['f([1][0])'],
+    'a variable in the condition' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case f(\$c)\n        . (\$x\n        && \$y):\n        break;\n}\n", 6],
+    'a call in the condition' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case f(\$c)\n        . (g()\n        && \$y):\n        break;\n}\n", 6],
+    'a fold in an argument of the condition, which PHP does not fold through' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case f(\$z,\n        [1][0]\n        && \$y):\n        break;\n}\n", 6],
+    'a fold outside a switch' => ["<?php\n\$r = f(\n    \$z,\n    \$w,\n    [1][0]\n    && \$y);\n", 5],
 ]);
 
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
