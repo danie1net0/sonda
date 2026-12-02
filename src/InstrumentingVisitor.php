@@ -12,7 +12,7 @@ use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp,
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
-use PhpParser\Node\Scalar\InterpolatedString;
+use PhpParser\Node\Scalar\{InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
 use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
@@ -1406,7 +1406,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($parts as $part) {
             if ($this->givesCodeOnItsLine($part)) {
-                $lines[$part->getStartLine()] = $part->getStartLine();
+                $line = $this->valueLine($part);
+                $lines[$line] = $line;
             }
         }
 
@@ -1724,6 +1725,63 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * The line a statement starts on, but where all its code takes a heredoc or a nowdoc: PHP gives
+     * the literal the line its text starts, past the label (`RETURN string(...)` there), which
+     * php-code-coverage counts as no line of code, as the other lines of the text.
+     */
+    private function statementLine(Node $statement): int
+    {
+        $operand = $this->leadingOperand($statement);
+
+        if (! $this->isDocString($operand)) {
+            return $statement->getStartLine();
+        }
+
+        return $this->valueLine($operand);
+    }
+
+    /**
+     * The operand the code of a statement takes, when it is all the code of the statement: the
+     * value it returns, those it echoes (the first, when every one is a heredoc or a nowdoc), prints
+     * or yields by a key that gives no code, and the value of a compound assignment PHP computes
+     * after it.
+     */
+    private function leadingOperand(Node $statement): ?Expr
+    {
+        return match (true) {
+            $statement instanceof Return_ => $statement->expr,
+            $statement instanceof Echo_ && array_all($statement->exprs, $this->isDocString(...)) => $statement->exprs[0],
+            $statement instanceof Expression && $statement->expr instanceof Print_ => $statement->expr->expr,
+            $statement instanceof Expression && $statement->expr instanceof Yield_ && ! $this->givesKeyCode($statement->expr) => $statement->expr->value,
+            $statement instanceof Expression && $statement->expr instanceof AssignOp && $this->isComputedAfterValue($statement->expr) => $statement->expr->expr,
+            default => null,
+        };
+    }
+
+    /** Whether the key a yield gives with the value is code of its own: not a literal nor a plain variable. */
+    private function givesKeyCode(Yield_ $yield): bool
+    {
+        return $yield->key instanceof Expr && $this->givesCode($yield->key);
+    }
+
+    /**
+     * A heredoc or a nowdoc without interpolation: a literal whose text starts on the line after its
+     * label.
+     *
+     * @phpstan-assert-if-true String_ $node
+     */
+    private function isDocString(?Node $node): bool
+    {
+        return $node instanceof String_ && in_array($node->getAttribute('kind'), [String_::KIND_HEREDOC, String_::KIND_NOWDOC], true);
+    }
+
+    /** The line PHP gives the value of a node that starts with it: past the label of a heredoc or a nowdoc. */
+    private function valueLine(Node $node): int
+    {
+        return $node->getStartLine() + ($this->isDocString($node) ? 1 : 0);
+    }
+
+    /**
      * The expression PHP evaluates first, whenever the statement runs, when php-code-coverage counts
      * it on lines of its own and not on the line of the keyword: the condition of a while, the
      * subject of a switch, the array of a foreach, the first initializer or condition of a for, and
@@ -1799,7 +1857,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         if (! $statement instanceof InlineHTML) {
-            return $statement->getStartLine();
+            return $this->statementLine($statement);
         }
 
         if (trim($statement->value) === '') {
@@ -1866,7 +1924,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof PropertyFetch => $this->propertyLine($expression),
             $expression instanceof StaticPropertyFetch => $this->staticPropertyLine($expression),
             $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
-            default => $expression->getStartLine(),
+            default => $this->valueLine($expression),
         };
     }
 

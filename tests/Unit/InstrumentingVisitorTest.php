@@ -3501,6 +3501,47 @@ it('keeps the line of the last arm, and the line a ternary or a `??` ends on, wh
     PHP . "\n"));
 });
 
+it('counts a statement whose code all takes a heredoc or a nowdoc on the line its text starts, where PHP gives the literal', function (string $statement, int $line): void {
+    // php -p: `RETURN string("ret")`, `ECHO`, `ASSIGN_OP`, `YIELD` on the line after the label.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$k) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a return' => ["return <<<EOT\n        ret\n        EOT;", 4],
+    'a return of a value on the next line' => ["return\n        <<<EOT\n        ret\n        EOT;", 5],
+    'an echo of a nowdoc' => ["echo <<<'EOT'\n        e\n        EOT;", 4],
+    'an echo of heredocs only' => ["echo <<<EOT\n        d\n        EOT, <<<EOT\n        e\n        EOT;", 4],
+    'a print' => ["print <<<EOT\n        p\n        EOT;", 4],
+    'a yield' => ["yield <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a variable' => ["yield \$k => <<<EOT\n        y\n        EOT;", 4],
+    'a compound assignment of text on two lines' => ["\$x .= <<<EOT\n        one\n        two\n        EOT;", 4],
+    'an empty heredoc' => ["\$x .= <<<EOT\n        EOT;", 4],
+]);
+
+it('counts on the line of the keyword a statement whose code does not all take a heredoc or a nowdoc', function (string $statement): void {
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$k) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->line)->toBe(3);
+})->with([
+    'an assignment, on the line of its variable' => ["\$x = <<<EOT\n        v\n        EOT;"],
+    'a ??=, which reads the variable first' => ["\$x ??= <<<EOT\n        v\n        EOT;"],
+    'an interpolation' => ["return <<<EOT\n        {\$x}\n        EOT;"],
+    'an echo of more than heredocs' => ["echo <<<EOT\n        c\n        EOT, \$x;"],
+    'a yield by a call' => ["yield f() => <<<EOT\n        y\n        EOT;"],
+    'a heredoc in an operation' => ["return <<<EOT\n        r\n        EOT . \$x;"],
+    'a literal on the next line' => ["return\n        'r';"],
+]);
+
+it('counts a condition that takes a heredoc on the line its text starts, and the line past a match where a compound assignment takes one', function (): void {
+    // php -p: `ASSIGN_OP (CONCAT) CV0($x) string("a")` and the JMPZ on the line of `a`, the ASSIGN_OP after the match on the line of `c`.
+    [, $probes] = instrumentCode("<?php\nif (\$x .= <<<EOT\n    a\n    EOT) {\n    echo 1;\n}\n\${match (\$a) {\n    1 => 'v',\n    default => 'w',\n}} .=\n    <<<EOT\n    c\n    EOT;\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($probes[0]->line)->toBe(3)
+        ->and($lines)->toContain(12)
+        ->and($lines)->not->toContain(11);
+});
+
 it('replaces __FILE__ and __DIR__ with the original paths', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
