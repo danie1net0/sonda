@@ -443,7 +443,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $this->wrapExpression($node->expr, true, $this->ownLines($node->expr));
+        $this->wrapExpression($node->expr, true, $this->arrowFunctionLines($node->expr));
+    }
+
+    /**
+     * The lines of the expression of an arrow function, up to the line PHP gives its value on: past
+     * that of the text of a heredoc or a nowdoc it returns, the closing label holds no code but the
+     * `RETURN null` PHP ends the function with, which never runs.
+     *
+     * @return list<int>
+     */
+    private function arrowFunctionLines(Expr $expression): array
+    {
+        $valueLine = $this->docStringValueLine($expression) ?? $expression->getEndLine();
+
+        return array_values(array_filter($this->ownLines($expression), static fn (int $line): bool => $line <= $valueLine));
     }
 
     /**
@@ -1001,7 +1015,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterCoalesce(Coalesce $node): void
     {
         $this->silence($node->left, true, false);
-        $this->valueUseProbe($node, $node->getEndLine());
+        $this->valueUseProbe($node, $node->right);
         $this->enterShortCircuit($node);
     }
 
@@ -1216,7 +1230,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $this->valueUseProbe($node, $node->else->getEndLine());
+        $this->valueUseProbe($node, $node->else);
 
         if ($node->if instanceof Expr) {
             $this->wrapConditional($node->if, true);
@@ -1227,12 +1241,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
-     * compiled right after it, on the line its last operand ends, which runs whenever the expression
-     * gives a value, whichever operand is taken: a line probe there runs right after it, as the one of
-     * a match on its last arm. Not where it is compiled elsewhere (see isValueUsedOn).
+     * compiled right after it, on the line its last operand ends, or where it gives the text of a
+     * heredoc or a nowdoc, on the line of that text: that line runs whenever the expression gives a
+     * value, whichever operand is taken, and a line probe there runs right after it, as the one of a
+     * match on its last arm. Not where it is compiled elsewhere (see isValueUsedOn).
      */
-    private function valueUseProbe(Ternary|Coalesce $node, int $line): void
+    private function valueUseProbe(Ternary|Coalesce $node, Expr $lastOperand): void
     {
+        $line = $this->docStringValueLine($lastOperand) ?? $lastOperand->getEndLine();
+
         if ($line === $node->getStartLine() || ! $this->isValueUsedOn($node, $line)) {
             return;
         }
@@ -1399,7 +1416,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $line = $node->arms[array_key_last($node->arms)]->getStartLine();
+        $lastArm = $node->arms[array_key_last($node->arms)];
+        $line = $this->docStringValueLine($lastArm->body) ?? $lastArm->getStartLine();
 
         if (! $this->isValueUsedOn($node, $line)) {
             return;
@@ -1784,13 +1802,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function statementLine(Node $statement): int
     {
-        $operand = $this->leadingOperand($statement);
-
-        if (! $this->isDocString($operand)) {
-            return $statement->getStartLine();
-        }
-
-        return $this->valueLine($operand);
+        return $this->docStringValueLine($this->leadingOperand($statement)) ?? $statement->getStartLine();
     }
 
     /**
@@ -1804,7 +1816,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         return match (true) {
             $statement instanceof Return_ => $statement->expr,
-            $statement instanceof Echo_ && array_all($statement->exprs, $this->isDocString(...)) => $statement->exprs[0],
+            $statement instanceof Echo_ && array_all($statement->exprs, fn (Expr $expression): bool => $this->docStringValueLine($expression) !== null) => $statement->exprs[0],
             $statement instanceof Expression && $statement->expr instanceof Print_ => $statement->expr->expr,
             $statement instanceof Expression && $statement->expr instanceof Yield_ && ! $this->givesKeyCode($statement->expr) => $statement->expr->value,
             $statement instanceof Expression && $statement->expr instanceof AssignOp && $this->isComputedAfterValue($statement->expr) && $this->isCompiledVariable($statement->expr->var) => $statement->expr->expr,
@@ -1812,10 +1824,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         };
     }
 
-    /** Whether the key a yield gives with the value is code of its own: not a literal nor a plain variable. */
+    /**
+     * Whether the key a yield gives with the value is code of its own: not a literal nor a plain
+     * variable, nor a value PHP folds while compiling it (`1 + 1`, `-1`, `Name::X`).
+     */
     private function givesKeyCode(Yield_ $yield): bool
     {
-        return $yield->key instanceof Expr && $this->givesCode($yield->key);
+        return $yield->key instanceof Expr && $this->givesCode($yield->key) && ! $this->conditionFolding()->foldsInCode($yield->key);
     }
 
     /**
@@ -1833,6 +1848,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function valueLine(Node $node): int
     {
         return $node->getStartLine() + ($this->isDocString($node) ? 1 : 0);
+    }
+
+    /**
+     * The line PHP gives the value of an expression that comes down to a heredoc or a nowdoc: that of
+     * its text, past the label, through the unary operators, the casts and `print` over it, which PHP
+     * compiles on the line of their operand, or folds into a value it gives there (`CAST`, `MUL` by -1,
+     * `ECHO`, `RETURN int(-7)` on the line of the text). None for any other expression.
+     */
+    private function docStringValueLine(?Expr $expression): ?int
+    {
+        return match (true) {
+            $this->isDocString($expression) => $this->valueLine($expression),
+            $expression instanceof Cast, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus, $expression instanceof BooleanNot,
+            $expression instanceof BitwiseNot, $expression instanceof Print_ => $this->docStringValueLine($expression->expr),
+            default => null,
+        };
     }
 
     /**

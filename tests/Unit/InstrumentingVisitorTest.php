@@ -3565,6 +3565,19 @@ it('counts a statement whose code all takes a heredoc or a nowdoc on the line it
     'a print' => ["print <<<EOT\n        p\n        EOT;", 4],
     'a yield' => ["yield <<<EOT\n        y\n        EOT;", 4],
     'a yield by a variable' => ["yield \$k => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by an operation PHP folds' => ["yield 1 + 1 => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a negative number' => ["yield -1 => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a concatenation of strings' => ["yield 'p' . 'q' => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a constant of PHP' => ["yield PHP_INT_MAX => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by an array, whose elements PHP evaluates ahead' => ["yield [[1][0]] => <<<EOT\n        y\n        EOT;", 4],
+    'a return of a cast, on the line of its operand' => ["return (string) <<<EOT\n        5\n        EOT;", 4],
+    'a return of a negation PHP folds' => ["return -<<<EOT\n        7\n        EOT;", 4],
+    'a return of a plus PHP folds' => ["return +<<<EOT\n        7\n        EOT;", 4],
+    'a return of a bitwise not PHP folds' => ["return ~<<<EOT\n        7\n        EOT;", 4],
+    'an echo of a not' => ["echo !<<<EOT\n        n\n        EOT;", 4],
+    'an echo of a print' => ["echo print <<<EOT\n        p\n        EOT;", 4],
+    'a return of a print' => ["return print <<<EOT\n        p\n        EOT;", 4],
+    'a return of operators over operators' => ["return -(int) <<<EOT\n        7\n        EOT;", 4],
     'a compound assignment of text on two lines' => ["\$x .= <<<EOT\n        one\n        two\n        EOT;", 4],
     'an empty heredoc' => ["\$x .= <<<EOT\n        EOT;", 4],
     'a compound assignment to a variable named by a literal, which PHP compiles as the variable' => ["\${'x'} .= <<<EOT\n        v\n        EOT;", 4],
@@ -3588,8 +3601,40 @@ it('counts on the line of the keyword a statement whose code does not all take a
     'an interpolation' => ["return <<<EOT\n        {\$x}\n        EOT;"],
     'an echo of more than heredocs' => ["echo <<<EOT\n        c\n        EOT, \$x;"],
     'a yield by a call' => ["yield f() => <<<EOT\n        y\n        EOT;"],
+    'a yield by a constant of the user' => ["yield LIMIT => <<<EOT\n        y\n        EOT;"],
+    'a yield by an element of an array, which PHP reads as code' => ["yield [1, 2][0] => <<<EOT\n        y\n        EOT;"],
+    'a yield by a cast, which PHP casts as code' => ["yield (int) '3' => <<<EOT\n        y\n        EOT;"],
+    'a yield by a ternary, which PHP compiles as code' => ["yield true ? 'a' : 'b' => <<<EOT\n        y\n        EOT;"],
+    'a yield by a `??`, which PHP compiles as code' => ["yield null ?? 'n' => <<<EOT\n        y\n        EOT;"],
+    'a yield by an operation that throws' => ["yield 1 % 0 => <<<EOT\n        y\n        EOT;"],
+    'a cast of a heredoc in an operation' => ["return (int) <<<EOT\n        r\n        EOT . \$x;"],
     'a heredoc in an operation' => ["return <<<EOT\n        r\n        EOT . \$x;"],
     'a literal on the next line' => ["return\n        'r';"],
+]);
+
+it('gives an arrow function that returns a heredoc or a nowdoc no line past its text, where PHP ends the function with a `RETURN null` that never runs', function (string $body): void {
+    // php -p: `RETURN string("select 1")` on line 3, `RETURN null` on line 4.
+    [, $probes] = instrumentCode("<?php\n\$query = fn () => {$body}\n    select 1\n    SQL;\n");
+
+    expect($probes[1])->toEqual(new Probe(3, true, '{closure}', 2, 4, [2, 3]));
+})->with([
+    'a nowdoc' => ["<<<'SQL'"],
+    'a cast of a heredoc' => ['(string) <<<SQL'],
+]);
+
+it('marks the line the text of a heredoc or a nowdoc starts where it ends a match, a ternary or a `??`: PHP gives the value there, and what uses it', function (string $value, int $line): void {
+    // php -p: `QM_ASSIGN string("other")`, then the `RETURN` of the value, on the line of the text.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$v) {\n    return {$value};\n}\n");
+
+    // The line before the text holds the label, the one after the closing one: no code.
+    expect($probes)->toContainEqual(new Probe($line, false, 'f', $line, $line))
+        ->not->toContainEqual(new Probe($line - 1, false, 'f', $line - 1, $line - 1))
+        ->not->toContainEqual(new Probe($line + 1, false, 'f', $line + 1, $line + 1));
+})->with([
+    'the last arm of a match' => ["match (\$v) {\n        1 => 'one',\n        default => <<<TXT\n            other\n            TXT,\n    }", 6],
+    'a ternary' => ["\$v ? 'a' : <<<TXT\n        other\n        TXT", 4],
+    'a `??`' => ["\$v ?? <<<TXT\n        other\n        TXT", 4],
+    'a `??` of a negation' => ["\$v ?? -<<<TXT\n        7\n        TXT", 4],
 ]);
 
 it('counts a condition that takes a heredoc on the line its text starts, and the line past a match where a compound assignment takes one', function (): void {

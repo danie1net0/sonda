@@ -8,9 +8,9 @@ use ArithmeticError;
 use PhpParser\{ConstExprEvaluationException, ConstExprEvaluator};
 use PhpParser\Node;
 use PhpParser\Node\{Const_, Expr, Identifier, Name};
-use PhpParser\Node\Expr\{ArrayDimFetch, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, ConstFetch, NullsafePropertyFetch, PropertyFetch, Ternary, UnaryMinus, UnaryPlus};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, ConstFetch, NullsafePropertyFetch, PropertyFetch, Ternary, UnaryMinus, UnaryPlus};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr};
-use PhpParser\Node\Expr\Cast\{Array_, Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
+use PhpParser\Node\Expr\Cast\{Array_ as ArrayCast, Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
 use PhpParser\Node\Stmt\{ClassConst, Class_, Interface_};
@@ -83,7 +83,14 @@ final readonly class ConditionFolding
      * The casts PHP folds while compiling, by the type each gives: none before 8.5. The other one, to
      * an object, it compiles as written.
      */
-    private const array CAST_TYPES = self::CASTS_FOLD ? [IntCast::class => 'int', Double::class => 'float', BoolCast::class => 'bool', StringCast::class => 'string', Array_::class => 'array'] : [];
+    private const array CAST_TYPES = self::CASTS_FOLD ? [IntCast::class => 'int', Double::class => 'float', BoolCast::class => 'bool', StringCast::class => 'string', ArrayCast::class => 'array'] : [];
+
+    /**
+     * The nodes PHP folds where it evaluates an expression ahead, a condition or the elements of an
+     * array, but not where it compiles the expression as code, which gives them their opcodes:
+     * `JMPZ`, `COALESCE`, `FETCH_DIM_R`, `CAST`.
+     */
+    private const array FOLDED_AHEAD_ONLY = [Ternary::class, Coalesce::class, ArrayDimFetch::class, Cast::class];
 
     private ConstExprEvaluator $evaluator;
 
@@ -204,6 +211,15 @@ final readonly class ConditionFolding
     public function foldsToNewValue(Expr $expression): bool
     {
         return ! $this->isLiteral($expression) && $this->folds($expression);
+    }
+
+    /**
+     * Whether PHP folds an expression to a value while it compiles it as code, a literal included: as
+     * in a condition, but where it leaves to the run a part it folds only ahead (FOLDED_AHEAD_ONLY).
+     */
+    public function foldsInCode(Expr $expression): bool
+    {
+        return ! $this->leavesPartToRun($expression) && $this->folds($expression);
     }
 
     /**
@@ -414,6 +430,23 @@ final readonly class ConditionFolding
         }
 
         return is_int($value) ? is_int($first) : is_string($first) && ! is_numeric($value);
+    }
+
+    /**
+     * Whether compiling an expression as code leaves a part to the run that a condition would fold: not
+     * in an array, whose elements PHP evaluates ahead, as a condition.
+     */
+    private function leavesPartToRun(Node $node): bool
+    {
+        if ($node instanceof Array_) {
+            return false;
+        }
+
+        if (array_any(self::FOLDED_AHEAD_ONLY, static fn (string $kind): bool => $node instanceof $kind)) {
+            return true;
+        }
+
+        return array_any($this->subNodes($node), $this->leavesPartToRun(...));
     }
 
     private function folds(Expr $condition): bool

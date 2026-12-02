@@ -390,6 +390,26 @@ it('tells the expressions PHP folds to a value of its own, which a literal is no
     'an element PHP does not know' => ['[1][5]', false],
 ]);
 
+it('tells the expressions PHP folds while it compiles them as code, a literal included', function (string $expression, bool $folds): void {
+    // php -p, of yield keys: `YIELD ... array(...)` for an array PHP folds, `FETCH_DIM_R`, `CAST`, `JMPZ`, `COALESCE` for the rest.
+    expect(new ConditionFolding([], [], [])->foldsInCode(firstExpressionOf("<?php\n{$expression};\n")))->toBe($folds);
+})->with([
+    'a number' => ['1', true],
+    'an operation on literals' => ['2 * 3', true],
+    'a negative number' => ['-1', true],
+    'an array of literals' => ['[1, 2]', true],
+    'an array that reads an element, which PHP evaluates ahead' => ['[[1][0]]', true],
+    'an array of a ternary' => ['[true ? 1 : 2]', true],
+    'an array of a cast, which PHP folds from 8.5 on' => ["[(int) '3']", PHP_VERSION_ID >= 80500],
+    'a variable' => ['$a', false],
+    'a ternary' => ["true ? 'a' : 'b'", false],
+    'a `??`' => ["null ?? 'n'", false],
+    'a read of an element' => ['[1, 2][0]', false],
+    'a cast' => ["(int) '3'", false],
+    'an operation over a read of an element' => ['1 + [1][0]', false],
+    'an operation that throws' => ['1 % 0', false],
+]);
+
 it('makes a jump table of a match whose every condition folds to an int or a string, two at least', function (): void {
     expect(comparedConditions("-1, 'a', 2 * 3, PHP_INT_MAX, '1', 1", false))->toBe([])
         ->and(comparedConditions('1, 2', false))->toBe([])
