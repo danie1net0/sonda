@@ -38,11 +38,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
 
-    /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
+    /**
+     * The nodes of the initializers PHP evaluates ahead in a static variable, before the first call,
+     * but casts (see isEvaluatedAhead).
+     */
     private const array EVALUATED_AHEAD = [
         Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
         Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
-        ...ConditionFolding::FOLDED_CASTS,
     ];
 
     /** @var list<Edit> */
@@ -651,17 +653,30 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether an expression holds anything but what PHP evaluates ahead in a static variable: literals,
-     * constants, operators, casts from PHP 8.5 on (see ConditionFolding::FOLDED_CASTS) and arrays.
-     * `new`, `match`, `isset()`, a call or a closure, among others, wait for the statement.
+     * constants, operators, arrays and the casts it folds. `new`, `match`, `isset()`, a call or a
+     * closure, among others, wait for the statement.
      */
     private function runsCode(Expr $expression): bool
     {
-        $found = new NodeFinder()->findFirst(
-            $expression,
-            static fn (Node $node): bool => ! array_any(self::EVALUATED_AHEAD, static fn (string $kind): bool => $node instanceof $kind),
-        );
+        $found = new NodeFinder()->findFirst($expression, fn (Node $node): bool => ! $this->isEvaluatedAhead($node));
 
         return $found instanceof Node;
+    }
+
+    /**
+     * Whether PHP evaluates a node ahead in a static variable. A cast it evaluates ahead only where it
+     * folds it while compiling, from 8.5 on (see ConditionFolding::FOLDED_CASTS), as the opcodes show:
+     * not one to an object, nor one that warns, of a float or an array to a string, of a float out of
+     * the range of an int, nor of a constant of the user, which it leaves to the run, the cast with
+     * it (`BIND_INIT_STATIC_OR_JMP`, then `CAST`).
+     */
+    private function isEvaluatedAhead(Node $node): bool
+    {
+        if ($node instanceof Cast) {
+            return $this->conditionFolding()->foldsToNewValue($node);
+        }
+
+        return array_any(self::EVALUATED_AHEAD, static fn (string $kind): bool => $node instanceof $kind);
     }
 
     private function enterScope(Node $function, string $name, bool $local): void

@@ -787,13 +787,37 @@ it('leaves alone a static variable that PHP evaluates ahead, made of literals, c
     'class constant' => 'Box::LIMIT ?: 2',
 ]);
 
-it('leaves alone a static variable of a cast from PHP 8.5 on, which evaluates it ahead, and probes it before, where the statement runs it', function (): void {
-    // getStaticVariables() before the first call: 1 on 8.5, null on 8.4.
-    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = (int) '1' ?: 2;\n}\n");
-    $initializer = PHP_VERSION_ID >= 80500 ? "(int) '1' ?: 2" : "(int) '1' ?: {o1}2{c}";
+it('leaves alone a static variable of a cast PHP folds from 8.5 on, which evaluates it ahead, and probes it before, where the statement runs it', function (string $cast): void {
+    // getStaticVariables() before the first call: the value on 8.5 (php -p: BIND_STATIC alone), null on 8.4.
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$cast} ?: 2;\n}\n");
+    $initializer = PHP_VERSION_ID >= 80500 ? "{$cast} ?: 2" : "{$cast} ?: {o1}2{c}";
 
     expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer};\n}\n"));
-});
+})->with([
+    'a string to an int' => "(int) '1'",
+    'a fractional float to an int' => '(int) 1.5',
+    'an int to an array' => '(array) 1',
+    'null to an array' => '(array) null',
+    'an array to a bool' => '(bool) []',
+    'a cast of a cast PHP folds' => '(string) (int) 1.5',
+    'a constant of PHP' => '(string) PHP_INT_MAX',
+]);
+
+it('probes a static variable of a cast PHP does not fold, which the statement runs, from 8.5 on too', function (string $cast): void {
+    // php -p on 8.5: BIND_INIT_STATIC_OR_JMP, then the CAST (BOOL for a bool), with the statement.
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$cast} ?: 2;\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$cast} ?: {o1}2{c};\n}\n"));
+})->with([
+    'an object' => '(object) []',
+    'a float to a string, which depends on the precision of the run' => '(string) 1.5',
+    'an array to a string, which warns' => '(string) []',
+    'a float too large for an int, which warns' => '(int) 1e100',
+    'NAN to an int' => '(int) NAN',
+    'NAN to a bool, which warns' => '(bool) NAN',
+    'a constant of the user' => '(int) LIMIT',
+    'a cast of a cast PHP does not fold' => '(int) (string) 1.5',
+]);
 
 it('probes a static variable that starts from what PHP runs with the statement', function (string $initializer): void {
     [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer} ?: 2;\n}\n");
