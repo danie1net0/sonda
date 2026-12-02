@@ -10,9 +10,9 @@ use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
-use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr, Pipe};
+use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
-use PhpParser\Node\Scalar\{InterpolatedString, String_};
+use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
 use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
@@ -1782,7 +1782,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The operand the code of a statement takes, when it is all the code of the statement: the
      * value it returns, those it echoes (the first, when every one is a heredoc or a nowdoc), prints
      * or yields by a key that gives no code, and the value of a compound assignment PHP computes
-     * after it.
+     * after it, to a variable it compiles to no code (not one it fetches first, on the line of the
+     * variable: `FETCH_RW`).
      */
     private function leadingOperand(Node $statement): ?Expr
     {
@@ -1791,7 +1792,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $statement instanceof Echo_ && array_all($statement->exprs, $this->isDocString(...)) => $statement->exprs[0],
             $statement instanceof Expression && $statement->expr instanceof Print_ => $statement->expr->expr,
             $statement instanceof Expression && $statement->expr instanceof Yield_ && ! $this->givesKeyCode($statement->expr) => $statement->expr->value,
-            $statement instanceof Expression && $statement->expr instanceof AssignOp && $this->isComputedAfterValue($statement->expr) => $statement->expr->expr,
+            $statement instanceof Expression && $statement->expr instanceof AssignOp && $this->isComputedAfterValue($statement->expr) && $this->isCompiledVariable($statement->expr->var) => $statement->expr->expr,
             default => null,
         };
     }
@@ -1967,12 +1968,47 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * PHP compiles a variable of the function itself to no code of its own: not `$this`, nor a
-     * superglobal, nor a variable variable, which it fetches.
+     * PHP compiles a variable of the function itself to no code of its own, by a name it knows while
+     * compiling (see compiledName): not `$this`, nor a superglobal, nor a variable variable, which it
+     * fetches.
      */
     private function isCompiledVariable(Expr $expression): bool
     {
-        return $expression instanceof Variable && is_string($expression->name) && $expression->name !== 'this' && ! in_array($expression->name, self::SUPERGLOBALS, true);
+        if (! $expression instanceof Variable) {
+            return false;
+        }
+
+        $name = $this->compiledName($expression->name);
+
+        return $name !== null && $name !== 'this' && ! in_array($name, self::SUPERGLOBALS, true);
+    }
+
+    /**
+     * The name of a variable PHP knows while compiling: one as written, or in braces a literal, a
+     * number or a string, or a concatenation of them, which the parser of PHP folds (`${'a' . 1}`).
+     * None for a name the run computes.
+     */
+    private function compiledName(Expr|string $name): ?string
+    {
+        return match (true) {
+            is_string($name) => $name,
+            $name instanceof Concat => $this->concatenatedName($name),
+            $name instanceof String_, $name instanceof Int_, $name instanceof Float_ => (string) $name->value,
+            default => null,
+        };
+    }
+
+    /** The name a concatenation of literals gives, none where either side is no literal. */
+    private function concatenatedName(Concat $name): ?string
+    {
+        $left = $this->compiledName($name->left);
+        $right = $this->compiledName($name->right);
+
+        if ($left === null || $right === null) {
+            return null;
+        }
+
+        return $left . $right;
     }
 
     /**

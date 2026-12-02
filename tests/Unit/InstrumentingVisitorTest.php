@@ -3543,6 +3543,8 @@ it('counts a statement whose code all takes a heredoc or a nowdoc on the line it
     'a yield by a variable' => ["yield \$k => <<<EOT\n        y\n        EOT;", 4],
     'a compound assignment of text on two lines' => ["\$x .= <<<EOT\n        one\n        two\n        EOT;", 4],
     'an empty heredoc' => ["\$x .= <<<EOT\n        EOT;", 4],
+    'a compound assignment to a variable named by a literal, which PHP compiles as the variable' => ["\${'x'} .= <<<EOT\n        v\n        EOT;", 4],
+    'a compound assignment to a variable named by literals the parser concatenates' => ["\${'x' . 1 . 2.5} .= <<<EOT\n        v\n        EOT;", 4],
 ]);
 
 it('counts on the line of the keyword a statement whose code does not all take a heredoc or a nowdoc', function (string $statement): void {
@@ -3552,6 +3554,13 @@ it('counts on the line of the keyword a statement whose code does not all take a
 })->with([
     'an assignment, on the line of its variable' => ["\$x = <<<EOT\n        v\n        EOT;"],
     'a ??=, which reads the variable first' => ["\$x ??= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable variable, which PHP fetches first' => ["\$\$x .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable named by an operation' => ["\${\$x . 'w'} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a superglobal, which PHP fetches first' => ["\$_SERVER .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a superglobal named by a literal' => ["\${'_SER' . 'VER'} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to `$this` named by a literal, which PHP fetches' => ["\${'this'} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable named by a literal and a constant' => ["\${'x' . PHP_EOL} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable named by a constant and a literal' => ["\${PHP_EOL . 'x'} .= <<<EOT\n        v\n        EOT;"],
     'an interpolation' => ["return <<<EOT\n        {\$x}\n        EOT;"],
     'an echo of more than heredocs' => ["echo <<<EOT\n        c\n        EOT, \$x;"],
     'a yield by a call' => ["yield f() => <<<EOT\n        y\n        EOT;"],
