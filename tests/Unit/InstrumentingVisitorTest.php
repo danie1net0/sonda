@@ -781,12 +781,19 @@ it('leaves alone a static variable that PHP evaluates ahead, made of literals, c
     'bitwise not' => '~0 ?: 2',
     'minus' => '-1 ?: 2',
     'plus' => '+1 ?: 2',
-    'cast' => "(int) '1' ?: 2",
     'array' => '[1 ?: 2]',
     'element' => 'ITEMS[0] ?: 2',
     'constant' => 'PHP_EOL ?: 2',
     'class constant' => 'Box::LIMIT ?: 2',
 ]);
+
+it('leaves alone a static variable of a cast from PHP 8.5 on, which evaluates it ahead, and probes it before, where the statement runs it', function (): void {
+    // getStaticVariables() before the first call: 1 on 8.5, null on 8.4.
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = (int) '1' ?: 2;\n}\n");
+    $initializer = PHP_VERSION_ID >= 80500 ? "(int) '1' ?: 2" : "(int) '1' ?: {o1}2{c}";
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer};\n}\n"));
+});
 
 it('probes a static variable that starts from what PHP runs with the statement', function (string $initializer): void {
     [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer} ?: 2;\n}\n");
@@ -1870,7 +1877,8 @@ it('gives the folded parts of the condition that ends the run of a match the lin
         ->and($compared[0]->line)->toBe($line);
 })->with([
     // php -p: the CONCAT of `$w` and the folded `PHP_INT_SIZE`, or the FETCH, on the line of the match, or on its own.
-    'a cast' => ["(string) (\$w\n    . PHP_INT_SIZE)", 2],
+    // PHP 8.4 folds no cast, nor what is under one: the CONCAT on the line of `PHP_INT_SIZE`.
+    'a cast' => ["(string) (\$w\n    . PHP_INT_SIZE)", PHP_VERSION_ID >= 80500 ? 2 : 5],
     'a unary minus' => ["-(\$w\n    . PHP_INT_SIZE)", 2],
     'a unary plus' => ["+(\$w\n    . PHP_INT_SIZE)", 2],
     'a not' => ["!(\$w\n    . PHP_INT_SIZE)", 2],
@@ -1878,6 +1886,8 @@ it('gives the folded parts of the condition that ends the run of a match the lin
     'an operation' => ["\$w\n    . PHP_INT_SIZE", 2],
     'a ternary' => ["(\$w\n    . PHP_INT_SIZE) ? 1 : 2", 2],
     'an element' => ["\$w[\n    PHP_INT_SIZE]", 2],
+    // php -p: `FETCH_OBJ_R CV($w) string("Darwin")` on the line of the match, the name folded.
+    'a property by a name PHP folds' => ["\$w->{\n    PHP_OS_FAMILY}", 2],
     'a property' => ["(\$w\n    . PHP_INT_SIZE)->p", 2],
     'a property after ?->' => ["(\$w\n    . PHP_INT_SIZE)?->p", 2],
     // php -p: BEGIN_SILENCE first, on the line of what it silences.
@@ -2029,6 +2039,42 @@ it('keeps the lines of a key on several lines it gives as the integer PHP folds 
         ->and($code)->toContain("\n    'abc'[2\n] => ");
 });
 
+it('gives a key holding __FILE__ or __DIR__ as the integer PHP folds it by, once: the path inside it is not replaced again, and the copy runs as the original', function (bool $strict): void {
+    $source = <<<'PHP'
+    <?php
+    $match = static fn ($v) => match ($v) {
+        1 => 'one',
+        'abc'['1' . __FILE__] => 'b',
+        default => __LINE__,
+    };
+    $switch = static function ($v) {
+        switch ($v) {
+            case 1:
+                return 'one';
+            case 'abc'['2'
+                . __DIR__]:
+                return 'c';
+        }
+
+        return __LINE__;
+    };
+
+    echo $match(1), $match('b'), $match(0), $switch(1), $switch('c'), $switch(0), ' ', __LINE__;
+    PHP . "\n";
+    [$code] = instrumentCode($source, $strict);
+    ob_start();
+    eval('?>' . $source);
+    $original = (string) ob_get_clean();
+
+    expect($original)->toBe('oneb5onec16 19')
+        ->and(outputOfInstrumented($code))->toBe($original)
+        ->and($code)->toContain("    'abc'[1] => ")
+        ->and($code)->toContain("        case 'abc'[2\n]:");
+})->with([
+    'plain' => [false],
+    'strict' => [true],
+]);
+
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -2090,6 +2136,31 @@ it('probes an operation whose left operand PHP folded in the condition that ends
     // php -p: `BOOL CV($y)` on the line of `$y`: a folded left side that does not decide leaves the right one.
     'a short-circuit' => ["[1][0]\n        && \$y", 6],
     'a ??' => ["[null][0]\n        ?? \$y", 6],
+]);
+
+it('probes no line of a left operand of && or || PHP folded in the condition that ends the run, where it compiles nothing', function (string $source): void {
+    // php -p: `BOOL CV($y)` on the line of `$y`, and no code on the line of the folded left operand.
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->not->toContain(5)->toContain(6);
+})->with([
+    'a read of a literal array' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case [1][0]\n        && \$y:\n        break;\n}\n"],
+    'a comparison of a constant' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case PHP_INT_SIZE > 4\n        && \$y:\n        break;\n}\n"],
+    'an || of a match' => ["<?php\necho match (\$v) {\n    5 => 1,\n    'a' => 2,\n    PHP_INT_SIZE < 4\n        || \$y => 3,\n    default => 4,\n};\n"],
+    'under a not' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case !([1][0]\n        && \$y):\n        break;\n}\n"],
+]);
+
+it('probes the line of a left operand of && that PHP compiles as written, or folds outside the condition that ends the run, with a probe of its own', function (string $source, int $line): void {
+    [, $probes] = instrumentCode($source);
+    $leftProbes = array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->lineStart === $line && $probe->lineEnd === $line);
+
+    expect(array_values($leftProbes))->toEqual([new Probe($line, false, '{main}', $line, $line)]);
+})->with([
+    'a variable in the condition' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case f(\$c)\n        . (\$x\n        && \$y):\n        break;\n}\n", 6],
+    'a call in the condition' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case f(\$c)\n        . (g()\n        && \$y):\n        break;\n}\n", 6],
+    'a fold in an argument of the condition, which PHP does not fold through' => ["<?php\nswitch (\$v) {\n    case 5:\n        break;\n    case f(\$z,\n        [1][0]\n        && \$y):\n        break;\n}\n", 6],
+    'a fold outside a switch' => ["<?php\n\$r = f(\n    \$z,\n    \$w,\n    [1][0]\n    && \$y);\n", 5],
 ]);
 
 it('probes a case and a match condition PHP compares on its own line where it compiles them, on the line of the name of a property', function (): void {
@@ -3322,7 +3393,7 @@ it('keeps the line of the last arm, and the line a ternary ends on, where a pipe
     PHP . "\n"))
         ->and($probes[2])->toEqual(new Probe(4, false, '{main}', 4, 4))
         ->and($probes[7])->toEqual(new Probe(9, false, '{main}', 9, 9));
-});
+})->skip(PHP_VERSION_ID < 80500, 'PHP has the pipe operator from 8.5 on');
 
 it('leaves the line of the last arm and the one a ternary ends on to their own code where PHP compiles another operand or the write after the value', function (string $source): void {
     [, $probes] = instrumentCode($source);
@@ -3455,6 +3526,47 @@ it('keeps the line of the last arm, and the line a ternary or a `??` ends on, wh
     }
         && {o11}$c{c}];
     PHP . "\n"));
+});
+
+it('counts a statement whose code all takes a heredoc or a nowdoc on the line its text starts, where PHP gives the literal', function (string $statement, int $line): void {
+    // php -p: `RETURN string("ret")`, `ECHO`, `ASSIGN_OP`, `YIELD` on the line after the label.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$k) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a return' => ["return <<<EOT\n        ret\n        EOT;", 4],
+    'a return of a value on the next line' => ["return\n        <<<EOT\n        ret\n        EOT;", 5],
+    'an echo of a nowdoc' => ["echo <<<'EOT'\n        e\n        EOT;", 4],
+    'an echo of heredocs only' => ["echo <<<EOT\n        d\n        EOT, <<<EOT\n        e\n        EOT;", 4],
+    'a print' => ["print <<<EOT\n        p\n        EOT;", 4],
+    'a yield' => ["yield <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a variable' => ["yield \$k => <<<EOT\n        y\n        EOT;", 4],
+    'a compound assignment of text on two lines' => ["\$x .= <<<EOT\n        one\n        two\n        EOT;", 4],
+    'an empty heredoc' => ["\$x .= <<<EOT\n        EOT;", 4],
+]);
+
+it('counts on the line of the keyword a statement whose code does not all take a heredoc or a nowdoc', function (string $statement): void {
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$k) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->line)->toBe(3);
+})->with([
+    'an assignment, on the line of its variable' => ["\$x = <<<EOT\n        v\n        EOT;"],
+    'a ??=, which reads the variable first' => ["\$x ??= <<<EOT\n        v\n        EOT;"],
+    'an interpolation' => ["return <<<EOT\n        {\$x}\n        EOT;"],
+    'an echo of more than heredocs' => ["echo <<<EOT\n        c\n        EOT, \$x;"],
+    'a yield by a call' => ["yield f() => <<<EOT\n        y\n        EOT;"],
+    'a heredoc in an operation' => ["return <<<EOT\n        r\n        EOT . \$x;"],
+    'a literal on the next line' => ["return\n        'r';"],
+]);
+
+it('counts a condition that takes a heredoc on the line its text starts, and the line past a match where a compound assignment takes one', function (): void {
+    // php -p: `ASSIGN_OP (CONCAT) CV0($x) string("a")` and the JMPZ on the line of `a`, the ASSIGN_OP after the match on the line of `c`.
+    [, $probes] = instrumentCode("<?php\nif (\$x .= <<<EOT\n    a\n    EOT) {\n    echo 1;\n}\n\${match (\$a) {\n    1 => 'v',\n    default => 'w',\n}} .=\n    <<<EOT\n    c\n    EOT;\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($probes[0]->line)->toBe(3)
+        ->and($lines)->toContain(12)
+        ->and($lines)->not->toContain(11);
 });
 
 it('replaces __FILE__ and __DIR__ with the original paths', function (): void {

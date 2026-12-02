@@ -114,7 +114,7 @@ function declaredClass(string $code): Class_|Interface_
 }
 
 it('leaves on the line of a switch the cases PHP folds to ints, and gives the literals', function (): void {
-    expect(comparedConditions("-1, 2 * 3, 7, PHP_INT_MAX, __LINE__, [5][0], 1 <=> 2, (int) '3', +2", true))->toBe([2 => '7']);
+    expect(comparedConditions("-1, 2 * 3, 7, PHP_INT_MAX, __LINE__, [5][0], 1 <=> 2, +2", true))->toBe([2 => '7']);
 });
 
 it('ends the folding of a switch at a value of another type than the first one', function (): void {
@@ -133,9 +133,21 @@ it('leaves on the line of a switch a concatenation PHP folds of more than litera
     expect(comparedConditions("'x', -1 . 'b', 'b' . -1, 'y'", true))->toBe([0 => "'x'", 3 => "'y'"]);
 });
 
-it('folds a cast to a string of what is not a float', function (): void {
-    expect(comparedConditions('1, (string) 5, -1', true))->toBe([0 => '1', 2 => '-1']);
-});
+it('folds a scalar cast, to a string of what is not a float', function (): void {
+    expect(comparedConditions('1, (string) 5, -1', true))->toBe([0 => '1', 2 => '-1'])
+        ->and(comparedConditions("-1, (int) '3', +2", true))->toBe([]);
+})->skip(PHP_VERSION_ID < 80500, 'PHP folds casts from 8.5 on');
+
+it('ends the folding at a cast before PHP 8.5, which compiles it as written, on its own line', function (string $condition): void {
+    // php -p on 8.4: `CAST (string) int(5)`, `BOOL int(1)`, on the line of the condition.
+    expect(comparedConditions("-1, {$condition}, -2", true))->toBe([1 => $condition, 2 => '-2'])
+        ->and(comparedConditions("-1, {$condition}, -2", false))->toBe([1 => $condition, 2 => '-2']);
+})->with([
+    'a cast to a string' => ['(string) 5'],
+    'a cast to an int' => ["(int) '3'"],
+    'a cast to a float' => ["(float) '1'"],
+    'a cast to a bool' => ['(bool) 1'],
+])->skip(PHP_VERSION_ID >= 80500, 'PHP folds casts from 8.5 on');
 
 it('ends the folding at a value no jump table holds, which PHP still folds', function (string $condition): void {
     expect(comparedConditions("-1, {$condition}, -2", true))->toBe([2 => '-2'])
@@ -145,10 +157,16 @@ it('ends the folding at a value no jump table holds, which PHP still folds', fun
     'null' => ['null'],
     'a float it computes' => ['-1.5'],
     'an array' => ['[1]'],
-    'a cast to a float' => ["(float) '1'"],
-    'a cast to a bool' => ['(bool) 1'],
     'a constant of PHP of another type' => ['M_PI'],
 ]);
+
+it('ends the folding at a cast no jump table holds, which PHP folds from 8.5 on', function (string $condition): void {
+    expect(comparedConditions("-1, {$condition}, -2", true))->toBe([2 => '-2'])
+        ->and(comparedConditions("-1, {$condition}, -2", false))->toBe([2 => '-2']);
+})->with([
+    'a cast to a float' => ["(float) '1'"],
+    'a cast to a bool' => ['(bool) 1'],
+])->skip(PHP_VERSION_ID < 80500, 'PHP folds casts from 8.5 on');
 
 it('gives a literal that ends the folding, and every condition after it', function (): void {
     expect(comparedConditions('-1, 1.5, -2', true))->toBe([1 => '1.5', 2 => '-2'])

@@ -93,6 +93,15 @@ The limits found so far; an issue is welcome for any other.
   to a class declared further down the file (`function find(): Order` over `function find(): Model`):
   the conditions that name its constants are compared on their own lines, and Sonda, which takes
   the class as bound, shows them uncovered.
+- **The line of a warning in the condition that ends a run of folded cases.** PHP folds the
+  conditions of a `switch` or a `match` from the first one on while it looks for a jump table, and
+  of the first one it cannot fold whole, the parts it can (a constant, a read of a literal array).
+  Those parts become values on the line where the subject ends, and the code that takes them, a
+  read of an element, `%`, a concatenation, gives its warning or its exception on that line. In
+  the instrumented copy the probe of a literal case before that condition ends the run: PHP
+  compiles the condition as written, and the warning, `Undefined array key` for `$list[PHP_EOL]` or
+  the `DivisionByZeroError` of `$value % ZERO` for example, names the line of the condition. The
+  coverage is the same; only the line the message gives differs.
 - **A php-parser older than PHP.** Sonda reads the code with php-parser, which learns the syntax
   of each PHP after it (the pipe operator `|>` of PHP 8.5 needs php-parser 5.5). A file of the
   target that PHP runs and php-parser does not parse runs without probes: the command says that it

@@ -34,8 +34,8 @@ use function is_numeric, preg_match, str_starts_with;
  * `??` picks, when that is a literal.
  *
  * PHP folds what the evaluator of php-parser does, but a read of an element it does not know (see
- * checkElements), with the scalar casts (not of a float to a string) and the constants it knows
- * while compiling: `true`, `false` and `null`; its own constants,
+ * checkElements), with the scalar casts from PHP 8.5 on (not of a float to a string) and the
+ * constants it knows while compiling: `true`, `false` and `null`; its own constants,
  * but the deprecated ones and those holding a resource, by a name that no namespace makes it look
  * up at run time (`\PHP_INT_MAX`, `PHP_INT_MAX` in the global namespace or imported by `use const`);
  * `Name::class`, by the name the imports and the namespace give the class; `self::class` and
@@ -60,12 +60,29 @@ final readonly class ConditionFolding
     /**
      * The nodes PHP folds the parts of while it evaluates the conditions of a switch or a match ahead
      * (php -p shows a folded constant under them on the line of the subject): not `@`, `print`,
-     * `isset()`, `instanceof`, an assignment, an increment, a call, whose parts keep their lines.
+     * `isset()`, `instanceof`, an assignment, an increment, a call, whose parts keep their lines, nor
+     * a cast before 8.5 (see FOLDED_CASTS).
      */
     public const array FOLDED_THROUGH = [
-        BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Cast::class,
-        Ternary::class, ArrayDimFetch::class, PropertyFetch::class, NullsafePropertyFetch::class,
+        BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class,
+        Ternary::class, ArrayDimFetch::class, PropertyFetch::class, NullsafePropertyFetch::class, ...self::FOLDED_CASTS,
     ];
+
+    /**
+     * A cast, which PHP evaluates while compiling from 8.5 on: before, it compiles a cast as written,
+     * its operand included, and keeps the cast out of a constant expression, as an initializer of a
+     * static variable PHP evaluates ahead.
+     */
+    public const array FOLDED_CASTS = self::CASTS_FOLD ? [Cast::class] : [];
+
+    /** Whether PHP folds a cast while compiling, which it does from 8.5 on. */
+    private const bool CASTS_FOLD = PHP_VERSION_ID >= 80500;
+
+    /**
+     * The scalar casts PHP folds while compiling, by the type each gives: none before 8.5. The others,
+     * to an array or an object, it compiles as written.
+     */
+    private const array CAST_TYPES = self::CASTS_FOLD ? [IntCast::class => 'int', Double::class => 'float', BoolCast::class => 'bool', StringCast::class => 'string'] : [];
 
     private ConstExprEvaluator $evaluator;
 
@@ -716,20 +733,21 @@ final readonly class ConditionFolding
     }
 
     /**
-     * A scalar cast. PHP does not turn a float into a string while compiling, which depends on the
-     * precision of the run, nor an array, which warns.
+     * A scalar cast PHP folds (see CAST_TYPES). PHP does not turn a float into a string while
+     * compiling, which depends on the precision of the run, nor an array, which warns.
      */
     private function cast(Cast $expression): mixed
     {
+        $type = self::CAST_TYPES[$expression::class] ?? throw new ConstExprEvaluationException();
         /** @var array<mixed>|scalar|null $value what the evaluator gives: no object, no resource */
         $value = $this->evaluator->evaluateDirectly($expression->expr);
 
-        return match (true) {
-            $expression instanceof IntCast => (int) $value,
-            $expression instanceof Double => (float) $value,
-            $expression instanceof BoolCast => (bool) $value,
-            $expression instanceof StringCast && ! is_float($value) && ! is_array($value) => (string) $value,
-            default => throw new ConstExprEvaluationException(),
-        };
+        if ($type === 'string' && (is_float($value) || is_array($value))) {
+            throw new ConstExprEvaluationException();
+        }
+
+        settype($value, $type);
+
+        return $value;
     }
 }

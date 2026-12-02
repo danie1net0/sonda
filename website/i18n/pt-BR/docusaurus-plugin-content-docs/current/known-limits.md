@@ -94,6 +94,15 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   por uma classe declarada mais abaixo no arquivo (`function find(): Order` sobre
   `function find(): Model`): as condições que citam as constantes dela são comparadas na própria
   linha, e o Sonda, que toma a classe por ligada, as mostra descobertas.
+- **A linha de um aviso na condição que encerra uma sequência de cases dobrados.** O PHP dobra as
+  condições de um `switch` ou de um `match` a partir da primeira enquanto procura uma tabela de
+  saltos e, da primeira que não consegue dobrar inteira, as partes que consegue (uma constante, a
+  leitura de um array literal). Essas partes viram valores na linha em que o assunto termina, e o
+  código que as usa, a leitura de um elemento, `%`, uma concatenação, dá o aviso ou a exceção
+  nessa linha. Na cópia instrumentada, a sonda de um case literal antes dessa condição encerra a
+  sequência: o PHP compila a condição como está escrita, e o aviso, `Undefined array key` de
+  `$lista[PHP_EOL]` ou o `DivisionByZeroError` de `$valor % ZERO`, por exemplo, cita a linha da
+  condição. A cobertura é a mesma; só muda a linha que a mensagem dá.
 - **Um php-parser mais antigo que o PHP.** O Sonda lê o código com o php-parser, que aprende a
   sintaxe de cada PHP depois dele (o operador pipe `|>` do PHP 8.5 pede o php-parser 5.5). Um
   arquivo do alvo que o PHP roda e o php-parser não lê roda sem sondas: o comando avisa que ele

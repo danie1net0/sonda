@@ -12,7 +12,7 @@ use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp,
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
-use PhpParser\Node\Scalar\InterpolatedString;
+use PhpParser\Node\Scalar\{InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
 use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
@@ -41,7 +41,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
     private const array EVALUATED_AHEAD = [
         Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
-        Cast::class, Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
+        Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
+        ...ConditionFolding::FOLDED_CASTS,
     ];
 
     /** @var list<Edit> */
@@ -122,6 +123,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
     private ?Node $leftAlone = null;
 
+    /** @var SplObjectStorage<Node, Node> the nodes given as other text, whose parts go with them; each holds itself */
+    private SplObjectStorage $replacedNodes;
+
     /** @var SplObjectStorage<PropertyHook, string> the property of each hook, by name */
     private SplObjectStorage $hookProperties;
 
@@ -153,6 +157,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
         $this->constantExpressions = new SplObjectStorage();
+        $this->replacedNodes = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
         $this->foldingLines = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
@@ -646,8 +651,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether an expression holds anything but what PHP evaluates ahead in a static variable: literals,
-     * constants, operators, casts and arrays. `new`, `match`, `isset()`, a call or a closure, among
-     * others, wait for the statement.
+     * constants, operators, casts from PHP 8.5 on (see ConditionFolding::FOLDED_CASTS) and arrays.
+     * `new`, `match`, `isset()`, a call or a closure, among others, wait for the statement.
      */
     private function runsCode(Expr $expression): bool
     {
@@ -994,7 +999,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterShortCircuit(BinaryOp $node): void
     {
         $isCoalesce = $node instanceof Coalesce;
-        $leftNeedsLineProbe = ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left);
+        $leftNeedsLineProbe = ! $this->isFoldedLeftOperand($node) && ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left);
         $probesShortCircuit = $this->strict && ! $isCoalesce;
 
         $this->wrapConditional($node->right, true);
@@ -1015,6 +1020,44 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         if ($probesShortCircuit) {
             $this->close($node->left->getEndFilePos() + 1, ')');
         }
+    }
+
+    /**
+     * Whether PHP folded the left operand of a short-circuit, in the condition that ends the run of a
+     * switch or a match: a value there, which gives no code on its line (see keepFoldingLine).
+     */
+    private function isFoldedLeftOperand(BinaryOp $node): bool
+    {
+        return $this->isInFoldingCondition($node) && $this->conditionFolding()->foldsToNewValue($node->left);
+    }
+
+    /**
+     * Whether a node is a part PHP folds of the condition that ends the run of a switch or a match:
+     * the condition itself, or a part of a part, as far as PHP folds through what holds them.
+     */
+    private function isInFoldingCondition(Expr $expression): bool
+    {
+        $node = $expression;
+
+        while (! isset($this->foldingLines[$node])) {
+            $node = $node->getAttribute('parent');
+
+            if (! $this->isFoldedThrough($node)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a node is one PHP folds the parts of in a condition (see ConditionFolding::FOLDED_THROUGH).
+     *
+     * @phpstan-assert-if-true Expr $node
+     */
+    private function isFoldedThrough(mixed $node): bool
+    {
+        return array_any(ConditionFolding::FOLDED_THROUGH, static fn (string $kind): bool => $node instanceof $kind);
     }
 
     /**
@@ -1401,7 +1444,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($parts as $part) {
             if ($this->givesCodeOnItsLine($part)) {
-                $lines[$part->getStartLine()] = $part->getStartLine();
+                $line = $this->valueLine($part);
+                $lines[$line] = $line;
             }
         }
 
@@ -1719,6 +1763,63 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * The line a statement starts on, but where all its code takes a heredoc or a nowdoc: PHP gives
+     * the literal the line its text starts, past the label (`RETURN string(...)` there), which
+     * php-code-coverage counts as no line of code, as the other lines of the text.
+     */
+    private function statementLine(Node $statement): int
+    {
+        $operand = $this->leadingOperand($statement);
+
+        if (! $this->isDocString($operand)) {
+            return $statement->getStartLine();
+        }
+
+        return $this->valueLine($operand);
+    }
+
+    /**
+     * The operand the code of a statement takes, when it is all the code of the statement: the
+     * value it returns, those it echoes (the first, when every one is a heredoc or a nowdoc), prints
+     * or yields by a key that gives no code, and the value of a compound assignment PHP computes
+     * after it.
+     */
+    private function leadingOperand(Node $statement): ?Expr
+    {
+        return match (true) {
+            $statement instanceof Return_ => $statement->expr,
+            $statement instanceof Echo_ && array_all($statement->exprs, $this->isDocString(...)) => $statement->exprs[0],
+            $statement instanceof Expression && $statement->expr instanceof Print_ => $statement->expr->expr,
+            $statement instanceof Expression && $statement->expr instanceof Yield_ && ! $this->givesKeyCode($statement->expr) => $statement->expr->value,
+            $statement instanceof Expression && $statement->expr instanceof AssignOp && $this->isComputedAfterValue($statement->expr) => $statement->expr->expr,
+            default => null,
+        };
+    }
+
+    /** Whether the key a yield gives with the value is code of its own: not a literal nor a plain variable. */
+    private function givesKeyCode(Yield_ $yield): bool
+    {
+        return $yield->key instanceof Expr && $this->givesCode($yield->key);
+    }
+
+    /**
+     * A heredoc or a nowdoc without interpolation: a literal whose text starts on the line after its
+     * label.
+     *
+     * @phpstan-assert-if-true String_ $node
+     */
+    private function isDocString(?Node $node): bool
+    {
+        return $node instanceof String_ && in_array($node->getAttribute('kind'), [String_::KIND_HEREDOC, String_::KIND_NOWDOC], true);
+    }
+
+    /** The line PHP gives the value of a node that starts with it: past the label of a heredoc or a nowdoc. */
+    private function valueLine(Node $node): int
+    {
+        return $node->getStartLine() + ($this->isDocString($node) ? 1 : 0);
+    }
+
+    /**
      * The expression PHP evaluates first, whenever the statement runs, when php-code-coverage counts
      * it on lines of its own and not on the line of the keyword: the condition of a while, the
      * subject of a switch, the array of a foreach, the first initializer or condition of a for, and
@@ -1794,7 +1895,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         if (! $statement instanceof InlineHTML) {
-            return $statement->getStartLine();
+            return $this->statementLine($statement);
         }
 
         if (trim($statement->value) === '') {
@@ -1861,7 +1962,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof PropertyFetch => $this->propertyLine($expression),
             $expression instanceof StaticPropertyFetch => $this->staticPropertyLine($expression),
             $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
-            default => $expression->getStartLine(),
+            default => $this->valueLine($expression),
         };
     }
 
@@ -1962,10 +2063,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function propertyLine(PropertyFetch $property): int
     {
         if ($this->isCompiledVariable($property->var) || ($property->var instanceof Variable && $property->var->name === 'this')) {
-            return $property->name->getStartLine();
+            return $this->nameLine($property->name);
         }
 
         return $this->compiledLine($property->var);
+    }
+
+    /**
+     * The line of the name of a property, where PHP gives it: in a condition PHP compares with parts
+     * it folded, a folded name is a value on the line of those parts.
+     */
+    private function nameLine(Identifier|Expr $name): int
+    {
+        if ($name instanceof Expr && $this->isFoldedValue($name)) {
+            return $this->foldingLine;
+        }
+
+        return $name->getStartLine();
     }
 
     /** A static property of a class by its name is read on the line of the property; of a class in a value, where that value is. */
@@ -2222,20 +2336,41 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * PHP compiled, the instrumented code, which is longer than the file the code reads the data from:
      * the offset in the original file takes its place. Other nodes stay. Inside a node left alone too,
      * a constant expression above all: the string of the path and the offset are constant expressions.
+     * Not inside a node given as other text already, a key PHP folds by its leading integer, which
+     * the text takes the place of with all its parts.
      */
     private function replaceFileConstant(Node $node): void
     {
-        if ($node instanceof File) {
-            $this->replace($node, var_export($this->path, true));
+        $text = $this->fileConstantText($node);
+
+        if ($text === null || $this->isInsideReplacedNode($node)) {
+            return;
         }
 
-        if ($node instanceof Dir) {
-            $this->replace($node, var_export(dirname($this->path), true));
+        $this->replace($node, $text);
+    }
+
+    /** The text of the original file a constant of the file stands for, if the node is one. */
+    private function fileConstantText(Node $node): ?string
+    {
+        return match (true) {
+            $node instanceof File => var_export($this->path, true),
+            $node instanceof Dir => var_export(dirname($this->path), true),
+            $this->haltOffset !== null && $node instanceof ConstFetch && $node->name->toString() === '__COMPILER_HALT_OFFSET__' => (string) $this->haltOffset,
+            default => null,
+        };
+    }
+
+    /** Whether a node is a part of one given as other text already. */
+    private function isInsideReplacedNode(Node $node): bool
+    {
+        for ($ancestor = $node->getAttribute('parent'); $ancestor instanceof Node; $ancestor = $ancestor->getAttribute('parent')) {
+            if (isset($this->replacedNodes[$ancestor])) {
+                return true;
+            }
         }
 
-        if ($this->haltOffset !== null && $node instanceof ConstFetch && $node->name->toString() === '__COMPILER_HALT_OFFSET__') {
-            $this->replace($node, (string) $this->haltOffset);
-        }
+        return false;
     }
 
     /** Gives a node as other text, followed by as many line breaks as the node spans, so the code after it keeps its lines. */
@@ -2245,6 +2380,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lineBreaks = str_repeat("\n", $node->getEndLine() - $node->getStartLine());
 
         $this->edits[] = Edit::opening($start, $text . $lineBreaks, $node->getEndFilePos() + 1 - $start);
+        $this->replacedNodes[$node] = $node;
     }
 
     /**

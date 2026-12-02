@@ -35,3 +35,18 @@ it('edits by byte offset, so multibyte text before an edit does not shift it', f
 
     expect(SourceEditor::apply($code, [$edit]))->toBe("\$mensagem = 'Atenção: ação não concluída';\nprobe;\$total = 1;");
 });
+
+it('refuses an edit that starts inside the range another one replaces, which would cut the code', function (string $code, int $position): void {
+    $edits = [new Edit(1, true, 0, "'f.php'", 8), new Edit($position, true, 0, 'x')];
+
+    expect(static fn (): string => SourceEditor::apply($code, $edits))
+        ->toThrow(LogicException::class, "Sonda edits the code at offset {$position}, inside the 8 bytes from offset 1 that it replaces.");
+})->with([
+    'at its start, after it' => ['a__FILE__b', 1],
+    'inside it' => ['a__FILE__b', 2],
+    'at its last byte' => ['a__FILE__b', 8],
+]);
+
+it('applies an edit that starts where a replaced range ends', function (): void {
+    expect(SourceEditor::apply('a__FILE__b', [new Edit(1, true, 0, "'f.php'", 8), new Edit(9, true, 0, 'x')]))->toBe("a'f.php'xb");
+});
