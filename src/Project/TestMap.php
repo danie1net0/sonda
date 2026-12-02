@@ -96,7 +96,7 @@ final readonly class TestMap
             }
         }
 
-        $sources = self::merged($this->sources, $hit);
+        $sources = $this->merged($this->sources, $hit);
         // A file only loaded, no probe of it hit, by a test that uses its constants or cases: a class
         // file loads once a process, so a later test that does the same goes unseen. Mapped to the
         // test that loaded it alone, a change of it would leave the later ones out; mapped to none,
@@ -105,7 +105,7 @@ final readonly class TestMap
         $ranCode = array_flip(array_merge(...array_values(array_filter($sources, is_file(...), ARRAY_FILTER_USE_KEY))));
         $known = array_map(static fn (array $files): array => array_filter($files, static fn (string $file): bool => isset($ranCode[$file])), $touched);
 
-        $sources = array_filter(self::merged($sources, $known), is_file(...), ARRAY_FILTER_USE_KEY);
+        $sources = array_filter($this->merged($sources, $known), is_file(...), ARRAY_FILTER_USE_KEY);
         ksort($sources);
 
         return new self($sources);
@@ -189,7 +189,7 @@ final readonly class TestMap
      *
      * @return array<string, list<string>>
      */
-    private static function merged(array $sources, array $ran): array
+    private function merged(array $sources, array $ran): array
     {
         foreach ($ran as $testFile => $files) {
             $merged = array_unique([...$sources[$testFile] ?? [], ...$files]);
