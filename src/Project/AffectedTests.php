@@ -36,7 +36,7 @@ final readonly class AffectedTests
     public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths, string $projectRoot): self
     {
         if ($map->sources === []) {
-            return new self(null, 'this project has no test map yet; this run creates it');
+            return new self(null, 'this project has no test map yet; a run of the whole suite that passes creates it');
         }
 
         $isSource = array_flip($sourceFiles);

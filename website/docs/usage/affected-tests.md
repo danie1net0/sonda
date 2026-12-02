@@ -17,7 +17,16 @@ Every run that instruments the whole `<source>` writes, outside the project, a m
 of it the tests of each test file executed: a run of the whole project, and every run with
 `--affected`, which instruments the whole `<source>` even for the few tests it runs and reports only
 on what changed. A run narrowed by `--changed` or `--files` alone instruments only their files, and
-teaches the map nothing: a test seen first there would be mapped to those files alone. With `--affected`, together with `--changed` or `--files`, Sonda runs only the
+teaches the map nothing: a test seen first there would be mapped to those files alone.
+
+The map starts from a run of the whole suite that passes, with no arguments for the runner. A run
+with `--filter`, `--group`, test paths or a stop at the first failure, or one that failed, which may
+have stopped early, would start a map that knows only some of the tests, and a later `--affected`
+would leave the others out: such a run leaves a missing map missing, and `--affected` runs the
+whole suite until a run of the whole suite passes. Once there is a map, every run that instruments
+the whole `<source>` adds to it, whatever it ran.
+
+With `--affected`, together with `--changed` or `--files`, Sonda runs only the
 test files that execute what changed, plus the test files that changed. The tests covering the
 changed code are all of those, so the verdict stays the same, in seconds instead of the whole
 suite. The command says what it is running:
@@ -37,14 +46,14 @@ The map does not answer for everything, and then the whole suite runs, measuring
 so the map learns. The command states the reason before running:
 
 ```
-Running the whole suite and measuring the whole project: this project has no test map yet; this run creates it.
+Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.
 ```
 
 The reasons:
 
 | Reason printed | When |
 |---|---|
-| `this project has no test map yet; this run creates it` | the first run, the map file is missing, or it was saved by an older version of Sonda whose map this one does not read |
+| `this project has no test map yet; a run of the whole suite that passes creates it` | no run of the whole suite has passed yet with no arguments for the runner (the first run, or only runs with `--filter`, `--group`, test paths, or that failed), the map file is missing or cannot be read, or it was saved by an older version of Sonda whose map this one does not read |
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
 | `<path> changed and is neither a <source> file nor a test` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it |
@@ -57,8 +66,8 @@ Two other cases set `--affected` aside without a map lookup:
 - With the tests to run already given to the runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
 
-A stale map never leaves an affected test out: every run that instruments the whole `<source>`
-adds what the test files that ran execute, and takes away only the test files that are gone, never
+A stale map never leaves an affected test out: it starts from a run of the whole suite, which ran
+every test file there was, and every run that instruments the whole `<source>` adds what the test files that ran execute, and takes away only the test files that are gone, never
 what a test file executes, since a run with `--filter`, `--group` or a stop at the first failure
 runs only some tests of a file. A file of the `<source>` the map does not know makes
 the whole suite run, and so does one any of whose known tests was renamed or deleted since. What it
@@ -66,10 +75,11 @@ can do is run extra tests.
 
 ## `--map=<file>`
 
-The map lives outside the project, in Sonda's work directory. It is never rebuilt: each run that
-instruments the whole `<source>` adds to it, and a run narrowed by `--changed` or `--files` alone
-leaves it as it was. Only a map saved by an older version of Sonda, in a format this one does not
-read, counts as none, and the next run builds it again.
+The map lives outside the project, in Sonda's work directory. It is never rebuilt: a run of the
+whole suite that passes starts it, each run that instruments the whole `<source>` adds to it, and a
+run narrowed by `--changed` or `--files` alone leaves it as it was. Only a map that cannot be read,
+or one saved by an older version of Sonda, in a format this one does not read, counts as none, and
+the next run of the whole suite that passes builds it again.
 `--map=<file>` keeps it elsewhere, for example inside the project, so the CI cache carries it from
 one job to the next. The file stores paths relative to the project, so it serves a checkout in
 another directory, and it does not count as a change itself:

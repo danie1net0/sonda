@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Filesystem;
+use Sonda\Project\TestMap;
 
 /*
  * The tool runs in a process with the environment of the suite but for the TEST_TOKEN of the
@@ -72,11 +73,15 @@ it('keeps the map of --affected and the instrumented files for the next run, and
     $command[] = '--colors=never';
     $environment = inheritedEnvironment();
     $environment['SONDA_SELF_COVERAGE_CACHE'] = $cache;
+    // The work directory of the project, as sonda names it from the real path of its root, with a
+    // map there already: a run of one test file adds to a map, but starts none.
+    $workDirectory = $cache . '/sonda/' . substr(sha1((string) realpath($root)), 0, 12);
+    Filesystem::privateDirectory($cache . '/sonda');
+    Filesystem::privateDirectory($workDirectory);
+    new TestMap([$root . '/tests/Unit/HitsTest.php' => []])->save($workDirectory . '/tests.map', (string) realpath($root));
 
     [$status, $text] = commandStatusAndOutput($command, $root, $environment);
-    // The work directory of the project, as sonda names it from the real path of its root. Its cache
-    // listed, not globbed: the path may hold [, * or ?.
-    $workDirectory = $cache . '/sonda/' . substr(sha1((string) realpath($root)), 0, 12);
+    // Its cache listed, not globbed: the path may hold [, * or ?.
     $cached = scandir($workDirectory . '/cache') ?: [];
 
     // The cache starts empty: what is in it, this run left. Started again (without the warning of
@@ -84,7 +89,7 @@ it('keeps the map of --affected and the instrumented files for the next run, and
     // runs the PHP of the copy and goes with it.
     expect($status)->toBe(0, $text)
         ->and($text)->not->toContain('loaded before the instrumentation')
-        ->and(Filesystem::read($workDirectory . '/tests.map'))->toContain('tests/Unit/EditTest.php')
+        ->and(Filesystem::read($workDirectory . '/tests.map'))->toContain('tests/Unit/EditTest.php')->toContain('src/Edit.php')->toContain('tests/Unit/HitsTest.php')
         ->and(array_filter($cached, static fn (string $name): bool => str_ends_with($name, '.php')))->not->toBe([])
         ->and(array_filter($cached, static fn (string $name): bool => str_starts_with($name, 'php-with-prepend-')))->toBe([]);
 })->with([

@@ -17,7 +17,16 @@ Cada rodada que instrumenta o `<source>` inteiro grava, fora do projeto, um mapa
 dele os testes de cada arquivo de teste executaram: uma rodada do projeto inteiro, e toda rodada com
 `--affected`, que instrumenta o `<source>` inteiro mesmo para os poucos testes que roda e só relata o
 que mudou. Uma rodada estreitada só por `--changed` ou `--files` instrumenta só os arquivos deles e
-não ensina nada ao mapa: um teste visto pela primeira vez ali ficaria mapeado só a esses arquivos. Com `--affected`, junto do `--changed` ou do `--files`, o Sonda roda só os
+não ensina nada ao mapa: um teste visto pela primeira vez ali ficaria mapeado só a esses arquivos.
+
+O mapa começa de uma rodada da suíte inteira que passa, sem argumentos para o runner. Uma rodada
+com `--filter`, `--group`, caminhos de teste ou parada na primeira falha, ou uma que falhou, que
+pode ter parado antes do fim, começaria um mapa que conhece só alguns dos testes, e um `--affected`
+depois deixaria os outros de fora: uma rodada dessas deixa sem mapa quem não tem mapa, e o
+`--affected` roda a suíte inteira até uma rodada da suíte inteira passar. Havendo mapa, toda
+rodada que instrumenta o `<source>` inteiro acrescenta a ele, rode o que rodar.
+
+Com `--affected`, junto do `--changed` ou do `--files`, o Sonda roda só os
 arquivos de teste que executam o que mudou, mais os arquivos de teste que mudaram. Os testes que
 cobrem o código alterado são todos esses, então o veredito é o mesmo, em segundos em vez da suíte
 inteira. O comando diz o que está rodando:
@@ -37,14 +46,14 @@ O mapa não responde por tudo, e aí a suíte inteira roda, medindo o projeto to
 aprender. O comando diz o motivo antes de rodar:
 
 ```
-Running the whole suite and measuring the whole project: this project has no test map yet; this run creates it.
+Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.
 ```
 
 Os motivos:
 
 | Motivo impresso | Quando |
 |---|---|
-| `this project has no test map yet; this run creates it` | a primeira rodada, o arquivo do mapa sumiu, ou ele foi salvo por uma versão mais antiga do Sonda, cujo mapa esta não lê |
+| `this project has no test map yet; a run of the whole suite that passes creates it` | nenhuma rodada da suíte inteira passou ainda sem argumentos para o runner (a primeira rodada, ou só rodadas com `--filter`, `--group`, caminhos de teste, ou que falharam), o arquivo do mapa sumiu ou não pode ser lido, ou ele foi salvo por uma versão mais antiga do Sonda, cujo mapa esta não lê |
 | `no known test runs <path>` | mudou um arquivo do `<source>` que nenhum teste conhecido executa: um arquivo novo, ou um nunca executado |
 | `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
 | `<path> changed and is neither a <source> file nor a test` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo |
@@ -57,8 +66,9 @@ Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
 - Com os testes a rodar já dados ao runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
 
-Um mapa desatualizado nunca deixa um teste afetado de fora: cada rodada que instrumenta o
-`<source>` inteiro acrescenta o que os arquivos de teste que rodaram executam, e só tira os arquivos
+Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
+inteira, que rodou todo arquivo de teste que havia, e cada rodada que instrumenta o `<source>`
+inteiro acrescenta o que os arquivos de teste que rodaram executam, e só tira os arquivos
 de teste que sumiram, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
 não conhece faz a suíte inteira rodar, e também um de cujos testes conhecidos algum foi renomeado ou
@@ -66,10 +76,11 @@ apagado desde então. O que ele pode fazer é rodar testes a mais.
 
 ## `--map=<arquivo>`
 
-O mapa fica fora do projeto, no diretório de trabalho do Sonda. Ele nunca é refeito: cada rodada
-que instrumenta o `<source>` inteiro acrescenta a ele, e uma rodada estreitada só por `--changed` ou
-`--files` o deixa como estava. Só um mapa salvo por uma versão mais antiga do Sonda, num formato que
-esta não lê, conta como nenhum, e a próxima rodada o monta de novo.
+O mapa fica fora do projeto, no diretório de trabalho do Sonda. Ele nunca é refeito: uma rodada da
+suíte inteira que passa o começa, cada rodada que instrumenta o `<source>` inteiro acrescenta a ele,
+e uma rodada estreitada só por `--changed` ou `--files` o deixa como estava. Só um mapa que não pode
+ser lido, ou um salvo por uma versão mais antiga do Sonda, num formato que esta não lê, conta como
+nenhum, e a próxima rodada da suíte inteira que passa o monta de novo.
 `--map=<arquivo>` o guarda em outro lugar, por exemplo dentro do projeto, para o cache do CI levá-lo
 de um job ao outro. O arquivo guarda caminhos relativos ao projeto, então serve a um checkout em
 outro diretório, e ele próprio não conta como mudança:

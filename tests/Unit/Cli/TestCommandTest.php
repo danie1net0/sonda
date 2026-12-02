@@ -1064,10 +1064,39 @@ it('runs the whole suite and measures the whole project when the map cannot tell
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
     expect($status)->toBe(0, $output)
-        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; this run creates it.\n")
+        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.\n")
         ->and($runner->command)->not->toContain($root . '/tests/OrderTest.php')
         ->and($runner->lists['SONDA_ONLY'])->toBe('[]')
         ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']]);
+});
+
+it('starts no test map from a run that may have run only some tests, for a later --affected to leave none out', function (TestOptions $options, int $status): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    file_put_contents($mapPath, 'not serialized');
+    $runner = new FakeRunner($status, tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    runTestCommand($runner, $root, $options, $temporaryRoot);
+
+    expect($runner->calls)->toBe(1)
+        ->and(file_get_contents($mapPath))->toBe('not serialized');
+})->with([
+    'a filter' => [new TestOptions(parallel: false, runnerArguments: ['--filter', 'OrderTest']), 0],
+    'a filter with --affected and no map' => [new TestOptions(changed: 'master', parallel: false, affected: true, runnerArguments: ['--filter', 'OrderTest']), 0],
+    'a run that failed' => [new TestOptions(parallel: false), 1],
+]);
+
+it('adds to a test map there is what a run of some tests ran', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    new TestMap([$root . '/tests/OtherTest.php' => []])->save($mapPath, $root);
+    $runner = new FakeRunner(1, tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    runTestCommand($runner, $root, new TestOptions(parallel: false, runnerArguments: ['--filter', 'OrderTest']), $temporaryRoot);
+
+    expect(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
 });
 
 it('leaves --affected aside with a floor or with the tests to run given', function (): void {
@@ -1226,7 +1255,7 @@ it('warns and still reports the coverage and the verdict when the test map canno
     [$status, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--map=blocker/tests.map', '--files=app/Order.php', '--affected']), TemporaryDirectory::create());
 
     expect($status)->toBe(0)
-        ->and($output)->toBe("Running the whole suite and measuring the whole project: this project has no test map yet; this run creates it.\nWarning: Sonda could not save the test map, so the next --affected may run the whole suite: The directory {$root}/blocker could not be created.\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nThe changed files are 100% covered.\n");
+        ->and($output)->toBe("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.\nWarning: Sonda could not save the test map, so the next --affected may run the whole suite: The directory {$root}/blocker could not be created.\n\nCoverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\nThe changed files are 100% covered.\n");
 });
 
 it('leaves the map out of what changed even when --map reaches it through another path', function (): void {

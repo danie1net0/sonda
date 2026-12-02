@@ -12,16 +12,16 @@ use function dirname;
 
 /**
  * Which source files the tests of each test file ran, kept between runs: what tells the tests
- * a change affects. Each run that instruments the whole project adds what the test files it ran
- * ran.
+ * a change affects. A run of the whole suite that passes starts it, and each run that instruments
+ * the whole project adds what the test files it ran ran.
  */
 final readonly class TestMap
 {
     /**
      * The format of a saved map, raised whenever what a saved map holds changes meaning: a map of
-     * another format reads as none, and the run that follows builds it again, since a run only ever
-     * adds to a map. The maps saved before the format had a number may name an abstract test case or
-     * a trait as a test file, which PHPUnit refuses to run.
+     * another format reads as none, and the next run of the whole suite that passes builds it again,
+     * since a run only ever adds to a map. The maps saved before the format had a number may name an
+     * abstract test case or a trait as a test file, which PHPUnit refuses to run.
      */
     private const int FORMAT = 2;
 
@@ -58,6 +58,18 @@ final readonly class TestMap
         $saved['sources'] = $this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))->sources;
 
         Filesystem::writeAtomically($path, serialize($saved));
+    }
+
+    /**
+     * Whether a run teaches this map: one grows from any run that instruments the whole project,
+     * since a run only adds to it, but one starts only from a run of the whole suite that passed. A
+     * map started by a run of some tests (a filter, a group, test paths, the tests `--affected`
+     * chose, a stop at the first failure, a crash) would know only those, and a later `--affected`
+     * would leave the others out of the tests a change affects.
+     */
+    public function learnsFrom(bool $wholeSuite): bool
+    {
+        return $wholeSuite || $this->sources !== [];
     }
 
     /**

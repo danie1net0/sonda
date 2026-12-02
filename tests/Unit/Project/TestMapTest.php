@@ -176,6 +176,15 @@ it('reads anything but test files mapped to lists of source files as an empty ma
     'a null source file' => [savedMap(['tests/ATest.php' => [null]])],
 ]);
 
+it('starts only from a run of the whole suite that passed, and grows from any run', function (): void {
+    $map = new TestMap(['/project/tests/ATest.php' => []]);
+
+    expect(new TestMap()->learnsFrom(true))->toBeTrue()
+        ->and(new TestMap()->learnsFrom(false))->toBeFalse()
+        ->and($map->learnsFrom(true))->toBeTrue()
+        ->and($map->learnsFrom(false))->toBeTrue();
+});
+
 it('maps each test file of a run to the source files its tests ran, sorted', function (): void {
     [$firstTest, $secondTest] = existingTestFiles();
 

@@ -158,7 +158,10 @@ final readonly class TestCommand
         [$run, $coverage, $unparsable] = $measured;
 
         if (! $instrumented->narrowsToFiles()) {
-            $this->updateTestMap($mapPath, $projectRoot, $run, $output);
+            // The whole suite ran to its end when the runner got no arguments and passed: a failure may
+            // have stopped it early, and a crash surely did. The tests --affected chose come only from
+            // a map there is, which any run teaches.
+            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0 && $options->runnerArguments === [], $output);
         }
 
         $status = $this->report($options, $run, $coverage, $unparsable, $status, $projectRoot, $output);
@@ -267,16 +270,23 @@ final readonly class TestCommand
     }
 
     /**
-     * Teaches the map of the tests what the run learned. A map that cannot be read or saved costs
-     * only the speed of the next `--affected`, which then runs the whole suite: the coverage of
-     * this run still holds, so it is a warning and the command goes on.
+     * Teaches the map of the tests what the run learned, if the run teaches it anything (see
+     * TestMap::learnsFrom()). A map that cannot be read or saved costs only the speed of the next
+     * `--affected`, which then runs the whole suite: the coverage of this run still holds, so it is
+     * a warning and the command goes on.
      *
      * @param resource $output
      */
-    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, $output): void
+    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $wholeSuite, $output): void
     {
         try {
-            TestMap::load($mapPath, $projectRoot)->updatedWith($run)->save($mapPath, $projectRoot);
+            $testMap = TestMap::load($mapPath, $projectRoot);
+
+            if (! $testMap->learnsFrom($wholeSuite)) {
+                return;
+            }
+
+            $testMap->updatedWith($run)->save($mapPath, $projectRoot);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
