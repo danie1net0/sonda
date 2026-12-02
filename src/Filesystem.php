@@ -9,6 +9,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
+use SplFileObject;
 
 use function dirname, str_starts_with, substr;
 
@@ -187,45 +188,20 @@ final class Filesystem
         // (a directory mounted into Docker), and gives false where it cannot create one there either.
         $probe = $directory . '/' . bin2hex(random_bytes(PHP_INT_SIZE));
 
-        $failure = self::creationFailure($probe);
+        // SplFileObject throws where fopen() would warn, and the handle goes with the object.
+        try {
+            $file = new SplFileObject($probe, 'x');
+        } catch (RuntimeException $runtimeException) {
+            // "SplFileObject::__construct(<probe>): Failed to open stream: <the system's reason>"
+            $reason = substr($runtimeException->getMessage(), strlen("SplFileObject::__construct({$probe}): Failed to open stream: "));
 
-        if ($failure !== null) {
-            throw new RuntimeException("Nothing can be created in the directory {$directory}: {$failure}.");
+            throw new RuntimeException("Nothing can be created in the directory {$directory}: {$reason}.", $runtimeException->getCode(), previous: $runtimeException);
         }
 
-        $owner = new SplFileInfo($probe)->getOwner();
+        $owner = $file->getOwner();
         unlink($probe);
 
         return $owner;
-    }
-
-    /**
-     * Why fopen() could not create the file, new, taken from its warning, which goes no further; null
-     * when it did.
-     */
-    private static function creationFailure(string $path): ?string
-    {
-        $warning = '';
-        set_error_handler(static function (int $level, string $message) use (&$warning): bool {
-            $warning = $message;
-
-            return true;
-        });
-
-        try {
-            $handle = fopen($path, 'x');
-        } finally {
-            restore_error_handler();
-        }
-
-        if ($handle === false) {
-            // "fopen(<path>): Failed to open stream: <the system's reason>", where the path is the probe's.
-            return substr($warning, strlen("fopen({$path}): Failed to open stream: "));
-        }
-
-        fclose($handle);
-
-        return null;
     }
 
     /** Whether rename() moved the file, without the warning of a move it could not make: the exception tells. */
