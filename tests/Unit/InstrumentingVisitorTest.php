@@ -2037,6 +2037,42 @@ it('keeps the lines of a key on several lines it gives as the integer PHP folds 
         ->and($code)->toContain("\n    'abc'[2\n] => ");
 });
 
+it('gives a key holding __FILE__ or __DIR__ as the integer PHP folds it by, once: the path inside it is not replaced again, and the copy runs as the original', function (bool $strict): void {
+    $source = <<<'PHP'
+    <?php
+    $match = static fn ($v) => match ($v) {
+        1 => 'one',
+        'abc'['1' . __FILE__] => 'b',
+        default => __LINE__,
+    };
+    $switch = static function ($v) {
+        switch ($v) {
+            case 1:
+                return 'one';
+            case 'abc'['2'
+                . __DIR__]:
+                return 'c';
+        }
+
+        return __LINE__;
+    };
+
+    echo $match(1), $match('b'), $match(0), $switch(1), $switch('c'), $switch(0), ' ', __LINE__;
+    PHP . "\n";
+    [$code] = instrumentCode($source, $strict);
+    ob_start();
+    eval('?>' . $source);
+    $original = (string) ob_get_clean();
+
+    expect($original)->toBe('oneb5onec16 19')
+        ->and(outputOfInstrumented($code))->toBe($original)
+        ->and($code)->toContain("    'abc'[1] => ")
+        ->and($code)->toContain("        case 'abc'[2\n]:");
+})->with([
+    'plain' => [false],
+    'strict' => [true],
+]);
+
 it('probes the condition PHP compares with parts it folded on the line it gives those parts, where the subject ends, and the conditions after it where they are', function (): void {
     [, $probes] = instrumentCode(<<<'PHP'
     <?php

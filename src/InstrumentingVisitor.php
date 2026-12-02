@@ -123,6 +123,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
     private ?Node $leftAlone = null;
 
+    /** @var SplObjectStorage<Node, Node> the nodes given as other text, whose parts go with them; each holds itself */
+    private SplObjectStorage $replacedNodes;
+
     /** @var SplObjectStorage<PropertyHook, string> the property of each hook, by name */
     private SplObjectStorage $hookProperties;
 
@@ -154,6 +157,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->bookkeeping = new SplObjectStorage();
         $this->plainBodies = new SplObjectStorage();
         $this->constantExpressions = new SplObjectStorage();
+        $this->replacedNodes = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
         $this->foldingLines = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
@@ -2223,20 +2227,41 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * PHP compiled, the instrumented code, which is longer than the file the code reads the data from:
      * the offset in the original file takes its place. Other nodes stay. Inside a node left alone too,
      * a constant expression above all: the string of the path and the offset are constant expressions.
+     * Not inside a node given as other text already, a key PHP folds by its leading integer, which
+     * the text takes the place of with all its parts.
      */
     private function replaceFileConstant(Node $node): void
     {
-        if ($node instanceof File) {
-            $this->replace($node, var_export($this->path, true));
+        $text = $this->fileConstantText($node);
+
+        if ($text === null || $this->isInsideReplacedNode($node)) {
+            return;
         }
 
-        if ($node instanceof Dir) {
-            $this->replace($node, var_export(dirname($this->path), true));
+        $this->replace($node, $text);
+    }
+
+    /** The text of the original file a constant of the file stands for, if the node is one. */
+    private function fileConstantText(Node $node): ?string
+    {
+        return match (true) {
+            $node instanceof File => var_export($this->path, true),
+            $node instanceof Dir => var_export(dirname($this->path), true),
+            $this->haltOffset !== null && $node instanceof ConstFetch && $node->name->toString() === '__COMPILER_HALT_OFFSET__' => (string) $this->haltOffset,
+            default => null,
+        };
+    }
+
+    /** Whether a node is a part of one given as other text already. */
+    private function isInsideReplacedNode(Node $node): bool
+    {
+        for ($ancestor = $node->getAttribute('parent'); $ancestor instanceof Node; $ancestor = $ancestor->getAttribute('parent')) {
+            if (isset($this->replacedNodes[$ancestor])) {
+                return true;
+            }
         }
 
-        if ($this->haltOffset !== null && $node instanceof ConstFetch && $node->name->toString() === '__COMPILER_HALT_OFFSET__') {
-            $this->replace($node, (string) $this->haltOffset);
-        }
+        return false;
     }
 
     /** Gives a node as other text, followed by as many line breaks as the node spans, so the code after it keeps its lines. */
@@ -2246,6 +2271,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lineBreaks = str_repeat("\n", $node->getEndLine() - $node->getStartLine());
 
         $this->edits[] = Edit::opening($start, $text . $lineBreaks, $node->getEndFilePos() + 1 - $start);
+        $this->replacedNodes[$node] = $node;
     }
 
     /**
