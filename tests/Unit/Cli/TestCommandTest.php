@@ -465,7 +465,7 @@ it('writes the reports asked for', function (): void {
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--html=build/html', '--clover=build/clover.xml', '--cov=' . $root . '/build/coverage.cov', '--cobertura=build/cobertura.xml']), TemporaryDirectory::create());
 
     expect(is_file($root . '/build/html/index.html'))->toBeTrue()
-        ->and(is_file($root . '/build/clover.xml'))->toBeTrue()
+        ->and((string) file_get_contents($root . '/build/clover.xml'))->toMatch('/<project timestamp="\d+" name="Clover Coverage">/')
         ->and(is_file($root . '/build/coverage.cov'))->toBeTrue()
         ->and((string) file_get_contents($root . '/build/cobertura.xml'))->toContain('<coverage ')
         ->and($output)->toContain("HTML report in {$root}/build/html\n")
@@ -857,7 +857,7 @@ it('refuses to work under a directory open to other users, before running anythi
     $refused = $shared === 'root' ? $temporary . '/sonda' : $work;
 
     expect(fn (): array => runTestCommand($runner, $root, TestOptions::parse([]), $temporary))
-        ->toThrow(RuntimeException::class, "The directory {$refused} must belong to the current user and be private: chmod 700 on it fixes that.")
+        ->toThrow(RuntimeException::class, "The directory {$refused} is open to other users: chmod 700 on it fixes that.")
         ->and($runner->calls)->toBe(0);
 })->with(['root', 'project']);
 

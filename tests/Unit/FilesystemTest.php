@@ -58,13 +58,34 @@ it('refuses a directory open to other users', function (): void {
     mkdir($directory, 0o755);
 
     expect(fn () => Filesystem::privateDirectory($directory))
-        ->toThrow(RuntimeException::class, "The directory {$directory} must belong to the current user and be private: chmod 700 on it fixes that.");
+        ->toThrow(RuntimeException::class, "The directory {$directory} is open to other users: chmod 700 on it fixes that.");
 });
 
-it('refuses a directory of another user', function (): void {
-    expect(fn () => Filesystem::privateDirectory('/usr'))
-        ->toThrow(RuntimeException::class, 'The directory /usr must belong to the current user and be private: chmod 700 on it fixes that.');
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root owns everything');
+it('refuses a directory of another user the process can write in, telling to chown it, not to chmod it', function (): void {
+    expect(fn () => Filesystem::privateDirectory('/tmp'))
+        ->toThrow(RuntimeException::class, 'The directory /tmp belongs to another user: chown it to the current user, or use a directory of your own.');
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root owns /tmp');
+
+it('refuses, as root, a private directory of another user, telling to chown it, not to chmod it', function (): void {
+    $directory = TemporaryDirectory::create() . '/of-another-user';
+    mkdir($directory, 0o700);
+    chown($directory, 1234);
+
+    expect(fn () => Filesystem::privateDirectory($directory))
+        ->toThrow(RuntimeException::class, "The directory {$directory} belongs to another user: chown it to the current user, or use a directory of your own.");
+})->skip(! function_exists('posix_geteuid') || posix_geteuid() !== 0, 'only root gives a directory away');
+
+it('says why nothing can be created in a private directory of its own, without blaming its owner or its mode', function (): void {
+    $directory = TemporaryDirectory::create() . '/read-only';
+    mkdir($directory, 0o500);
+
+    try {
+        expect(fn () => Filesystem::privateDirectory($directory))
+            ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$directory}: Permission denied.");
+    } finally {
+        chmod($directory, 0o700);
+    }
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
 
 it('fails when the directory cannot be created', function (): void {
     expect(fn () => Filesystem::privateDirectory('/usr/sonda-cannot-create'))
@@ -81,7 +102,7 @@ it('gives the user the process runs as, from a probe it leaves nowhere', functio
         ->and(scandir($directory))->toBe(['.', '..']);
 });
 
-it('gives no user for a directory the process can write but not enter, without looking elsewhere and without a warning', function (): void {
+it('fails, with the reason, for a directory the process can write but not enter, without looking elsewhere and without a warning', function (): void {
     $directory = TemporaryDirectory::create() . '/write-only';
     mkdir($directory, 0o200);
     $warnings = [];
@@ -96,15 +117,15 @@ it('gives no user for a directory the process can write but not enter, without l
     error_clear_last();
 
     try {
-        $owner = Filesystem::processOwner($directory);
+        expect(static fn (): int => Filesystem::processOwner($directory))
+            ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$directory}: Permission denied.");
     } finally {
         restore_error_handler();
         ini_set('display_errors', $displayed);
         chmod($directory, 0o700);
     }
 
-    expect($owner)->toBeNull()
-        ->and($warnings)->toBe([])
+    expect($warnings)->toBe([])
         ->and(error_get_last())->toBeNull()
         ->and(scandir($directory))->toBe(['.', '..']);
 })->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root enters anything');
@@ -114,7 +135,7 @@ it('refuses a directory other users can enter', function (): void {
     mkdir($directory, 0o701);
 
     expect(fn () => Filesystem::privateDirectory($directory))
-        ->toThrow(RuntimeException::class, "The directory {$directory} must belong to the current user and be private: chmod 700 on it fixes that.");
+        ->toThrow(RuntimeException::class, "The directory {$directory} is open to other users: chmod 700 on it fixes that.");
 });
 
 it('creates a directory with its parents, and leaves an existing one as it is', function (): void {
@@ -127,6 +148,18 @@ it('creates a directory with its parents, and leaves an existing one as it is', 
     expect(is_dir($root . '/nested/deeper'))->toBeTrue()
         ->and(fileperms($root . '/nested/deeper') & 0o777)->toBe(0o700)
         ->and(fileperms($root . '/shared') & 0o777)->toBe(0o755);
+});
+
+it('tells whether a directory is there, made with its parents when it was missing', function (): void {
+    $root = TemporaryDirectory::create();
+    file_put_contents($root . '/a-file', 'x');
+    error_clear_last();
+
+    expect(Filesystem::madeDirectory($root . '/nested/deeper'))->toBeTrue()
+        ->and(is_dir($root . '/nested/deeper'))->toBeTrue()
+        ->and(Filesystem::madeDirectory($root . '/nested/deeper'))->toBeTrue()
+        ->and(Filesystem::madeDirectory($root . '/a-file/below'))->toBeFalse()
+        ->and(error_get_last())->toBeNull();
 });
 
 it('fails when a directory cannot be ensured, without letting the warning through', function (): void {

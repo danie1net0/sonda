@@ -529,8 +529,9 @@ final readonly class TestCommand
 
         if ($options->clover !== null) {
             $file = Filesystem::absolute($options->clover, $projectRoot);
+            // Named as PHPUnit names its own, for a report the same byte for byte.
             /** @phpstan-ignore argument.type (the input of the installed version) */
-            new Clover()->process($report, $file);
+            new Clover()->process($report, $file, 'Clover Coverage');
             fwrite($output, "Clover report in {$file}\n");
         }
 

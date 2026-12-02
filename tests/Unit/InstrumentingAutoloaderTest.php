@@ -174,7 +174,7 @@ it('refuses to register over a cache directory open to other users', function ()
     $autoloader = new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter());
 
     expect(fn () => $autoloader->register($loader))
-        ->toThrow(RuntimeException::class, "The directory {$directory}/cache must belong to the current user and be private: chmod 700 on it fixes that.");
+        ->toThrow(RuntimeException::class, "The directory {$directory}/cache is open to other users: chmod 700 on it fixes that.");
 });
 
 it('reports a run with the probes collected so far', function (): void {
@@ -487,7 +487,7 @@ it('refuses to share an autoloader over a cache directory open to other users', 
     $settings = new Settings($directory . '/vendor/autoload.php', [$directory . '/app'], [], [], $directory . '/cache', $directory . '/runs', false, false, null);
 
     expect(fn (): InstrumentingAutoloader => InstrumentingAutoloader::shared($settings))
-        ->toThrow(RuntimeException::class, "The directory {$directory}/cache must belong to the current user and be private: chmod 700 on it fixes that.")
+        ->toThrow(RuntimeException::class, "The directory {$directory}/cache is open to other users: chmod 700 on it fixes that.")
         ->and(new ReflectionProperty(InstrumentingAutoloader::class, 'shared')->getValue())->toBeNull();
 });
 

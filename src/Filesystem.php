@@ -9,6 +9,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
+use SplFileObject;
 
 use function dirname, str_starts_with, substr;
 
@@ -36,13 +37,26 @@ final class Filesystem
 
         $details = new SplFileInfo($directory);
 
-        if ($details->getOwner() !== self::processOwner($directory) || ($details->getPerms() & 0o077) !== 0) {
-            throw new RuntimeException("The directory {$directory} must belong to the current user and be private: chmod 700 on it fixes that.");
+        // The owner before the mode: chmod 700 would not make a directory of another user the process's own.
+        if ($details->getOwner() !== self::processOwner($directory)) {
+            throw new RuntimeException("The directory {$directory} belongs to another user: chown it to the current user, or use a directory of your own.");
+        }
+
+        if (($details->getPerms() & 0o077) !== 0) {
+            throw new RuntimeException("The directory {$directory} is open to other users: chmod 700 on it fixes that.");
         }
     }
 
     /** Creates a directory with its parents when it is missing; an existing one is left as it is. */
     public static function ensureDirectory(string $directory): void
+    {
+        if (! self::madeDirectory($directory)) {
+            throw new RuntimeException("The directory {$directory} could not be created.");
+        }
+    }
+
+    /** Whether the directory is there, made with its parents when it was missing, without the warning of one that could not be. */
+    public static function madeDirectory(string $directory): bool
     {
         if (! is_dir($directory)) {
             // Parallel test workers may create it at the same time: the loser's warning is noise.
@@ -55,9 +69,7 @@ final class Filesystem
             }
         }
 
-        if (! is_dir($directory)) {
-            throw new RuntimeException("The directory {$directory} could not be created.");
-        }
+        return is_dir($directory);
     }
 
     /** Removes a directory with everything in it; a missing one is fine. */
@@ -164,38 +176,32 @@ final class Filesystem
     /**
      * The user the process runs as, read from a file it creates in the directory: getmyuid() gives
      * the owner of the script instead, which differs when root runs a sonda mounted from the host
-     * (Docker), and PHP has posix_geteuid() only with that extension. Null when the process cannot
-     * create a file there, so the directory is not its own.
+     * (Docker), and PHP has posix_geteuid() only with that extension.
+     *
+     * @throws RuntimeException when the process cannot create a file there, with the reason the system gives
+     *                          (permission denied, no space left on device, read-only file system...)
      */
-    public static function processOwner(string $directory): ?int
+    public static function processOwner(string $directory): int
     {
         // Created right there, under a name nobody else picks: tempnam() puts a file it cannot create there in
         // the system's temporary directory instead, another filesystem, which may give its files another owner
         // (a directory mounted into Docker), and gives false where it cannot create one there either.
         $probe = $directory . '/' . bin2hex(random_bytes(PHP_INT_SIZE));
 
-        if (! self::created($probe)) {
-            return null;
+        // SplFileObject throws where fopen() would warn, and the handle goes with the object.
+        try {
+            $file = new SplFileObject($probe, 'x');
+        } catch (RuntimeException $runtimeException) {
+            // "SplFileObject::__construct(<probe>): Failed to open stream: <the system's reason>"
+            $reason = substr($runtimeException->getMessage(), strlen("SplFileObject::__construct({$probe}): Failed to open stream: "));
+
+            throw new RuntimeException("Nothing can be created in the directory {$directory}: {$reason}.", $runtimeException->getCode(), previous: $runtimeException);
         }
 
-        $owner = new SplFileInfo($probe)->getOwner();
+        $owner = $file->getOwner();
         unlink($probe);
 
         return $owner;
-    }
-
-    /** Whether fopen() created the file, new, without the warning of one it could not create: the caller tells. */
-    private static function created(string $path): bool
-    {
-        set_error_handler(static fn (): bool => true);
-
-        try {
-            $handle = fopen($path, 'x');
-        } finally {
-            restore_error_handler();
-        }
-
-        return $handle !== false && fclose($handle);
     }
 
     /** Whether rename() moved the file, without the warning of a move it could not make: the exception tells. */
