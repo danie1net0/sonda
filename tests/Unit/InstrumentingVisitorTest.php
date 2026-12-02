@@ -3322,7 +3322,7 @@ it('keeps the line of the last arm, and the line a ternary ends on, where a pipe
     PHP . "\n"))
         ->and($probes[2])->toEqual(new Probe(4, false, '{main}', 4, 4))
         ->and($probes[7])->toEqual(new Probe(9, false, '{main}', 9, 9));
-});
+})->skip(PHP_VERSION_ID < 80500, 'PHP has the pipe operator from 8.5 on');
 
 it('leaves the line of the last arm and the one a ternary ends on to their own code where PHP compiles another operand or the write after the value', function (string $source): void {
     [, $probes] = instrumentCode($source);
