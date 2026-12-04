@@ -170,7 +170,7 @@ it('counts the branches of methods, trait methods and functions, not those of cl
     };
     $raw = RawCodeCoverageData::fromXdebugWithPathCoverage([
         $file => [
-            'lines' => [7 => 1, 19 => 1],
+            'lines' => [7 => 1, 15 => -1, 20 => 1],
             'functions' => [
                 'Order->total' => ['branches' => [0 => $branch(19, 0)], 'paths' => []],
                 'Totals->sum' => ['branches' => [0 => $branch(7, 0)], 'paths' => []],
@@ -185,8 +185,9 @@ it('counts the branches of methods, trait methods and functions, not those of cl
     $coverage = new CodeCoverage(new CoverageDriver(), $filter);
     $coverage->append($raw, 'test');
 
-    // Lines absent from the raw data are not executable to php-code-coverage: `never()` shows nowhere.
-    expect(Uncovered::of($coverage))->toBe([$file => ['lines' => [], 'branches' => [[7, 7], [19, 19]]]]);
+    // The raw data has every executable line, as a driver reports them: `never()` shows its line, and no
+    // branch, since the data has none for it.
+    expect(Uncovered::of($coverage))->toBe([$file => ['lines' => [15], 'branches' => [[7, 7], [19, 19]]]]);
 });
 
 it('narrows the gaps of a changed file to its changed lines and the methods they fall in', function (): void {
