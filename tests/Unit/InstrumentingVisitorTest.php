@@ -781,10 +781,30 @@ it('leaves alone a static variable that PHP evaluates ahead, made of literals, c
     'minus' => '-1 ?: 2',
     'plus' => '+1 ?: 2',
     'array' => '[1 ?: 2]',
-    'element' => 'ITEMS[0] ?: 2',
+    'element' => '[1, 2][0] ?: 2',
     'constant' => 'PHP_EOL ?: 2',
-    'class constant' => 'Box::LIMIT ?: 2',
+    'class name' => 'Box::class ?: 2',
+    'magic constant' => '__FUNCTION__ ?: 2',
 ]);
+
+it('probes a static variable that starts from a constant PHP leaves to the call, which it fetches with the statement', function (string $initializer): void {
+    // php -p: BIND_INIT_STATIC_OR_JMP, then FETCH_CONSTANT (FETCH_CLASS_CONSTANT) and JMP_SET; getStaticVariables() gives null before the call.
+    [$code] = instrumentCode("<?php\nnamespace App;\nfunction cache(): void\n{\n    static \$value = {$initializer} ?: 2;\n    static \$folded = \\PHP_INT_SIZE ?: 2;\n}\n");
+
+    expect($code)->toBe(expected("<?php\nnamespace App;\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer} ?: {o2}2{c};\n    {p1}static \$folded = \\PHP_INT_SIZE ?: 2;\n}\n"));
+})->with([
+    'a constant of the user' => 'DEBUG',
+    'an element of a constant of the user' => 'ITEMS[0]',
+    'a constant of PHP the namespace makes it look up' => 'PHP_INT_SIZE',
+    'a constant of a class of another file' => 'Box::LIMIT',
+    'a case of an enum' => '\\Suit::Hearts',
+]);
+
+it('probes a static variable that starts from `__CLASS__` or `self::` in a trait, which name the class that uses it', function (): void {
+    [$code] = instrumentCode("<?php\ntrait Named\n{\n    public function name(): void\n    {\n        static \$class = __CLASS__ ?: 2;\n        static \$key = self::K ?: 2;\n        static \$trait = __TRAIT__ ?: 2;\n    }\n}\n");
+
+    expect($code)->toBe(expected("<?php\ntrait Named\n{\n    public function name(): void\n    {\n        {p0}static \$class = __CLASS__ ?: {o3}2{c};\n        {p1}static \$key = self::K ?: {o4}2{c};\n        {p2}static \$trait = __TRAIT__ ?: 2;\n    }\n}\n"));
+});
 
 it('leaves alone a static variable of a cast PHP folds from 8.5 on, which evaluates it ahead, and probes it before, where the statement runs it', function (string $cast): void {
     // getStaticVariables() before the first call: the value on 8.5 (php -p: BIND_STATIC alone), null on 8.4.
@@ -814,6 +834,7 @@ it('probes a static variable of a cast PHP does not fold, which the statement ru
     'a float too large for an int, which warns' => '(int) 1e100',
     'NAN to an int' => '(int) NAN',
     'NAN to a bool, which warns' => '(bool) NAN',
+    'NAN to a float, which does not warn' => '[(float) NAN]',
     'a constant of the user' => '(int) LIMIT',
     'a cast of a cast PHP does not fold' => '(int) (string) 1.5',
 ]);

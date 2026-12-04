@@ -205,6 +205,15 @@ final readonly class ConditionFolding
     }
 
     /**
+     * Whether PHP folds an expression to a value where it evaluates it ahead, a literal included: a
+     * condition, or the initializer of a static variable.
+     */
+    public function foldsAhead(Expr $expression): bool
+    {
+        return $this->folds($expression);
+    }
+
+    /**
      * Whether PHP folds an expression to a value of its own while compiling, which it gives the line
      * it is at then: not a literal, which keeps its own (see isLiteral).
      */
@@ -768,8 +777,9 @@ final readonly class ConditionFolding
 
     /**
      * A cast PHP folds (see CAST_TYPES). PHP does not turn a float into a string while compiling,
-     * which depends on the precision of the run, nor an array, which warns. A cast that warns, of a
-     * float out of the range of an int or of NAN, is left to the run by the error handler of value().
+     * which depends on the precision of the run, nor an array, which warns, nor NAN into anything,
+     * even a float, which does not warn (`CAST (double) float(nan)`). A cast that warns, of a float
+     * out of the range of an int, is left to the run by the error handler of value().
      */
     private function cast(Cast $expression): mixed
     {
@@ -778,6 +788,10 @@ final readonly class ConditionFolding
         $value = $this->evaluator->evaluateDirectly($expression->expr);
 
         if ($type === 'string' && (is_float($value) || is_array($value))) {
+            throw new ConstExprEvaluationException();
+        }
+
+        if (is_float($value) && is_nan($value)) {
             throw new ConstExprEvaluationException();
         }
 

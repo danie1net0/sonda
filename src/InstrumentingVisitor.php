@@ -8,7 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
-use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
@@ -37,15 +37,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private const string LIVEWIRE_EXTEND_BLADE = 'Livewire\\Mechanisms\\ExtendBlade\\ExtendBlade';
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
-
-    /**
-     * The nodes of the initializers PHP evaluates ahead in a static variable, before the first call,
-     * but casts (see isEvaluatedAhead).
-     */
-    private const array EVALUATED_AHEAD = [
-        Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
-        Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
-    ];
 
     /** @var list<Edit> */
     private array $edits = [];
@@ -652,45 +643,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Since PHP 8.3 a static variable can start from any expression, evaluated the first time its
-     * statement runs: probes there run that once too. A constant one is evaluated ahead, as
-     * `getStaticVariables()` shows before the first call; a probe would make it wait for the call,
-     * so it is left alone.
+     * statement runs: probes there run that once too. One PHP folds to a value while compiling, by
+     * the rules of ConditionFolding on names and scopes, is evaluated ahead, as `getStaticVariables()`
+     * shows before the first call; a probe would make it wait for the call, so it is left alone. A
+     * constant PHP leaves to the run, of the user or looked up in a namespace, `__CLASS__` and
+     * `self::` in a trait, waits for the statement with what holds it (`BIND_INIT_STATIC_OR_JMP`,
+     * then `FETCH_CONSTANT`).
      */
     private function enterStaticVariable(StaticVar $node): void
     {
-        if (! $node->default instanceof Expr || $this->runsCode($node->default)) {
+        if (! $node->default instanceof Expr || ! $this->conditionFolding()->foldsAhead($node->default)) {
             return;
         }
 
         $this->leaveAlone($node->default);
-    }
-
-    /**
-     * Whether an expression holds anything but what PHP evaluates ahead in a static variable: literals,
-     * constants, operators, arrays and the casts it folds. `new`, `match`, `isset()`, a call or a
-     * closure, among others, wait for the statement.
-     */
-    private function runsCode(Expr $expression): bool
-    {
-        $found = new NodeFinder()->findFirst($expression, fn (Node $node): bool => ! $this->isEvaluatedAhead($node));
-
-        return $found instanceof Node;
-    }
-
-    /**
-     * Whether PHP evaluates a node ahead in a static variable. A cast it evaluates ahead only where it
-     * folds it while compiling, from 8.5 on (see ConditionFolding::FOLDED_CASTS), as the opcodes show:
-     * not one to an object, nor one that warns, of a float or an array to a string, of a float out of
-     * the range of an int, nor of a constant of the user, which it leaves to the run, the cast with
-     * it (`BIND_INIT_STATIC_OR_JMP`, then `CAST`).
-     */
-    private function isEvaluatedAhead(Node $node): bool
-    {
-        if ($node instanceof Cast) {
-            return $this->conditionFolding()->foldsToNewValue($node);
-        }
-
-        return array_any(self::EVALUATED_AHEAD, static fn (string $kind): bool => $node instanceof $kind);
     }
 
     private function enterScope(Node $function, string $name, bool $local): void
