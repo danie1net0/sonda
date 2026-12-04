@@ -10,9 +10,9 @@ use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
-use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, LogicalAnd, LogicalOr, Pipe};
+use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
-use PhpParser\Node\Scalar\{InterpolatedString, String_};
+use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
 use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
@@ -38,11 +38,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
 
-    /** The nodes of the initializers PHP evaluates ahead in a static variable, before the first call. */
+    /**
+     * The nodes of the initializers PHP evaluates ahead in a static variable, before the first call,
+     * but casts (see isEvaluatedAhead).
+     */
     private const array EVALUATED_AHEAD = [
         Scalar::class, BinaryOp::class, BooleanNot::class, BitwiseNot::class, UnaryMinus::class, UnaryPlus::class, Ternary::class,
         Array_::class, ArrayItem::class, ArrayDimFetch::class, ConstFetch::class, ClassConstFetch::class, Name::class, Identifier::class,
-        ...ConditionFolding::FOLDED_CASTS,
     ];
 
     /** @var list<Edit> */
@@ -441,7 +443,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $this->wrapExpression($node->expr, true, $this->ownLines($node->expr));
+        $this->wrapExpression($node->expr, true, $this->arrowFunctionLines($node->expr));
+    }
+
+    /**
+     * The lines of the expression of an arrow function, up to the line PHP gives its value on: past
+     * that of the text of a heredoc or a nowdoc it returns, the closing label holds no code but the
+     * `RETURN null` PHP ends the function with, which never runs.
+     *
+     * @return list<int>
+     */
+    private function arrowFunctionLines(Expr $expression): array
+    {
+        $valueLine = $this->docStringValueLine($expression) ?? $expression->getEndLine();
+
+        return array_values(array_filter($this->ownLines($expression), static fn (int $line): bool => $line <= $valueLine));
     }
 
     /**
@@ -651,17 +667,30 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether an expression holds anything but what PHP evaluates ahead in a static variable: literals,
-     * constants, operators, casts from PHP 8.5 on (see ConditionFolding::FOLDED_CASTS) and arrays.
-     * `new`, `match`, `isset()`, a call or a closure, among others, wait for the statement.
+     * constants, operators, arrays and the casts it folds. `new`, `match`, `isset()`, a call or a
+     * closure, among others, wait for the statement.
      */
     private function runsCode(Expr $expression): bool
     {
-        $found = new NodeFinder()->findFirst(
-            $expression,
-            static fn (Node $node): bool => ! array_any(self::EVALUATED_AHEAD, static fn (string $kind): bool => $node instanceof $kind),
-        );
+        $found = new NodeFinder()->findFirst($expression, fn (Node $node): bool => ! $this->isEvaluatedAhead($node));
 
         return $found instanceof Node;
+    }
+
+    /**
+     * Whether PHP evaluates a node ahead in a static variable. A cast it evaluates ahead only where it
+     * folds it while compiling, from 8.5 on (see ConditionFolding::FOLDED_CASTS), as the opcodes show:
+     * not one to an object, nor one that warns, of a float or an array to a string, of a float out of
+     * the range of an int, nor of a constant of the user, which it leaves to the run, the cast with
+     * it (`BIND_INIT_STATIC_OR_JMP`, then `CAST`).
+     */
+    private function isEvaluatedAhead(Node $node): bool
+    {
+        if ($node instanceof Cast) {
+            return $this->conditionFolding()->foldsToNewValue($node);
+        }
+
+        return array_any(self::EVALUATED_AHEAD, static fn (string $kind): bool => $node instanceof $kind);
     }
 
     private function enterScope(Node $function, string $name, bool $local): void
@@ -986,7 +1015,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterCoalesce(Coalesce $node): void
     {
         $this->silence($node->left, true, false);
-        $this->valueUseProbe($node, $node->getEndLine());
+        $this->valueUseProbe($node, $node->right);
         $this->enterShortCircuit($node);
     }
 
@@ -1201,7 +1230,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $this->valueUseProbe($node, $node->else->getEndLine());
+        $this->valueUseProbe($node, $node->else);
 
         if ($node->if instanceof Expr) {
             $this->wrapConditional($node->if, true);
@@ -1212,12 +1241,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
-     * compiled right after it, on the line its last operand ends, which runs whenever the expression
-     * gives a value, whichever operand is taken: a line probe there runs right after it, as the one of
-     * a match on its last arm. Not where it is compiled elsewhere (see isValueUsedOn).
+     * compiled right after it, on the line its last operand ends, or where it gives the text of a
+     * heredoc or a nowdoc, on the line of that text: that line runs whenever the expression gives a
+     * value, whichever operand is taken, and a line probe there runs right after it, as the one of a
+     * match on its last arm. Not where it is compiled elsewhere (see isValueUsedOn).
      */
-    private function valueUseProbe(Ternary|Coalesce $node, int $line): void
+    private function valueUseProbe(Ternary|Coalesce $node, Expr $lastOperand): void
     {
+        $line = $this->docStringValueLine($lastOperand) ?? $lastOperand->getEndLine();
+
         if ($line === $node->getStartLine() || ! $this->isValueUsedOn($node, $line)) {
             return;
         }
@@ -1384,7 +1416,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $line = $node->arms[array_key_last($node->arms)]->getStartLine();
+        $lastArm = $node->arms[array_key_last($node->arms)];
+        $line = $this->docStringValueLine($lastArm->body) ?? $lastArm->getStartLine();
 
         if (! $this->isValueUsedOn($node, $line)) {
             return;
@@ -1769,37 +1802,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function statementLine(Node $statement): int
     {
-        $operand = $this->leadingOperand($statement);
-
-        if (! $this->isDocString($operand)) {
-            return $statement->getStartLine();
-        }
-
-        return $this->valueLine($operand);
+        return $this->docStringValueLine($this->leadingOperand($statement)) ?? $statement->getStartLine();
     }
 
     /**
      * The operand the code of a statement takes, when it is all the code of the statement: the
      * value it returns, those it echoes (the first, when every one is a heredoc or a nowdoc), prints
      * or yields by a key that gives no code, and the value of a compound assignment PHP computes
-     * after it.
+     * after it, to a variable it compiles to no code (not one it fetches first, on the line of the
+     * variable: `FETCH_RW`).
      */
     private function leadingOperand(Node $statement): ?Expr
     {
         return match (true) {
             $statement instanceof Return_ => $statement->expr,
-            $statement instanceof Echo_ && array_all($statement->exprs, $this->isDocString(...)) => $statement->exprs[0],
+            $statement instanceof Echo_ && array_all($statement->exprs, fn (Expr $expression): bool => $this->docStringValueLine($expression) !== null) => $statement->exprs[0],
             $statement instanceof Expression && $statement->expr instanceof Print_ => $statement->expr->expr,
             $statement instanceof Expression && $statement->expr instanceof Yield_ && ! $this->givesKeyCode($statement->expr) => $statement->expr->value,
-            $statement instanceof Expression && $statement->expr instanceof AssignOp && $this->isComputedAfterValue($statement->expr) => $statement->expr->expr,
+            $statement instanceof Expression && $statement->expr instanceof AssignOp && $this->isComputedAfterValue($statement->expr) && $this->isCompiledVariable($statement->expr->var) => $statement->expr->expr,
             default => null,
         };
     }
 
-    /** Whether the key a yield gives with the value is code of its own: not a literal nor a plain variable. */
+    /**
+     * Whether the key a yield gives with the value is code of its own: not a literal nor a plain
+     * variable, nor a value PHP folds while compiling it (`1 + 1`, `-1`, `Name::X`).
+     */
     private function givesKeyCode(Yield_ $yield): bool
     {
-        return $yield->key instanceof Expr && $this->givesCode($yield->key);
+        return $yield->key instanceof Expr && $this->givesCode($yield->key) && ! $this->conditionFolding()->foldsInCode($yield->key);
     }
 
     /**
@@ -1817,6 +1848,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function valueLine(Node $node): int
     {
         return $node->getStartLine() + ($this->isDocString($node) ? 1 : 0);
+    }
+
+    /**
+     * The line PHP gives the value of an expression that comes down to a heredoc or a nowdoc: that of
+     * its text, past the label, through the unary operators, the casts and `print` over it, which PHP
+     * compiles on the line of their operand, or folds into a value it gives there (`CAST`, `MUL` by -1,
+     * `ECHO`, `RETURN int(-7)` on the line of the text). None for any other expression.
+     */
+    private function docStringValueLine(?Expr $expression): ?int
+    {
+        return match (true) {
+            $this->isDocString($expression) => $this->valueLine($expression),
+            $expression instanceof Cast, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus, $expression instanceof BooleanNot,
+            $expression instanceof BitwiseNot, $expression instanceof Print_ => $this->docStringValueLine($expression->expr),
+            default => null,
+        };
     }
 
     /**
@@ -1967,12 +2014,47 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * PHP compiles a variable of the function itself to no code of its own: not `$this`, nor a
-     * superglobal, nor a variable variable, which it fetches.
+     * PHP compiles a variable of the function itself to no code of its own, by a name it knows while
+     * compiling (see compiledName): not `$this`, nor a superglobal, nor a variable variable, which it
+     * fetches.
      */
     private function isCompiledVariable(Expr $expression): bool
     {
-        return $expression instanceof Variable && is_string($expression->name) && $expression->name !== 'this' && ! in_array($expression->name, self::SUPERGLOBALS, true);
+        if (! $expression instanceof Variable) {
+            return false;
+        }
+
+        $name = $this->compiledName($expression->name);
+
+        return $name !== null && $name !== 'this' && ! in_array($name, self::SUPERGLOBALS, true);
+    }
+
+    /**
+     * The name of a variable PHP knows while compiling: one as written, or in braces a literal, a
+     * number or a string, or a concatenation of them, which the parser of PHP folds (`${'a' . 1}`).
+     * None for a name the run computes.
+     */
+    private function compiledName(Expr|string $name): ?string
+    {
+        return match (true) {
+            is_string($name) => $name,
+            $name instanceof Concat => $this->concatenatedName($name),
+            $name instanceof String_, $name instanceof Int_, $name instanceof Float_ => (string) $name->value,
+            default => null,
+        };
+    }
+
+    /** The name a concatenation of literals gives, none where either side is no literal. */
+    private function concatenatedName(Concat $name): ?string
+    {
+        $left = $this->compiledName($name->left);
+        $right = $this->compiledName($name->right);
+
+        if ($left === null || $right === null) {
+            return null;
+        }
+
+        return $left . $right;
     }
 
     /**
@@ -2163,18 +2245,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         ));
     }
 
-    /** `((probe) ? (expression) : null)`: the probe runs exactly when the expression is evaluated. */
+    /**
+     * `(!(probe) ? null : (expression))`: the probe runs exactly when the expression is evaluated.
+     * The expression is the last part PHP compiles, as without the probe: the code PHP compiles after
+     * it takes the line PHP is at then, which a warning of that code gives (the comparison of a
+     * case, `IS_EQUAL`), where a `null` after it would take that code to the line of the statement.
+     */
     private function wrap(int $id, Expr $expression): void
     {
-        $this->edits[] = Edit::opening($expression->getStartFilePos(), '((' . $this->probeCode($id) . ') ? (');
-        $this->close($expression->getEndFilePos() + 1, ') : null)');
+        $this->edits[] = Edit::opening($expression->getStartFilePos(), '(!(' . $this->probeCode($id) . ') ? null : (');
+        $this->close($expression->getEndFilePos() + 1, '))');
     }
 
     /**
-     * `([expression, probe][0] ?? null)`: the probe runs right after the expression gives its value,
+     * `(null ?? [expression, probe][0])`: the probe runs right after the expression gives its value,
      * not when it throws. The `??` keeps it a value, as the expression is, which no reference takes:
-     * a foreach by reference over an element of a temporary array would not compile. The outermost
-     * edit of its node, it closes after the other edits there.
+     * a foreach by reference over an element of a temporary array would not compile. The element is
+     * the last part PHP compiles, its key on the line the expression ends: the code PHP compiles after
+     * it stays on the line of the code before it, where a `null` after it would take that code to the
+     * line of the statement (see wrap). The outermost edit of its node, it closes after the other
+     * edits there.
      */
     private function wrapAfter(int $id, Expr $expression): void
     {
@@ -2188,8 +2278,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function wrapAfterAt(int $id, Expr $expression, int $index, int $visitIndex): void
     {
-        array_splice($this->edits, $index, 0, [Edit::opening($expression->getStartFilePos(), '([')]);
-        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $visitIndex, ', ' . $this->probeCode($id) . '][0] ?? null)');
+        array_splice($this->edits, $index, 0, [Edit::opening($expression->getStartFilePos(), '(null ?? [')]);
+        $this->edits[] = Edit::closing($expression->getEndFilePos() + 1, 1 - 2 * $visitIndex, ', ' . $this->probeCode($id) . '][0])');
     }
 
     /** The echo of the newline a text starts with, `\r\n`, `\n` or `\r`, all of which a closing tag eats. */

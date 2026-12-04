@@ -102,6 +102,15 @@ The limits found so far; an issue is welcome for any other.
   compiles the condition as written, and the warning, `Undefined array key` for `$list[PHP_EOL]` or
   the `DivisionByZeroError` of `$value % ZERO` for example, names the line of the condition. The
   coverage is the same; only the line the message gives differs.
+- **The line of a warning of the code right after a ternary, a `??` or a match.** PHP gives the
+  code it compiles after an expression, the comparison of a `case`, an `echo`, the line of the last
+  part of the expression it compiled. Sonda probes a ternary, a `??` or a match right after it gives
+  its value, and the code after it takes the line where the expression ends. The two differ when
+  that last part ends before: the argument of a call on a line of its own, above the line of the
+  closing parenthesis, or the last arm of a match, above its `}`. A warning of that code,
+  `Object of class stdClass could not be converted to int` or `Array to string conversion` for
+  example, then names the line after. The coverage is the same; only the line the message gives
+  differs.
 - **A php-parser older than PHP.** Sonda reads the code with php-parser, which learns the syntax
   of each PHP after it (the pipe operator `|>` of PHP 8.5 needs php-parser 5.5). A file of the
   target that PHP runs and php-parser does not parse runs without probes: the command says that it

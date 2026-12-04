@@ -147,6 +147,7 @@ it('ends the folding at a cast before PHP 8.5, which compiles it as written, on 
     'a cast to an int' => ["(int) '3'"],
     'a cast to a float' => ["(float) '1'"],
     'a cast to a bool' => ['(bool) 1'],
+    'a cast to an array' => ['(array) 1'],
 ])->skip(PHP_VERSION_ID >= 80500, 'PHP folds casts from 8.5 on');
 
 it('ends the folding at a value no jump table holds, which PHP still folds', function (string $condition): void {
@@ -161,11 +162,13 @@ it('ends the folding at a value no jump table holds, which PHP still folds', fun
 ]);
 
 it('ends the folding at a cast no jump table holds, which PHP folds from 8.5 on', function (string $condition): void {
+    // php -p on 8.5: `IS_IDENTICAL CV0($v) array(...)` for the cast to an array, on the line of the match.
     expect(comparedConditions("-1, {$condition}, -2", true))->toBe([2 => '-2'])
         ->and(comparedConditions("-1, {$condition}, -2", false))->toBe([2 => '-2']);
 })->with([
     'a cast to a float' => ["(float) '1'"],
     'a cast to a bool' => ['(bool) 1'],
+    'a cast to an array' => ['(array) 1'],
 ])->skip(PHP_VERSION_ID < 80500, 'PHP folds casts from 8.5 on');
 
 it('gives a literal that ends the folding, and every condition after it', function (): void {
@@ -185,7 +188,9 @@ it('ends the folding at a condition PHP compiles as written, on its own line', f
     'an operation on a value of the wrong type' => ['[] + 1'],
     'a float cast to a string' => ['(string) 1.5'],
     'an array cast to a string' => ['(string) [1]'],
-    'a cast to an array' => ['(array) 1'],
+    'a cast to an object' => ['(object) []'],
+    'a float too large for an int cast to one, which warns' => ['(int) 1e100'],
+    'NAN cast to a bool, which warns' => ['(bool) NAN'],
     'a constant PHP does not know' => ['SONDA_UNKNOWN'],
     'a constant of another class' => ['Other::LIMIT'],
     'a constant by static::' => ['static::LIMIT'],
@@ -383,6 +388,26 @@ it('tells the expressions PHP folds to a value of its own, which a literal is no
     'a concatenation of strings' => ["'a' . 'b'", false],
     'a variable' => ['$a', false],
     'an element PHP does not know' => ['[1][5]', false],
+]);
+
+it('tells the expressions PHP folds while it compiles them as code, a literal included', function (string $expression, bool $folds): void {
+    // php -p, of yield keys: `YIELD ... array(...)` for an array PHP folds, `FETCH_DIM_R`, `CAST`, `JMPZ`, `COALESCE` for the rest.
+    expect(new ConditionFolding([], [], [])->foldsInCode(firstExpressionOf("<?php\n{$expression};\n")))->toBe($folds);
+})->with([
+    'a number' => ['1', true],
+    'an operation on literals' => ['2 * 3', true],
+    'a negative number' => ['-1', true],
+    'an array of literals' => ['[1, 2]', true],
+    'an array that reads an element, which PHP evaluates ahead' => ['[[1][0]]', true],
+    'an array of a ternary' => ['[true ? 1 : 2]', true],
+    'an array of a cast, which PHP folds from 8.5 on' => ["[(int) '3']", PHP_VERSION_ID >= 80500],
+    'a variable' => ['$a', false],
+    'a ternary' => ["true ? 'a' : 'b'", false],
+    'a `??`' => ["null ?? 'n'", false],
+    'a read of an element' => ['[1, 2][0]', false],
+    'a cast' => ["(int) '3'", false],
+    'an operation over a read of an element' => ['1 + [1][0]', false],
+    'an operation that throws' => ['1 % 0', false],
 ]);
 
 it('makes a jump table of a match whose every condition folds to an int or a string, two at least', function (): void {

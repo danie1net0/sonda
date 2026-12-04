@@ -8,9 +8,9 @@ use ArithmeticError;
 use PhpParser\{ConstExprEvaluationException, ConstExprEvaluator};
 use PhpParser\Node;
 use PhpParser\Node\{Const_, Expr, Identifier, Name};
-use PhpParser\Node\Expr\{ArrayDimFetch, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, ConstFetch, NullsafePropertyFetch, PropertyFetch, Ternary, UnaryMinus, UnaryPlus};
+use PhpParser\Node\Expr\{ArrayDimFetch, Array_, BinaryOp, BitwiseNot, BooleanNot, Cast, ClassConstFetch, ConstFetch, NullsafePropertyFetch, PropertyFetch, Ternary, UnaryMinus, UnaryPlus};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr};
-use PhpParser\Node\Expr\Cast\{Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
+use PhpParser\Node\Expr\Cast\{Array_ as ArrayCast, Bool_ as BoolCast, Double, Int_ as IntCast, String_ as StringCast};
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
 use PhpParser\Node\Stmt\{ClassConst, Class_, Interface_};
@@ -34,10 +34,11 @@ use function is_numeric, preg_match, str_starts_with;
  * `??` picks, when that is a literal.
  *
  * PHP folds what the evaluator of php-parser does, but a read of an element it does not know (see
- * checkElements), with the scalar casts from PHP 8.5 on (not of a float to a string) and the
- * constants it knows while compiling: `true`, `false` and `null`; its own constants,
- * but the deprecated ones and those holding a resource, by a name that no namespace makes it look
- * up at run time (`\PHP_INT_MAX`, `PHP_INT_MAX` in the global namespace or imported by `use const`);
+ * checkElements), with the casts from PHP 8.5 on but to an object (not of a float or an array to a
+ * string, nor one that warns) and the constants it knows while compiling: `true`, `false` and
+ * `null`; its own constants, but the deprecated ones and those holding a resource, by a name that
+ * no namespace makes it look up at run time (`\PHP_INT_MAX`, `PHP_INT_MAX` in the global namespace
+ * or imported by `use const`);
  * `Name::class`, by the name the imports and the namespace give the class; `self::class` and
  * `parent::class` where it knows the class, as for its constants; the magic constants, by the names
  * of where the code is, but `__CLASS__` in a trait, which names the class that uses it; and the
@@ -79,10 +80,17 @@ final readonly class ConditionFolding
     private const bool CASTS_FOLD = PHP_VERSION_ID >= 80500;
 
     /**
-     * The scalar casts PHP folds while compiling, by the type each gives: none before 8.5. The others,
-     * to an array or an object, it compiles as written.
+     * The casts PHP folds while compiling, by the type each gives: none before 8.5. The other one, to
+     * an object, it compiles as written.
      */
-    private const array CAST_TYPES = self::CASTS_FOLD ? [IntCast::class => 'int', Double::class => 'float', BoolCast::class => 'bool', StringCast::class => 'string'] : [];
+    private const array CAST_TYPES = self::CASTS_FOLD ? [IntCast::class => 'int', Double::class => 'float', BoolCast::class => 'bool', StringCast::class => 'string', ArrayCast::class => 'array'] : [];
+
+    /**
+     * The nodes PHP folds where it evaluates an expression ahead, a condition or the elements of an
+     * array, but not where it compiles the expression as code, which gives them their opcodes:
+     * `JMPZ`, `COALESCE`, `FETCH_DIM_R`, `CAST`.
+     */
+    private const array FOLDED_AHEAD_ONLY = [Ternary::class, Coalesce::class, ArrayDimFetch::class, Cast::class];
 
     private ConstExprEvaluator $evaluator;
 
@@ -203,6 +211,15 @@ final readonly class ConditionFolding
     public function foldsToNewValue(Expr $expression): bool
     {
         return ! $this->isLiteral($expression) && $this->folds($expression);
+    }
+
+    /**
+     * Whether PHP folds an expression to a value while it compiles it as code, a literal included: as
+     * in a condition, but where it leaves to the run a part it folds only ahead (FOLDED_AHEAD_ONLY).
+     */
+    public function foldsInCode(Expr $expression): bool
+    {
+        return ! $this->leavesPartToRun($expression) && $this->folds($expression);
     }
 
     /**
@@ -413,6 +430,23 @@ final readonly class ConditionFolding
         }
 
         return is_int($value) ? is_int($first) : is_string($first) && ! is_numeric($value);
+    }
+
+    /**
+     * Whether compiling an expression as code leaves a part to the run that a condition would fold: not
+     * in an array, whose elements PHP evaluates ahead, as a condition.
+     */
+    private function leavesPartToRun(Node $node): bool
+    {
+        if ($node instanceof Array_) {
+            return false;
+        }
+
+        if (array_any(self::FOLDED_AHEAD_ONLY, static fn (string $kind): bool => $node instanceof $kind)) {
+            return true;
+        }
+
+        return array_any($this->subNodes($node), $this->leavesPartToRun(...));
     }
 
     private function folds(Expr $condition): bool
@@ -733,8 +767,9 @@ final readonly class ConditionFolding
     }
 
     /**
-     * A scalar cast PHP folds (see CAST_TYPES). PHP does not turn a float into a string while
-     * compiling, which depends on the precision of the run, nor an array, which warns.
+     * A cast PHP folds (see CAST_TYPES). PHP does not turn a float into a string while compiling,
+     * which depends on the precision of the run, nor an array, which warns. A cast that warns, of a
+     * float out of the range of an int or of NAN, is left to the run by the error handler of value().
      */
     private function cast(Cast $expression): mixed
     {

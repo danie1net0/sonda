@@ -38,10 +38,9 @@ function switchOn(string $condition): string
 function firstCaseOf(string $code): string
 {
     [$instrumented] = instrumentCode($code);
-    $marked = str_replace(') : null)', '»', (string) preg_replace('/\(\(\\\\Sonda\\\\Hits::\$current\[\'f\'\]\[\d+\]=1\) \? \(/', '«', $instrumented));
-    preg_match('/case (.*):\n/', $marked, $case);
+    preg_match('/case (.*):\n/', $instrumented, $case);
 
-    return $case[1];
+    return (string) preg_replace('/\(!\(\\\\Sonda\\\\Hits::\$current\[\'f\'\]\[\d+\]=1\) \? null : \((.*?)\)\)/', '«$1»', $case[1]);
 }
 
 it('puts a probe before each statement', function (): void {
@@ -787,13 +786,37 @@ it('leaves alone a static variable that PHP evaluates ahead, made of literals, c
     'class constant' => 'Box::LIMIT ?: 2',
 ]);
 
-it('leaves alone a static variable of a cast from PHP 8.5 on, which evaluates it ahead, and probes it before, where the statement runs it', function (): void {
-    // getStaticVariables() before the first call: 1 on 8.5, null on 8.4.
-    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = (int) '1' ?: 2;\n}\n");
-    $initializer = PHP_VERSION_ID >= 80500 ? "(int) '1' ?: 2" : "(int) '1' ?: {o1}2{c}";
+it('leaves alone a static variable of a cast PHP folds from 8.5 on, which evaluates it ahead, and probes it before, where the statement runs it', function (string $cast): void {
+    // getStaticVariables() before the first call: the value on 8.5 (php -p: BIND_STATIC alone), null on 8.4.
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$cast} ?: 2;\n}\n");
+    $initializer = PHP_VERSION_ID >= 80500 ? "{$cast} ?: 2" : "{$cast} ?: {o1}2{c}";
 
     expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$initializer};\n}\n"));
-});
+})->with([
+    'a string to an int' => "(int) '1'",
+    'a fractional float to an int' => '(int) 1.5',
+    'an int to an array' => '(array) 1',
+    'null to an array' => '(array) null',
+    'an array to a bool' => '(bool) []',
+    'a cast of a cast PHP folds' => '(string) (int) 1.5',
+    'a constant of PHP' => '(string) PHP_INT_MAX',
+]);
+
+it('probes a static variable of a cast PHP does not fold, which the statement runs, from 8.5 on too', function (string $cast): void {
+    // php -p on 8.5: BIND_INIT_STATIC_OR_JMP, then the CAST (BOOL for a bool), with the statement.
+    [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$cast} ?: 2;\n}\n");
+
+    expect($code)->toBe(expected("<?php\nfunction cache(): void\n{\n    {p0}static \$value = {$cast} ?: {o1}2{c};\n}\n"));
+})->with([
+    'an object' => '(object) []',
+    'a float to a string, which depends on the precision of the run' => '(string) 1.5',
+    'an array to a string, which warns' => '(string) []',
+    'a float too large for an int, which warns' => '(int) 1e100',
+    'NAN to an int' => '(int) NAN',
+    'NAN to a bool, which warns' => '(bool) NAN',
+    'a constant of the user' => '(int) LIMIT',
+    'a cast of a cast PHP does not fold' => '(int) (string) 1.5',
+]);
 
 it('probes a static variable that starts from what PHP runs with the statement', function (string $initializer): void {
     [$code] = instrumentCode("<?php\nfunction cache(): void\n{\n    static \$value = {$initializer} ?: 2;\n}\n");
@@ -1511,6 +1534,38 @@ it('keeps the probes inside a case PHP compares as written', function (): void {
     }
     PHP_WRAP . "\n"));
 });
+
+it('keeps the line PHP gives the warning of the comparison of a case, its output with it, as without probes', function (string $condition): void {
+    // php -p: PHP compiles the comparison (`IS_EQUAL`) on the line of the last part of the case it compiles.
+    $source = "<?php\nreturn (static function (\$value, \$object) {\n    switch (\$value) {\n        case -1:\n            return 'minus';\n        case {$condition}:\n            return 'object';\n    }\n\n    return 'none';\n})(-2, new stdClass());\n";
+    [$code] = instrumentCode($source);
+    $warningLines = static function (callable $run): array {
+        $lines = [];
+        set_error_handler(static function (int $level, string $message, string $file, int $line) use (&$lines): bool {
+            $lines[] = $line;
+
+            return true;
+        });
+
+        try {
+            $lines[] = $run();
+        } finally {
+            restore_error_handler();
+        }
+
+        return $lines;
+    };
+
+    expect($warningLines(static fn (): mixed => runInstrumented($code)))->toBe($warningLines(static fn (): mixed => eval('?>' . $source)))
+        ->and($warningLines(static fn (): mixed => runInstrumented($code)))->toContain('none');
+})->with([
+    'a variable' => ['$object'],
+    'a variable on lines of its own' => ["\n            \$object\n        "],
+    'a cast' => ["(object)\n            []"],
+    'a call' => ["current([\n            \$object,\n        ])"],
+    'a short ternary' => ["\$object\n            ?: 1"],
+    'an element' => ["[\$object]\n            [0]"],
+]);
 
 it('probes every case after one that runs code, which PHP compares on its own line, constants included', function (): void {
     [$code] = instrumentCode(<<<'PHP_WRAP'
@@ -3401,7 +3456,7 @@ it('leaves the line of the last arm and the one a ternary ends on to their own c
 
     expect($lineProbes)->toBe([]);
 })->with([
-    // php -p: the ASSIGN on the line of the variable, the ASSIGN_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_OP and ASSIGN_OBJ_OP on that of the element or property.
+    // php -p: the ASSIGN on the line of the variable, the ASSIGN_DIM_OP and ASSIGN_OBJ_OP on that of the element or property.
     'an assignment returned' => ["<?php\nreturn \$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'an assignment passed' => ["<?php\nreturn g(\$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n});\n"],
     'an assignment as a condition' => ["<?php\nif (\$x = match (\$a) {\n    1 => 'one',\n    default => 'other',\n}) {\n}\n"],
@@ -3411,7 +3466,7 @@ it('leaves the line of the last arm and the one a ternary ends on to their own c
     'a compound assignment to an element' => ["<?php\n\$list['k'] .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'a compound assignment to a property' => ["<?php\n\$o->p .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'a ternary compound-assigned to an element' => ["<?php\n\$list['k'] .= \$a\n    ? 'x'\n    : 'y';\n"],
-    // php -p: FETCH_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_R, FETCH_OBJ_R and INIT_match (\$a) {\n    1 => 'one',\n    default => 'other',\n}ETHOD_CALL on the line of the key or the name.
+    // php -p: FETCH_DIM_R, FETCH_OBJ_R and INIT_METHOD_CALL on the line of the key or the name.
     'an element read by a key past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})['k'];\n"],
     'an element of a ternary read by a key past it' => ["<?php\nreturn (\$a\n    ? ['k' => 'x']\n    : ['k' => 'y'])[\n    'k'];\n"],
     'a property past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})\n    ->p;\n"],
@@ -3433,7 +3488,7 @@ it('keeps the line of the last arm where PHP compiles right after the value what
 
     expect($lineProbes)->not->toBe([]);
 })->with([
-    // php -p: ASSIGN_OP, Jmatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}P_NULL and FETCH_DImatch (\$a) {\n    1 => 'one',\n    default => 'other',\n}_R on the line of `default => ...`.
+    // php -p: ASSIGN_OP, JMP_NULL and FETCH_DIM_R on the line of `default => ...`.
     'a compound assignment to a variable' => ["<?php\n\$s .= match (\$a) {\n    1 => 'one',\n    default => 'other',\n};\n"],
     'a ?-> past it' => ["<?php\nreturn (match (\$a) {\n    1 => 'one',\n    default => 'other',\n})\n    ?->p;\n"],
     'an element read by a key on that line' => ["<?php\nreturn (match (\$a) {\n    1 => ['k' => 'one'],\n    default => ['k' => 'other'] })['k'];\n"],
@@ -3541,8 +3596,23 @@ it('counts a statement whose code all takes a heredoc or a nowdoc on the line it
     'a print' => ["print <<<EOT\n        p\n        EOT;", 4],
     'a yield' => ["yield <<<EOT\n        y\n        EOT;", 4],
     'a yield by a variable' => ["yield \$k => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by an operation PHP folds' => ["yield 1 + 1 => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a negative number' => ["yield -1 => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a concatenation of strings' => ["yield 'p' . 'q' => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by a constant of PHP' => ["yield PHP_INT_MAX => <<<EOT\n        y\n        EOT;", 4],
+    'a yield by an array, whose elements PHP evaluates ahead' => ["yield [[1][0]] => <<<EOT\n        y\n        EOT;", 4],
+    'a return of a cast, on the line of its operand' => ["return (string) <<<EOT\n        5\n        EOT;", 4],
+    'a return of a negation PHP folds' => ["return -<<<EOT\n        7\n        EOT;", 4],
+    'a return of a plus PHP folds' => ["return +<<<EOT\n        7\n        EOT;", 4],
+    'a return of a bitwise not PHP folds' => ["return ~<<<EOT\n        7\n        EOT;", 4],
+    'an echo of a not' => ["echo !<<<EOT\n        n\n        EOT;", 4],
+    'an echo of a print' => ["echo print <<<EOT\n        p\n        EOT;", 4],
+    'a return of a print' => ["return print <<<EOT\n        p\n        EOT;", 4],
+    'a return of operators over operators' => ["return -(int) <<<EOT\n        7\n        EOT;", 4],
     'a compound assignment of text on two lines' => ["\$x .= <<<EOT\n        one\n        two\n        EOT;", 4],
     'an empty heredoc' => ["\$x .= <<<EOT\n        EOT;", 4],
+    'a compound assignment to a variable named by a literal, which PHP compiles as the variable' => ["\${'x'} .= <<<EOT\n        v\n        EOT;", 4],
+    'a compound assignment to a variable named by literals the parser concatenates' => ["\${'x' . 1 . 2.5} .= <<<EOT\n        v\n        EOT;", 4],
 ]);
 
 it('counts on the line of the keyword a statement whose code does not all take a heredoc or a nowdoc', function (string $statement): void {
@@ -3552,11 +3622,50 @@ it('counts on the line of the keyword a statement whose code does not all take a
 })->with([
     'an assignment, on the line of its variable' => ["\$x = <<<EOT\n        v\n        EOT;"],
     'a ??=, which reads the variable first' => ["\$x ??= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable variable, which PHP fetches first' => ["\$\$x .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable named by an operation' => ["\${\$x . 'w'} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a superglobal, which PHP fetches first' => ["\$_SERVER .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a superglobal named by a literal' => ["\${'_SER' . 'VER'} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to `$this` named by a literal, which PHP fetches' => ["\${'this'} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable named by a literal and a constant' => ["\${'x' . PHP_EOL} .= <<<EOT\n        v\n        EOT;"],
+    'a compound assignment to a variable named by a constant and a literal' => ["\${PHP_EOL . 'x'} .= <<<EOT\n        v\n        EOT;"],
     'an interpolation' => ["return <<<EOT\n        {\$x}\n        EOT;"],
     'an echo of more than heredocs' => ["echo <<<EOT\n        c\n        EOT, \$x;"],
     'a yield by a call' => ["yield f() => <<<EOT\n        y\n        EOT;"],
+    'a yield by a constant of the user' => ["yield LIMIT => <<<EOT\n        y\n        EOT;"],
+    'a yield by an element of an array, which PHP reads as code' => ["yield [1, 2][0] => <<<EOT\n        y\n        EOT;"],
+    'a yield by a cast, which PHP casts as code' => ["yield (int) '3' => <<<EOT\n        y\n        EOT;"],
+    'a yield by a ternary, which PHP compiles as code' => ["yield true ? 'a' : 'b' => <<<EOT\n        y\n        EOT;"],
+    'a yield by a `??`, which PHP compiles as code' => ["yield null ?? 'n' => <<<EOT\n        y\n        EOT;"],
+    'a yield by an operation that throws' => ["yield 1 % 0 => <<<EOT\n        y\n        EOT;"],
+    'a cast of a heredoc in an operation' => ["return (int) <<<EOT\n        r\n        EOT . \$x;"],
     'a heredoc in an operation' => ["return <<<EOT\n        r\n        EOT . \$x;"],
     'a literal on the next line' => ["return\n        'r';"],
+]);
+
+it('gives an arrow function that returns a heredoc or a nowdoc no line past its text, where PHP ends the function with a `RETURN null` that never runs', function (string $body): void {
+    // php -p: `RETURN string("select 1")` on line 3, `RETURN null` on line 4.
+    [, $probes] = instrumentCode("<?php\n\$query = fn () => {$body}\n    select 1\n    SQL;\n");
+
+    expect($probes[1])->toEqual(new Probe(3, true, '{closure}', 2, 4, [2, 3]));
+})->with([
+    'a nowdoc' => ["<<<'SQL'"],
+    'a cast of a heredoc' => ['(string) <<<SQL'],
+]);
+
+it('marks the line the text of a heredoc or a nowdoc starts where it ends a match, a ternary or a `??`: PHP gives the value there, and what uses it', function (string $value, int $line): void {
+    // php -p: `QM_ASSIGN string("other")`, then the `RETURN` of the value, on the line of the text.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$v) {\n    return {$value};\n}\n");
+
+    // The line before the text holds the label, the one after the closing one: no code.
+    expect($probes)->toContainEqual(new Probe($line, false, 'f', $line, $line))
+        ->not->toContainEqual(new Probe($line - 1, false, 'f', $line - 1, $line - 1))
+        ->not->toContainEqual(new Probe($line + 1, false, 'f', $line + 1, $line + 1));
+})->with([
+    'the last arm of a match' => ["match (\$v) {\n        1 => 'one',\n        default => <<<TXT\n            other\n            TXT,\n    }", 6],
+    'a ternary' => ["\$v ? 'a' : <<<TXT\n        other\n        TXT", 4],
+    'a `??`' => ["\$v ?? <<<TXT\n        other\n        TXT", 4],
+    'a `??` of a negation' => ["\$v ?? -<<<TXT\n        7\n        TXT", 4],
 ]);
 
 it('counts a condition that takes a heredoc on the line its text starts, and the line past a match where a compound assignment takes one', function (): void {
