@@ -12,6 +12,7 @@ use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp,
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
+use PhpParser\Node\Expr\Cast\Void_;
 use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
@@ -1988,9 +1989,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * only whitespace before its text, which it leaves out: the HTML counts on the line its text
      * starts. In a view, HTML of blanks alone counts on none: the analysis copy leaves those blanks
      * out, which print nothing a test could miss, such as the indent of a directive after `@break`.
+     * A statement PHP compiles to no code counts on none (see givesNoCode).
      */
     private function lineOf(Node $statement): ?int
     {
+        if ($this->givesNoCode($statement)) {
+            return null;
+        }
+
         if ($statement instanceof If_) {
             return $this->compiledLine($statement->cond);
         }
@@ -2697,6 +2703,24 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $instrumentable;
+    }
+
+    /**
+     * An expression statement PHP compiles to no code, whose line it never runs: a variable of the
+     * function, a value it folds, `(void)` over either (`$c;`, `[1, 2];`, `-1;`, `PHP_INT_MAX;`).
+     */
+    private function givesNoCode(Node $statement): bool
+    {
+        return $statement instanceof Expression && $this->compilesToNothing($statement->expr);
+    }
+
+    private function compilesToNothing(Expr $expression): bool
+    {
+        if ($expression instanceof Void_) {
+            return $this->compilesToNothing($expression->expr);
+        }
+
+        return $this->isCompiledVariable($expression) || $this->conditionFolding()->foldsInCode($expression);
     }
 
     /**

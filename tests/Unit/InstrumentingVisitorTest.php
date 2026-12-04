@@ -3734,6 +3734,37 @@ it('leaves alone the operands of an array PHP folds while compiling it as code, 
         ->and($probes)->toHaveCount(5);
 });
 
+it('counts a statement PHP compiles to no code on no line, and one that gives code on its own', function (string $statement, ?int $line): void {
+    // php -p: no opcode for a variable of the function, nor for a value PHP folds; `CAST`, `FETCH_CONSTANT`, `INIT_ARRAY`, `FETCH_THIS` and the like for the rest.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$c) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a variable of the function' => ['$c;', null],
+    'an array PHP folds' => ['[1, 2];', null],
+    'a negative number' => ['-1;', null],
+    'a constant of PHP' => ['PHP_INT_MAX;', null],
+    'an operation PHP folds' => ['1 + 1;', null],
+    'a literal' => ["'y';", null],
+    'a cast, which PHP compiles as code' => ['(int) $c;', 3],
+    'a constant of the user' => ['LIMIT;', 3],
+    'an array PHP builds' => ['[$c];', 3],
+    '`$this`, which PHP fetches' => ['$this;', 3],
+    'a superglobal' => ['$GLOBALS;', 3],
+    'a variable variable' => ['$$c;', 3],
+]);
+
+it('counts a `(void)` cast over what PHP compiles to no code on no line', function (string $statement, ?int $line): void {
+    [, $probes] = instrumentCode("<?php\nfunction f(\$c) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a literal' => ['(void) 1;', null],
+    'a variable of the function' => ['(void) $c;', null],
+    'a heredoc' => ["(void) <<<X\n        text\n        X;", null],
+    'a call' => ['(void) f($c);', 3],
+])->skip(PHP_VERSION_ID < 80500, 'PHP parses `(void)` from 8.5 on');
+
 it('counts on the line of the keyword a statement whose code does not all take a heredoc or a nowdoc', function (string $statement): void {
     [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$k) {\n    {$statement}\n}\n");
 
