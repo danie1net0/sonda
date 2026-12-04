@@ -2087,6 +2087,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         };
     }
 
+    /** Whether an expression is the variable of a name, as PHP knows it while compiling (`$this`, `${'this'}`). */
+    private function isVariableNamed(Expr $expression, string $name): bool
+    {
+        return $expression instanceof Variable && $this->compiledName($expression->name) === $name;
+    }
+
     /** The name a concatenation of literals gives, none where either side is no literal. */
     private function concatenatedName(Concat $name): ?string
     {
@@ -2176,18 +2182,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * What PHP reads an element of with its key alone: what gives no code of its own, and `$GLOBALS`.
-     * In a condition PHP compares with parts it folded, a folded part is a value too.
+     * What PHP reads an element of with its key alone: what gives no code of its own, and `$GLOBALS`,
+     * by any name PHP knows while compiling (`${'GLOBALS'}`, see compiledName). In a condition PHP
+     * compares with parts it folded, a folded part is a value too.
      */
     private function isReadByKey(Expr $variable): bool
     {
-        return ! $this->givesCode($variable) || ($variable instanceof Variable && $variable->name === 'GLOBALS') || $this->isFoldedValue($variable);
+        return ! $this->givesCode($variable) || $this->isVariableNamed($variable, 'GLOBALS') || $this->isFoldedValue($variable);
     }
 
-    /** A property of a plain variable, or of `$this`, is read on the line of its name. */
+    /** A property of a plain variable, or of `$this` by any name PHP knows while compiling, is read on the line of its name. */
     private function propertyLine(PropertyFetch $property): int
     {
-        if ($this->isCompiledVariable($property->var) || ($property->var instanceof Variable && $property->var->name === 'this')) {
+        if ($this->isCompiledVariable($property->var) || $this->isVariableNamed($property->var, 'this')) {
             return $this->nameLine($property->name);
         }
 
