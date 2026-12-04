@@ -12,8 +12,9 @@ use function dirname, in_array;
 
 /**
  * Which source files the tests of each test file ran, and which they only loaded, kept between
- * runs: what tells the tests a change affects. A run of the whole suite that passes starts it, and
- * each run that instruments the whole project adds what the test files it ran ran and loaded.
+ * runs, with the source files whose code ran outside any test: what tells the tests a change
+ * affects. A run of the whole suite that passes starts it, and each run that instruments the whole
+ * project adds what the test files it ran ran and loaded, and what ran outside them.
  */
 final readonly class TestMap
 {
@@ -22,15 +23,16 @@ final readonly class TestMap
      * another format reads as none, and the next run of the whole suite that passes builds it again,
      * since a run only ever adds to a map. The maps saved before the format had a number may name an
      * abstract test case or a trait as a test file, which PHPUnit refuses to run; those of format 2
-     * kept no source file that a test only loaded.
+     * kept no source file that a test only loaded, nor any whose code ran outside the tests.
      */
     private const int FORMAT = 3;
 
     /**
      * @param array<string, list<string>> $sources test file => source files its tests ran code of, sorted
-     * @param array<string, list<string>> $loaded  test file => source files its tests only loaded, no probe of them hit, sorted
+     * @param array<string, list<string>> $loaded     test file => source files its tests only loaded, no probe of them hit, sorted
+     * @param list<string>                $ranOutside source files whose code ran outside any test (see Hits::ranOutsideTests()), sorted
      */
-    public function __construct(public array $sources = [], public array $loaded = [])
+    public function __construct(public array $sources = [], public array $loaded = [], public array $ranOutside = [])
     {
     }
 
@@ -62,6 +64,7 @@ final readonly class TestMap
         $saved['format'] = self::FORMAT;
         $saved['sources'] = $relative->sources;
         $saved['loaded'] = $relative->loaded;
+        $saved['ranOutside'] = $relative->ranOutside;
 
         Filesystem::writeAtomically($path, serialize($saved));
     }
@@ -97,7 +100,8 @@ final readonly class TestMap
 
     /**
      * The map after a run: each test file it ran maps to what it mapped before and what its tests
-     * ran and loaded now; a test file gone from disk leaves the map. A run tells only what it ran,
+     * ran and loaded now, and what ran outside the tests joins what did before; a test file gone
+     * from disk leaves the map. A run tells only what it ran,
      * which may be some of the tests of a file (a filter, a group, a stop at the first failure, a
      * crash): that a test file no longer runs a source file never comes from a run, or the map would
      * leave out a test the change of that file affects.
@@ -122,7 +126,11 @@ final readonly class TestMap
             }
         }
 
-        return new self($this->kept($this->merged($this->sources, $ran)), $this->kept($this->merged($this->loaded, $loaded)));
+        $ranOutside = [...$this->ranOutside, ...array_map(static fn (int|string $fileId): string => $run->files[$fileId][0], array_keys($run->ranOutside))];
+        $ranOutside = array_unique($ranOutside);
+        sort($ranOutside);
+
+        return new self($this->kept($this->merged($this->sources, $ran)), $this->kept($this->merged($this->loaded, $loaded)), $ranOutside);
     }
 
     /**
@@ -173,12 +181,13 @@ final readonly class TestMap
 
         $sources = self::validatedSources($read['sources'] ?? null);
         $loaded = self::validatedSources($read['loaded'] ?? null);
+        $ranOutside = self::validatedPaths($read['ranOutside'] ?? null);
 
-        if ($sources === null || $loaded === null) {
+        if ($sources === null || $loaded === null || $ranOutside === null) {
             return new self();
         }
 
-        return new self($sources, $loaded);
+        return new self($sources, $loaded, $ranOutside);
     }
 
     /**
@@ -189,15 +198,17 @@ final readonly class TestMap
      */
     private static function validatedSources(mixed $read): ?array
     {
+        // A scalar, or an object revived incomplete, has no paths for keys.
+        if (! is_array($read)) {
+            return null;
+        }
+
         $sources = [];
 
-        // A scalar turns into a list, and an object, revived incomplete, into its properties with the
-        // name of its class: neither has paths for keys.
-        foreach ((array) $read as $testFile => $ran) {
-            // Only a list of paths is the same list once its paths are kept and renumbered.
-            $paths = array_values(array_filter((array) $ran, is_string(...)));
+        foreach ($read as $testFile => $ran) {
+            $paths = self::validatedPaths($ran);
 
-            if (! is_string($testFile) || $paths !== $ran) {
+            if (! is_string($testFile) || $paths === null) {
                 return null;
             }
 
@@ -205,6 +216,19 @@ final readonly class TestMap
         }
 
         return $sources;
+    }
+
+    /**
+     * A list of paths read, or null when it is anything else.
+     *
+     * @return list<string>|null
+     */
+    private static function validatedPaths(mixed $read): ?array
+    {
+        // Only a list of paths is the same list once its paths are kept and renumbered.
+        $paths = array_values(array_filter((array) $read, is_string(...)));
+
+        return $paths === $read ? $paths : null;
     }
 
     /**
@@ -244,7 +268,7 @@ final readonly class TestMap
     /** @param Closure(string): string $move what becomes of each path */
     private function mapped(Closure $move): self
     {
-        return new self($this->moved($this->sources, $move), $this->moved($this->loaded, $move));
+        return new self($this->moved($this->sources, $move), $this->moved($this->loaded, $move), array_map($move, $this->ranOutside));
     }
 
     /**

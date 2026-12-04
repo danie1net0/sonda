@@ -64,6 +64,7 @@ The reasons:
 | Reason printed | When |
 |---|---|
 | `this project has no test map yet; a run of the whole suite that passes creates it` | no run of the whole suite has passed yet with no arguments for the runner and every test file run (the first run, or only runs with `--filter`, `--group`, test paths, that failed, that PHPUnit stopped before its last test, or in which no test of some test file finished), the map file is missing or cannot be read, or it was saved by an older version of Sonda whose map this one does not read |
+| `<path> ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap` | code of a changed file of the `<source>` ran outside any test: in `setUpBeforeClass()` or a `#[BeforeClass]` method, in a data provider, in the bootstrap, after the last test or in a test that never finished. It counts for no test, as in PHPUnit's coverage, and any test may depend on it |
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
 | `<path> changed and is neither a <source> file nor a test` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it |
@@ -81,7 +82,8 @@ a test of every test file there was to its end, and every run that instruments t
 files that ran execute, and takes away only the test files that are gone, never what a test file
 executes, since a run with `--filter`, `--group` or a stop at the first failure runs only some
 tests of a file. A file of the `<source>` the map does not know makes the whole suite run, and so
-does one any of whose known tests was renamed or deleted since. What it can do is run extra tests.
+do one whose code ran outside the tests and one any of whose known tests was renamed or deleted
+since. What it can do is run extra tests.
 What no run shows is a test that uses only the constants of a class another test already loaded
 (see the [known limits](../known-limits.md)).
 

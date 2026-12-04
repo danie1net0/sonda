@@ -21,7 +21,8 @@ final readonly class Run
      * @param array<string, array<int, int>>             $hits  file id => probe id => 1
      * @param TestRecords                                $tests    what each test hit
      * @param list<string>                               $problems what the run could not measure or read, each in a sentence
-     * @param bool                                       $aborted  whether PHPUnit stopped the run before its last test (see Hits::abortRun())
+     * @param bool                                       $aborted    whether PHPUnit stopped the run before its last test (see Hits::abortRun())
+     * @param array<string, true>                        $ranOutside the files whose code ran outside any test, by file id (see Hits::ranOutsideTests())
      */
     public function __construct(
         public string $cacheDirectory,
@@ -30,6 +31,7 @@ final readonly class Run
         public TestRecords $tests = new TestRecords(),
         public array $problems = [],
         public bool $aborted = false,
+        public array $ranOutside = [],
     ) {
     }
 
@@ -86,10 +88,12 @@ final readonly class Run
         $tests = [];
         $problems = [];
         $aborted = false;
+        $ranOutside = [];
 
         foreach ($runs as $run) {
             $files += $run->files;
             $aborted = $aborted || $run->aborted;
+            $ranOutside += $run->ranOutside;
             $tests[] = $run->tests;
             $problems = [...$problems, ...$run->problems];
 
@@ -106,7 +110,7 @@ final readonly class Run
             $hits = $merged->countedHits();
         }
 
-        return new self($runs[0]->cacheDirectory, $files, $hits, $merged, array_values(array_unique($problems)), $aborted);
+        return new self($runs[0]->cacheDirectory, $files, $hits, $merged, array_values(array_unique($problems)), $aborted, $ranOutside);
     }
 
     /** Saves whole or not at all: the command reads every run after the suite, and a cut one would not load. */

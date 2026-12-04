@@ -186,6 +186,13 @@ it('reports a run with the probes collected so far', function (): void {
     expect($run)->toEqual(new Run($directory . '/cache', [], ['abc' => [1 => 1]]));
 });
 
+it('reports the files whose code ran outside the tests', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    Hits::$current['abc'] = [1 => 1];
+
+    expect(new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter())->run()->ranOutside)->toBe(['abc' => true]);
+});
+
 it('reports a run that PHPUnit stopped before its last test as stopped', function (): void {
     ['directory' => $directory] = fixtureProject();
     Hits::abortRun();

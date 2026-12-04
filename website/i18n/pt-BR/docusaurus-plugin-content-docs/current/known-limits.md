@@ -181,7 +181,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   de uma posterior, também roda o código do arquivo; enquanto nenhum teste o roda, uma mudança nele
   roda a suíte inteira. Um teste posterior do mesmo processo que também usa só as constantes, depois
   que outro teste carregou o arquivo, continua invisível, e o `--affected` o deixa de fora quando o
-  arquivo muda.
+  arquivo muda. O mesmo vale para um teste que usa só as constantes de uma classe carregada fora de
+  qualquer teste (no `setUpBeforeClass()`, num data provider, no bootstrap): um arquivo cujo código
+  roda ali faz a suíte inteira rodar quando muda, mas um só carregado ali não, já que o `covers()`
+  do Pest carrega toda classe que nomeia quando o arquivo de teste carrega, e uma mudança em cada uma
+  rodaria a suíte inteira.
 - **Um arquivo de teste em que nenhum teste termina, no `--affected`.** O mapa de testes só começa
   de uma rodada em que um teste de cada arquivo de teste das suítes terminou. Um arquivo de teste em
   que nenhum teste termina numa rodada da suíte inteira (todos num grupo que a configuração exclui,

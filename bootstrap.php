@@ -111,7 +111,7 @@ $__sondaChainedBootstrap = (static function (): ?string {
         $run = $autoloader->run();
 
         if ($views instanceof Views) {
-            $run = new Run($run->cacheDirectory, $run->files + $views->files(), $run->hits, $run->tests, $run->problems, $run->aborted);
+            $run = new Run($run->cacheDirectory, $run->files + $views->files(), $run->hits, $run->tests, $run->problems, $run->aborted, $run->ranOutside);
         }
 
         $run->saveIn($settings->outputDirectory);

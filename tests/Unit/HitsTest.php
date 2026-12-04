@@ -103,7 +103,8 @@ it('starts empty', function (): void {
         ->and($default('openForRetriedTest'))->toBeFalse()
         ->and($default('errored'))->toBe([])
         ->and($default('leftOut'))->toBe([])
-        ->and($default('runAborted'))->toBeFalse();
+        ->and($default('runAborted'))->toBeFalse()
+        ->and($default('ranOutside'))->toBe([]);
 });
 
 it('records that PHPUnit stopped the run before its last test', function (): void {
@@ -550,4 +551,43 @@ it('gives a test whose coverage PHPUnit leaves out the files it loaded, without 
 
     expect(recordsOf(Hits::tests())['Tests\\OrderTest::test_skipped'][4])->toBe(['status' => ''])
         ->and(Hits::collected())->toBe([]);
+});
+
+it('keeps the files whose code ran outside the window of a test that finished, out of the coverage', function (): void {
+    // A data provider, before the first test.
+    Hits::$current['provider'][0] = 1;
+    Hits::load('status');
+    Hits::startTest('Tests\\OrderTest::test_first');
+    Hits::$current['order'][1] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_first', '/tests/OrderTest.php', 'unknown');
+    // setUpBeforeClass() of the next class, which hits again a file an earlier test hit.
+    Hits::$current['rates'][2] = 1;
+    Hits::$current['order'][4] = 1;
+    // A test skipped in its setUp(), which never finishes, and one that runs after it.
+    Hits::startTest('Tests\\RatesTest::test_skipped');
+    Hits::$current['skipped'][0] = 1;
+    Hits::startTest('Tests\\RatesTest::test_vat');
+    Hits::finishTest('Tests\\RatesTest::test_vat', '/tests/RatesTest.php', 'unknown');
+    // tearDownAfterClass() of the last class.
+    Hits::$current['teardown'][0] = 1;
+
+    expect(Hits::ranOutsideTests())->toBe(['provider' => true, 'order' => true, 'rates' => true, 'skipped' => true, 'teardown' => true])
+        ->and(Hits::collected())->toBe(['order' => [1 => 1]]);
+});
+
+it('takes as run outside the tests what a test that never finishes hit, once the run ends inside it', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_exit');
+    Hits::$current['order'][0] = 1;
+    Hits::load('status');
+
+    expect(Hits::ranOutsideTests())->toBe(['order' => true]);
+});
+
+it('takes nothing as run outside the tests when only the tests ran code', function (): void {
+    Hits::startTest('Tests\\OrderTest::test_total');
+    Hits::$current['order'][0] = 1;
+    Hits::finishTest('Tests\\OrderTest::test_total', '/tests/OrderTest.php', 'unknown');
+    Hits::startTest('Tests\\OrderTest::test_second');
+
+    expect(Hits::ranOutsideTests())->toBe([]);
 });

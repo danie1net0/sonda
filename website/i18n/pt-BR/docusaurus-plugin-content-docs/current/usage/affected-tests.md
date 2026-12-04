@@ -65,6 +65,7 @@ Os motivos:
 | Motivo impresso | Quando |
 |---|---|
 | `this project has no test map yet; a run of the whole suite that passes creates it` | nenhuma rodada da suíte inteira passou ainda sem argumentos para o runner e com todo arquivo de teste rodado (a primeira rodada, ou só rodadas com `--filter`, `--group`, caminhos de teste, que falharam, que o PHPUnit parou antes do último teste, ou em que nenhum teste de algum arquivo de teste terminou), o arquivo do mapa sumiu ou não pode ser lido, ou ele foi salvo por uma versão mais antiga do Sonda, cujo mapa esta não lê |
+| `<path> ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap` | código de um arquivo alterado do `<source>` rodou fora de qualquer teste: no `setUpBeforeClass()` ou num método `#[BeforeClass]`, num data provider, no bootstrap, depois do último teste ou num teste que nunca terminou. Ele não conta para nenhum teste, como na cobertura do PHPUnit, e qualquer teste pode depender dele |
 | `no known test runs <path>` | mudou um arquivo do `<source>` que nenhum teste conhecido executa: um arquivo novo, ou um nunca executado |
 | `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
 | `<path> changed and is neither a <source> file nor a test` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo |
@@ -82,8 +83,8 @@ inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cad
 inteiro acrescenta o que os arquivos de teste que rodaram executam, e só tira os arquivos
 de teste que sumiram, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
-não conhece faz a suíte inteira rodar, e também um de cujos testes conhecidos algum foi renomeado ou
-apagado desde então. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
+não conhece faz a suíte inteira rodar, e também um cujo código rodou fora dos testes e um de cujos
+testes conhecidos algum foi renomeado ou apagado desde então. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
 teste que usa só as constantes de uma classe que outro teste já carregou (veja as
 [limitações conhecidas](../known-limits.md)).
 

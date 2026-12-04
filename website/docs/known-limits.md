@@ -176,7 +176,11 @@ The limits found so far; an issue is welcome for any other.
   apart, and a change of the file runs it once a test, of that run or of a later one, also runs the
   file's code; while no test runs it, a change of it runs the whole suite. A later test of the same
   process that also uses only its constants, after another test loaded the file, stays unseen, and
-  `--affected` leaves it out when the file changes.
+  `--affected` leaves it out when the file changes. So does a test that uses only the constants of a
+  class loaded outside any test (in `setUpBeforeClass()`, a data provider, the bootstrap): a file
+  whose code runs there makes the whole suite run when it changes, but one only loaded there does
+  not, since Pest's `covers()` loads every class it names as the test file loads, and a change of
+  each would run the whole suite.
 - **A test file none of whose tests finishes, under `--affected`.** The test map starts only from a
   run in which a test of every test file of the suites finished. A test file none of whose tests
   finishes in a run of the whole suite (all in a group the configuration excludes, all skipped by a

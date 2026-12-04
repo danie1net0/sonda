@@ -32,7 +32,14 @@ it('fails with a message where it cannot write a run whole', function (): void {
 it('has no tests nor problems unless given, and was not stopped', function (): void {
     expect(new Run('/cache', [], [])->tests)->toEqual(new TestRecords())
         ->and(new Run('/cache', [], [])->problems)->toBe([])
-        ->and(new Run('/cache', [], [])->aborted)->toBeFalse();
+        ->and(new Run('/cache', [], [])->aborted)->toBeFalse()
+        ->and(new Run('/cache', [], [])->ranOutside)->toBe([]);
+});
+
+it('merges the files whose code ran outside the tests in every process of a suite', function (): void {
+    $merged = Run::merge([new Run('/cache', [], [], ranOutside: ['a' => true, 'b' => true]), new Run('/cache', [], [], ranOutside: ['b' => true, 'c' => true])]);
+
+    expect($merged->ranOutside)->toBe(['a' => true, 'b' => true, 'c' => true]);
 });
 
 it('takes a suite as stopped when PHPUnit stopped any of its processes', function (bool $first, bool $second): void {
