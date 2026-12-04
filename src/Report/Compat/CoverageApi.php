@@ -17,7 +17,7 @@ use SebastianBergmann\CodeCoverage\Node\File;
  * tests of a line or a branch, which 14 keeps as indexes, the code units of a report node and the
  * writer of `.cov` files.
  *
- * @phpstan-type Branch array{op_start: int, op_end: int, line_start: int, line_end: int, hit: array<mixed>, out: array<int, int>, out_hit: array<int, int>}
+ * @phpstan-type Branch array{op_start: int, op_end: int, line_start: int, line_end: int, hit: array<mixed>, out: array<int, int>, out_hit: array<int, int<0, max>>}
  */
 interface CoverageApi
 {

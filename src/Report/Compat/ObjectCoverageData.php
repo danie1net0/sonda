@@ -36,6 +36,8 @@ trait ObjectCoverageData
         $branches = [];
 
         foreach ($function->branches as $id => $branch) {
+            /** @var array<int, int<0, max>> $outHit whether each edge was taken, 1 or 0: 14.6 says so, older versions type it int */
+            $outHit = $branch->out_hit;
             $data = [];
             $data['op_start'] = $branch->op_start;
             $data['op_end'] = $branch->op_end;
@@ -43,7 +45,7 @@ trait ObjectCoverageData
             $data['line_end'] = $branch->line_end;
             $data['hit'] = $branch->hit;
             $data['out'] = $branch->out;
-            $data['out_hit'] = $branch->out_hit;
+            $data['out_hit'] = $outHit;
             $branches[$id] = $data;
         }
 

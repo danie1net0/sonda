@@ -14,7 +14,7 @@ use function max;
  * Turns the probes of a run into the raw data php-code-coverage builds its reports from,
  * in the shape Xdebug reports it.
  *
- * @phpstan-type Branch array{op_start: int, op_end: int, line_start: int, line_end: int, hit: int, out: array<int, int>, out_hit: array<int, int>}
+ * @phpstan-type Branch array{op_start: int, op_end: int, line_start: int, line_end: int, hit: int, out: array<int, int>, out_hit: array<int, int<0, max>>}
  * @phpstan-type FunctionCoverage array{branches: array<int, Branch>, paths: array<int, array{path: array<int, int>, hit: int}>}
  * @phpstan-type FileCoverage array{lines: array<int, int>, functions: array<string, FunctionCoverage>}
  */
