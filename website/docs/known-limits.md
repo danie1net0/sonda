@@ -173,8 +173,8 @@ The limits found so far; an issue is welcome for any other.
 - **A test that uses only the constants of a class already loaded, under `--affected`.** A class
   file loads once a process, and a test that only reads its constants or its enum cases runs none
   of its code: Sonda sees such a use only in the test that loads the file. The map keeps that test
-  among those a change of the file runs once a test also runs the file's code; with no test running
-  it, the file is mapped to none, and a change of it runs the whole suite. A later test of the same
+  apart, and a change of the file runs it once a test, of that run or of a later one, also runs the
+  file's code; while no test runs it, a change of it runs the whole suite. A later test of the same
   process that also uses only its constants, after another test loaded the file, stays unseen, and
   `--affected` leaves it out when the file changes.
 - **A test file none of whose tests finishes, under `--affected`.** The test map starts only from a

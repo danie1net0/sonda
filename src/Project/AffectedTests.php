@@ -42,7 +42,7 @@ final readonly class AffectedTests
         $tests = [];
 
         foreach ($changedSources as $source) {
-            $runners = $map->testsOf([$source]);
+            $runners = $map->testsOf($source);
             $unknown = self::unknownRunners($source, $runners, $projectRoot);
 
             if ($unknown !== '') {

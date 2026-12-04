@@ -8,12 +8,12 @@ use Closure;
 use RuntimeException;
 use Sonda\{Filesystem, Run};
 
-use function dirname;
+use function dirname, in_array;
 
 /**
- * Which source files the tests of each test file ran, kept between runs: what tells the tests
- * a change affects. A run of the whole suite that passes starts it, and each run that instruments
- * the whole project adds what the test files it ran ran.
+ * Which source files the tests of each test file ran, and which they only loaded, kept between
+ * runs: what tells the tests a change affects. A run of the whole suite that passes starts it, and
+ * each run that instruments the whole project adds what the test files it ran ran and loaded.
  */
 final readonly class TestMap
 {
@@ -21,12 +21,16 @@ final readonly class TestMap
      * The format of a saved map, raised whenever what a saved map holds changes meaning: a map of
      * another format reads as none, and the next run of the whole suite that passes builds it again,
      * since a run only ever adds to a map. The maps saved before the format had a number may name an
-     * abstract test case or a trait as a test file, which PHPUnit refuses to run.
+     * abstract test case or a trait as a test file, which PHPUnit refuses to run; those of format 2
+     * kept no source file that a test only loaded.
      */
-    private const int FORMAT = 2;
+    private const int FORMAT = 3;
 
-    /** @param array<string, list<string>> $sources test file => source files its tests ran, sorted */
-    public function __construct(public array $sources = [])
+    /**
+     * @param array<string, list<string>> $sources test file => source files its tests ran code of, sorted
+     * @param array<string, list<string>> $loaded  test file => source files its tests only loaded, no probe of them hit, sorted
+     */
+    public function __construct(public array $sources = [], public array $loaded = [])
     {
     }
 
@@ -41,12 +45,12 @@ final readonly class TestMap
 
         // A missing or unreadable file fails the read.
         try {
-            $sources = self::unserialized(Filesystem::read($path));
+            $read = self::unserialized(Filesystem::read($path));
         } catch (RuntimeException) {
             return new self();
         }
 
-        return new self(self::validated($sources))->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
+        return self::validated($read)->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
     }
 
     /** Written whole and then moved into place: a parallel run never reads half a map. */
@@ -54,8 +58,10 @@ final readonly class TestMap
     {
         Filesystem::ensureDirectory(dirname($path));
         $saved = [];
+        $relative = $this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot));
         $saved['format'] = self::FORMAT;
-        $saved['sources'] = $this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot))->sources;
+        $saved['sources'] = $relative->sources;
+        $saved['loaded'] = $relative->loaded;
 
         Filesystem::writeAtomically($path, serialize($saved));
     }
@@ -91,55 +97,53 @@ final readonly class TestMap
 
     /**
      * The map after a run: each test file it ran maps to what it mapped before and what its tests
-     * ran now; a test file gone from disk leaves the map. A run tells only what it ran, which may be
-     * some of the tests of a file (a filter, a group, a stop at the first failure, a crash): that a
-     * test file no longer runs a source file never comes from a run, or the map would leave out a
-     * test the change of that file affects.
+     * ran and loaded now; a test file gone from disk leaves the map. A run tells only what it ran,
+     * which may be some of the tests of a file (a filter, a group, a stop at the first failure, a
+     * crash): that a test file no longer runs a source file never comes from a run, or the map would
+     * leave out a test the change of that file affects.
      */
     public function updatedWith(Run $run): self
     {
-        $hit = [];
-        $touched = [];
+        $ran = [];
+        $loaded = [];
 
         foreach ($run->tests->records as [$testFile, , , , $packedPairIds]) {
-            $hit[$testFile] ??= [];
+            $ran[$testFile] ??= [];
 
             foreach ($run->tests->pairsOf($packedPairIds) as [$fileId, $packedProbes]) {
-                $touched[$testFile][] = $run->files[$fileId][0];
+                // A file only loaded, no probe of it hit, by a test that uses its constants or cases.
+                if ($packedProbes === '') {
+                    $loaded[$testFile][] = $run->files[$fileId][0];
 
-                if ($packedProbes !== '') {
-                    $hit[$testFile][] = $run->files[$fileId][0];
+                    continue;
                 }
+
+                $ran[$testFile][] = $run->files[$fileId][0];
             }
         }
 
-        $sources = $this->merged($this->sources, $hit);
-        // A file only loaded, no probe of it hit, by a test that uses its constants or cases: a class
-        // file loads once a process, so a later test that does the same goes unseen. Mapped to the
-        // test that loaded it alone, a change of it would leave the later ones out; mapped to none,
-        // it runs the whole suite. So the test that loaded it maps to it only once a test that runs
-        // its code does, of a test file still there: the change then runs the tests known to use it.
-        $ranCode = array_flip(array_merge(...array_values(array_filter($sources, is_file(...), ARRAY_FILTER_USE_KEY))));
-        $known = array_map(static fn (array $files): array => array_filter($files, static fn (string $file): bool => isset($ranCode[$file])), $touched);
-
-        $sources = array_filter($this->merged($sources, $known), is_file(...), ARRAY_FILTER_USE_KEY);
-        ksort($sources);
-
-        return new self($sources);
+        return new self($this->kept($this->merged($this->sources, $ran)), $this->kept($this->merged($this->loaded, $loaded)));
     }
 
     /**
-     * The test files whose tests ran any of the source files.
-     *
-     * @param list<string> $sources
+     * The test files whose tests ran a source file, and those whose tests only loaded it once one
+     * ran its code: a class file loads once a process, so a later test that also uses only its
+     * constants or cases goes unseen. With the tests that loaded it alone, a change of it would leave
+     * the later ones out; with none, it runs the whole suite. With a test that runs its code too, the
+     * change runs the tests known to use it.
      *
      * @return list<string>
      */
-    public function testsOf(array $sources): array
+    public function testsOf(string $source): array
     {
-        $wanted = array_flip($sources);
+        $uses = static fn (array $files): bool => in_array($source, $files, true);
+        $runners = array_filter($this->sources, $uses);
 
-        return array_keys(array_filter($this->sources, static fn (array $ran): bool => array_any($ran, static fn (string $source): bool => isset($wanted[$source]))));
+        if ($runners === []) {
+            return [];
+        }
+
+        return array_keys($runners + array_filter($this->loaded, $uses));
     }
 
     /**
@@ -158,27 +162,32 @@ final readonly class TestMap
     }
 
     /**
-     * The sources of a map read, when it is of this format. Anything else is no map this version of
-     * the command wrote, and reads as an empty one.
-     *
-     * @return array<string, list<string>>
+     * The map read, when it is of this format. Anything else is no map this version of the command
+     * wrote, and reads as an empty one.
      */
-    private static function validated(mixed $read): array
+    private static function validated(mixed $read): self
     {
         if (! is_array($read) || ($read['format'] ?? null) !== self::FORMAT) {
-            return [];
+            return new self();
         }
 
-        return self::validatedSources($read['sources'] ?? null);
+        $sources = self::validatedSources($read['sources'] ?? null);
+        $loaded = self::validatedSources($read['loaded'] ?? null);
+
+        if ($sources === null || $loaded === null) {
+            return new self();
+        }
+
+        return new self($sources, $loaded);
     }
 
     /**
-     * The sources of a map of this format: test files, each with the list of the source files its
-     * tests ran. Anything else is no map this command wrote, and reads as an empty one.
+     * The source files of a map of this format: test files, each with a list of source files, or
+     * null when it is anything else, no map this command wrote.
      *
-     * @return array<string, list<string>>
+     * @return array<string, list<string>>|null
      */
-    private static function validatedSources(mixed $read): array
+    private static function validatedSources(mixed $read): ?array
     {
         $sources = [];
 
@@ -189,7 +198,7 @@ final readonly class TestMap
             $paths = array_values(array_filter((array) $ran, is_string(...)));
 
             if (! is_string($testFile) || $paths !== $ran) {
-                return [];
+                return null;
             }
 
             $sources[$testFile] = $paths;
@@ -217,15 +226,41 @@ final readonly class TestMap
         return $sources;
     }
 
+    /**
+     * The test files still on disk, sorted.
+     *
+     * @param array<string, list<string>> $sources
+     *
+     * @return array<string, list<string>>
+     */
+    private function kept(array $sources): array
+    {
+        $kept = array_filter($sources, is_file(...), ARRAY_FILTER_USE_KEY);
+        ksort($kept);
+
+        return $kept;
+    }
+
     /** @param Closure(string): string $move what becomes of each path */
     private function mapped(Closure $move): self
     {
-        $sources = [];
+        return new self($this->moved($this->sources, $move), $this->moved($this->loaded, $move));
+    }
 
-        foreach ($this->sources as $testFile => $ran) {
-            $sources[$move($testFile)] = array_map($move, $ran);
+    /**
+     * @param array<string, list<string>> $sources
+     * @param Closure(string): string     $move    what becomes of each path
+     *
+     * @return array<string, list<string>>
+     */
+    private function moved(array $sources, Closure $move): array
+    {
+        $moved = [];
+
+        foreach ($sources as $testFile => $ran) {
+            $moved[$move($testFile)] = array_map($move, $ran);
         }
 
-        return new self($sources);
+        return $moved;
     }
 }

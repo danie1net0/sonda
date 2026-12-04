@@ -177,8 +177,8 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 - **Um teste que usa só as constantes de uma classe já carregada, no `--affected`.** O arquivo de
   uma classe carrega uma vez por processo, e um teste que só lê as constantes dela ou os cases do
   enum não roda nada do código dela: o Sonda vê esse uso só no teste que carrega o arquivo. O mapa
-  guarda esse teste entre os que uma mudança do arquivo roda quando algum teste também roda o
-  código do arquivo; sem teste que o rode, o arquivo não fica mapeado a nenhum, e uma mudança nele
+  guarda esse teste à parte, e uma mudança do arquivo o roda quando algum teste, daquela rodada ou
+  de uma posterior, também roda o código do arquivo; enquanto nenhum teste o roda, uma mudança nele
   roda a suíte inteira. Um teste posterior do mesmo processo que também usa só as constantes, depois
   que outro teste carregou o arquivo, continua invisível, e o `--affected` o deixa de fora quando o
   arquivo muda.
