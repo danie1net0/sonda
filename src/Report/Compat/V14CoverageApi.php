@@ -24,12 +24,6 @@ final class V14CoverageApi implements CoverageApi
 {
     use ObjectCoverageData;
 
-    /**
-     * The key of the analyser in the registry for the settings of a report sonda builds: no
-     * cache directory, annotations for ignoring code, deprecated code not ignored.
-     */
-    private const string ANALYSER_KEY = "\0" . '1' . "\0" . '0';
-
     public function enableBranches(CodeCoverage $coverage, CoverageDriver $driver): void
     {
         $driver->setGranularity(Granularity::LineBranchAndPath);
@@ -37,12 +31,22 @@ final class V14CoverageApi implements CoverageApi
 
     public function useAnalyser(CodeCoverage $coverage, object $analyser): void
     {
-        // A report asks the registry for its analyser each time it analyses: the one sonda builds
-        // takes the place of the registry's own until another report puts its own there.
+        // A report asks the registry for its analyser each time it analyses, under a key made of its
+        // settings, and from 14.6 on of how it tells the executable lines of a file. Asked once with
+        // the registry empty, the report leaves its own key there: the analyser sonda builds takes
+        // that place until another report puts its own there.
         $analysers = new ReflectionProperty(Registry::class, 'analysers');
         /** @var array<string, object> $registered */
         $registered = $analysers->getValue();
-        $registered[self::ANALYSER_KEY] = $analyser;
+        $analysers->setValue(null, []);
+        $coverage->parseErrors();
+        /** @var array<string, object> $asked the one analyser the report asked for */
+        $asked = $analysers->getValue();
+
+        foreach (array_keys($asked) as $key) {
+            $registered[$key] = $analyser;
+        }
+
         $analysers->setValue(null, $registered);
     }
 

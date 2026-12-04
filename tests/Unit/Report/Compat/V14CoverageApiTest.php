@@ -31,14 +31,40 @@ it('speaks to php-code-coverage 14 through its objects', function (): void {
         ->and(class_uses(V14CoverageApi::class))->toBe([ObjectCoverageData::class => ObjectCoverageData::class]);
 });
 
-it('puts the analyser in the registry, where a report with the settings sonda leaves asks for it', function (): void {
+it('puts the analyser in the registry, where the report asks for it', function (): void {
+    $api = new V14CoverageApi();
+    $analyser = $api->analyser([]);
+    $coverage = new CodeCoverage(new CoverageDriver(), new Filter());
+
+    $api->useAnalyser($coverage, $analyser);
+
+    expect(reportAnalyser($coverage))->toBe($analyser);
+});
+
+it('puts the analyser where a report with other settings asks for it, not where one with the usual settings does', function (): void {
+    $api = new V14CoverageApi();
+    $analyser = $api->analyser([]);
+    $coverage = new CodeCoverage(new CoverageDriver(), new Filter());
+    $coverage->disableAnnotationsForIgnoringCode();
+
+    $api->useAnalyser($coverage, $analyser);
+
+    expect(reportAnalyser($coverage))->toBe($analyser)
+        ->and(reportAnalyser(new CodeCoverage(new CoverageDriver(), new Filter())))->not->toBe($analyser);
+});
+
+it('keeps the analysers the registry holds for reports with other settings', function (): void {
+    $other = new CodeCoverage(new CoverageDriver(), new Filter());
+    $other->ignoreDeprecatedCode();
+
+    $otherAnalyser = reportAnalyser($other);
     $api = new V14CoverageApi();
     $analyser = $api->analyser([]);
 
     $api->useAnalyser(new CodeCoverage(new CoverageDriver(), new Filter()), $analyser);
 
-    expect(Registry::analyser(null, true, false))->toBe($analyser)
-        ->and(Registry::analyser(null, false, false))->not->toBe($analyser);
+    expect(reportAnalyser($other))->toBe($otherAnalyser)
+        ->and($otherAnalyser)->not->toBe($analyser);
 });
 
 it('keeps the tests of a line or a branch as indexes of the data, adding the tests it lacks', function (): void {
@@ -76,3 +102,9 @@ it('writes a .cov file with the serializer of php-code-coverage 14', function ()
 
     expect(new Unserializer()->unserialize($file)['codeCoverage'])->toBeInstanceOf(ProcessedCodeCoverageData::class);
 });
+
+/** The analyser a report analyses its files with: the one the registry holds under the report's key. */
+function reportAnalyser(CodeCoverage $coverage): object
+{
+    return new ReflectionMethod(CodeCoverage::class, 'analyser')->invoke($coverage);
+}
