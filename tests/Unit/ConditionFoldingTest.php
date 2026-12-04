@@ -390,6 +390,18 @@ it('tells the expressions PHP folds to a value of its own, which a literal is no
     'an element PHP does not know' => ['[1][5]', false],
 ]);
 
+it('tells the expressions PHP folds where it evaluates them ahead, a literal included', function (string $expression, bool $folds): void {
+    // getStaticVariables() before the first call: the value of one PHP folds, null for one it leaves to the statement.
+    expect(new ConditionFolding([], [], [])->foldsAhead(firstExpressionOf("<?php\n{$expression};\n")))->toBe($folds);
+})->with([
+    'a number' => ['1', true],
+    'a ternary' => ["true ? 'a' : 'b'", true],
+    'a read of an element' => ['[1, 2][0]', true],
+    'a constant of PHP' => ['PHP_INT_SIZE ?: 2', true],
+    'a constant of the user' => ['DEBUG ?: 2', false],
+    'a variable' => ['$a', false],
+]);
+
 it('tells the expressions PHP folds while it compiles them as code, a literal included', function (string $expression, bool $folds): void {
     // php -p, of yield keys: `YIELD ... array(...)` for an array PHP folds, `FETCH_DIM_R`, `CAST`, `JMPZ`, `COALESCE` for the rest.
     expect(new ConditionFolding([], [], [])->foldsInCode(firstExpressionOf("<?php\n{$expression};\n")))->toBe($folds);
@@ -401,6 +413,7 @@ it('tells the expressions PHP folds while it compiles them as code, a literal in
     'an array that reads an element, which PHP evaluates ahead' => ['[[1][0]]', true],
     'an array of a ternary' => ['[true ? 1 : 2]', true],
     'an array of a cast, which PHP folds from 8.5 on' => ["[(int) '3']", PHP_VERSION_ID >= 80500],
+    'an array of a cast of NAN, which PHP never folds' => ['[(float) NAN]', false],
     'a variable' => ['$a', false],
     'a ternary' => ["true ? 'a' : 'b'", false],
     'a `??`' => ["null ?? 'n'", false],
