@@ -23,8 +23,9 @@ final class FakeRunner extends RecordingRunner
      * @param array<string, array{0: string, 1: 'small'|'medium'|'large'|'unknown', 2: bool, 3: float, 4: array<string, string>}> $tests what each test hit
      * @param int|null          $interruptedBy a signal that cuts the run short, after the run is saved
      * @param (Closure(): mixed)|null $whileRunning what happens while the tests run, after the run is saved
+     * @param bool              $aborted      whether PHPUnit stopped the run before its last test
      */
-    public function __construct(int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [], private readonly ?int $interruptedBy = null, private readonly ?Closure $whileRunning = null)
+    public function __construct(int $status = 0, private readonly array $hits = [0 => 1, 1 => 1, 2 => 1], private readonly bool $savesRun = true, private readonly array $tests = [], private readonly array $problems = [], private readonly ?int $interruptedBy = null, private readonly ?Closure $whileRunning = null, private readonly bool $aborted = false)
     {
         parent::__construct($status);
     }
@@ -44,7 +45,7 @@ final class FakeRunner extends RecordingRunner
             $order = $directory . '/app/Order.php';
             $probes = [0 => new Probe(7, true, 'Order->total', 7, 11), 1 => new Probe(8, true, 'Order->total', 8, 8), 2 => new Probe(11, false, 'Order->total', 0, 0)];
             new InstrumentationCache($environment['SONDA_CACHE'])->store('order', new InstrumentationResult('<?php', $probes));
-            new Run($environment['SONDA_CACHE'], ['o' => [$order, 'order']], ['o' => $this->hits], testRecords($this->tests), $this->problems)->saveIn($environment['SONDA_OUT']);
+            new Run($environment['SONDA_CACHE'], ['o' => [$order, 'order']], ['o' => $this->hits], testRecords($this->tests), $this->problems, $this->aborted)->saveIn($environment['SONDA_OUT']);
         }
 
         if ($this->whileRunning instanceof Closure) {
@@ -1059,15 +1060,45 @@ it('runs the whole suite and measures the whole project when the map cannot tell
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
     $mapPath = testMapPath($temporaryRoot, $root);
-    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []]]);
 
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
     expect($status)->toBe(0, $output)
-        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.\n")
+        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.\n\nCoverage: ")
         ->and($runner->command)->not->toContain($root . '/tests/OrderTest.php')
         ->and($runner->lists['SONDA_ONLY'])->toBe('[]')
-        ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']]);
+        ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
+});
+
+it('starts no test map from a run that passed with no arguments but finished no test of some test file, saying so', function (int $orderTests, string $unrecorded): void {
+    $root = affectedFakeProject($orderTests);
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    $runner = new FakeRunner(tests: ['OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    [$status, $output] = runTestCommand($runner, $root, new TestOptions(parallel: false), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("The test map does not start from this run: no test of {$unrecorded} finished, so the next --affected runs the whole suite.\n\nCoverage: ")
+        ->and(is_file($mapPath))->toBeFalse();
+})->with([
+    'one test file' => [0, 'tests/OrderTest.php'],
+    'ten test files, named' => [9, 'tests/Order1Test.php, tests/Order2Test.php, tests/Order3Test.php, tests/Order4Test.php, tests/Order5Test.php, tests/Order6Test.php, tests/Order7Test.php, tests/Order8Test.php, tests/Order9Test.php, tests/OrderTest.php'],
+    'more than ten, counted' => [10, '11 test files'],
+]);
+
+it('starts no test map from a run that PHPUnit stopped before its last test, saying so', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    $tests = ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, []], 'OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []]];
+
+    [$status, $output] = runTestCommand(new FakeRunner(tests: $tests, aborted: true), $root, new TestOptions(parallel: false), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("The test map does not start from this run: PHPUnit stopped it before its last test, as the configuration asks, so the next --affected runs the whole suite.\n\nCoverage: ")
+        ->and(is_file($mapPath))->toBeFalse();
 });
 
 it('starts no test map from a run that may have run only some tests, for a later --affected to leave none out', function (TestOptions $options, int $status): void {
@@ -1077,10 +1108,11 @@ it('starts no test map from a run that may have run only some tests, for a later
     file_put_contents($mapPath, 'not serialized');
     $runner = new FakeRunner($status, tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
 
-    runTestCommand($runner, $root, $options, $temporaryRoot);
+    [, $output] = runTestCommand($runner, $root, $options, $temporaryRoot);
 
     expect($runner->calls)->toBe(1)
-        ->and(file_get_contents($mapPath))->toBe('not serialized');
+        ->and(file_get_contents($mapPath))->toBe('not serialized')
+        ->and($output)->not->toContain('The test map does not start');
 })->with([
     'a filter' => [new TestOptions(parallel: false, runnerArguments: ['--filter', 'OrderTest']), 0],
     'a filter with --affected and no map' => [new TestOptions(changed: 'master', parallel: false, affected: true, runnerArguments: ['--filter', 'OrderTest']), 0],
@@ -1097,6 +1129,19 @@ it('adds to a test map there is what a run of some tests ran', function (): void
     runTestCommand($runner, $root, new TestOptions(parallel: false, runnerArguments: ['--filter', 'OrderTest']), $temporaryRoot);
 
     expect(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
+});
+
+it('adds to a test map there is what a passing run of only some test files ran, which PHPUnit stopped, saying nothing of it', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    new TestMap([$root . '/tests/OtherTest.php' => []])->save($mapPath, $root);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]], aborted: true);
+
+    [, $output] = runTestCommand($runner, $root, new TestOptions(parallel: false), $temporaryRoot);
+
+    expect(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
+        ->and($output)->not->toContain('The test map does not start');
 });
 
 it('leaves --affected aside with a floor or with the tests to run given', function (): void {
@@ -1239,12 +1284,12 @@ it('reports only the gaps of what changed, with paths from the root of the repos
 
 it('keeps the test map where --map says, relative to the project', function (): void {
     $root = affectedFakeProject();
-    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []]]);
 
     runTestCommand($runner, $root, TestOptions::parse(['--map=.cache/sonda/tests.map']), TemporaryDirectory::create());
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--map=.cache/sonda/tests.map', '--no-parallel']), TemporaryDirectory::create());
 
-    expect(TestMap::load($root . '/.cache/sonda/tests.map', $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])
+    expect(TestMap::load($root . '/.cache/sonda/tests.map', $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
         ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
 });
 
@@ -1260,7 +1305,7 @@ it('warns and still reports the coverage and the verdict when the test map canno
 
 it('leaves the map out of what changed even when --map reaches it through another path', function (): void {
     $root = affectedFakeProject();
-    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []]]);
 
     runTestCommand($runner, $root, TestOptions::parse(['--map=.cache/sonda/tests.map']), TemporaryDirectory::create());
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--map=tests/../.cache/sonda/tests.map', '--no-parallel']), TemporaryDirectory::create());

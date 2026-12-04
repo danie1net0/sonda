@@ -29,9 +29,29 @@ it('fails with a message where it cannot write a run whole', function (): void {
     expect(fn () => $run->save($directory . '/closed/run.ser'))->toThrow(RuntimeException::class, "The directory {$directory}/closed is not writable.");
 })->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
 
-it('has no tests nor problems unless given', function (): void {
+it('has no tests nor problems unless given, and was not stopped', function (): void {
     expect(new Run('/cache', [], [])->tests)->toEqual(new TestRecords())
-        ->and(new Run('/cache', [], [])->problems)->toBe([]);
+        ->and(new Run('/cache', [], [])->problems)->toBe([])
+        ->and(new Run('/cache', [], [])->aborted)->toBeFalse();
+});
+
+it('takes a suite as stopped when PHPUnit stopped any of its processes', function (bool $first, bool $second): void {
+    $merged = Run::merge([new Run('/cache', [], [], aborted: $first), new Run('/cache', [], [], aborted: $second)]);
+
+    expect($merged->aborted)->toBe($first || $second);
+})->with([
+    'neither' => [false, false],
+    'the first' => [true, false],
+    'the second' => [false, true],
+    'both' => [true, true],
+]);
+
+it('saves and loads whether PHPUnit stopped the run', function (): void {
+    $path = TemporaryDirectory::create() . '/run.ser';
+
+    new Run('/cache', [], [], aborted: true)->save($path);
+
+    expect(Run::load($path)->aborted)->toBeTrue();
 });
 
 it('merges the problems of every process of a suite, each once', function (): void {

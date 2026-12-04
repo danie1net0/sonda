@@ -210,7 +210,7 @@ final class InstrumentingAutoloader
 
     public function run(): Run
     {
-        return new Run($this->cacheDirectory, $this->loadedFiles, Hits::collected(), Hits::tests(), Hits::problems());
+        return new Run($this->cacheDirectory, $this->loadedFiles, Hits::collected(), Hits::tests(), Hits::problems(), Hits::runAborted());
     }
 
     /**

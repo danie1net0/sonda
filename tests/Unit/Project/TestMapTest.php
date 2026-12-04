@@ -186,6 +186,13 @@ it('starts only from a run of the whole suite that passed, and grows from any ru
         ->and($map->learnsFrom(false))->toBeTrue();
 });
 
+it('lists the test files none of whose tests a run recorded, which keep it from starting a map', function (): void {
+    $run = runOfTests(['/tests/BTest.php' => [], '/tests/DTest.php' => []]);
+
+    expect(TestMap::unrecorded($run, ['/tests/ATest.php', '/tests/BTest.php', '/tests/CTest.php', '/tests/DTest.php']))->toBe(['/tests/ATest.php', '/tests/CTest.php'])
+        ->and(TestMap::unrecorded($run, ['/tests/BTest.php', '/tests/DTest.php']))->toBe([]);
+});
+
 it('maps each test file of a run to the source files its tests ran, sorted', function (): void {
     [$firstTest, $secondTest] = existingTestFiles();
 

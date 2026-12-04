@@ -73,6 +73,23 @@ final readonly class TestMap
     }
 
     /**
+     * The test files of the suites none of whose tests a run recorded. A run that leaves one out ran
+     * only some of the tests even when it passed with no arguments for the runner (Pest's `only()`, a
+     * stop of the configuration, `exit(0)` in a test under PHPUnit 11), and starts no map: a later
+     * `--affected` would leave the tests of that file out of those a change affects.
+     *
+     * @param list<string> $testFiles
+     *
+     * @return list<string>
+     */
+    public static function unrecorded(Run $run, array $testFiles): array
+    {
+        $recorded = array_flip(array_column($run->tests->records, 0));
+
+        return array_values(array_filter($testFiles, static fn (string $testFile): bool => ! isset($recorded[$testFile])));
+    }
+
+    /**
      * The map after a run: each test file it ran maps to what it mapped before and what its tests
      * ran now; a test file gone from disk leaves the map. A run tells only what it ran, which may be
      * some of the tests of a file (a filter, a group, a stop at the first failure, a crash): that a

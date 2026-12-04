@@ -19,12 +19,23 @@ dele os testes de cada arquivo de teste executaram: uma rodada do projeto inteir
 que mudou. Uma rodada estreitada só por `--changed` ou `--files` instrumenta só os arquivos deles e
 não ensina nada ao mapa: um teste visto pela primeira vez ali ficaria mapeado só a esses arquivos.
 
-O mapa começa de uma rodada da suíte inteira que passa, sem argumentos para o runner. Uma rodada
-com `--filter`, `--group`, caminhos de teste ou parada na primeira falha, ou uma que falhou, que
-pode ter parado antes do fim, começaria um mapa que conhece só alguns dos testes, e um `--affected`
-depois deixaria os outros de fora: uma rodada dessas deixa sem mapa quem não tem mapa, e o
-`--affected` roda a suíte inteira até uma rodada da suíte inteira passar. Havendo mapa, toda
-rodada que instrumenta o `<source>` inteiro acrescenta a ele, rode o que rodar.
+O mapa começa de uma rodada da suíte inteira que passa, sem argumentos para o runner, que o PHPUnit
+não parou antes do último teste e em que um teste de cada arquivo de teste das suítes terminou. Uma
+rodada com `--filter`, `--group`, caminhos de teste ou parada na primeira falha, ou uma que falhou,
+que pode ter parado antes do fim, começaria um mapa que conhece só alguns dos testes, e um
+`--affected` depois deixaria os outros de fora; e também uma rodada que passa e ainda assim roda só
+alguns deles: uma que um ajuste `stopOn` do `phpunit.xml` para num teste arriscado, num aviso, numa
+notice, numa depreciação, num teste pulado ou incompleto (`stopOnRisky`, `stopOnWarning`...), uma
+que o `only()` do Pest estreita, uma que um teste encerra com `exit(0)` no PHPUnit 11. Uma rodada
+dessas deixa sem mapa quem não tem mapa, e o `--affected` roda a suíte inteira até uma rodada da
+suíte inteira passar. Uma rodada que passa e ainda assim deixa testes de fora diz isso depois dos
+testes:
+
+```
+The test map does not start from this run: no test of tests/Unit/InvoiceTest.php finished, so the next --affected runs the whole suite.
+```
+
+Havendo mapa, toda rodada que instrumenta o `<source>` inteiro acrescenta a ele, rode o que rodar.
 
 Com `--affected`, junto do `--changed` ou do `--files`, o Sonda roda só os
 arquivos de teste que executam o que mudou, mais os arquivos de teste que mudaram. Os testes que
@@ -53,7 +64,7 @@ Os motivos:
 
 | Motivo impresso | Quando |
 |---|---|
-| `this project has no test map yet; a run of the whole suite that passes creates it` | nenhuma rodada da suíte inteira passou ainda sem argumentos para o runner (a primeira rodada, ou só rodadas com `--filter`, `--group`, caminhos de teste, ou que falharam), o arquivo do mapa sumiu ou não pode ser lido, ou ele foi salvo por uma versão mais antiga do Sonda, cujo mapa esta não lê |
+| `this project has no test map yet; a run of the whole suite that passes creates it` | nenhuma rodada da suíte inteira passou ainda sem argumentos para o runner e com todo arquivo de teste rodado (a primeira rodada, ou só rodadas com `--filter`, `--group`, caminhos de teste, que falharam, que o PHPUnit parou antes do último teste, ou em que nenhum teste de algum arquivo de teste terminou), o arquivo do mapa sumiu ou não pode ser lido, ou ele foi salvo por uma versão mais antiga do Sonda, cujo mapa esta não lê |
 | `no known test runs <path>` | mudou um arquivo do `<source>` que nenhum teste conhecido executa: um arquivo novo, ou um nunca executado |
 | `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
 | `<path> changed and is neither a <source> file nor a test` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo |
@@ -67,7 +78,7 @@ Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
   `--affected ignored: the tests to run were given.`
 
 Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
-inteira, que rodou todo arquivo de teste que havia, e cada rodada que instrumenta o `<source>`
+inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cada rodada que instrumenta o `<source>`
 inteiro acrescenta o que os arquivos de teste que rodaram executam, e só tira os arquivos
 de teste que sumiram, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa

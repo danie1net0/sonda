@@ -80,6 +80,9 @@ final class Hits
     /** @var array<string, true> tests whose probes PHPUnit leaves out of its coverage, until they finish (see leaveOut()) */
     private array $leftOut = [];
 
+    /** Whether PHPUnit stopped the run before its last test (see abortRun()). */
+    private bool $runAborted = false;
+
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
     {
@@ -215,6 +218,23 @@ final class Hits
     public static function finishChildProcess(): void
     {
         self::instance()->childProcessRunning = false;
+    }
+
+    /**
+     * Records that PHPUnit stopped the run before its last test, as the configuration asks it to at
+     * the first failure, error, risky test, warning, notice, deprecation, skipped or incomplete test
+     * (`stopOnFailure`, `stopOnRisky`...): the run may pass and still leave tests out, and the test
+     * map does not start from it.
+     */
+    public static function abortRun(): void
+    {
+        self::instance()->runAborted = true;
+    }
+
+    /** Whether PHPUnit stopped the run before its last test (see abortRun()). */
+    public static function runAborted(): bool
+    {
+        return self::instance()->runAborted;
     }
 
     /**

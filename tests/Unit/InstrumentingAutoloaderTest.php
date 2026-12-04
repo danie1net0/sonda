@@ -186,6 +186,13 @@ it('reports a run with the probes collected so far', function (): void {
     expect($run)->toEqual(new Run($directory . '/cache', [], ['abc' => [1 => 1]]));
 });
 
+it('reports a run that PHPUnit stopped before its last test as stopped', function (): void {
+    ['directory' => $directory] = fixtureProject();
+    Hits::abortRun();
+
+    expect(new InstrumentingAutoloader(new Scope([$directory . '/app']), $directory . '/cache', new Instrumenter())->run()->aborted)->toBeTrue();
+});
+
 it('does not take a directory that only shares a prefix with the target as part of it', function (): void {
     ['directory' => $directory, 'namespace' => $namespace, 'loader' => $loader] = fixtureProject();
     mkdir($directory . '/application');

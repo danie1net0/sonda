@@ -177,6 +177,13 @@ The limits found so far; an issue is welcome for any other.
   it, the file is mapped to none, and a change of it runs the whole suite. A later test of the same
   process that also uses only its constants, after another test loaded the file, stays unseen, and
   `--affected` leaves it out when the file changes.
+- **A test file none of whose tests finishes, under `--affected`.** The test map starts only from a
+  run in which a test of every test file of the suites finished. A test file none of whose tests
+  finishes in a run of the whole suite (all in a group the configuration excludes, all skipped by a
+  requirement before they start, an abstract class named like a test) keeps the map from starting,
+  and `--affected` runs the whole suite every time; the run names the file. Under PHPUnit 11, a test
+  that ends the run with `exit(0)` in the last test file to run, after another test of that file
+  finished, lets the map start without the tests that never ran.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of

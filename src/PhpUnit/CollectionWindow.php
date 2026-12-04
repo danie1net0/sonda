@@ -121,6 +121,7 @@ final class CollectionWindow
         $subscribers[] = new FinishRetriedTestSubscriber();
         $subscribers[] = new StartChildProcessSubscriber();
         $subscribers[] = new FinishChildProcessSubscriber();
+        $subscribers[] = new AbortRunSubscriber();
 
         return $subscribers;
     }

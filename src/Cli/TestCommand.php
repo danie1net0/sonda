@@ -9,7 +9,7 @@ use InvalidArgumentException;
 use RuntimeException;
 use Sonda\{ComposerFiles, Filesystem, Run, Scope, Settings};
 use Sonda\Git\{ChangedLines, ChangedPaths, Git};
-use Sonda\Project\{AffectedTests, DirectRequires, IncludedFiles, Runner, SuiteConfiguration, TestConfiguration, TestMap, TestSelection, ViewFolders};
+use Sonda\Project\{AffectedTests, DirectRequires, IncludedFiles, Runner, SuiteConfiguration, TestConfiguration, TestFiles, TestMap, TestSelection, ViewFolders};
 use Sonda\Report\Compat\CoverageApis;
 use Sonda\Report\{ChangeCoverage, CodeQuality, CoverageBuilder, TextSummary, Uncovered, UnparsableFiles};
 use SebastianBergmann\CodeCoverage\CodeCoverage;
@@ -158,10 +158,10 @@ final readonly class TestCommand
         [$run, $coverage, $unparsable] = $measured;
 
         if (! $instrumented->narrowsToFiles()) {
-            // The whole suite ran to its end when the runner got no arguments and passed: a failure may
+            // The whole suite ran to its end only if the runner got no arguments and passed: a failure may
             // have stopped it early, and a crash surely did. The tests --affected chose come only from
             // a map there is, which any run teaches.
-            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0 && $options->runnerArguments === [], $output);
+            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0 && $options->runnerArguments === [], $configuration->testPaths, $output);
         }
 
         $status = $this->report($options, $run, $coverage, $unparsable, $status, $projectRoot, $output);
@@ -271,18 +271,28 @@ final readonly class TestCommand
 
     /**
      * Teaches the map of the tests what the run learned, if the run teaches it anything (see
-     * TestMap::learnsFrom()). A map that cannot be read or saved costs only the speed of the next
-     * `--affected`, which then runs the whole suite: the coverage of this run still holds, so it is
-     * a warning and the command goes on.
+     * TestMap::learnsFrom()). A run that passed with no arguments for the runner may still have run
+     * only some of the tests, which is said: it starts no map. A map that cannot be read or saved
+     * costs only the speed of the next `--affected`, which then runs the whole suite: the coverage of
+     * this run still holds, so it is a warning and the command goes on.
      *
-     * @param resource $output
+     * @param bool                                              $passed    whether the run passed with no arguments for the runner
+     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites
+     * @param resource                                          $output
      */
-    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $wholeSuite, $output): void
+    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $passed, array $testPaths, $output): void
     {
         try {
             $testMap = TestMap::load($mapPath, $projectRoot);
+            $partial = $passed && $testMap->sources === [] ? $this->partialRun($run, $testPaths, $projectRoot) : '';
 
-            if (! $testMap->learnsFrom($wholeSuite)) {
+            if ($partial !== '') {
+                fwrite($output, "The test map does not start from this run: {$partial}, so the next --affected runs the whole suite.\n");
+
+                return;
+            }
+
+            if (! $testMap->learnsFrom($passed)) {
                 return;
             }
 
@@ -290,6 +300,24 @@ final readonly class TestCommand
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
+    }
+
+    /**
+     * Why a run that passed with no arguments for the runner ran only some of the tests, or empty when
+     * it ran them all: PHPUnit stopped it before its last test, or no test of some test file of the
+     * suites finished.
+     *
+     * @param list<array{string, string, string, list<string>}> $testPaths
+     */
+    private function partialRun(Run $run, array $testPaths, string $projectRoot): string
+    {
+        if ($run->aborted) {
+            return 'PHPUnit stopped it before its last test, as the configuration asks';
+        }
+
+        $unrecorded = TestMap::unrecorded($run, TestFiles::in($testPaths));
+
+        return $unrecorded === [] ? '' : 'no test of ' . $this->namedTests($unrecorded, $projectRoot) . ' finished';
     }
 
     /**
@@ -775,7 +803,23 @@ final readonly class TestCommand
             return count($tests) . ' of ' . count(array_unique([...$known, ...$tests])) . ' test files';
         }
 
-        return implode(', ', array_map(static fn (string $test): string => Filesystem::relative($test, $projectRoot), $tests));
+        return $this->relativePaths($tests, $projectRoot);
+    }
+
+    /**
+     * Up to ten test files are named; more only counted.
+     *
+     * @param list<string> $tests
+     */
+    private function namedTests(array $tests, string $projectRoot): string
+    {
+        return count($tests) > 10 ? count($tests) . ' test files' : $this->relativePaths($tests, $projectRoot);
+    }
+
+    /** @param list<string> $paths */
+    private function relativePaths(array $paths, string $projectRoot): string
+    {
+        return implode(', ', array_map(static fn (string $path): string => Filesystem::relative($path, $projectRoot), $paths));
     }
 
     private function summary(CodeCoverage $coverage): string

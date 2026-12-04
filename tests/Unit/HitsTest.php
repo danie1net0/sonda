@@ -102,7 +102,16 @@ it('starts empty', function (): void {
         ->and($default('startedAt'))->toBe(0)
         ->and($default('openForRetriedTest'))->toBeFalse()
         ->and($default('errored'))->toBe([])
-        ->and($default('leftOut'))->toBe([]);
+        ->and($default('leftOut'))->toBe([])
+        ->and($default('runAborted'))->toBeFalse();
+});
+
+it('records that PHPUnit stopped the run before its last test', function (): void {
+    expect(Hits::runAborted())->toBeFalse();
+
+    Hits::abortRun();
+
+    expect(Hits::runAborted())->toBeTrue();
 });
 
 it('keeps the probes each test hit, with its file, size, outcome and duration', function (): void {

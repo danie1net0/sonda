@@ -182,6 +182,13 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   roda a suíte inteira. Um teste posterior do mesmo processo que também usa só as constantes, depois
   que outro teste carregou o arquivo, continua invisível, e o `--affected` o deixa de fora quando o
   arquivo muda.
+- **Um arquivo de teste em que nenhum teste termina, no `--affected`.** O mapa de testes só começa
+  de uma rodada em que um teste de cada arquivo de teste das suítes terminou. Um arquivo de teste em
+  que nenhum teste termina numa rodada da suíte inteira (todos num grupo que a configuração exclui,
+  todos pulados por um requisito antes de começar, uma classe abstrata com nome de teste) impede o
+  mapa de começar, e o `--affected` roda a suíte inteira toda vez; a rodada diz qual é o arquivo. No
+  PHPUnit 11, um teste que encerra a rodada com `exit(0)` no último arquivo de teste a rodar, depois
+  que outro teste desse arquivo terminou, deixa o mapa começar sem os testes que não rodaram.
 - **Memória do relatório.** Depois da suíte, o processo do `sonda` junta as execuções de todos os
   workers e monta o relatório, e uma suíte grande precisa de memória ali também. Ele usa o
   `memory_limit` do `<php><ini>` do `phpunit.xml` quando esse é maior que o dele. Sem um, uma

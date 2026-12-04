@@ -6,8 +6,6 @@ namespace Sonda\Project;
 
 use Sonda\Filesystem;
 
-use function str_starts_with;
-
 /**
  * The test files a change affects, by the test map: those whose tests ran a changed source file,
  * plus the test files that changed. Whatever the map cannot answer for runs the whole suite: a
@@ -55,7 +53,7 @@ final readonly class AffectedTests
         }
 
         foreach (array_diff($changed, $changedSources) as $path) {
-            if (! isset($map->sources[$path]) && ! self::isTest($path, $testPaths)) {
+            if (! isset($map->sources[$path]) && ! TestFiles::contains($path, $testPaths)) {
                 return new self(null, self::unknownChange($path, $projectRoot));
             }
 
@@ -104,30 +102,5 @@ final readonly class AffectedTests
         }
 
         return "{$relative} changed and is neither a <source> file nor a test";
-    }
-
-    /**
-     * Whether a path is a test file of the suites: one they list, or one of their directories holds
-     * with the prefix and the suffix of its test files, outside what its suite excludes.
-     *
-     * @param list<array{string, string, string, list<string>}> $testPaths
-     */
-    private static function isTest(string $path, array $testPaths): bool
-    {
-        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || self::isTestOf($path, ...$testPath));
-    }
-
-    /** @param list<string> $excluded */
-    private static function isTestOf(string $path, string $directory, string $prefix, string $suffix, array $excluded): bool
-    {
-        $isNamedAsTest = str_starts_with(basename($path), $prefix) && str_ends_with($path, $suffix);
-
-        return str_starts_with($path, $directory . '/') && $isNamedAsTest && ! self::isExcluded($path, $excluded);
-    }
-
-    /** @param list<string> $excluded */
-    private static function isExcluded(string $path, array $excluded): bool
-    {
-        return array_any($excluded, static fn (string $exclusion): bool => $path === $exclusion || str_starts_with($path, $exclusion . '/'));
     }
 }
