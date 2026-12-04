@@ -3662,6 +3662,10 @@ it('counts a statement whose code all takes a heredoc or a nowdoc on the line it
     'an echo of a print' => ["echo print <<<EOT\n        p\n        EOT;", 4],
     'a return of a print' => ["return print <<<EOT\n        p\n        EOT;", 4],
     'a return of operators over operators' => ["return -(int) <<<EOT\n        7\n        EOT;", 4],
+    'a return of a silenced heredoc: `BEGIN_SILENCE` on the line of the text' => ["return @<<<EOT\n        s\n        EOT;", 4],
+    'an echo of a silenced heredoc' => ["echo @<<<EOT\n        s\n        EOT;", 4],
+    'a return of an array PHP folds, on the line of its first value' => ["return [<<<EOT\n        a\n        EOT, 2];", 4],
+    'a return of an array PHP folds in an array PHP folds' => ["return [[-<<<EOT\n        7\n        EOT]];", 4],
     'a compound assignment of text on two lines' => ["\$x .= <<<EOT\n        one\n        two\n        EOT;", 4],
     'an empty heredoc' => ["\$x .= <<<EOT\n        EOT;", 4],
     'a compound assignment to a variable named by a literal, which PHP compiles as the variable' => ["\${'x'} .= <<<EOT\n        v\n        EOT;", 4],
@@ -3694,6 +3698,9 @@ it('counts on the line of the keyword a statement whose code does not all take a
     'a cast of a heredoc in an operation' => ["return (int) <<<EOT\n        r\n        EOT . \$x;"],
     'a heredoc in an operation' => ["return <<<EOT\n        r\n        EOT . \$x;"],
     'a literal on the next line' => ["return\n        'r';"],
+    'an array PHP folds whose first value is no heredoc' => ["return [1, <<<EOT\n        a\n        EOT];"],
+    'an array PHP does not fold' => ["return [<<<EOT\n        a\n        EOT, \$x];"],
+    'an empty array' => ['return [];'],
 ]);
 
 it('gives an arrow function that returns a heredoc or a nowdoc no line past its text, where PHP ends the function with a `RETURN null` that never runs', function (string $body): void {
@@ -3704,6 +3711,42 @@ it('gives an arrow function that returns a heredoc or a nowdoc no line past its 
 })->with([
     'a nowdoc' => ["<<<'SQL'"],
     'a cast of a heredoc' => ['(string) <<<SQL'],
+]);
+
+it('gives an arrow function whose expression ends with a heredoc or a nowdoc no line past its text, which PHP compiles what takes it over before', function (string $body, string $closing): void {
+    // PCOV: the line of the closing label not executed, where only the `RETURN null` the function ends with is.
+    [, $probes] = instrumentCode("<?php\n\$query = fn (\$v) => {$body}<<<SQL\n    select 1\n    SQL{$closing};\n");
+    [, $byReference] = instrumentCode("<?php\n\$query = fn &(array &\$v) => {$body}<<<SQL\n    select 1\n    SQL{$closing};\n");
+    $lines = static fn (Probe $probe): array => array_values(array_unique($probe->lines()));
+
+    expect($lines($probes[1]))->not->toContain(4)
+        ->and($lines($byReference[1]))->not->toContain(4);
+})->with([
+    'a concatenation' => ['$v . ', ''],
+    'a `??`' => ['$v ?? ', ''],
+    'a `&&`' => ['$v && ', ''],
+    'an assignment' => ['$v = ', ''],
+    'a compound assignment' => ['$v .= ', ''],
+    'a key' => ['$v[', ']'],
+    'the name of a property' => ['$v->{', '}'],
+    'the name of a property by `?->`' => ['$v?->{', '}'],
+    'the last item of an array' => ['[1, ', ']'],
+    'an array in the last item of an array' => ['[$v, [', ']]'],
+    'a spread array' => ['[...$v, ...[', ']]'],
+    'a negation of an operation' => ['-($v . ', ')'],
+    'a silenced heredoc' => ['@', ''],
+]);
+
+it('keeps the line of the closing label of a heredoc or a nowdoc an arrow function ends with where PHP compiles code on it: a call, a ternary, what comes after', function (string $body, string $closing): void {
+    [, $probes] = instrumentCode("<?php\n\$query = fn (\$v) => {$body}<<<SQL\n    select 1\n    SQL{$closing};\n");
+
+    expect($probes[1]->lines())->toContain(4);
+})->with([
+    'a call' => ['strtoupper(', ')'],
+    'a short ternary' => ['$v ?: ', ''],
+    'a ternary' => ["\$v ? 'a' : ", ''],
+    'a key with a value after it' => ['[', ' => $v]'],
+    'a read after the key' => ['$v[', '][0]'],
 ]);
 
 it('marks the line the text of a heredoc or a nowdoc starts where it ends a match, a ternary or a `??`: PHP gives the value there, and what uses it', function (string $value, int $line): void {

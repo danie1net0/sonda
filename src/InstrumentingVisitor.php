@@ -439,16 +439,38 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The lines of the expression of an arrow function, up to the line PHP gives its value on: past
-     * that of the text of a heredoc or a nowdoc it returns, the closing label holds no code but the
+     * that of the text of a heredoc or a nowdoc it ends with, the closing label holds no code but the
      * `RETURN null` PHP ends the function with, which never runs.
      *
      * @return list<int>
      */
     private function arrowFunctionLines(Expr $expression): array
     {
-        $valueLine = $this->docStringValueLine($expression) ?? $expression->getEndLine();
+        $valueLine = $this->endingDocStringValueLine($expression) ?? $expression->getEndLine();
 
         return array_values(array_filter($this->ownLines($expression), static fn (int $line): bool => $line <= $valueLine));
+    }
+
+    /**
+     * The line of the text of a heredoc or a nowdoc an expression ends with, where PHP compiles what
+     * takes it last, before the closing label: through the right operand of an operation, the value
+     * of an assignment, the key of a read, the name of a property, the value of the last item of an
+     * array, and the unary operators, the casts, `print` and `@` over it. None where PHP compiles
+     * code on the closing label, a call (`DO_ICALL` there) or a ternary, nor where anything else
+     * comes last.
+     */
+    private function endingDocStringValueLine(?Node $node): ?int
+    {
+        return match (true) {
+            $node instanceof BinaryOp => $this->endingDocStringValueLine($node->right),
+            $node instanceof Assign, $node instanceof AssignOp, $node instanceof Cast, $node instanceof UnaryMinus, $node instanceof UnaryPlus,
+            $node instanceof BooleanNot, $node instanceof BitwiseNot, $node instanceof Print_, $node instanceof ErrorSuppress => $this->endingDocStringValueLine($node->expr),
+            $node instanceof ArrayDimFetch => $this->endingDocStringValueLine($node->dim),
+            $node instanceof PropertyFetch, $node instanceof NullsafePropertyFetch => $this->endingDocStringValueLine($node->name),
+            $node instanceof Array_ => $this->endingDocStringValueLine(($node->items[count($node->items) - 1] ?? null)?->value),
+            $this->isDocString($node) => $this->valueLine($node),
+            default => null,
+        };
     }
 
     /**
@@ -500,7 +522,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function returnFromBlock(Expr $expression): void
     {
         $arrow = $this->arrowBefore($expression);
-        $id = $this->expressionProbe($expression, true, $this->ownLines($expression));
+        $id = $this->expressionProbe($expression, true, $this->arrowFunctionLines($expression));
 
         $this->edits[] = Edit::opening($arrow->pos, '{ ' . $this->probeCode($id) . '; return ', 2);
     }
@@ -1844,18 +1866,34 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line PHP gives the value of an expression that comes down to a heredoc or a nowdoc: that of
-     * its text, past the label, through the unary operators, the casts and `print` over it, which PHP
-     * compiles on the line of their operand, or folds into a value it gives there (`CAST`, `MUL` by -1,
-     * `ECHO`, `RETURN int(-7)` on the line of the text). None for any other expression.
+     * its text, past the label, through the unary operators, the casts, `print` and `@` over it, which
+     * PHP compiles on the line of their operand, or folds into a value it gives there (`CAST`, `MUL`
+     * by -1, `ECHO`, `BEGIN_SILENCE`, `RETURN int(-7)` on the line of the text), and an array PHP
+     * folds whose first value comes down to one. None for any other expression.
      */
     private function docStringValueLine(?Expr $expression): ?int
     {
         return match (true) {
             $this->isDocString($expression) => $this->valueLine($expression),
             $expression instanceof Cast, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus, $expression instanceof BooleanNot,
-            $expression instanceof BitwiseNot, $expression instanceof Print_ => $this->docStringValueLine($expression->expr),
+            $expression instanceof BitwiseNot, $expression instanceof Print_, $expression instanceof ErrorSuppress => $this->docStringValueLine($expression->expr),
+            $expression instanceof Array_ => $this->foldedArrayValueLine($expression),
             default => null,
         };
+    }
+
+    /**
+     * An array PHP folds is a value on the line of its first value, its first item being the first
+     * part of it PHP compiles (`RETURN array(...)` there): the line of the text of a heredoc or a
+     * nowdoc that value comes down to. None for an array PHP builds as code, nor for an empty one.
+     */
+    private function foldedArrayValueLine(Array_ $array): ?int
+    {
+        if (! $this->conditionFolding()->foldsInCode($array)) {
+            return null;
+        }
+
+        return $this->docStringValueLine(($array->items[0] ?? null)?->value);
     }
 
     /**
