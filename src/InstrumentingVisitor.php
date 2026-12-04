@@ -239,7 +239,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Finally_ => $this->statementList($node->stmts, true),
             $node instanceof Catch_ => $this->enterCatch($node),
             $node instanceof Coalesce => $this->enterCoalesce($node),
-            $this->isShortCircuit($node) => $this->enterShortCircuit($node),
+            $this->isShortCircuit($node) => $this->enterBooleanShortCircuit($node),
             $node instanceof NullsafeMethodCall,
             $node instanceof NullsafePropertyFetch => $this->enterNullsafe($node),
             $node instanceof InterpolatedString,
@@ -1008,6 +1008,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * An `&&`, an `||`, an `and` or an `or` gives its value on the line its right operand ends, as a
+     * `??` does, where PHP compiles what uses it (see valueUseProbe).
+     */
+    private function enterBooleanShortCircuit(BinaryOp $node): void
+    {
+        $this->valueUseProbe($node, $node->right);
+        $this->enterShortCircuit($node);
+    }
+
+    /**
      * The right operand runs only when the left one does not decide alone: that is one outcome.
      * In strict mode the other one, the left operand deciding alone (short-circuit), is probed
      * too, through a pass-through call around the left operand; not for `??`, whose left side
@@ -1228,13 +1238,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * What uses the value of a ternary or `??` (a return, an argument, an operator, a condition...) is
-     * compiled right after it, on the line its last operand ends, or where it gives the text of a
-     * heredoc or a nowdoc, on the line of that text: that line runs whenever the expression gives a
-     * value, whichever operand is taken, and a line probe there runs right after it, as the one of a
-     * match on its last arm. Not where it is compiled elsewhere (see isValueUsedOn).
+     * What uses the value of a ternary or a short-circuit (a return, an argument, an operator, the
+     * jump of a condition...) is compiled right after it, on the line its last operand ends, or where
+     * it gives the text of a heredoc or a nowdoc, on the line of that text: that line runs whenever
+     * the expression gives a value, whichever operand is taken, and a line probe there runs right
+     * after it, as the one of a match on its last arm. Not where it is compiled elsewhere (see
+     * isValueUsedOn).
      */
-    private function valueUseProbe(Ternary|Coalesce $node, Expr $lastOperand): void
+    private function valueUseProbe(Ternary|BinaryOp $node, Expr $lastOperand): void
     {
         $line = $this->docStringValueLine($lastOperand) ?? $lastOperand->getEndLine();
 

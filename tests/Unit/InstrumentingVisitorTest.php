@@ -1549,8 +1549,8 @@ it('keeps the probes inside a case PHP compares as written', function (): void {
     expect($code)->toBe(expected(<<<'PHP_WRAP'
     <?php
     {p0}switch ($value) {
-        case {o1}$a
-            && {o3}$b{c}{c}:
+        case {o1}{a}$a
+            && {o4}$b{c}{z3}{c}:
             {p2}break;
     }
     PHP_WRAP . "\n"));
@@ -1803,15 +1803,16 @@ it('nests the short-circuit pass-through around a chained left operand and its l
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$valid =
-        {s2:false}{s4:false}{o5}$a !== ''{c}) &&
-        {o3}$b{c}) &&
+        {s2:false}{a}{s5:false}{o6}$a !== ''{c}) &&
+        {o4}$b{c}{z3}) &&
         {o1}$c{c};
     PHP . "\n"))
         ->and($probes[1])->toEqual(new Probe(5, true, '{main}', 5, 5))
         ->and($probes[2])->toEqual(new Probe(null, true, '{main}', 3, 4))
-        ->and($probes[3])->toEqual(new Probe(4, true, '{main}', 4, 4))
-        ->and($probes[4])->toEqual(new Probe(null, true, '{main}', 3, 3))
-        ->and($probes[5])->toEqual(new Probe(3, false, '{main}', 3, 3));
+        ->and($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and($probes[4])->toEqual(new Probe(4, true, '{main}', 4, 4))
+        ->and($probes[5])->toEqual(new Probe(null, true, '{main}', 3, 3))
+        ->and($probes[6])->toEqual(new Probe(3, false, '{main}', 3, 3));
 });
 
 it('probes the leftmost operand when it has a line of its own', function (): void {
@@ -1826,15 +1827,16 @@ it('probes the leftmost operand when it has a line of its own', function (): voi
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$valid =
-        {o3}$a !== ''{c} &&
-        {o2}$b{c} &&
+        {a}{o4}$a !== ''{c} &&
+        {o3}$b{c}{z2} &&
         {o1}$c{c};
     PHP . "\n"))
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(5, true, '{main}', 5, 5),
-            2 => new Probe(4, true, '{main}', 4, 4),
-            3 => new Probe(3, false, '{main}', 3, 3),
+            2 => new Probe(4, false, '{main}', 4, 4),
+            3 => new Probe(4, true, '{main}', 4, 4),
+            4 => new Probe(3, false, '{main}', 3, 3),
         ]);
 });
 
@@ -2280,18 +2282,19 @@ it('probes on the line PHP compiles it on an elseif and a case PHP compares on i
 it('probes a left operand on a line whose only probes are in operands evaluated on some paths', function (): void {
     [$code] = instrumentCode(<<<'PHP'
     <?php
-    $r = [$x && ($c
+    $r = [$y = $x && ($c
         ? 1
         : 2), $a
         || $b];
     PHP . "\n");
 
+    // The value of the assignment is written on the line of its variable: line 4 has no probe of the code around it.
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$r = [$x && ({o1}{a}$c
+    {p0}$r = [$y = $x && ({o1}{a}$c
         ? {o3}1{c}
-        : {o4}2{c}{z2}{c}), {o6}$a{c}
-        || {o5}$b{c}];
+        : {o4}2{c}{z2}{c}), {a}{o7}$a{c}
+        || {o6}$b{c}{z5}];
     PHP . "\n"));
 });
 
@@ -3264,12 +3267,12 @@ it('wraps the code around a match outside the edits the code makes at its start 
     {p0}if ({a}\Sonda\Hits::nullsafe('f', 5, 6, $o)?->f({o7}match ($a) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }{c}, function () {
     {p12}}){z8}) {
     {p3}} else { {p4} }
-    {p1}return {a}{s14:false}g({o15}match ($a) { {o17}1{c} => {o18}'one'{c}, default => {o19}'other'{c} }{c}, function () {
-    {p20}}))
-        && {o13}$b{c}{z16};
-    {p2}return {a}{a}g({o23}match ($a) { {o25}1{c} => {o26}'one'{c}, default => {o27}'other'{c} }{c}, function () {
-    {p28}})
-        ?? {o22}'z'{c}{z21}{z24};
+    {p1}return {a}{a}{s15:false}g({o16}match ($a) { {o18}1{c} => {o19}'one'{c}, default => {o20}'other'{c} }{c}, function () {
+    {p21}}))
+        && {o14}$b{c}{z13}{z17};
+    {p2}return {a}{a}g({o24}match ($a) { {o26}1{c} => {o27}'one'{c}, default => {o28}'other'{c} }{c}, function () {
+    {p29}})
+        ?? {o23}'z'{c}{z22}{z25};
     PHP . "\n"));
 });
 
@@ -3628,13 +3631,44 @@ it('keeps the line of the last arm, and the line a ternary or a `??` ends on, wh
         default => {o5}'b'{c} }{c}{z2} . 'x', ({a}$a
         ? {o7}'x'{c}
         : {o8}'y'{c}{z6}) . 'z', ({a}$b
-        ?? {o10}'y'{c}{z9}) . 'z', {o12}match ($status) {
-        {o13}1{c} => {o14}'a'{c},
-        default => {o15}'b'{c},
+        ?? {o10}'y'{c}{z9}) . 'z', {a}{o13}match ($status) {
+        {o14}1{c} => {o15}'a'{c},
+        default => {o16}'b'{c},
     }{c}
-        && {o11}$c{c}];
+        && {o12}$c{c}{z11}];
     PHP . "\n"));
 });
+
+it('marks the line a multi-line `&&` or `||` ends on whenever it gives a value, where PHP compiles what uses it: the jump of an if, a return', function (bool $strict): void {
+    // php -p: `JMPZ_EX` on line 3, then `IS_SMALLER` and `BOOL` on line 4 and the `JMPZ` of the if there too; PCOV counts line 4 when the left operand decides alone.
+    $source = <<<'PHP'
+    <?php
+    $between = static function ($value) {
+        if ($value > 10
+            && $value < 20) {
+            return 'in';
+        }
+
+        return $value < 0
+            || $value > 9;
+    };
+
+    return $between(2);
+    PHP . "\n";
+    [$code, $probes] = instrumentCode($source, $strict);
+    Hits::$current['t'] = [];
+    $result = runInstrumented($code);
+    $hitLines = array_merge(...array_map(static fn (int $id): array => $probes[$id]->lines(), array_keys(Hits::$current['t'])));
+
+    expect($result)->toBeFalse()
+        ->and($probes)->toContainEqual(new Probe(4, false, '{closure}', 4, 4))
+        ->toContainEqual(new Probe(9, false, '{closure}', 9, 9))
+        ->and($hitLines)->toContain(4, 9)
+        ->and($hitLines)->not->toContain(5);
+})->with([
+    'plain' => false,
+    'strict' => true,
+]);
 
 it('counts a statement whose code all takes a heredoc or a nowdoc on the line its text starts, where PHP gives the literal', function (string $statement, int $line): void {
     // php -p: `RETURN string("ret")`, `ECHO`, `ASSIGN_OP`, `YIELD` on the line after the label.
