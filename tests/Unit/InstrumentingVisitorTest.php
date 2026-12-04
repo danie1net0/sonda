@@ -3708,6 +3708,32 @@ it('counts a statement whose code all takes a heredoc or a nowdoc on the line it
     'a compound assignment to a variable named by literals the parser concatenates' => ["\${'x' . 1 . 2.5} .= <<<EOT\n        v\n        EOT;", 4],
 ]);
 
+it('leaves alone the operands of an array PHP folds while compiling it as code, which give no code, and probes those of one it builds', function (): void {
+    // php -p: `RETURN array(...)` and `YIELD string("b") array(...)`, no JMPZ: the ternary is folded with the array.
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    function f($x) {
+        yield [1 ? 2 : 3] => <<<X
+            b
+            X;
+        yield [true ?: 3, null ?? 4, [1 && 2]];
+        yield [$x ? 2 : 3];
+    }
+    PHP . "\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    function f($x) {
+        {p0}yield [1 ? 2 : 3] => <<<X
+            b
+            X;
+        {p1}yield [true ?: 3, null ?? 4, [1 && 2]];
+        {p2}yield [$x ? {o3}2{c} : {o4}3{c}];
+    }
+    PHP . "\n"))
+        ->and($probes)->toHaveCount(5);
+});
+
 it('counts on the line of the keyword a statement whose code does not all take a heredoc or a nowdoc', function (string $statement): void {
     [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$k) {\n    {$statement}\n}\n");
 

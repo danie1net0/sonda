@@ -296,11 +296,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A node left alone keeps its code as it is: a constant expression, where a probe is not valid,
-     * or code Blade and Livewire write around a template, whose outcomes the template does not decide.
+     * an array PHP folds into a value, or code Blade and Livewire write around a template, whose
+     * outcomes the template does not decide.
      */
     private function isLeftAlone(Node $node): bool
     {
-        return $this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node);
+        return $this->isConstantContext($node) || isset($this->constantExpressions[$node]) || $this->isFoldedArray($node) || $this->isLivewireGuard($node) || isset($this->bookkeeping[$node]) || $this->isBladeDefault($node);
+    }
+
+    /**
+     * PHP folds an array of constant parts into a value even where it compiles it as code, the
+     * operands in it included: a ternary or a `??` there gives no code of its own, no outcome to
+     * probe (`RETURN array(...)`, `YIELD ... array(...)`).
+     */
+    private function isFoldedArray(Node $node): bool
+    {
+        return $node instanceof Array_ && $this->conditionFolding()->foldsInCode($node);
     }
 
     /**
