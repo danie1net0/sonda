@@ -140,3 +140,12 @@ it('runs the whole suite when a file that is not a test was deleted, saying so',
     'configuration' => 'config/app.php',
     'a test support file' => 'tests/Pest.php',
 ]);
+
+it('runs the whole suite for a source file whose code ran outside the tests, though tests are known to run it', function (string $file): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
+    $map = new TestMap($map->sources, ranOutside: [$root . '/' . $file]);
+
+    expect(AffectedTests::of([$root . '/' . $file], $map, $sources, $testPaths, $root))
+        ->toEqual(new AffectedTests(null, "{$file} ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap"))
+        ->and(AffectedTests::of([$root . '/app/Cart.php'], $map, $sources, $testPaths, $root)->tests)->toBe([$root . '/tests/Unit/CartTest.php']);
+})->with(['app/Money.php', 'app/Fresh.php']);

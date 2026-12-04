@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use Sonda\PhpUnit\{CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishChildProcessSubscriber, FinishRetriedTestSubscriber, FinishTestSubscriber, IncompleteTestSubscriber, PreparedSubscriber, RiskyTestSubscriber, SkippedTestSubscriber, StartChildProcessSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
+use Sonda\PhpUnit\{AbortRunSubscriber, CollectionWindow, ErroredTestSubscriber, FailedTestSubscriber, FinishChildProcessSubscriber, FinishRetriedTestSubscriber, FinishTestSubscriber, IncompleteTestSubscriber, PreparedSubscriber, RiskyTestSubscriber, SkippedTestSubscriber, StartChildProcessSubscriber, StartRetriedTestSubscriber, StartTestSubscriber};
 use PHPUnit\Event\Test\{ConsideredRisky, Errored, Failed, Finished, MarkedIncomplete, Prepared, PreparationStarted, Skipped};
 use PHPUnit\Event\TestSuite\{Finished as SuiteFinished, Started};
-use PHPUnit\Event\TestRunner\{ChildProcessFinished, ChildProcessStarted};
+use PHPUnit\Event\TestRunner\{ChildProcessFinished, ChildProcessStarted, ExecutionAborted};
 use PHPUnit\Event\Facade;
 use PHPUnit\Event\Telemetry\HRTime;
 use PHPUnit\Runner\DeprecationCollector\Facade as DeprecationCollector;
@@ -102,6 +102,7 @@ function everySubscriber(): array
     $subscribers[SuiteFinished::class] = [FinishRetriedTestSubscriber::class];
     $subscribers[ChildProcessStarted::class] = [StartChildProcessSubscriber::class];
     $subscribers[ChildProcessFinished::class] = [FinishChildProcessSubscriber::class];
+    $subscribers[ExecutionAborted::class] = [AbortRunSubscriber::class];
 
     return $subscribers;
 }

@@ -80,6 +80,12 @@ final class Hits
     /** @var array<string, true> tests whose probes PHPUnit leaves out of its coverage, until they finish (see leaveOut()) */
     private array $leftOut = [];
 
+    /** Whether PHPUnit stopped the run before its last test (see abortRun()). */
+    private bool $runAborted = false;
+
+    /** @var array<string, true> the files of the scope whose code ran outside the window of a test that finished, by file id (see ranOutsideTests()) */
+    private array $ranOutside = [];
+
     /** What each finished test hit, for the report to say which tests cover a line. */
     public static function tests(): TestRecords
     {
@@ -218,6 +224,23 @@ final class Hits
     }
 
     /**
+     * Records that PHPUnit stopped the run before its last test, as the configuration asks it to at
+     * the first failure, error, risky test, warning, notice, deprecation, skipped or incomplete test
+     * (`stopOnFailure`, `stopOnRisky`...): the run may pass and still leave tests out, and the test
+     * map does not start from it.
+     */
+    public static function abortRun(): void
+    {
+        self::instance()->runAborted = true;
+    }
+
+    /** Whether PHPUnit stopped the run before its last test (see abortRun()). */
+    public static function runAborted(): bool
+    {
+        return self::instance()->runAborted;
+    }
+
+    /**
      * Leaves out of the coverage what a test hit, as PHPUnit does for a test it marks incomplete,
      * skips or considers risky, and for one that covers nothing. The test keeps its record and its
      * probes, for --affected to know what it runs, but no line counts as covered by it.
@@ -330,6 +353,21 @@ final class Hits
     }
 
     /**
+     * The files of the scope whose code ran outside the window of any test that finished: in a
+     * setUpBeforeClass(), a data provider, the bootstrap, after the last test, or in a test that
+     * never finished. No test counts it, as in PHPUnit's coverage, and no test is known to depend on
+     * it, but any test may: the test map runs the whole suite for a change of such a file. A file
+     * only loaded there, no probe of it hit, is left out: Pest's `covers()` loads every class it
+     * names as the test file loads, which would run the whole suite for every change of them.
+     *
+     * @return array<string, true> file id => true
+     */
+    public static function ranOutsideTests(): array
+    {
+        return self::instance()->ranOutside + self::hitInWindow();
+    }
+
+    /**
      * What the run could not measure or read, each in a sentence. A test that started and never
      * finished, one that PHPUnit did not prepare or whose process ended by a fatal error or an exit,
      * leaves the closure of OUT_OF_BACKUP.
@@ -418,9 +456,13 @@ final class Hits
         return $instance;
     }
 
-    /** Opens an empty window, out of PHPUnit's backup of static properties until the test finishes (see OUT_OF_BACKUP). */
+    /**
+     * Opens an empty window, out of PHPUnit's backup of static properties until the test finishes
+     * (see OUT_OF_BACKUP). What the window held ran outside the window of any test that finished.
+     */
     private static function openWindow(): void
     {
+        self::instance()->ranOutside += self::hitInWindow();
         self::emptyWindow();
 
         $outOfBackup = static fn (): null => null;
@@ -430,6 +472,19 @@ final class Hits
         self::$problems[self::OUT_OF_BACKUP] = $outOfBackup;
 
         self::instance()->startedAt = hrtime(true);
+    }
+
+    /**
+     * The files of the scope the current window hit a probe of.
+     *
+     * @return array<string, true> file id => true
+     */
+    private static function hitInWindow(): array
+    {
+        $current = self::$current;
+        unset($current[self::OUT_OF_BACKUP]);
+
+        return array_fill_keys(array_keys(array_filter($current)), true);
     }
 
     /**

@@ -6,12 +6,10 @@ namespace Sonda\Project;
 
 use Sonda\Filesystem;
 
-use function str_starts_with;
-
 /**
  * The test files a change affects, by the test map: those whose tests ran a changed source file,
  * plus the test files that changed. Whatever the map cannot answer for runs the whole suite: a
- * source file no test is known to run (new, or never run), one a known test of which is gone (its
+ * source file whose code ran outside the tests, one no test is known to run (new, or never run), one a known test of which is gone (its
  * new name runs it, unknown to the map), a test support file, and any other file (configuration,
  * routes, migrations, dependencies), since any test may read it, or a file of these deleted, which
  * a test may have read.
@@ -40,12 +38,13 @@ final readonly class AffectedTests
         }
 
         $isSource = array_flip($sourceFiles);
+        $ranOutside = array_flip($map->ranOutside);
         $changedSources = array_filter($changed, static fn (string $path): bool => isset($isSource[$path]));
         $tests = [];
 
         foreach ($changedSources as $source) {
-            $runners = $map->testsOf([$source]);
-            $unknown = self::unknownRunners($source, $runners, $projectRoot);
+            $runners = $map->testsOf($source);
+            $unknown = self::unknownRunners($source, $runners, isset($ranOutside[$source]), $projectRoot);
 
             if ($unknown !== '') {
                 return new self(null, $unknown);
@@ -55,7 +54,7 @@ final readonly class AffectedTests
         }
 
         foreach (array_diff($changed, $changedSources) as $path) {
-            if (! isset($map->sources[$path]) && ! self::isTest($path, $testPaths)) {
+            if (! isset($map->sources[$path]) && ! TestFiles::contains($path, $testPaths)) {
                 return new self(null, self::unknownChange($path, $projectRoot));
             }
 
@@ -71,15 +70,20 @@ final readonly class AffectedTests
     }
 
     /**
-     * Why the map cannot tell the test files that run a source file, or empty when it can: no test
-     * file is known to run it, or one known to is gone, renamed perhaps, with what it ran under a
-     * name the map does not know.
+     * Why the map cannot tell the test files that run a source file, or empty when it can: its code
+     * ran outside any test, where any test may depend on it, no test file is known to run it, or one
+     * known to is gone, renamed perhaps, with what it ran under a name the map does not know.
      *
-     * @param list<string> $runners the test files the map knows run it
+     * @param list<string> $runners    the test files the map knows run it
+     * @param bool         $ranOutside whether its code ran outside any test
      */
-    private static function unknownRunners(string $source, array $runners, string $projectRoot): string
+    private static function unknownRunners(string $source, array $runners, bool $ranOutside, string $projectRoot): string
     {
         $relativeSource = Filesystem::relative($source, $projectRoot);
+
+        if ($ranOutside) {
+            return "{$relativeSource} ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap";
+        }
 
         if ($runners === []) {
             return "no known test runs {$relativeSource}";
@@ -104,30 +108,5 @@ final readonly class AffectedTests
         }
 
         return "{$relative} changed and is neither a <source> file nor a test";
-    }
-
-    /**
-     * Whether a path is a test file of the suites: one they list, or one of their directories holds
-     * with the prefix and the suffix of its test files, outside what its suite excludes.
-     *
-     * @param list<array{string, string, string, list<string>}> $testPaths
-     */
-    private static function isTest(string $path, array $testPaths): bool
-    {
-        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || self::isTestOf($path, ...$testPath));
-    }
-
-    /** @param list<string> $excluded */
-    private static function isTestOf(string $path, string $directory, string $prefix, string $suffix, array $excluded): bool
-    {
-        $isNamedAsTest = str_starts_with(basename($path), $prefix) && str_ends_with($path, $suffix);
-
-        return str_starts_with($path, $directory . '/') && $isNamedAsTest && ! self::isExcluded($path, $excluded);
-    }
-
-    /** @param list<string> $excluded */
-    private static function isExcluded(string $path, array $excluded): bool
-    {
-        return array_any($excluded, static fn (string $exclusion): bool => $path === $exclusion || str_starts_with($path, $exclusion . '/'));
     }
 }

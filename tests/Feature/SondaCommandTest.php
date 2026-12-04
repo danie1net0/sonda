@@ -805,35 +805,35 @@ function committedSondaProject(): string
     return $root;
 }
 
-it('runs only the tests of the changed code once a run has mapped them', function (): void {
+it('runs only the tests of the changed code once a run has mapped them, and the whole suite for code a data provider runs', function (): void {
     $root = committedSondaProject();
-    file_put_contents($root . '/src/Discount.php', str_replace('final class', "/** changed */\nfinal class", (string) file_get_contents($root . '/src/Discount.php')));
+    file_put_contents($root . '/src/Shipping.php', str_replace('final class', "/** changed */\nfinal class", (string) file_get_contents($root . '/src/Shipping.php')));
 
     [$firstStatus, $first] = sonda($root, 'test', '--changed=master', '--affected');
     [$secondStatus, $second] = sonda($root, 'test', '--changed=master', '--affected', '--no-parallel');
-    [$thirdStatus, $third] = sonda($root, 'test', '--files=src/Shipping.php', '--affected');
+    [$thirdStatus, $third] = sonda($root, 'test', '--files=src/Discount.php', '--affected');
 
     expect($firstStatus)->toBe(0, $first)
         ->and($first)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.\n")
         ->toContain('OK (2 tests, 3 assertions)')
         ->and($secondStatus)->toBe(0, $second)
-        ->and($second)->toStartWith("Running only the affected tests: tests/DiscountTest.php\n")
-        ->toContain('OK (1 test, 2 assertions)')
+        ->and($second)->toStartWith("Running only the affected tests: tests/ShippingTest.php\n")
+        ->toContain('OK (1 test, 1 assertion)')
         ->and($thirdStatus)->toBe(1, $third)
-        ->and($third)->toStartWith("Running only the affected tests: tests/ShippingTest.php\n")
-        ->toContain('OK (1 test, 1 assertion)');
+        ->and($third)->toStartWith("Running the whole suite and measuring the whole project: src/Discount.php ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap.\n")
+        ->toContain('OK (2 tests, 3 assertions)');
 });
 
 it('keeps affected selection enabled when runner options have separate values', function (): void {
     $root = committedSondaProject();
     sonda($root, 'test');
-    file_put_contents($root . '/src/Discount.php', str_replace('final class', "/** changed */\nfinal class", (string) file_get_contents($root . '/src/Discount.php')));
+    file_put_contents($root . '/src/Shipping.php', str_replace('final class', "/** changed */\nfinal class", (string) file_get_contents($root . '/src/Shipping.php')));
 
-    [$status, $output] = sonda($root, 'test', '--changed=master', '--affected', '--', '--filter', 'testLargeOrders', '--processes', '2');
+    [$status, $output] = sonda($root, 'test', '--changed=master', '--affected', '--', '--filter', 'testShortDistances', '--processes', '2');
 
     expect($status)->toBe(0, $output)
-        ->and($output)->toStartWith("Running only the affected tests: tests/DiscountTest.php\n")
-        ->toContain('OK (1 test, 2 assertions)');
+        ->and($output)->toStartWith("Running only the affected tests: tests/ShippingTest.php\n")
+        ->toContain('OK (1 test, 1 assertion)');
 });
 
 it('runs the whole suite when a change reaches beyond the source and the tests', function (): void {

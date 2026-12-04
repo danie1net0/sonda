@@ -177,11 +177,22 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
 - **Um teste que usa só as constantes de uma classe já carregada, no `--affected`.** O arquivo de
   uma classe carrega uma vez por processo, e um teste que só lê as constantes dela ou os cases do
   enum não roda nada do código dela: o Sonda vê esse uso só no teste que carrega o arquivo. O mapa
-  guarda esse teste entre os que uma mudança do arquivo roda quando algum teste também roda o
-  código do arquivo; sem teste que o rode, o arquivo não fica mapeado a nenhum, e uma mudança nele
+  guarda esse teste à parte, e uma mudança do arquivo o roda quando algum teste, daquela rodada ou
+  de uma posterior, também roda o código do arquivo; enquanto nenhum teste o roda, uma mudança nele
   roda a suíte inteira. Um teste posterior do mesmo processo que também usa só as constantes, depois
   que outro teste carregou o arquivo, continua invisível, e o `--affected` o deixa de fora quando o
-  arquivo muda.
+  arquivo muda. O mesmo vale para um teste que usa só as constantes de uma classe carregada fora de
+  qualquer teste (no `setUpBeforeClass()`, num data provider, no bootstrap): um arquivo cujo código
+  roda ali faz a suíte inteira rodar quando muda, mas um só carregado ali não, já que o `covers()`
+  do Pest carrega toda classe que nomeia quando o arquivo de teste carrega, e uma mudança em cada uma
+  rodaria a suíte inteira.
+- **Um arquivo de teste em que nenhum teste termina, no `--affected`.** O mapa de testes só começa
+  de uma rodada em que um teste de cada arquivo de teste das suítes terminou. Um arquivo de teste em
+  que nenhum teste termina numa rodada da suíte inteira (todos num grupo que a configuração exclui,
+  todos pulados por um requisito antes de começar, uma classe abstrata com nome de teste) impede o
+  mapa de começar, e o `--affected` roda a suíte inteira toda vez; a rodada diz qual é o arquivo. No
+  PHPUnit 11, um teste que encerra a rodada com `exit(0)` no último arquivo de teste a rodar, depois
+  que outro teste desse arquivo terminou, deixa o mapa começar sem os testes que não rodaram.
 - **Memória do relatório.** Depois da suíte, o processo do `sonda` junta as execuções de todos os
   workers e monta o relatório, e uma suíte grande precisa de memória ali também. Ele usa o
   `memory_limit` do `<php><ini>` do `phpunit.xml` quando esse é maior que o dele. Sem um, uma

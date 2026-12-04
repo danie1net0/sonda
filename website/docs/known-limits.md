@@ -173,10 +173,21 @@ The limits found so far; an issue is welcome for any other.
 - **A test that uses only the constants of a class already loaded, under `--affected`.** A class
   file loads once a process, and a test that only reads its constants or its enum cases runs none
   of its code: Sonda sees such a use only in the test that loads the file. The map keeps that test
-  among those a change of the file runs once a test also runs the file's code; with no test running
-  it, the file is mapped to none, and a change of it runs the whole suite. A later test of the same
+  apart, and a change of the file runs it once a test, of that run or of a later one, also runs the
+  file's code; while no test runs it, a change of it runs the whole suite. A later test of the same
   process that also uses only its constants, after another test loaded the file, stays unseen, and
-  `--affected` leaves it out when the file changes.
+  `--affected` leaves it out when the file changes. So does a test that uses only the constants of a
+  class loaded outside any test (in `setUpBeforeClass()`, a data provider, the bootstrap): a file
+  whose code runs there makes the whole suite run when it changes, but one only loaded there does
+  not, since Pest's `covers()` loads every class it names as the test file loads, and a change of
+  each would run the whole suite.
+- **A test file none of whose tests finishes, under `--affected`.** The test map starts only from a
+  run in which a test of every test file of the suites finished. A test file none of whose tests
+  finishes in a run of the whole suite (all in a group the configuration excludes, all skipped by a
+  requirement before they start, an abstract class named like a test) keeps the map from starting,
+  and `--affected` runs the whole suite every time; the run names the file. Under PHPUnit 11, a test
+  that ends the run with `exit(0)` in the last test file to run, after another test of that file
+  finished, lets the map start without the tests that never ran.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of
