@@ -1101,6 +1101,16 @@ it('starts no test map from a run that PHPUnit stopped before its last test, say
         ->and(is_file($mapPath))->toBeFalse();
 });
 
+it('says that the arguments for the runner choose the tests when the map cannot tell, and not that the whole suite runs', function (): void {
+    $root = affectedFakeProject();
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
+
+    [, $output] = runTestCommand($runner, $root, new TestOptions(files: ['app/Order.php'], parallel: false, affected: true, runnerArguments: ['--filter', 'OrderTest']), TemporaryDirectory::create());
+
+    expect($output)->toStartWith("Running the tests the arguments for the runner select and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.\n")
+        ->and(array_slice($runner->command, -2))->toBe(['--filter', 'OrderTest']);
+});
+
 it('starts no test map from a run that may have run only some tests, for a later --affected to leave none out', function (TestOptions $options, int $status): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();

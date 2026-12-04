@@ -59,6 +59,10 @@ so the map learns. The command states the reason before running:
 Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.
 ```
 
+With arguments for the runner that narrow the run (a `--filter`, a `--group`), the tests they select
+run, and the line begins `Running the tests the arguments for the runner select and measuring the
+whole project:` instead; such a run starts no map.
+
 The reasons:
 
 | Reason printed | When |

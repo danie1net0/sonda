@@ -60,6 +60,10 @@ aprender. O comando diz o motivo antes de rodar:
 Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.
 ```
 
+Com argumentos para o runner que estreitam a rodada (um `--filter`, um `--group`), rodam os testes
+que eles selecionam, e a linha começa com `Running the tests the arguments for the runner select and
+measuring the whole project:`; uma rodada dessas não começa mapa.
+
 Os motivos:
 
 | Motivo impresso | Quando |

@@ -679,8 +679,9 @@ final readonly class TestCommand
     }
 
     /**
-     * The test files `--affected` runs, or null when the map sends the whole suite. With a coverage
-     * floor, or test paths given to the runner, `--affected` stands aside (none).
+     * The test files `--affected` runs, or null when the map sends the whole suite, or what the
+     * arguments for the runner select. With a coverage floor, or test paths given to the runner,
+     * `--affected` stands aside (none).
      *
      * @param resource $output
      *
@@ -697,7 +698,9 @@ final readonly class TestCommand
         $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), $configuration->testPaths, $projectRoot);
 
         if ($affected->tests === null) {
-            fwrite($output, "Running the whole suite and measuring the whole project: {$affected->reason}.\n");
+            // A filter or a group still narrows the run: only the whole project is measured.
+            $running = $options->runnerArguments === [] ? 'Running the whole suite' : 'Running the tests the arguments for the runner select';
+            fwrite($output, "{$running} and measuring the whole project: {$affected->reason}.\n");
 
             return null;
         }
