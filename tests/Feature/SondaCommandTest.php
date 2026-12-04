@@ -896,5 +896,5 @@ it('answers --version, and refuses to test with a message, without HOME and in a
     expect($versionStatus)->toBe(0, $versionOutput)
         ->and($versionOutput)->toStartWith('sonda ')
         ->and($testStatus)->toBe(1, $testOutput)
-        ->and($testOutput)->toBe("Nothing can be created in the directory {$temporary}: Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.\n");
+        ->and($testOutput)->toBe("Nothing can be created in the directory {$temporary}, which belongs to uid " . fileowner($temporary) . ": Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.\n");
 })->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root enters anything');

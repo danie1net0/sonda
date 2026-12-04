@@ -36,10 +36,12 @@ final class Filesystem
         self::ensureDirectory($directory);
 
         $details = new SplFileInfo($directory);
+        $owner = $details->getOwner();
+        $processOwner = self::processOwner($directory);
 
         // The owner before the mode: chmod 700 would not make a directory of another user the process's own.
-        if ($details->getOwner() !== self::processOwner($directory)) {
-            throw new RuntimeException("The directory {$directory} belongs to another user: chown it to the current user, or use a directory of your own.");
+        if ($owner !== $processOwner) {
+            throw new RuntimeException("The directory {$directory} belongs to uid {$owner}, and sonda runs as uid {$processOwner}: use a directory of your own, or chown it to uid {$processOwner} if it is meant to be that user's.");
         }
 
         if (($details->getPerms() & 0o077) !== 0) {
@@ -195,13 +197,26 @@ final class Filesystem
             // "SplFileObject::__construct(<probe>): Failed to open stream: <the system's reason>"
             $reason = substr($runtimeException->getMessage(), strlen("SplFileObject::__construct({$probe}): Failed to open stream: "));
 
-            throw new RuntimeException("Nothing can be created in the directory {$directory}: {$reason}.", $runtimeException->getCode(), previous: $runtimeException);
+            throw new RuntimeException("Nothing can be created in the directory {$directory}" . self::ownership($directory) . ": {$reason}.", $runtimeException->getCode(), previous: $runtimeException);
         }
 
         $owner = $file->getOwner();
         unlink($probe);
 
         return $owner;
+    }
+
+    /**
+     * Whose the path is, for a message, when it is there: a directory where nothing can be created may be
+     * another user's, as one root made in someone's home.
+     */
+    private static function ownership(string $path): string
+    {
+        if (! file_exists($path)) {
+            return '';
+        }
+
+        return ', which belongs to uid ' . new SplFileInfo($path)->getOwner();
     }
 
     /** Whether rename() moved the file, without the warning of a move it could not make: the exception tells. */
