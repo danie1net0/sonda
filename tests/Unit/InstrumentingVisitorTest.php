@@ -2681,20 +2681,20 @@ it('folds the self:: constants of a class in its methods, not in another class, 
             {p0}$inner = new class {
                 public function rate($value)
                 {
-                    {p2}return match ({a}$value{z3}) {
+                    {p2}return {o3}match ($value) {
                         {o4}self::LOW{c} => {o5}'low'{c},
                         {o6}-1{c} => {o7}'none'{c},
-                    };
+                    }{c};
                 }
             };
 
-            {p1}return {a}[{a}match ({a}$value{z8}) {
+            {p1}return {a}[{a}{o8}match ($value) {
                 self::LOW => {o11}'low'{c},
                 -1 => {o12}'none'{c},
-            }{z9}, fn () => {o13}match ({a}$value{z14}) {
+            }{c}{z9}, fn () => {o13}{o14}match ($value) {
                 {o15}self::LOW{c} => {o16}'low'{c},
                 {o17}-1{c} => {o18}'none'{c},
-            }{c}]{z10};
+            }{c}{c}]{z10};
         }
     }
     trait Rated
@@ -2703,10 +2703,10 @@ it('folds the self:: constants of a class in its methods, not in another class, 
 
         public function rate($value)
         {
-            {p19}return match ({a}$value{z20}) {
+            {p19}return {o20}match ($value) {
                 {o21}self::LOW{c} => {o22}'low'{c},
                 {o23}-1{c} => {o24}'none'{c},
-            };
+            }{c};
         }
     }
     PHP_WRAP . "\n"));
@@ -3002,7 +3002,7 @@ it('leaves out of the lines past a match those of the code around the function i
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}$f = g(fn () => {o1}match ({a}$a{z2}) { {o3}1{c} => {o4}1{c}, default => {o5}2{c} }{c},
+    {p0}$f = g(fn () => {o1}{o2}match ($a) { {o3}1{c} => {o4}1{c}, default => {o5}2{c} }{c}{c},
         $b);
     PHP . "\n"));
 });
@@ -3023,7 +3023,7 @@ it('leaves out of the lines past a match those inside nested functions, and of o
     expect($probes[4])->toEqual(new Probe(3, false, '{main}', 3, 3, [6]))
         ->and($probes[5])->toEqual(new Probe(5, false, '{main}', 5, 5))
         ->and(instrumentCode("<?php\nreturn \$c ? g(match (\$a) { 1 => 1, default => 2 },\n    \$a) : 0;\n")[1][5])->toEqual(new Probe(3, false, '{main}', 3, 3))
-        ->and($code)->toContain(expected("{p1}\$y = match ({a}\$a{z11})"))
+        ->and($code)->toContain(expected("{p1}\$y = {o11}match (\$a)"))
         ->and($code)->toContain(expected("{p2}match (\$a) { {o15}1{c} => {o16}1{c}, default => {o17}2{c} };"));
 });
 
@@ -3051,10 +3051,10 @@ it('probes the line a match ends on where a part of the expression around it sta
         {o4}1{c} => {o5}'one'{c},
         default => {o6}'other'{c},
     }{z3} . 'x';
-    {p1}$y = match ({a}$a{z8}) {
+    {p1}$y = {o8}match ($a) {
         {o9}1{c} => {o10}true{c},
         default => {o11}false{c},
-    } && {o7}$b{c};
+    }{c} && {o7}$b{c};
     {p2}$z = {a}match ($a) {
         {o13}1{c} => {o14}'one'{c},
         default => {o15}'other'{c},
@@ -3068,7 +3068,7 @@ it('probes the line a match ends on where a part of the expression around it sta
 it('takes no line of the subject of a match on lines of its own for a line past it', function (): void {
     [$code] = instrumentCode("<?php\nreturn match (\n    \$a\n) {\n    1 => 'x',\n    default => 'y',\n};\n");
 
-    expect($code)->toBe(expected("<?php\n{p0}return match (\n    {a}\$a{z1}\n) {\n    {o2}1{c} => {o3}'x'{c},\n    default => {o4}'y'{c},\n};\n"));
+    expect($code)->toBe(expected("<?php\n{p0}return {o1}match (\n    \$a\n) {\n    {o2}1{c} => {o3}'x'{c},\n    default => {o4}'y'{c},\n}{c};\n"));
 });
 
 it('probes the lines past a match of the expressions an echo goes on with', function (): void {
@@ -3084,11 +3084,11 @@ it('probes the lines past a match of the expressions an echo goes on with', func
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}echo {a}match ({a}$a{z2}) {
+    {p0}echo {a}{o2}match ($a) {
         {o4}1{c} => {o5}'one'{c},
         default => {o6}'other'{c},
-    }{z3}, "\n";
-    {p1}echo {a}match ({a}$a{z7}) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }{z8}
+    }{c}{z3}, "\n";
+    {p1}echo {a}{o7}match ($a) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }{c}{z8}
         , 'z';
     PHP . "\n"))
         ->and($probes[3])->toEqual(new Probe(5, false, '{main}', 5, 5))
@@ -3110,10 +3110,10 @@ it('probes the line past a match where a nested function ends after the code aro
     expect($code)->toBe(expected(<<<'PHP'
     <?php
     {p0}$a = 0;
-    {p1}return {a}implode('', [{a}match ({a}$a{z2}) {
+    {p1}return {a}implode('', [{a}{o2}match ($a) {
         {o5}0{c} => {o6}'zero'{c},
         default => {o7}'other'{c},
-    }{z3}, intdiv(1, $a), function () {
+    }{c}{z3}, intdiv(1, $a), function () {
     {p8}}
     ]){z4};
     PHP . "\n"))
@@ -3176,50 +3176,50 @@ it('probes those lines right after the match where the code around it must stay 
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}foreach ($lists[{a}match ({a}$a{z12}) { {o14}1{c} => {o15}'one'{c}, default => {o16}'other'{c} }{z13}][fn () => {o17}1{c}
+    {p0}foreach ($lists[{a}{o12}match ($a) { {o14}1{c} => {o15}'one'{c}, default => {o16}'other'{c} }{c}{z13}][fn () => {o17}1{c}
         ] as &$value) {
     {p11}}
-    {p1}foreach ({a}$lists[match ({a}$a{z19}) { {o21}1{c} => {o22}'one'{c}, default => {o23}'other'{c} }][fn () => {o24}1{c}
+    {p1}foreach ({a}$lists[{o19}match ($a) { {o21}1{c} => {o22}'one'{c}, default => {o23}'other'{c} }{c}][fn () => {o24}1{c}
         ]{z20} as $value) {
     {p18}}
-    {p2}foreach ($items as $map[{a}match ({a}$a{z26}) { {o28}1{c} => {o29}'one'{c}, default => {o30}'other'{c} }{z27}][fn () => {o31}1{c}
+    {p2}foreach ($items as $map[{a}{o26}match ($a) { {o28}1{c} => {o29}'one'{c}, default => {o30}'other'{c} }{c}{z27}][fn () => {o31}1{c}
         ]) {
     {p25}}
-    {p3}unset($map[{a}match ({a}$a{z32}) { {o34}1{c} => {o35}'one'{c}, default => {o36}'other'{c} }{z33}][fn () => {o37}1{c}
+    {p3}unset($map[{a}{o32}match ($a) { {o34}1{c} => {o35}'one'{c}, default => {o36}'other'{c} }{c}{z33}][fn () => {o37}1{c}
         ]);
-    {p4}return {a}$map[match ({a}$a{z38}) { {o40}1{c} => {o41}'one'{c}, default => {o42}'other'{c} }][fn () => {o43}1{c}
+    {p4}return {a}$map[{o38}match ($a) { {o40}1{c} => {o41}'one'{c}, default => {o42}'other'{c} }{c}][fn () => {o43}1{c}
         ]{z39};
     function &reference(array &$map, $a)
     {
-        {p44}return $map[{a}match ({a}$a{z45}) { {o47}1{c} => {o48}'one'{c}, default => {o49}'other'{c} }{z46}][fn () => {o50}1{c}
+        {p44}return $map[{a}{o45}match ($a) { {o47}1{c} => {o48}'one'{c}, default => {o49}'other'{c} }{c}{z46}][fn () => {o50}1{c}
             ];
     }
     function value(array $map, $a)
     {
-        {p51}static $first = [{a}match ({a}$a{z53}) { {o55}1{c} => {o56}'one'{c}, default => {o57}'other'{c} }{z54}, fn () => {o58}1{c}
+        {p51}static $first = [{a}{o53}match ($a) { {o55}1{c} => {o56}'one'{c}, default => {o57}'other'{c} }{c}{z54}, fn () => {o58}1{c}
             ];
 
-        {p52}return {a}$map[match ({a}$a{z59}) { {o61}1{c} => {o62}'one'{c}, default => {o63}'other'{c} }][fn () => {o64}1{c}
+        {p52}return {a}$map[{o59}match ($a) { {o61}1{c} => {o62}'one'{c}, default => {o63}'other'{c} }{c}][fn () => {o64}1{c}
             ]{z60};
     }
-    {p5}$reference = @function &(array &$map) use ($a) { {p65} return  $map[{a}match ({a}$a{z66}) { {o68}1{c} => {o69}'one'{c}, default => {o70}'other'{c} }{z67}][fn () => {o71}1{c}
+    {p5}$reference = @function &(array &$map) use ($a) { {p65} return  $map[{a}{o66}match ($a) { {o68}1{c} => {o69}'one'{c}, default => {o70}'other'{c} }{c}{z67}][fn () => {o71}1{c}
         ]; };
-    {p6}$value = fn (array $map) => {o72}{a}$map[match ({a}$a{z73}) { {o75}1{c} => {o76}'one'{c}, default => {o77}'other'{c} }][fn () => {o78}1{c}
+    {p6}$value = fn (array $map) => {o72}{a}$map[{o73}match ($a) { {o75}1{c} => {o76}'one'{c}, default => {o77}'other'{c} }{c}][fn () => {o78}1{c}
         ]{z74}{c};
     function generate($a)
     {
-        {p79}yield [{a}match ({a}$a{z81}) { {o83}1{c} => {o84}'one'{c}, default => {o85}'other'{c} }{z82}, fn () => {o86}1{c}
+        {p79}yield [{a}{o81}match ($a) { {o83}1{c} => {o84}'one'{c}, default => {o85}'other'{c} }{c}{z82}, fn () => {o86}1{c}
             ];
-        {p80}yield from [{a}match ({a}$a{z87}) { {o89}1{c} => {o90}'one'{c}, default => {o91}'other'{c} }{z88}, fn () => {o92}1{c}
+        {p80}yield from [{a}{o87}match ($a) { {o89}1{c} => {o90}'one'{c}, default => {o91}'other'{c} }{c}{z88}, fn () => {o92}1{c}
             ];
     }
-    {p7}echo match ({a}$a{z93}) { {o95}1{c} => {o96}'one'{c}, default => {o97}'other'{c} }, {a}implode('', ['x', fn () => {o98}1{c}
+    {p7}echo {o93}match ($a) { {o95}1{c} => {o96}'one'{c}, default => {o97}'other'{c} }{c}, {a}implode('', ['x', fn () => {o98}1{c}
         ]){z94};
-    {p8}echo 'x', {a}implode('', [match ({a}$a{z99}) { {o101}1{c} => {o102}'one'{c}, default => {o103}'other'{c} }, fn () => {o104}1{c}
+    {p8}echo 'x', {a}implode('', [{o99}match ($a) { {o101}1{c} => {o102}'one'{c}, default => {o103}'other'{c} }{c}, fn () => {o104}1{c}
         ]){z100};
-    {p9}throw new Exception({a}match ({a}$a{z105}) { {o107}1{c} => {o108}'one'{c}, default => {o109}'other'{c} }{z106}, fn () => {o110}1{c}
+    {p9}throw new Exception({a}{o105}match ($a) { {o107}1{c} => {o108}'one'{c}, default => {o109}'other'{c} }{c}{z106}, fn () => {o110}1{c}
         );
-    {p10}exit([{a}match ({a}$a{z111}) { {o113}1{c} => {o114}'one'{c}, default => {o115}'other'{c} }{z112}, fn () => {o116}1{c}
+    {p10}exit([{a}{o111}match ($a) { {o113}1{c} => {o114}'one'{c}, default => {o115}'other'{c} }{c}{z112}, fn () => {o116}1{c}
         ]);
     PHP . "\n"));
 });
@@ -3240,13 +3240,13 @@ it('wraps the code around a match outside the edits the code makes at its start 
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}if ({a}\Sonda\Hits::nullsafe('f', 5, 6, $o)?->f(match ({a}$a{z7}) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }, function () {
+    {p0}if ({a}\Sonda\Hits::nullsafe('f', 5, 6, $o)?->f({o7}match ($a) { {o9}1{c} => {o10}'one'{c}, default => {o11}'other'{c} }{c}, function () {
     {p12}}){z8}) {
     {p3}} else { {p4} }
-    {p1}return {a}{s14:false}g(match ({a}$a{z15}) { {o17}1{c} => {o18}'one'{c}, default => {o19}'other'{c} }, function () {
+    {p1}return {a}{s14:false}g({o15}match ($a) { {o17}1{c} => {o18}'one'{c}, default => {o19}'other'{c} }{c}, function () {
     {p20}}))
         && {o13}$b{c}{z16};
-    {p2}return {a}{a}g(match ({a}$a{z23}) { {o25}1{c} => {o26}'one'{c}, default => {o27}'other'{c} }, function () {
+    {p2}return {a}{a}g({o23}match ($a) { {o25}1{c} => {o26}'one'{c}, default => {o27}'other'{c} }{c}, function () {
     {p28}})
         ?? {o22}'z'{c}{z21}{z24};
     PHP . "\n"));
@@ -3329,11 +3329,11 @@ it('probes the line past a match where a nested closure ends, and the one of the
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}g(match ({a}$a{z2}) { {o4}1{c} => {o5}'one'{c}, default => {o6}'other'{c} }, function () {
+    {p0}return {a}g({o2}match ($a) { {o4}1{c} => {o5}'one'{c}, default => {o6}'other'{c} }{c}, function () {
         {p7}return 'f';
     }
     ){z3};
-    {p1}return {a}g(match ({a}$a{z8}) { {o10}1{c} => {o11}'one'{c}, default => {o12}'other'{c} }, fn () =>
+    {p1}return {a}g({o8}match ($a) { {o10}1{c} => {o11}'one'{c}, default => {o12}'other'{c} }{c}, fn () =>
         {o13}'f'{c}
     ){z9};
     PHP . "\n"))
@@ -3358,14 +3358,14 @@ it('probes a line where a nested function ends past a match once, with the part 
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}g({a}match ({a}$a{z3}) { {o6}1{c} => {o7}'one'{c}, default => {o8}'other'{c} }{z4}, function () {
+    {p0}return {a}g({a}{o3}match ($a) { {o6}1{c} => {o7}'one'{c}, default => {o8}'other'{c} }{c}{z4}, function () {
     {p9}}, $b, function () {
     {p10}}
     ){z5};
     {p1}return g(function () {
-    {p11}}, match ({a}$a{z12}) { {o13}1{c} => {o14}'one'{c}, default => {o15}'other'{c} }, $b
+    {p11}}, {o12}match ($a) { {o13}1{c} => {o14}'one'{c}, default => {o15}'other'{c} }{c}, $b
     );
-    {p2}return g({a}match ({a}$a{z16}) { {o18}1{c} => {o19}'one'{c}, default => {o20}'other'{c} }{z17}, new class {
+    {p2}return g({a}{o16}match ($a) { {o18}1{c} => {o19}'one'{c}, default => {o20}'other'{c} }{c}{z17}, new class {
         public function v() { {p21}return 1; }
     }, $b);
     PHP . "\n"))
@@ -3402,10 +3402,10 @@ it('marks the line of the last arm whenever the match runs, where what uses its 
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}echo match ({a}$status{z2}) {
+    {p0}echo {o2}match ($status) {
         {o3}Status::Active{c} => {o4}'success'{c},
         {o5}Status::Suspended{c} => {o6}'danger'{c},
-    };
+    }{c};
     {p1}$none = match ($value) {};
     PHP . "\n"))
         ->and($probes)->toEqual([
@@ -3417,6 +3417,38 @@ it('marks the line of the last arm whenever the match runs, where what uses its 
             5 => new Probe(4, false, '{main}', 4, 4),
             6 => new Probe(4, true, '{main}', 4, 4),
         ]);
+});
+
+it('compares the arms of a match with the variable it is on as it stands then, which an arm may change: the probe of the last arm goes before the match', function (): void {
+    $source = <<<'PHP'
+    <?php
+    $changed = static function (): string {
+        $x = 1;
+
+        return match ($x) {
+            $x++ => 'changed',
+            default => 'kept',
+        };
+    };
+    $byReference = static function (&$x): string {
+        return match ($x) {
+            $x++ => 'post',
+            default => 'other',
+        };
+    };
+    $value = 1;
+
+    echo $changed(), ' ', $byReference($value), $value;
+    PHP . "\n";
+    [$code, $probes] = instrumentCode($source);
+    ob_start();
+    eval('?>' . $source);
+    $original = (string) ob_get_clean();
+
+    expect($original)->toBe('kept other2')
+        ->and(outputOfInstrumented($code))->toBe($original)
+        ->and($code)->toContain(expected("return {o6}match (\$x) {"))
+        ->and($probes[6])->toEqual(new Probe(7, false, '{closure}', 7, 7));
 });
 
 it('keeps the line of the last arm, and the line a ternary ends on, where a pipe takes the value on its left: PHP sends it as an argument on that line', function (): void {
@@ -3436,10 +3468,10 @@ it('keeps the line of the last arm, and the line a ternary ends on, where a pipe
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}match ({a}$a{z2}) {
+    {p0}return {a}{o2}match ($a) {
         {o4}1{c} => {o5}'one'{c},
         default => {o6}'other'{c},
-    }{z3}
+    }{c}{z3}
         |> strtoupper(...);
     {p1}return ({a}$a
         ? {o8}'x'{c}
@@ -3570,15 +3602,15 @@ it('keeps the line of the last arm, and the line a ternary or a `??` ends on, wh
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return [{a}match ({a}$status{z1}) {
+    {p0}return [{a}{o1}match ($status) {
         {o3}1{c} => {o4}'a'{c},
-        default => {o5}'b'{c} }{z2} . 'x', ({a}$a
+        default => {o5}'b'{c} }{c}{z2} . 'x', ({a}$a
         ? {o7}'x'{c}
         : {o8}'y'{c}{z6}) . 'z', ({a}$b
-        ?? {o10}'y'{c}{z9}) . 'z', match ({a}$status{z12}) {
+        ?? {o10}'y'{c}{z9}) . 'z', {o12}match ($status) {
         {o13}1{c} => {o14}'a'{c},
         default => {o15}'b'{c},
-    }
+    }{c}
         && {o11}$c{c}];
     PHP . "\n"));
 });

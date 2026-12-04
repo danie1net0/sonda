@@ -1377,7 +1377,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         // The subject is compared on the lines of the arms.
         $this->markUnusedValue($node->cond);
 
-        $this->lastArmProbe($node);
+        $lastArmProbe = $this->lastArmProbe($node);
 
         // The line of an arm holds its body, already probed: a probe on a condition only makes the line
         // count as run also when the arm is reached but not taken, as a comparison of PHP's own on that
@@ -1389,6 +1389,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->continuationProbe($node);
+        $this->probeBeforeMatch($lastArmProbe, $node);
 
         $comparisons = $this->conditionFolding()->matchComparisons($conditions);
         $lastEvaluated = $this->conditionFolding()->lastEvaluated($conditions, false);
@@ -1408,22 +1409,47 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The end of a match is compiled on the line of its last arm, and what uses its value right after
-     * it: that line runs whenever the match compares its subject, whichever arm is taken.
+     * it: that line runs whenever the match compares its subject, whichever arm is taken. Its probe
+     * goes right after the subject, which a temporary then holds: not a variable of the function,
+     * which PHP compares as it stands at each arm, after an arm before it may have changed it. That
+     * one gives its value without code: the probe goes before the match (see probeBeforeMatch), and
+     * its id comes back.
      */
-    private function lastArmProbe(Match_ $node): void
+    private function lastArmProbe(Match_ $node): ?int
     {
         if ($node->arms === []) {
-            return;
+            return null;
         }
 
         $lastArm = $node->arms[array_key_last($node->arms)];
         $line = $this->docStringValueLine($lastArm->body) ?? $lastArm->getStartLine();
 
         if (! $this->isValueUsedOn($node, $line)) {
+            return null;
+        }
+
+        $id = $this->probe(new Probe($line, false, $this->currentFunction(), $line, $line));
+
+        if ($this->isCompiledVariable($node->cond)) {
+            return $id;
+        }
+
+        $this->wrapAfter($id, $node->cond);
+
+        return null;
+    }
+
+    /**
+     * The probe of the last arm before a match on a variable of the function, inside the probe after
+     * the code around the match, made before it: the later edit at the same place is the inner one.
+     */
+    private function probeBeforeMatch(?int $id, Match_ $node): void
+    {
+        if ($id === null) {
             return;
         }
 
-        $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node->cond);
+        $this->wrap($id, $node);
     }
 
     /**
