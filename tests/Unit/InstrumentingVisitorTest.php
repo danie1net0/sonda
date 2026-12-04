@@ -3830,6 +3830,12 @@ it('gives an arrow function whose expression ends with a heredoc or a nowdoc no 
     'a silenced heredoc' => ['@', ''],
 ]);
 
+it('keeps every line of an arrow function that ends with an empty array, which ends with no heredoc', function (): void {
+    [, $probes] = instrumentCode("<?php\n\$empty = fn () => [\n];\n");
+
+    expect($probes[1]->lines())->toContain(3);
+});
+
 it('keeps the line of the closing label of a heredoc or a nowdoc an arrow function ends with where PHP compiles code on it: a call, a ternary, what comes after', function (string $body, string $closing): void {
     [, $probes] = instrumentCode("<?php\n\$query = fn (\$v) => {$body}<<<SQL\n    select 1\n    SQL{$closing};\n");
 
