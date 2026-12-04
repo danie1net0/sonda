@@ -456,12 +456,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * takes it last, before the closing label: through the right operand of an operation, the value
      * of an assignment, the key of a read, the name of a property, the value of the last item of an
      * array, and the unary operators, the casts, `print` and `@` over it. None where PHP compiles
-     * code on the closing label, a call (`DO_ICALL` there) or a ternary, nor where anything else
+     * code on the closing label, a call (`DO_ICALL` there) or a ternary, nor where the parser folds
+     * a concatenation of literals into a value it gives the line it ends, nor where anything else
      * comes last.
      */
     private function endingDocStringValueLine(?Node $node): ?int
     {
         return match (true) {
+            $node instanceof Concat && $this->conditionFolding()->isLiteral($node) => null,
             $node instanceof BinaryOp => $this->endingDocStringValueLine($node->right),
             $node instanceof Assign, $node instanceof AssignOp, $node instanceof Cast, $node instanceof UnaryMinus, $node instanceof UnaryPlus,
             $node instanceof BooleanNot, $node instanceof BitwiseNot, $node instanceof Print_, $node instanceof ErrorSuppress => $this->endingDocStringValueLine($node->expr),

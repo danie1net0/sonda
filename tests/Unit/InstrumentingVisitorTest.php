@@ -3781,6 +3781,8 @@ it('keeps the line of the closing label of a heredoc or a nowdoc an arrow functi
     'a ternary' => ["\$v ? 'a' : ", ''],
     'a key with a value after it' => ['[', ' => $v]'],
     'a read after the key' => ['$v[', '][0]'],
+    'a concatenation of literals, which the parser of PHP folds to a value on the line it ends' => ["'p' . ", ''],
+    'a value concatenated with such a concatenation' => ["\$v . ('p' . ", ')'],
 ]);
 
 it('marks the line the text of a heredoc or a nowdoc starts where it ends a match, a ternary or a `??`: PHP gives the value there, and what uses it', function (string $value, int $line): void {

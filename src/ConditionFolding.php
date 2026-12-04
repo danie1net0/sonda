@@ -258,6 +258,16 @@ final readonly class ConditionFolding
         return $offsets;
     }
 
+    /** A number or a string as written, or a concatenation of them: the parser gives PHP its value, on its own line. */
+    public function isLiteral(Expr $expression): bool
+    {
+        if ($expression instanceof Concat) {
+            return $this->isLiteral($expression->left) && $this->isLiteral($expression->right);
+        }
+
+        return $expression instanceof Int_ || $expression instanceof Float_ || $expression instanceof String_;
+    }
+
     /**
      * Keeps the keys of the parts of a node PHP folds in place: of the whole node where it folds, of
      * those it folds through otherwise.
@@ -659,16 +669,6 @@ final readonly class ConditionFolding
         }
 
         return $operands;
-    }
-
-    /** A number or a string as written, or a concatenation of them: the parser gives PHP its value, on its own line. */
-    private function isLiteral(Expr $expression): bool
-    {
-        if ($expression instanceof Concat) {
-            return $this->isLiteral($expression->left) && $this->isLiteral($expression->right);
-        }
-
-        return $expression instanceof Int_ || $expression instanceof Float_ || $expression instanceof String_;
     }
 
     /** The value PHP gives while compiling to what the evaluator does not know, if it gives one. */
