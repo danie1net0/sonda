@@ -459,8 +459,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function arrowFunctionLines(Expr $expression): array
     {
         $valueLine = $this->endingDocStringValueLine($expression) ?? $expression->getEndLine();
+        $lines = [];
 
-        return array_values(array_filter($this->ownLines($expression), static fn (int $line): bool => $line <= $valueLine));
+        foreach ($this->ownLines($expression) as $line) {
+            if ($line <= $valueLine) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
     }
 
     /**

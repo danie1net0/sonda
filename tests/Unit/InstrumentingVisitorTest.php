@@ -3827,8 +3827,18 @@ it('gives an arrow function whose expression ends with a heredoc or a nowdoc no 
     'an array in the last item of an array' => ['[$v, [', ']]'],
     'a spread array' => ['[...$v, ...[', ']]'],
     'a negation of an operation' => ['-($v . ', ')'],
+    'a plus over an operation' => ['+($v . ', ')'],
+    'a not over an operation' => ['!($v . ', ')'],
+    'a bitwise not over an operation' => ['~($v . ', ')'],
+    'a print' => ['print $v . ', ''],
     'a silenced heredoc' => ['@', ''],
 ]);
+
+it('gives a short hook the lines its expression runs on whenever it does, without those of the operands evaluated on some paths, as a list', function (): void {
+    [, $probes] = instrumentCode("<?php\nclass A {\n    public int \$x {\n        get => g(\$this->c\n            ? 1\n            : 2,\n            \$this->d);\n    }\n}\n");
+
+    expect($probes[0])->toEqual(new Probe(4, true, '{hook}', 4, 7, [4, 7]));
+});
 
 it('keeps every line of an arrow function that ends with an empty array, which ends with no heredoc', function (): void {
     [, $probes] = instrumentCode("<?php\n\$empty = fn () => [\n];\n");
