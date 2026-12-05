@@ -18,11 +18,15 @@ use function dirname;
  */
 final class WorkDirectory
 {
+    /** What a failure tells to do when no cache under HOME was there to pass over. */
+    private const string SET_A_DIRECTORY = 'For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.';
+
     /**
      * @param array<string, string> $environment
      * @param string                $temporaryDirectory the system's, for when neither XDG_CACHE_HOME nor a usable HOME is there
+     * @param resource              $output             where it says why an existing cache under HOME is passed over
      */
-    public static function default(array $environment, string $temporaryDirectory): string
+    public static function default(array $environment, string $temporaryDirectory, $output): string
     {
         $cacheHome = self::variable($environment, 'XDG_CACHE_HOME');
 
@@ -32,36 +36,58 @@ final class WorkDirectory
 
         // PHP gives the temporary directory without its trailing slash: TMPDIR=/ comes as nothing.
         $temporary = rtrim($temporaryDirectory, '/') ?: '/';
+        $home = $environment['HOME'] ?? '';
 
-        return self::homeCache($environment['HOME'] ?? '', $temporary) ?? self::temporary($temporary);
-    }
-
-    /**
-     * The cache under HOME, none when the process may not keep its own there. A HOME set by the
-     * environment need not be the user's: root under `sudo -E` has another user's, where what it made
-     * would lock that user out of their own cache; `docker run -u` gives `/`. An existing cache the
-     * process cannot use (read-only, open to others) is passed over too, unlike XDG_CACHE_HOME, which
-     * is set on purpose.
-     */
-    private static function homeCache(string $home, string $temporary): ?string
-    {
         // A HOME that is not there is nobody's to make: `HOME=/nonexistent` of a system user would come out whole, root's.
         if (! is_dir($home)) {
-            return null;
+            return self::temporary($temporary, self::SET_A_DIRECTORY);
         }
 
         $cache = self::under($home, '.cache/sonda');
-        $nearest = self::nearestExisting($cache);
+        $existing = file_exists($cache);
 
         try {
-            // Whose it is before anything is made there, not even a probe: a file the process makes in a directory of another user is its own, not theirs.
-            Filesystem::requireOwner($nearest, Filesystem::processUser($temporary));
-            Filesystem::privateDirectory($cache);
-        } catch (RuntimeException) {
-            return null;
+            self::claim($cache, $temporary);
+        } catch (RuntimeException $runtimeException) {
+            return self::instead($existing, $runtimeException->getMessage(), $temporary, $output);
         }
 
         return $cache;
+    }
+
+    /**
+     * Makes the cache under HOME the process's own, or says why the process may not keep its own
+     * there. A HOME set by the environment need not be the user's: root under `sudo -E` has another
+     * user's, where what it made would lock that user out of their own cache; `docker run -u` gives
+     * `/`. An existing cache the process cannot use (read-only, open to others) is passed over too,
+     * unlike XDG_CACHE_HOME, which is set on purpose.
+     *
+     * @throws RuntimeException with the reason
+     */
+    private static function claim(string $cache, string $temporary): void
+    {
+        // Whose it is before anything is made there, not even a probe: a file the process makes in a directory of another user is its own, not theirs.
+        Filesystem::requireOwner(self::nearestExisting($cache), Filesystem::processUser($temporary));
+        Filesystem::privateDirectory($cache);
+    }
+
+    /**
+     * The temporary directory, for the cache under HOME that was passed over. The user hears why only
+     * of a cache that was there, theirs to lose: the work directory, the test map with it, moves.
+     *
+     * @param resource $output
+     */
+    private static function instead(bool $existing, string $reason, string $temporary, $output): string
+    {
+        // A home of another user (`sudo -E`) that has no cache of Sonda is passed over in silence.
+        if (! $existing) {
+            return self::temporary($temporary, self::SET_A_DIRECTORY);
+        }
+
+        $directory = self::temporary($temporary, "Nor can the cache under HOME be used: {$reason}");
+        fwrite($output, "Warning: {$reason} Sonda works in {$directory} instead.\n");
+
+        return $directory;
     }
 
     /** The path itself when it exists, or its nearest parent that does. */
@@ -90,14 +116,16 @@ final class WorkDirectory
      * A directory of the user in the temporary directory, named after the user the process runs as,
      * whose directory privateDirectory() accepts: not the owner of the script, another user's when
      * root runs a sonda installed by someone else.
+     *
+     * @param string $advice what the failure tells to do
      */
-    private static function temporary(string $temporary): string
+    private static function temporary(string $temporary, string $advice): string
     {
         // Where the process can create nothing, it cannot create its directory either.
         try {
             $owner = Filesystem::processOwner($temporary);
         } catch (RuntimeException $runtimeException) {
-            throw new RuntimeException("{$runtimeException->getMessage()} For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.", $runtimeException->getCode(), previous: $runtimeException);
+            throw new RuntimeException("{$runtimeException->getMessage()} {$advice}", $runtimeException->getCode(), previous: $runtimeException);
         }
 
         return self::under($temporary, 'sonda-' . $owner);

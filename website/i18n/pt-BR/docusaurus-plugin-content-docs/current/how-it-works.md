@@ -86,4 +86,9 @@ de cache que pertença a outro usuário ou esteja aberto a outros. O diretório 
    caso: sem `HOME`, com um `HOME` que não existe (`/nonexistent`), ou com um de outro usuário, como o
    `/` que o `docker run -u` dá.
 
+Quando pula um `~/.cache/sonda` existente, o Sonda diz por quê numa linha que começa com `Warning:`
+e nomeia o diretório em que trabalha no lugar. Se nada pode ser criado no diretório temporário
+também, o Sonda para com os dois motivos, e só manda definir `XDG_CACHE_HOME` ou `HOME` quando não
+havia `~/.cache/sonda` para pular.
+
 O mapa de testes do `--affected` fica ali também, a menos que `--map` o mova.

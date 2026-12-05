@@ -126,7 +126,7 @@ final readonly class TestCommand
      */
     private function measureAndJudge(TestOptions $options, TestConfiguration $configuration, SourceSelection $selection, ?array $checkedFiles, string $projectRoot, $output): int
     {
-        $workDirectory = $this->projectWorkDirectory($projectRoot);
+        $workDirectory = $this->projectWorkDirectory($projectRoot, $output);
         $mapPath = $options->map !== null ? Filesystem::absolute($options->map, $projectRoot) : $workDirectory . '/tests.map';
 
         // Null when --affected runs the whole suite: then the whole project is measured, for the map to learn all of it.
@@ -169,10 +169,14 @@ final readonly class TestCommand
         return $this->verdict($options, $coverage, $selection->changes, $checkedFiles, $unparsable, $status, $projectRoot, $output);
     }
 
-    /** The private directory of the project's runs, as the real path php-code-coverage keeps. */
-    private function projectWorkDirectory(string $projectRoot): string
+    /**
+     * The private directory of the project's runs, as the real path php-code-coverage keeps.
+     *
+     * @param resource $output
+     */
+    private function projectWorkDirectory(string $projectRoot, $output): string
     {
-        $workRoot = WorkDirectory::default($this->startEnvironment, sys_get_temp_dir());
+        $workRoot = WorkDirectory::default($this->startEnvironment, sys_get_temp_dir(), $output);
         $workDirectory = $workRoot . '/' . substr(sha1($projectRoot), 0, 12);
         Filesystem::privateDirectory($workRoot);
         Filesystem::privateDirectory($workDirectory);

@@ -83,4 +83,9 @@ owned by another user or open to others. The directory is the first of these:
    case: without `HOME`, with a `HOME` that is not there (`/nonexistent`), or with one of another
    user, such as the `/` that `docker run -u` gives.
 
+When it passes over an existing `~/.cache/sonda`, Sonda says why in a line that starts with
+`Warning:` and names the directory it works in instead. If nothing can be made in the temporary
+directory either, Sonda stops with both reasons, and tells to set `XDG_CACHE_HOME` or `HOME` only
+when there was no `~/.cache/sonda` to pass over.
+
 The test map of `--affected` lives there too, unless `--map` moves it.

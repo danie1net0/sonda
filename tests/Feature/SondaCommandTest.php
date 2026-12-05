@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Fixture\Project\Tests\{DiscountTest, ShippingTest};
-use Sonda\Restart;
+use Sonda\{Filesystem, Restart};
 
 /**
  * A project in its own directory, built from the fixture: the sonda vendor stands in for its
@@ -877,6 +877,24 @@ it('measures a file of the source that a test requires by its path, outside the 
     'in parallel' => [],
     'in series' => ['--no-parallel'],
 ]);
+
+it('says why it passes over an existing cache under HOME, and where it works instead', function (): void {
+    $root = sondaProject();
+    $home = TemporaryDirectory::create();
+    mkdir($home . '/.cache/sonda', 0o755, true);
+    chmod($home . '/.cache/sonda', 0o755);
+    $temporary = TemporaryDirectory::create();
+    $environment = inheritedEnvironment();
+    unset($environment['XDG_CACHE_HOME']);
+    $environment['HOME'] = $home;
+    $environment['TMPDIR'] = $temporary;
+
+    [$status, $output] = commandStatusAndOutput([PHP_BINARY, dirname(__DIR__, 2) . '/bin/sonda', 'test', '--no-parallel'], $root, $environment);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("Warning: The directory {$home}/.cache/sonda is open to other users: chmod 700 on it fixes that. Sonda works in {$temporary}/sonda-" . Filesystem::processOwner($temporary) . " instead.\n")
+        ->and(is_dir($temporary . '/sonda-' . Filesystem::processOwner($temporary)))->toBeTrue();
+});
 
 it('answers --version, and refuses to test with a message, without HOME and in a temporary directory it can create nothing in', function (): void {
     $root = sondaProject();
