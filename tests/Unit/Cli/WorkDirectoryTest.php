@@ -100,7 +100,7 @@ it('makes nothing under a HOME of another user it can write in, taking its own t
     ->skip(file_exists('/tmp/.cache'), 'another program keeps its cache in /tmp')
     ->skip(! is_writable('/tmp'), 'the process cannot write in /tmp');
 
-it('makes nothing, as root, under the HOME of another user, with or without a cache directory there', function (bool $withCacheDirectory): void {
+it('makes nothing, not even a probe, as root, under the HOME of another user, whose directories keep their times', function (bool $withCacheDirectory): void {
     $temporary = TemporaryDirectory::create();
     $home = TemporaryDirectory::create();
     chown($home, 1234);
@@ -108,22 +108,36 @@ it('makes nothing, as root, under the HOME of another user, with or without a ca
     if ($withCacheDirectory) {
         mkdir($home . '/.cache', 0o755);
         chown($home . '/.cache', 1234);
+        touch($home . '/.cache', 1_000_000_000);
     }
 
-    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-0')
-        ->and(file_exists($home . '/.cache/sonda'))->toBeFalse()
-        ->and(file_exists($home . '/.cache'))->toBe($withCacheDirectory);
+    // A file made and removed in a directory leaves its time changed.
+    touch($home, 1_000_000_000);
+
+    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-0');
+
+    clearstatcache();
+
+    expect(file_exists($home . '/.cache/sonda'))->toBeFalse()
+        ->and(file_exists($home . '/.cache'))->toBe($withCacheDirectory)
+        ->and(filemtime($home))->toBe(1_000_000_000)
+        ->and($withCacheDirectory ? filemtime($home . '/.cache') : 1_000_000_000)->toBe(1_000_000_000);
 })->with(['without .cache' => false, 'with .cache' => true])
     ->skip(! function_exists('posix_geteuid') || posix_geteuid() !== 0, 'only root gives a directory away');
 
-it('passes over, as root, the cache under HOME of another user', function (): void {
+it('passes over, as root, the cache under HOME of another user, without a probe in it', function (): void {
     $temporary = TemporaryDirectory::create();
     $home = TemporaryDirectory::create();
     mkdir($home . '/.cache/sonda', 0o700, true);
     chown($home . '/.cache/sonda', 1234);
+    touch($home . '/.cache/sonda', 1_000_000_000);
 
-    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-0')
-        ->and(fileowner($home . '/.cache/sonda'))->toBe(1234);
+    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-0');
+
+    clearstatcache();
+
+    expect(fileowner($home . '/.cache/sonda'))->toBe(1234)
+        ->and(filemtime($home . '/.cache/sonda'))->toBe(1_000_000_000);
 })->skip(! function_exists('posix_geteuid') || posix_geteuid() !== 0, 'only root gives a directory away');
 
 it('passes over a cache under HOME it cannot write in, rather than failing', function (): void {

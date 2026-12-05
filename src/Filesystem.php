@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda;
 
+use Closure;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -35,17 +36,24 @@ final class Filesystem
     {
         self::ensureDirectory($directory);
 
-        $details = new SplFileInfo($directory);
-        $owner = $details->getOwner();
-        $processOwner = self::processOwner($directory);
-
         // The owner before the mode: chmod 700 would not make a directory of another user the process's own.
-        if ($owner !== $processOwner) {
-            throw new RuntimeException("The directory {$directory} belongs to uid {$owner}, and sonda runs as uid {$processOwner}: use a directory of your own, or chown it to uid {$processOwner} if it is meant to be that user's.");
-        }
+        self::requireOwner($directory, self::processOwner($directory));
 
-        if (($details->getPerms() & 0o077) !== 0) {
+        if ((new SplFileInfo($directory)->getPerms() & 0o077) !== 0) {
             throw new RuntimeException("The directory {$directory} is open to other users: chmod 700 on it fixes that.");
+        }
+    }
+
+    /**
+     * Refuses a directory of another user than the one given, naming both: it tells to chown it only
+     * if it is meant to be that user's, as root should not take the cache of someone else.
+     */
+    public static function requireOwner(string $directory, int $user): void
+    {
+        $owner = new SplFileInfo($directory)->getOwner();
+
+        if ($owner !== $user) {
+            throw new RuntimeException("The directory {$directory} belongs to uid {$owner}, and sonda runs as uid {$user}: use a directory of your own, or chown it to uid {$user} if it is meant to be that user's.");
         }
     }
 
@@ -173,6 +181,25 @@ final class Filesystem
 
             throw new RuntimeException("The file {$path} could not be put in place: is it a directory?");
         }
+    }
+
+    /**
+     * The user the process runs as, without creating anything where it need not: posix_geteuid() where
+     * PHP has it, the owner of a file it creates in the temporary directory otherwise (processOwner()).
+     *
+     * @param (Closure(string): bool)|null $exists function_exists(), unless another is given
+     *
+     * @throws RuntimeException when it must create that file and cannot, with the reason the system gives
+     */
+    public static function processUser(string $temporaryDirectory, ?Closure $exists = null): int
+    {
+        $exists ??= function_exists(...);
+
+        if ($exists('posix_geteuid')) {
+            return posix_geteuid();
+        }
+
+        return self::processOwner($temporaryDirectory);
     }
 
     /**

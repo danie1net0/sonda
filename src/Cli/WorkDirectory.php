@@ -6,7 +6,6 @@ namespace Sonda\Cli;
 
 use RuntimeException;
 use Sonda\Filesystem;
-use SplFileInfo;
 
 use function dirname;
 
@@ -31,7 +30,10 @@ final class WorkDirectory
             return self::under($cacheHome, 'sonda');
         }
 
-        return self::homeCache($environment['HOME'] ?? '') ?? self::temporary($temporaryDirectory);
+        // PHP gives the temporary directory without its trailing slash: TMPDIR=/ comes as nothing.
+        $temporary = rtrim($temporaryDirectory, '/') ?: '/';
+
+        return self::homeCache($environment['HOME'] ?? '', $temporary) ?? self::temporary($temporary);
     }
 
     /**
@@ -41,7 +43,7 @@ final class WorkDirectory
      * process cannot use (read-only, open to others) is passed over too, unlike XDG_CACHE_HOME, which
      * is set on purpose.
      */
-    private static function homeCache(string $home): ?string
+    private static function homeCache(string $home, string $temporary): ?string
     {
         // A HOME that is not there is nobody's to make: `HOME=/nonexistent` of a system user would come out whole, root's.
         if (! is_dir($home)) {
@@ -52,11 +54,8 @@ final class WorkDirectory
         $nearest = self::nearestExisting($cache);
 
         try {
-            // Before anything is made there: what the process makes in a directory of another user is its own, not theirs.
-            if (Filesystem::processOwner($nearest) !== new SplFileInfo($nearest)->getOwner()) {
-                return null;
-            }
-
+            // Whose it is before anything is made there, not even a probe: a file the process makes in a directory of another user is its own, not theirs.
+            Filesystem::requireOwner($nearest, Filesystem::processUser($temporary));
             Filesystem::privateDirectory($cache);
         } catch (RuntimeException) {
             return null;
@@ -92,11 +91,8 @@ final class WorkDirectory
      * whose directory privateDirectory() accepts: not the owner of the script, another user's when
      * root runs a sonda installed by someone else.
      */
-    private static function temporary(string $temporaryDirectory): string
+    private static function temporary(string $temporary): string
     {
-        // PHP gives the temporary directory without its trailing slash: TMPDIR=/ comes as nothing.
-        $temporary = rtrim($temporaryDirectory, '/') ?: '/';
-
         // Where the process can create nothing, it cannot create its directory either.
         try {
             $owner = Filesystem::processOwner($temporary);

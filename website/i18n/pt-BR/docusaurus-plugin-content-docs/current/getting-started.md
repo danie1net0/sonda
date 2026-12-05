@@ -96,10 +96,12 @@ de cache que pertença a outro usuário ou esteja aberto a outros. O diretório 
    um que o Sonda não consegue usar o para, com o motivo);
 2. `~/.cache/sonda`, quando `HOME` é um diretório que existe (o Sonda nunca cria o próprio `HOME`), o
    mais próximo de `~/.cache/sonda`, `~/.cache` e `HOME` que existe pertence ao usuário com que o
-   Sonda roda, e `~/.cache/sonda` é, ou pode virar, um diretório privado desse usuário. O root com o
-   `HOME` de outro usuário (`sudo -E`, ou um `sudo` que mantém o `HOME`) não cria nada nessa home, e
-   um `~/.cache/sonda` existente onde o Sonda não grava, ou aberto a outros, é pulado em vez de dar
-   erro;
+   Sonda roda, e `~/.cache/sonda` é, ou pode virar, um diretório privado desse usuário. De quem é
+   esse diretório mais próximo, o Sonda lê pelo dono antes de criar qualquer coisa ali, nem mesmo o
+   arquivo com que testa um diretório: num diretório de outro usuário, não cria nada. Assim o root
+   com o `HOME` de outro usuário (`sudo -E`, ou um `sudo` que mantém o `HOME`) deixa essa home como
+   estava, e um `~/.cache/sonda` existente onde o Sonda não grava, ou aberto a outros, é pulado em
+   vez de dar erro;
 3. `sonda-<uid>` no diretório temporário do sistema (`$TMPDIR`, em geral `/tmp`), em qualquer outro
    caso: sem `HOME`, com um `HOME` que não existe (`/nonexistent`), ou com um de outro usuário, como o
    `/` que o `docker run -u` dá.

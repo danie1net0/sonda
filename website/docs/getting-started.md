@@ -97,8 +97,10 @@ owned by another user or open to others. The directory is the first of these:
    Sonda cannot use stops it, with the reason);
 2. `~/.cache/sonda`, when `HOME` is a directory that is there (Sonda never makes `HOME` itself), the
    nearest of `~/.cache/sonda`, `~/.cache` and `HOME` that is there belongs to the user Sonda runs
-   as, and `~/.cache/sonda` is, or can be made, a private directory of that user's. Root with
-   another user's `HOME` (`sudo -E`, or a `sudo` that keeps `HOME`) makes nothing in that home, and
+   as, and `~/.cache/sonda` is, or can be made, a private directory of that user's. Whose that
+   nearest directory is, Sonda reads from its owner before it makes anything there, not even the
+   file it tries a directory with: in a directory of another user, it makes nothing. So root with
+   another user's `HOME` (`sudo -E`, or a `sudo` that keeps `HOME`) leaves that home as it was, and
    an existing `~/.cache/sonda` that Sonda cannot write in, or that is open to others, is passed
    over rather than an error;
 3. `sonda-<uid>` in the system's temporary directory (`$TMPDIR`, usually `/tmp`), in every other

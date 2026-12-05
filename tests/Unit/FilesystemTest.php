@@ -104,6 +104,41 @@ it('gives the user the process runs as, from a probe it leaves nowhere', functio
         ->and(scandir($directory))->toBe(['.', '..']);
 });
 
+it('gives the user the process runs as without creating anything, where PHP has posix_geteuid()', function (): void {
+    $directory = TemporaryDirectory::create() . '/missing';
+
+    expect(Filesystem::processUser($directory))->toBe(posix_geteuid())
+        ->and(file_exists($directory))->toBeFalse();
+})->skip(! function_exists('posix_geteuid'), 'posix is not installed.');
+
+it('gives the user the process runs as from a file it creates in the temporary directory, without posix_geteuid()', function (): void {
+    $directory = TemporaryDirectory::create();
+    $asked = [];
+    $exists = static function (string $function) use (&$asked): bool {
+        $asked[] = $function;
+
+        return false;
+    };
+
+    expect(Filesystem::processUser($directory, $exists))->toBe(Filesystem::processOwner($directory))
+        ->and($asked)->toBe(['posix_geteuid'])
+        ->and(scandir($directory))->toBe(['.', '..'])
+        ->and(static fn (): int => Filesystem::processUser($directory . '/missing', static fn (): bool => false))
+        ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$directory}/missing: No such file or directory.");
+});
+
+it('accepts a directory of the user given, and refuses one of another, naming both, without creating anything', function (): void {
+    $directory = TemporaryDirectory::create();
+    $owner = (int) fileowner($directory);
+    $other = $owner + 1;
+
+    Filesystem::requireOwner($directory, $owner);
+
+    expect(static fn () => Filesystem::requireOwner($directory, $other))
+        ->toThrow(RuntimeException::class, "The directory {$directory} belongs to uid {$owner}, and sonda runs as uid {$other}: use a directory of your own, or chown it to uid {$other} if it is meant to be that user's.")
+        ->and(scandir($directory))->toBe(['.', '..']);
+});
+
 it('fails, with the reason, for a directory the process can write but not enter, without looking elsewhere and without a warning', function (): void {
     $directory = TemporaryDirectory::create() . '/write-only';
     mkdir($directory, 0o200);
