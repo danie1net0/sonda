@@ -207,6 +207,14 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   The system reaped the process before Sonda could read its exit code: Sonda runs with SIGCHLD ignored, as a parent left it, and without pcntl cannot set it back to its default. Start sonda with SIGCHLD at its default, or with the pcntl and posix extensions of PHP.
   ```
 
+- **ACLs do diretório de cache, no macOS.** O Sonda considera privado o diretório de cache só pelo
+  dono e pelos bits de modo (o usuário com que roda, nada para o grupo e os outros): o PHP não lê
+  ACL, e não há jeito portátil de ler sem rodar `ls -le` a cada verificação. No Linux, uma ACL que
+  deixa outro entrar aparece nos bits do grupo (a máscara dela), e o Sonda recusa o diretório. No
+  macOS, a ACL fica à parte do modo: um diretório de modo 0700 com uma entrada que deixa outro
+  usuário ou grupo (como o `staff`) criar ou apagar arquivos nele, posta com `chmod +a` ou herdada de
+  um diretório acima, é aceito. Mantenha essas entradas longe do diretório de cache e dos
+  diretórios acima dele: o `ls -led` as mostra, e o `chmod -N` as tira.
 - **Requisitos.** PHP 8.4 ou mais novo; PHPUnit 11.5 (Pest 3), 12 (Pest 4) ou 13 (Pest 5) no
   projeto medido. O Sonda usa a fachada de eventos do PHPUnit, que é interna, e o CI roda a suíte nas
   três versões, na mais baixa e na mais recente de cada uma.

@@ -69,9 +69,16 @@ Cache and runs stay outside the project, in a directory private to the user (mod
 instrumented copies run as code, so nobody else may write there. Sonda refuses a cache directory
 owned by another user or open to others. The directory is the first of these:
 
-1. `$XDG_CACHE_HOME/sonda`, when `XDG_CACHE_HOME` is set (used as it is, never skipped);
-2. `~/.cache/sonda`, when `HOME` is set and that directory is there or can be made;
-3. `sonda-<uid>` in the system's temporary directory (`$TMPDIR`, usually `/tmp`): without `HOME`,
-   or with a `HOME` the user cannot write in, such as the `/` that `docker run -u` gives.
+1. `$XDG_CACHE_HOME/sonda`, when `XDG_CACHE_HOME` is set (used as it is, never skipped: one that
+   Sonda cannot use stops it, with the reason);
+2. `~/.cache/sonda`, when `HOME` is a directory that is there (Sonda never makes `HOME` itself), the
+   nearest of `~/.cache/sonda`, `~/.cache` and `HOME` that is there belongs to the user Sonda runs
+   as, and `~/.cache/sonda` is, or can be made, a private directory of that user's. Root with
+   another user's `HOME` (`sudo -E`, or a `sudo` that keeps `HOME`) makes nothing in that home, and
+   an existing `~/.cache/sonda` that Sonda cannot write in, or that is open to others, is passed
+   over rather than an error;
+3. `sonda-<uid>` in the system's temporary directory (`$TMPDIR`, usually `/tmp`), in every other
+   case: without `HOME`, with a `HOME` that is not there (`/nonexistent`), or with one of another
+   user, such as the `/` that `docker run -u` gives.
 
 The test map of `--affected` lives there too, unless `--map` moves it.

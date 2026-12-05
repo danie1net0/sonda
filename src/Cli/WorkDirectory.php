@@ -6,11 +6,16 @@ namespace Sonda\Cli;
 
 use RuntimeException;
 use Sonda\Filesystem;
+use SplFileInfo;
+
+use function dirname;
 
 /**
  * Where sonda keeps the caches and runs of every project: a directory of the current user's own. In
- * order: `$XDG_CACHE_HOME/sonda` when it is set, as it is; `$HOME/.cache/sonda` when HOME is set and
- * that directory is there or can be made; the system's temporary directory otherwise.
+ * order: `$XDG_CACHE_HOME/sonda` when it is set, as it is; `$HOME/.cache/sonda` when HOME is a
+ * directory, the nearest of that cache, `$HOME/.cache` and HOME that is there belongs to the user the
+ * process runs as, and the cache is, or can be made, a private directory of that user's; the system's
+ * temporary directory otherwise.
  */
 final class WorkDirectory
 {
@@ -26,21 +31,48 @@ final class WorkDirectory
             return self::under($cacheHome, 'sonda');
         }
 
-        $home = self::variable($environment, 'HOME');
+        return self::homeCache($environment['HOME'] ?? '') ?? self::temporary($temporaryDirectory);
+    }
 
-        if ($home === null) {
-            return self::temporary($temporaryDirectory);
+    /**
+     * The cache under HOME, none when the process may not keep its own there. A HOME set by the
+     * environment need not be the user's: root under `sudo -E` has another user's, where what it made
+     * would lock that user out of their own cache; `docker run -u` gives `/`. An existing cache the
+     * process cannot use (read-only, open to others) is passed over too, unlike XDG_CACHE_HOME, which
+     * is set on purpose.
+     */
+    private static function homeCache(string $home): ?string
+    {
+        // A HOME that is not there is nobody's to make: `HOME=/nonexistent` of a system user would come out whole, root's.
+        if (! is_dir($home)) {
+            return null;
         }
 
-        $homeCache = self::under($home, '.cache/sonda');
+        $cache = self::under($home, '.cache/sonda');
+        $nearest = self::nearestExisting($cache);
 
-        // A HOME set by the environment need not be the user's: `docker run -u` gives `/`, where the user
-        // makes nothing. The temporary directory serves then, as it does without HOME.
-        if (Filesystem::madeDirectory($homeCache)) {
-            return $homeCache;
+        try {
+            // Before anything is made there: what the process makes in a directory of another user is its own, not theirs.
+            if (Filesystem::processOwner($nearest) !== new SplFileInfo($nearest)->getOwner()) {
+                return null;
+            }
+
+            Filesystem::privateDirectory($cache);
+        } catch (RuntimeException) {
+            return null;
         }
 
-        return self::temporary($temporaryDirectory);
+        return $cache;
+    }
+
+    /** The path itself when it exists, or its nearest parent that does. */
+    private static function nearestExisting(string $path): string
+    {
+        while (! file_exists($path)) {
+            $path = dirname($path);
+        }
+
+        return $path;
     }
 
     /**

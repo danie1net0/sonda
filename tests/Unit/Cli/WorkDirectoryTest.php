@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Cli\WorkDirectory;
+use Sonda\Filesystem;
 
 /**
  * The user this process runs as, as the owner of a file it creates: getmyuid() gives the owner of
@@ -56,7 +57,7 @@ it('takes the temporary directory PHP gives as nothing for TMPDIR=/ as the root'
 
 it('names the root, not nothing, when the process can create nothing in it for TMPDIR=/', function (): void {
     expect(static fn (): string => WorkDirectory::default([], ''))
-        ->toThrow(RuntimeException::class, 'Nothing can be created in the directory /: ');
+        ->toThrow(RuntimeException::class, 'Nothing can be created in the directory /, which belongs to uid 0: ');
 })->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root creates in /');
 
 it('fails, naming the temporary directory and why, when the process can create nothing in it', function (string $slash): void {
@@ -72,6 +73,87 @@ it('fails, naming the temporary directory and why, when the process can create n
         chmod($temporary, 0o700);
     }
 
-    expect($failure?->getMessage())->toBe("Nothing can be created in the directory {$temporary}: Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.")
-        ->and($failure?->getPrevious()?->getMessage())->toBe("Nothing can be created in the directory {$temporary}: Permission denied.");
+    $user = userOfThisProcess();
+
+    expect($failure?->getMessage())->toBe("Nothing can be created in the directory {$temporary}, which belongs to uid {$user}: Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.")
+        ->and($failure?->getPrevious()?->getMessage())->toBe("Nothing can be created in the directory {$temporary}, which belongs to uid {$user}: Permission denied.");
 })->with(['without a trailing slash' => '', 'with a trailing slash' => '/'])->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root enters anything');
+
+it('makes nothing under a HOME that is not there, not even HOME itself', function (): void {
+    $temporary = TemporaryDirectory::create();
+    $home = $temporary . '/missing/home';
+
+    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-' . userOfThisProcess())
+        ->and(scandir($temporary))->toBe(['.', '..']);
+});
+
+it('makes nothing under a HOME of another user it can write in, taking its own temporary directory', function (): void {
+    $temporary = TemporaryDirectory::create();
+
+    try {
+        expect(WorkDirectory::default(['HOME' => '/tmp'], $temporary))->toBe($temporary . '/sonda-' . userOfThisProcess())
+            ->and(file_exists('/tmp/.cache'))->toBeFalse();
+    } finally {
+        Filesystem::removeDirectory('/tmp/.cache');
+    }
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root owns /tmp')
+    ->skip(file_exists('/tmp/.cache'), 'another program keeps its cache in /tmp')
+    ->skip(! is_writable('/tmp'), 'the process cannot write in /tmp');
+
+it('makes nothing, as root, under the HOME of another user, with or without a cache directory there', function (bool $withCacheDirectory): void {
+    $temporary = TemporaryDirectory::create();
+    $home = TemporaryDirectory::create();
+    chown($home, 1234);
+
+    if ($withCacheDirectory) {
+        mkdir($home . '/.cache', 0o755);
+        chown($home . '/.cache', 1234);
+    }
+
+    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-0')
+        ->and(file_exists($home . '/.cache/sonda'))->toBeFalse()
+        ->and(file_exists($home . '/.cache'))->toBe($withCacheDirectory);
+})->with(['without .cache' => false, 'with .cache' => true])
+    ->skip(! function_exists('posix_geteuid') || posix_geteuid() !== 0, 'only root gives a directory away');
+
+it('passes over, as root, the cache under HOME of another user', function (): void {
+    $temporary = TemporaryDirectory::create();
+    $home = TemporaryDirectory::create();
+    mkdir($home . '/.cache/sonda', 0o700, true);
+    chown($home . '/.cache/sonda', 1234);
+
+    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-0')
+        ->and(fileowner($home . '/.cache/sonda'))->toBe(1234);
+})->skip(! function_exists('posix_geteuid') || posix_geteuid() !== 0, 'only root gives a directory away');
+
+it('passes over a cache under HOME it cannot write in, rather than failing', function (): void {
+    $temporary = TemporaryDirectory::create();
+    $home = TemporaryDirectory::create();
+    mkdir($home . '/.cache/sonda', 0o700, true);
+    chmod($home . '/.cache/sonda', 0o500);
+
+    try {
+        expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-' . userOfThisProcess())
+            ->and(scandir($home . '/.cache/sonda'))->toBe(['.', '..']);
+    } finally {
+        chmod($home . '/.cache/sonda', 0o700);
+    }
+})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
+
+it('passes over a cache under HOME open to other users, rather than failing', function (): void {
+    $temporary = TemporaryDirectory::create();
+    $home = TemporaryDirectory::create();
+    mkdir($home . '/.cache/sonda', 0o700, true);
+    chmod($home . '/.cache/sonda', 0o755);
+
+    expect(WorkDirectory::default(['HOME' => $home], $temporary))->toBe($temporary . '/sonda-' . userOfThisProcess())
+        ->and(fileperms($home . '/.cache/sonda') & 0o777)->toBe(0o755);
+});
+
+it('takes the cache under HOME made under a .cache directory of its own', function (): void {
+    $home = TemporaryDirectory::create();
+    mkdir($home . '/.cache', 0o755);
+
+    expect(WorkDirectory::default(['HOME' => $home], '/tmp'))->toBe($home . '/.cache/sonda')
+        ->and(fileperms($home . '/.cache/sonda') & 0o777)->toBe(0o700);
+});

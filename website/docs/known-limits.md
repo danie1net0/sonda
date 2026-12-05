@@ -201,6 +201,14 @@ The limits found so far; an issue is welcome for any other.
   The system reaped the process before Sonda could read its exit code: Sonda runs with SIGCHLD ignored, as a parent left it, and without pcntl cannot set it back to its default. Start sonda with SIGCHLD at its default, or with the pcntl and posix extensions of PHP.
   ```
 
+- **ACLs of the cache directory, on macOS.** Sonda takes its cache directory as private by its
+  owner and its mode bits alone (the user it runs as, nothing for the group and others): PHP reads
+  no ACL, and there is no portable way to without running `ls -le` at each check. On Linux an ACL
+  that lets anyone else in shows in the group bits (its mask), and Sonda refuses the directory. On
+  macOS an ACL stands apart from the mode: a directory of mode 0700 with an entry that lets another
+  user or group (such as `staff`) add or delete files in it, set with `chmod +a` or inherited from
+  a parent, is accepted. Keep such entries off the cache directory and its parents: `ls -led` shows
+  them, and `chmod -N` takes them off.
 - **Requirements.** PHP 8.4 or newer; PHPUnit 11.5 (Pest 3), 12 (Pest 4) or 13 (Pest 5) in the
   measured project. Sonda uses PHPUnit's event facade, which is internal, and CI runs the suite on
   the three versions, on the lowest and on the latest of each.
