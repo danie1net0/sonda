@@ -182,12 +182,19 @@ The limits found so far; an issue is welcome for any other.
   not, since Pest's `covers()` loads every class it names as the test file loads, and a change of
   each would run the whole suite.
 - **A test file none of whose tests finishes, under `--affected`.** The test map starts only from a
-  run in which a test of every test file of the suites finished. A test file none of whose tests
-  finishes in a run of the whole suite (all in a group the configuration excludes, all skipped by a
-  requirement before they start, an abstract class named like a test) keeps the map from starting,
-  and `--affected` runs the whole suite every time; the run names the file. Under PHPUnit 11, a test
-  that ends the run with `exit(0)` in the last test file to run, after another test of that file
-  finished, lets the map start without the tests that never ran.
+  run in which a test of every test file of the suites PHPUnit runs with no arguments finished,
+  among the files that declare tests. A test file none of whose tests finishes in a run of the whole
+  suite (all in a group the configuration excludes, all skipped by a requirement before they start,
+  all under a directory whose `phpVersion` the PHP of the tests does not meet) keeps the map from
+  starting, and `--affected` runs the whole suite every time; the run names the file. Under PHPUnit
+  11, a test that ends the run with `exit(0)` in the last test file to run, after another test of
+  that file finished, lets the map start without the tests that never ran.
+- **A test file that uses another test file in other ways, under `--affected`.** The map knows that
+  a test file depends on another when its test class extends a class of that file, uses a trait of
+  it, or takes data from a data provider of a class of it (`#[DataProviderExternal]`), and a change
+  of that file runs it. A test that only calls a helper of the class of another test file, or
+  depends on a test of another class (`#[DependsExternal]`), does not run when only that file
+  changes.
 - **Memory of the report.** After the suite, the `sonda` process merges the runs of every worker
   and builds the report, and a large suite needs memory there too. It takes the `memory_limit` of
   `<php><ini>` in `phpunit.xml` when that is higher than its own. Without one, a suite of
