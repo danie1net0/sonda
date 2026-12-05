@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use SebastianBergmann\FileIterator\Facade;
 use Sonda\Project\TestFiles;
 
 /** A directory with the files given, made empty, under a fresh temporary root, which it gives. */
@@ -39,6 +40,49 @@ it('leaves out what a suite excludes, a directory or a file', function (): void 
     $testPaths = [[$root . '/tests', '', 'Test.php', [$root . '/tests/Legacy', $root . '/tests/OldTest.php']]];
 
     expect(TestFiles::in($testPaths))->toBe([$root . '/tests/OrderTest.php']);
+});
+
+it('leaves out the test files under a hidden directory, as PHPUnit does', function (): void {
+    $root = directoryWithFiles('tests/Unit/OrderTest.php', 'tests/Unit/.old/OldOrderTest.php', 'tests/Unit/.old/Deep/OlderOrderTest.php');
+
+    expect(TestFiles::in([[$root . '/tests', '', 'Test.php', []]]))->toBe([$root . '/tests/Unit/OrderTest.php']);
+});
+
+it('lists the test files under a linked directory by their real paths, the ones PHP names them by once loaded', function (): void {
+    $root = directoryWithFiles('tests/OrderTest.php', 'shared/CartTest.php');
+    symlink($root . '/shared', $root . '/tests/Shared');
+
+    expect(TestFiles::in([[$root . '/tests', '', 'Test.php', []]]))->toBe([$root . '/shared/CartTest.php', $root . '/tests/OrderTest.php']);
+});
+
+/**
+ * What a listing of files gives, or the class of what it throws.
+ *
+ * @param Closure(): list<string> $listing
+ *
+ * @return list<string>|string
+ */
+function listingOutcome(Closure $listing): array|string
+{
+    try {
+        return $listing();
+    } catch (UnexpectedValueException $unexpectedValueException) {
+        return $unexpectedValueException::class;
+    }
+}
+
+it('treats a directory that cannot be read as the file iterator of the PHPUnit of the project does', function (): void {
+    $root = directoryWithFiles('tests/OrderTest.php', 'tests/Locked/CartTest.php');
+    chmod($root . '/tests/Locked', 0o000);
+
+    try {
+        $listed = listingOutcome(static fn (): array => TestFiles::in([[$root . '/tests', '', 'Test.php', []]]));
+        $listedByPhpUnit = listingOutcome(static fn (): array => new Facade()->getFilesAsArray($root . '/tests', 'Test.php'));
+    } finally {
+        chmod($root . '/tests/Locked', 0o755);
+    }
+
+    expect($listed)->toBe($listedByPhpUnit);
 });
 
 it('lists none for no suite', function (): void {

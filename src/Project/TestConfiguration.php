@@ -17,17 +17,18 @@ use function dirname, in_array, strpos, substr, trim;
  * directory of `<source>` is its path, its prefix, its suffix, and whether it counts for the coverage.
  *
  * @phpstan-type Directory array{non-empty-string, string, non-empty-string, bool}
+ * @phpstan-type TestPath array{non-empty-string, string, string, list<non-empty-string>}
  */
 final readonly class TestConfiguration
 {
     /**
      * @param list<string> $sourceDirectories the directories of `<source><include>` that count for the coverage, patterns expanded, those that exist
      * @param list<string> $excludedPaths     the directories and files `<source><exclude>` leaves out whole, whatever their names
-     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites, as real paths, each with the prefix and the suffix of its test files and the real paths its suite excludes (none for a file)
+     * @param list<TestPath> $testPaths the directories and files of the test suites, as real paths, each with the prefix and the suffix of its test files and the real paths its suite excludes (none for a file)
      * @param string|null  $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
      * @param list<string> $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
      * @param list<string> $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
-     * @param list<array{string, string, string, list<string>}> $defaultTestPaths the directories and files of the suites PHPUnit runs with no arguments, as $testPaths: those `defaultTestSuite` names, or all
+     * @param list<TestPath> $defaultTestPaths the directories and files of the suites PHPUnit runs with no arguments, as $testPaths: those `defaultTestSuite` names, or all
      */
     public function __construct(
         public string $path,
@@ -290,7 +291,7 @@ final readonly class TestConfiguration
      *
      * @param array<int, string> $suiteNames the suites to read, by name, or none for all of them
      *
-     * @return list<array{string, string, string, list<string>}>
+     * @return list<TestPath>
      */
     private static function testPaths(SimpleXMLElement $xml, string $base, array $suiteNames): array
     {
@@ -324,7 +325,7 @@ final readonly class TestConfiguration
      * The directories and files of one test suite. What it excludes applies to its directories, not
      * to the files it lists, as in PHPUnit.
      *
-     * @return list<array{string, string, string, list<string>}>
+     * @return list<TestPath>
      */
     private static function suiteTestPaths(SimpleXMLElement $suite, string $base): array
     {
@@ -355,7 +356,7 @@ final readonly class TestConfiguration
      * pattern matches, or the path itself, a file; none when nothing is there. An empty one, which
      * PHPUnit passes over, would be the directory of the configuration.
      *
-     * @return list<string>
+     * @return list<non-empty-string>
      */
     private static function suiteExclusions(SimpleXMLElement $suite, string $base): array
     {

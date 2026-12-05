@@ -98,7 +98,11 @@ final class Filesystem
         rmdir($directory);
     }
 
-    /** The real path of something that exists: realpath() gives false for what is gone, which stops here. */
+    /**
+     * The real path of something that exists: realpath() gives false for what is gone, which stops here.
+     *
+     * @return non-empty-string
+     */
     public static function realPath(string $path): string
     {
         $realPath = realpath($path);

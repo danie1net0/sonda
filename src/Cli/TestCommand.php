@@ -25,6 +25,7 @@ use function dirname, implode, str_starts_with, substr, trim;
  * and the methods they touch; in a new file or one named in `--files=`, the whole file.
  *
  * @phpstan-import-type Gaps from Uncovered
+ * @phpstan-import-type TestPath from TestConfiguration
  */
 final readonly class TestCommand
 {
@@ -277,7 +278,7 @@ final readonly class TestCommand
      * this run still holds, so it is a warning and the command goes on.
      *
      * @param bool                                              $passed    whether the run passed with no arguments for the runner
-     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the suites PHPUnit runs with no arguments
+     * @param list<TestPath> $testPaths the directories and files of the suites PHPUnit runs with no arguments
      * @param resource                                          $output
      */
     private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $passed, array $testPaths, $output): void
@@ -307,7 +308,7 @@ final readonly class TestCommand
      * it ran them all: PHPUnit stopped it before its last test, or no test of some test file of the
      * suites finished.
      *
-     * @param list<array{string, string, string, list<string>}> $testPaths
+     * @param list<TestPath> $testPaths
      */
     private function partialRun(Run $run, array $testPaths, string $projectRoot): string
     {

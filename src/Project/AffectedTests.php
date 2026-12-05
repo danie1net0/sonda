@@ -13,6 +13,8 @@ use Sonda\Filesystem;
  * new name runs it, unknown to the map), a test support file, and any other file (configuration,
  * routes, migrations, dependencies), since any test may read it, or a file of these deleted, which
  * a test may have read.
+ *
+ * @phpstan-import-type TestPath from TestConfiguration
  */
 final readonly class AffectedTests
 {
@@ -29,7 +31,7 @@ final readonly class AffectedTests
     /**
      * @param list<string>                $changed     every changed path, deleted ones included, as real paths
      * @param list<string>                $sourceFiles every source file of the project
-     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites, as TestConfiguration reads them
+     * @param list<TestPath> $testPaths the directories and files of the test suites, as TestConfiguration reads them
      */
     public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths, string $projectRoot): self
     {
