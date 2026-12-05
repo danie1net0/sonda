@@ -161,7 +161,7 @@ final readonly class TestCommand
             // The whole suite ran to its end only if the runner got no arguments and passed: a failure may
             // have stopped it early, and a crash surely did. The tests --affected chose come only from
             // a map there is, which any run teaches.
-            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0 && $options->runnerArguments === [], $configuration->testPaths, $output);
+            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0 && $options->runnerArguments === [], $configuration->defaultTestPaths, $output);
         }
 
         $status = $this->report($options, $run, $coverage, $unparsable, $status, $projectRoot, $output);
@@ -277,7 +277,7 @@ final readonly class TestCommand
      * this run still holds, so it is a warning and the command goes on.
      *
      * @param bool                                              $passed    whether the run passed with no arguments for the runner
-     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites
+     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the suites PHPUnit runs with no arguments
      * @param resource                                          $output
      */
     private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $passed, array $testPaths, $output): void

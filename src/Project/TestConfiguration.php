@@ -9,7 +9,7 @@ use SebastianBergmann\FileIterator\Facade;
 use SimpleXMLElement;
 use Sonda\Filesystem;
 
-use function dirname, strpos, substr, trim;
+use function dirname, in_array, strpos, substr, trim;
 
 /**
  * What sonda needs from the project's phpunit.xml: the bootstrap, the test suites and the
@@ -27,6 +27,7 @@ final readonly class TestConfiguration
      * @param string|null  $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
      * @param list<string> $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
      * @param list<string> $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
+     * @param list<array{string, string, string, list<string>}> $defaultTestPaths the directories and files of the suites PHPUnit runs with no arguments, as $testPaths: those `defaultTestSuite` names, or all
      */
     public function __construct(
         public string $path,
@@ -37,6 +38,7 @@ final readonly class TestConfiguration
         public ?string $memoryLimit = null,
         public array $sourceFiles = [],
         public array $files = [],
+        public array $defaultTestPaths = [],
     ) {
     }
 
@@ -86,10 +88,11 @@ final readonly class TestConfiguration
             $bootstrap,
             $sources,
             [...self::wholeDirectories($excluded, [...array_column($included, 2), ...array_keys($includedFiles)]), ...$excludedFiles],
-            self::testPaths($xml, $base),
+            self::testPaths($xml, $base, []),
             self::memoryLimit($xml),
             $sourceFiles,
             self::coverageFiles($included, $includedFiles, $excluded, $excludedFiles),
+            self::testPaths($xml, $base, self::defaultSuites($xml)),
         );
     }
 
@@ -285,17 +288,36 @@ final readonly class TestConfiguration
      * does not exist left out, as PHPUnit finds them: a directory with the prefix and the suffix of
      * its test files, `Test.php` when it names none, and the paths its suite excludes; a file alone.
      *
+     * @param array<int, string> $suiteNames the suites to read, by name, or none for all of them
+     *
      * @return list<array{string, string, string, list<string>}>
      */
-    private static function testPaths(SimpleXMLElement $xml, string $base): array
+    private static function testPaths(SimpleXMLElement $xml, string $base, array $suiteNames): array
     {
         $testPaths = [];
 
         foreach ($xml->xpath('/phpunit/testsuites/testsuite') ?: [] as $suite) {
+            if ($suiteNames !== [] && ! in_array((string) $suite['name'], $suiteNames, true)) {
+                continue;
+            }
+
             $testPaths = [...$testPaths, ...self::suiteTestPaths($suite, $base)];
         }
 
         return $testPaths;
+    }
+
+    /**
+     * The suites PHPUnit runs with no arguments, by name: those `defaultTestSuite` lists, separated
+     * by commas, or none when it names none, and then PHPUnit runs them all.
+     *
+     * @return array<int, string>
+     */
+    private static function defaultSuites(SimpleXMLElement $xml): array
+    {
+        $names = explode(',', (string) $xml['defaultTestSuite']);
+
+        return array_filter($names, static fn (string $name): bool => $name !== '');
     }
 
     /**

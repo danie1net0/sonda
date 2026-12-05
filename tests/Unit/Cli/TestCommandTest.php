@@ -1088,6 +1088,30 @@ it('starts no test map from a run that passed with no arguments but finished no 
     'more than ten, counted' => [10, '11 test files'],
 ]);
 
+it('starts the test map from a run of the suites PHPUnit runs with no arguments, those defaultTestSuite names', function (): void {
+    $root = affectedFakeProject();
+    file_put_contents($root . '/phpunit.xml', <<<'XML'
+    <phpunit bootstrap="vendor/autoload.php" defaultTestSuite="Unit">
+        <testsuites>
+            <testsuite name="Unit"><directory>tests</directory></testsuite>
+            <testsuite name="Integration"><directory>integration</directory></testsuite>
+        </testsuites>
+        <source><include><directory>app</directory></include></source>
+    </phpunit>
+    XML);
+    mkdir($root . '/integration');
+    touch($root . '/integration/OrderDatabaseTest.php');
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    $tests = ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []]];
+
+    [$status, $output] = runTestCommand(new FakeRunner(tests: $tests), $root, new TestOptions(parallel: false), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("\nCoverage: ")
+        ->and(TestMap::load($mapPath, $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
+});
+
 it('starts no test map from a run that PHPUnit stopped before its last test, saying so', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
