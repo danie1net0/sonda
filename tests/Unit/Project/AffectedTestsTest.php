@@ -93,7 +93,7 @@ it('runs the whole suite without a map', function (): void {
     ['root' => $root, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
 
     expect(AffectedTests::of([$root . '/app/Order.php'], new TestMap(), $sources, $testPaths, $root))
-        ->toEqual(new AffectedTests(null, 'this project has no test map yet; a run of the whole suite that passes creates it'));
+        ->toEqual(new AffectedTests(null, 'this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it'));
 });
 
 it('runs the whole suite for a source file no test is known to run, view or class', function (string $file): void {

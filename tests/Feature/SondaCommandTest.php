@@ -814,7 +814,7 @@ it('runs only the tests of the changed code once a run has mapped them, and the 
     [$thirdStatus, $third] = sonda($root, 'test', '--files=src/Discount.php', '--affected');
 
     expect($firstStatus)->toBe(0, $first)
-        ->and($first)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes creates it.\n")
+        ->and($first)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it.\n")
         ->toContain('OK (2 tests, 3 assertions)')
         ->and($secondStatus)->toBe(0, $second)
         ->and($second)->toStartWith("Running only the affected tests: tests/ShippingTest.php\n")

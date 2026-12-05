@@ -162,7 +162,7 @@ final readonly class TestCommand
             // The whole suite ran to its end only if the runner got no arguments and passed: a failure may
             // have stopped it early, and a crash surely did. The tests --affected chose come only from
             // a map there is, which any run teaches.
-            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0 && $options->runnerArguments === [], $configuration, $output);
+            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0, $options->runnerArguments, $configuration, $output);
         }
 
         $status = $this->report($options, $run, $coverage, $unparsable, $status, $projectRoot, $output);
@@ -273,26 +273,28 @@ final readonly class TestCommand
     /**
      * Teaches the map of the tests what the run learned, if the run teaches it anything (see
      * TestMap::learnsFrom()). A run that passed with no arguments for the runner may still have run
-     * only some of the tests, which is said: it starts no map. A map that cannot be read or saved
-     * costs only the speed of the next `--affected`, which then runs the whole suite: the coverage of
-     * this run still holds, so it is a warning and the command goes on.
+     * only some of the tests, which is said: it starts no map. Nor does one that passed with arguments
+     * for the runner, which may have narrowed it: when nothing else kept it from starting the map,
+     * that is said too. A map that cannot be read or saved costs only the speed of the next
+     * `--affected`, which then runs the whole suite: the coverage of this run still holds, so it is a
+     * warning and the command goes on.
      *
-     * @param bool     $passed whether the run passed with no arguments for the runner
-     * @param resource $output
+     * @param list<string> $runnerArguments
+     * @param resource     $output
      */
-    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $passed, TestConfiguration $configuration, $output): void
+    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $passed, array $runnerArguments, TestConfiguration $configuration, $output): void
     {
         try {
             $testMap = TestMap::load($mapPath, $projectRoot);
-            $partial = $passed && $testMap->sources === [] ? $this->partialRun($run, $configuration->defaultTestPaths, $projectRoot) : '';
+            $obstacle = $passed && $testMap->sources === [] ? $this->mapObstacle($run, $runnerArguments, $configuration->defaultTestPaths, $projectRoot) : '';
 
-            if ($partial !== '') {
-                fwrite($output, "The test map does not start from this run: {$partial}, so the next --affected runs the whole suite.\n");
+            if ($obstacle !== '') {
+                fwrite($output, "The test map does not start from this run: {$obstacle}, so the next --affected runs the whole suite.\n");
 
                 return;
             }
 
-            if (! $testMap->learnsFrom($passed)) {
+            if (! $testMap->learnsFrom($passed && $runnerArguments === [])) {
                 return;
             }
 
@@ -300,6 +302,31 @@ final readonly class TestCommand
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
+    }
+
+    /**
+     * Why a run that passed starts no map, said when it is a single reason, or empty: one with no
+     * arguments for the runner ran only some of the tests (see partialRun()), and one with arguments
+     * that would otherwise have started it got them. With arguments that narrowed the run, which
+     * then also ran only some of the tests (a filter, a group), the arguments are the reason enough,
+     * and nothing is said.
+     *
+     * @param list<string>   $runnerArguments
+     * @param list<TestPath> $testPaths       the directories and files of the suites PHPUnit runs with no arguments
+     */
+    private function mapObstacle(Run $run, array $runnerArguments, array $testPaths, string $projectRoot): string
+    {
+        $partial = $this->partialRun($run, $testPaths, $projectRoot);
+
+        if ($runnerArguments === []) {
+            return $partial;
+        }
+
+        if ($partial !== '') {
+            return '';
+        }
+
+        return 'the runner got arguments (' . implode(' ', $runnerArguments) . '), and a map starts only from a run of the whole suite with none';
     }
 
     /**
@@ -679,8 +706,8 @@ final readonly class TestCommand
     }
 
     /**
-     * The test files `--affected` runs, or null when the map sends the whole suite, or what the
-     * arguments for the runner select. With a coverage floor, or test paths given to the runner,
+     * The test files `--affected` runs, or null when the map sends the whole suite, or the tests the
+     * runner runs with its arguments. With a coverage floor, or test paths given to the runner,
      * `--affected` stands aside (none).
      *
      * @param resource $output
@@ -699,7 +726,7 @@ final readonly class TestCommand
 
         if ($affected->tests === null) {
             // A filter or a group still narrows the run: only the whole project is measured.
-            $running = $options->runnerArguments === [] ? 'Running the whole suite' : 'Running the tests the arguments for the runner select';
+            $running = $options->runnerArguments === [] ? 'Running the whole suite' : 'Running the tests with the arguments for the runner';
             fwrite($output, "{$running} and measuring the whole project: {$affected->reason}.\n");
 
             return null;
