@@ -105,3 +105,21 @@ it('tells whether a path is a test file of the suites', function (string $file, 
     'under an excluded directory' => ['tests/Unit/Legacy/OrderEditTest.php', false],
     'excluded by its path' => ['tests/Unit/OrderOldTest.php', false],
 ]);
+
+it('tells whether a test file declares tests the runner can run under it', function (string $code, bool $declaresTests): void {
+    $path = TemporaryDirectory::create() . '/OrderTest.php';
+    file_put_contents($path, $code);
+
+    expect(TestFiles::declaresTests($path))->toBe($declaresTests);
+})->with([
+    'a class' => ['<?php namespace Tests; use PHPUnit\Framework\TestCase; final class OrderTest extends TestCase {}', true],
+    'a class beside an abstract one' => ['<?php abstract class BaseTest {} class OrderTest extends BaseTest {}', true],
+    'a class declared in a condition' => ['<?php if (! class_exists(OrderTest::class)) { class OrderTest {} }', true],
+    'no class, as a Pest file' => ["<?php it('totals', function () { expect(1)->toBe(1); });", true],
+    'only an anonymous class, as a Pest file may hold' => ["<?php it('totals', function () { \$order = new class {}; });", true],
+    'nothing that parses, for the runner to report' => ['<?php final class OrderTest {', true],
+    'an abstract class' => ['<?php abstract class OrderTest {}', false],
+    'a trait' => ['<?php trait OrderTest {}', false],
+    'an interface' => ['<?php interface OrderTest {}', false],
+    'an enum' => ['<?php enum OrderTest {}', false],
+]);

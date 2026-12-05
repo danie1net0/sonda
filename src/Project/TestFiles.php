@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Sonda\Project;
 
+use PhpParser\Node\Identifier;
+use PhpParser\{NodeFinder, ParserFactory};
+use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node\Stmt\{Class_, ClassLike};
 use SebastianBergmann\FileIterator\Facade;
+use Sonda\Filesystem;
 
 use function str_starts_with;
 
@@ -50,6 +55,20 @@ final readonly class TestFiles
     public static function contains(string $path, array $testPaths): bool
     {
         return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || self::isTestOf($path, ...$testPath));
+    }
+
+    /**
+     * Whether a test file declares tests the runner can run under it: a class that is not abstract,
+     * or no class at all, as a Pest file, or one that does not parse, whose error the runner reports.
+     * PHPUnit refuses a file that declares only an abstract class, a trait, an interface or an enum,
+     * whose tests it runs under the classes that use them, each under its own file.
+     */
+    public static function declaresTests(string $path): bool
+    {
+        $statements = new ParserFactory()->createForHostVersion()->parse(Filesystem::read($path), new Collecting()) ?? [];
+        $declared = array_filter(new NodeFinder()->findInstanceOf($statements, ClassLike::class), static fn (ClassLike $class): bool => $class->name instanceof Identifier);
+
+        return $declared === [] || array_any($declared, static fn (ClassLike $class): bool => $class instanceof Class_ && ! $class->isAbstract());
     }
 
     /**

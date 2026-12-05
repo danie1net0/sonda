@@ -9,7 +9,9 @@ use PHPUnit\Event\Test\Finished;
 use PHPUnit\Event\Code\{Test, TestDox, TestMethod};
 use PHPUnit\Event\TestData\TestDataCollection;
 use PHPUnit\Metadata\{Metadata, MetadataCollection};
+use PHPUnit\Metadata\Parser\Registry as MetadataRegistry;
 use PHPUnit\TextUI\Configuration\{Configuration, Registry};
+use Tests\Fixtures\Dependencies\{BigOrderTest, MoneyTests, OrderCase, OrderProvider, OrderTests, ProviderCase, RootCase};
 use Tests\Fixtures\Inherited\{MemoryRepositoryTest, RepositoryContract, SharedTests};
 use Tests\Fixtures\Sizes\{LargeSizedTest, MediumSizedTest, OddFilenameTest, OlderPestLikeTest, PestLikeTest, SmallSizedTest, UnsizedTest};
 
@@ -17,6 +19,10 @@ use Tests\Fixtures\Sizes\{LargeSizedTest, MediumSizedTest, OddFilenameTest, Olde
 require_once dirname(__DIR__, 2) . '/Fixtures/Inherited/RepositoryContract.php';
 require_once dirname(__DIR__, 2) . '/Fixtures/Inherited/SharedTests.php';
 require_once dirname(__DIR__, 2) . '/Fixtures/Inherited/MemoryRepositoryTest.php';
+
+foreach (['RootCase', 'OrderCase', 'MoneyTests', 'OrderTests', 'ProviderCase', 'OrderProvider', 'BigOrderTest'] as $dependency) {
+    require_once dirname(__DIR__, 2) . "/Fixtures/Dependencies/{$dependency}.php";
+}
 
 /** The end of a test that performed some assertions, without the telemetry the subscriber never reads. */
 function finished(Test $test, int $assertions = 1): Finished
@@ -115,6 +121,24 @@ it('keeps the probes of a test whose details cannot be read, and says what went 
         ->and(array_values(Hits::$problems))->toBe([true])
         ->and((string) array_key_first(Hits::$problems))->toStartWith('Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: ')
         ->not->toEndWith(': ');
+});
+
+it('keeps the files the test file depends on: of its class, the classes it extends, their traits and the classes of its data providers', function (): void {
+    $test = new TestMethod(BigOrderTest::class, 'test_total', '/project/tests/BigOrderTest.php', 1, new TestDox(BigOrderTest::class, 'test_total', 'test_total'), MetadataRegistry::parser()->forClassAndMethod(BigOrderTest::class, 'test_total'), TestDataCollection::fromArray([]));
+    $file = static fn (string $className): string => (string) new ReflectionClass($className)->getFileName();
+
+    new FinishTestSubscriber()->notify(finished($test));
+
+    expect(array_keys(Hits::tests()->dependencies))->toBe([$file(BigOrderTest::class)])
+        ->and(array_keys(Hits::tests()->dependencies[$file(BigOrderTest::class)]))->toEqualCanonicalizing(array_map($file, [BigOrderTest::class, OrderTests::class, MoneyTests::class, OrderCase::class, RootCase::class, OrderProvider::class, ProviderCase::class]))
+        ->and(Hits::$problems)->toBe([]);
+});
+
+it('keeps no file a test that is not a method depends on', function (): void {
+    new FinishTestSubscriber()->notify(finished(new Phpt('/project/tests/a.phpt')));
+
+    expect(Hits::tests()->dependencies)->toBe([])
+        ->and(Hits::$problems)->toBe([]);
 });
 
 /** A test method of UnsizedTest with the metadata given, as PHPUnit reads it from its class and from itself. */

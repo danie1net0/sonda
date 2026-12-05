@@ -194,3 +194,30 @@ it('refuses records saved by a version of sonda whose records did not say whethe
     expect(fn (): mixed => unserialize($serialized))
         ->toThrow(TypeError::class, 'These test records do not say whether each counts for the coverage.');
 });
+
+it('refuses records saved by a version of sonda whose records did not keep what their test files depend on', function (): void {
+    $serialized = 'O:17:"Sonda\\TestRecords":2:{s:5:"tests";a:0:{}s:5:"pairs";a:0:{}}';
+
+    expect(fn (): mixed => unserialize($serialized))
+        ->toThrow(TypeError::class, 'These test records do not say what their test files depend on.');
+});
+
+it('keeps the files each test file depends on, each once, through a save and a merge', function (): void {
+    $records = new TestRecords();
+    $records->depend('/tests/BigOrderTest.php', ['/tests/OrderTest.php', '/tests/BaseTest.php']);
+    $records->depend('/tests/BigOrderTest.php', ['/tests/OrderTest.php']);
+    $records->depend('/tests/OtherTest.php', []);
+
+    $other = new TestRecords();
+    $other->depend('/tests/BigOrderTest.php', ['/tests/Providers/OrdersTest.php']);
+    $other->depend('/tests/CartTest.php', ['/tests/BaseTest.php']);
+
+    /** @var TestRecords $saved */
+    $saved = unserialize(serialize($records));
+
+    expect($saved->dependencies)->toBe(['/tests/BigOrderTest.php' => ['/tests/OrderTest.php' => true, '/tests/BaseTest.php' => true]])
+        ->and(TestRecords::merge([$saved, $other])->dependencies)->toBe([
+            '/tests/BigOrderTest.php' => ['/tests/OrderTest.php' => true, '/tests/BaseTest.php' => true, '/tests/Providers/OrdersTest.php' => true],
+            '/tests/CartTest.php' => ['/tests/BaseTest.php' => true],
+        ]);
+});

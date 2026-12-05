@@ -8,11 +8,14 @@ use Sonda\Filesystem;
 
 /**
  * The test files a change affects, by the test map: those whose tests ran a changed source file,
- * plus the test files that changed. Whatever the map cannot answer for runs the whole suite: a
- * source file whose code ran outside the tests, one no test is known to run (new, or never run), one a known test of which is gone (its
+ * plus the test files that changed and those that depend on them, which extend them or take data
+ * from them, but never one that declares no test the runner can run (an abstract class, a trait).
+ * Whatever the map cannot answer for runs the whole suite: a source file whose code ran outside
+ * the tests, one no test is known to run (new, or never run), one a known test of which is gone (its
  * new name runs it, unknown to the map), a test support file, and any other file (configuration,
  * routes, migrations, dependencies), since any test may read it, or a file of these deleted, which
- * a test may have read.
+ * a test may have read, and a changed test file that declares no test the runner can run, on which
+ * no known test file depends.
  *
  * @phpstan-import-type TestPath from TestConfiguration
  */
@@ -60,9 +63,23 @@ final readonly class AffectedTests
                 return new self(null, self::unknownChange($path, $projectRoot));
             }
 
-            // A test file deleted since has nothing left to run.
-            if (is_file($path)) {
+            // One deleted since has nothing left to run either.
+            $dependents = array_filter($map->dependentsOf($path), is_file(...));
+            $tests = [...$tests, ...array_combine($dependents, $dependents)];
+
+            // A test file deleted since has nothing left to run of its own.
+            if (! is_file($path)) {
+                continue;
+            }
+
+            if (TestFiles::declaresTests($path)) {
                 $tests[$path] = $path;
+
+                continue;
+            }
+
+            if ($dependents === []) {
+                return new self(null, Filesystem::relative($path, $projectRoot) . ' changed, declares no test the runner can run, and no known test file depends on it');
             }
         }
 

@@ -149,3 +149,40 @@ it('runs the whole suite for a source file whose code ran outside the tests, tho
         ->toEqual(new AffectedTests(null, "{$file} ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap"))
         ->and(AffectedTests::of([$root . '/app/Cart.php'], $map, $sources, $testPaths, $root)->tests)->toBe([$root . '/tests/Unit/CartTest.php']);
 })->with(['app/Money.php', 'app/Fresh.php']);
+
+it('runs every test file that depends on a changed test file, with the changed one, which declares tests', function (): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
+    file_put_contents($root . '/tests/Unit/OrderTest.php', '<?php class OrderTest {}');
+    $map = new TestMap($map->sources, dependencies: [$root . '/tests/Unit/NewTest.php' => [$root . '/tests/Unit/OrderTest.php'], $root . '/tests/Unit/CartTest.php' => [$root . '/tests/Unit/OrderTest.php']]);
+
+    expect(AffectedTests::of([$root . '/tests/Unit/OrderTest.php'], $map, $sources, $testPaths, $root))
+        ->toEqual(new AffectedTests([$root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php']));
+});
+
+it('runs the test files that depend on a changed test file that declares no test the runner can run, and not that one', function (string $code): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
+    file_put_contents($root . '/tests/Unit/BaseTest.php', "<?php {$code}");
+    $map = new TestMap($map->sources, dependencies: [$root . '/tests/Unit/OrderTest.php' => [$root . '/tests/Unit/BaseTest.php'], $root . '/tests/Unit/CartTest.php' => []]);
+
+    expect(AffectedTests::of([$root . '/tests/Unit/BaseTest.php'], $map, $sources, $testPaths, $root))
+        ->toEqual(new AffectedTests([$root . '/tests/Unit/OrderTest.php']));
+})->with([
+    'an abstract class' => 'abstract class BaseTest {}',
+    'a trait' => 'trait BaseTest {}',
+]);
+
+it('runs the whole suite for a changed test file that declares no test the runner can run, on which no known test file depends', function (): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
+    file_put_contents($root . '/tests/Unit/BaseTest.php', '<?php abstract class BaseTest {}');
+
+    expect(AffectedTests::of([$root . '/tests/Unit/OrderTest.php', $root . '/tests/Unit/BaseTest.php'], $map, $sources, $testPaths, $root))
+        ->toEqual(new AffectedTests(null, 'tests/Unit/BaseTest.php changed, declares no test the runner can run, and no known test file depends on it'));
+});
+
+it('runs the test files that depend on a deleted test file, those still there', function (): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
+    $map = new TestMap($map->sources, dependencies: [$root . '/tests/Unit/OrderTest.php' => [$root . '/tests/Unit/BaseTest.php'], $root . '/tests/Unit/GoneTest.php' => [$root . '/tests/Unit/BaseTest.php']]);
+
+    expect(AffectedTests::of([$root . '/tests/Unit/BaseTest.php'], $map, $sources, $testPaths, $root))
+        ->toEqual(new AffectedTests([$root . '/tests/Unit/OrderTest.php']));
+});
