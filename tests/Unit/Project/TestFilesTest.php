@@ -119,6 +119,7 @@ it('tells whether a test file declares tests the runner can run under it', funct
     'only an anonymous class, as a Pest file may hold' => ["<?php it('totals', function () { \$order = new class {}; });", true],
     'nothing that parses, for the runner to report' => ['<?php final class OrderTest {', true],
     'an abstract class' => ['<?php abstract class OrderTest {}', false],
+    'an abstract class that makes an anonymous one' => ['<?php abstract class OrderTest { protected function order(): object { return new class {}; } }', false],
     'a trait' => ['<?php trait OrderTest {}', false],
     'an interface' => ['<?php interface OrderTest {}', false],
     'an enum' => ['<?php enum OrderTest {}', false],

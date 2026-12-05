@@ -183,6 +183,6 @@ it('runs the test files that depend on a deleted test file, those still there', 
     ['root' => $root, 'map' => $map, 'sources' => $sources, 'testPaths' => $testPaths] = affectedProject();
     $map = new TestMap($map->sources, dependencies: [$root . '/tests/Unit/OrderTest.php' => [$root . '/tests/Unit/BaseTest.php'], $root . '/tests/Unit/GoneTest.php' => [$root . '/tests/Unit/BaseTest.php']]);
 
-    expect(AffectedTests::of([$root . '/tests/Unit/BaseTest.php'], $map, $sources, $testPaths, $root))
-        ->toEqual(new AffectedTests([$root . '/tests/Unit/OrderTest.php']));
+    expect(AffectedTests::of([$root . '/tests/Unit/BaseTest.php', $root . '/tests/Unit/NewTest.php'], $map, $sources, $testPaths, $root))
+        ->toEqual(new AffectedTests([$root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php']));
 });

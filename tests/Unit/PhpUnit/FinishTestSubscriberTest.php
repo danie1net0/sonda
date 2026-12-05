@@ -134,6 +134,15 @@ it('keeps the files the test file depends on: of its class, the classes it exten
         ->and(Hits::$problems)->toBe([]);
 });
 
+it('keeps the files a test without data providers depends on: of its class, the class it extends and its trait', function (): void {
+    $test = testMethod(MemoryRepositoryTest::class, 'test_find', (string) new ReflectionClass(RepositoryContract::class)->getFileName());
+    $file = static fn (string $className): string => (string) new ReflectionClass($className)->getFileName();
+
+    new FinishTestSubscriber()->notify(finished($test));
+
+    expect(array_keys(Hits::tests()->dependencies[$file(MemoryRepositoryTest::class)]))->toEqualCanonicalizing(array_map($file, [MemoryRepositoryTest::class, RepositoryContract::class, SharedTests::class]));
+});
+
 it('keeps no file a test that is not a method depends on', function (): void {
     new FinishTestSubscriber()->notify(finished(new Phpt('/project/tests/a.phpt')));
 
