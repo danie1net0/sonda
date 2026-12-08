@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Sonda\Project;
 
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
+use PhpParser\Node\Identifier;
+use PhpParser\{NodeFinder, ParserFactory};
+use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node\Stmt\{Class_, ClassLike};
+use SebastianBergmann\FileIterator\Facade;
+use Sonda\Filesystem;
 
 use function str_starts_with;
 
@@ -13,14 +17,18 @@ use function str_starts_with;
  * The test files of the suites, as TestConfiguration reads their directories and files: those a
  * suite lists, and those one of its directories holds with the prefix and the suffix of its test
  * files, outside what the suite excludes.
+ *
+ * @phpstan-import-type TestPath from TestConfiguration
  */
 final readonly class TestFiles
 {
     /**
-     * The test files the suites hold on disk, sorted. A directory reached through a symbolic link is
-     * left out: PHP names the files it loads by their real paths, which are not under the directory.
+     * The test files the suites hold on disk, as sorted real paths, listed as PHPUnit lists them, by
+     * the file iterator of the project's PHPUnit: under a directory, through its symbolic links,
+     * outside its hidden directories and those that cannot be read, where the version of PHPUnit
+     * leaves them out.
      *
-     * @param list<array{string, string, string, list<string>}> $testPaths the directories and files of the test suites, as TestConfiguration reads them
+     * @param list<TestPath> $testPaths the directories and files of the test suites, as TestConfiguration reads them
      *
      * @return list<string>
      */
@@ -28,24 +36,21 @@ final readonly class TestFiles
     {
         $files = [];
 
-        foreach ($testPaths as $testPath) {
-            foreach (self::under($testPath[0]) as $file) {
-                if (self::contains($file, [$testPath])) {
-                    $files[$file] = $file;
-                }
-            }
+        foreach ($testPaths as [$path, $prefix, $suffix, $excluded]) {
+            $files = [...$files, ...self::under($path, $prefix, $suffix, $excluded)];
         }
 
-        ksort($files);
+        $files = array_unique($files);
+        sort($files);
 
-        return array_values($files);
+        return $files;
     }
 
     /**
      * Whether a path is a test file of the suites: one they list, or one of their directories holds
      * with the prefix and the suffix of its test files, outside what its suite excludes.
      *
-     * @param list<array{string, string, string, list<string>}> $testPaths
+     * @param list<TestPath> $testPaths
      */
     public static function contains(string $path, array $testPaths): bool
     {
@@ -53,11 +58,28 @@ final readonly class TestFiles
     }
 
     /**
-     * The files under a directory of a suite, or the file a suite lists.
+     * Whether a test file declares tests the runner can run under it: a class that is not abstract,
+     * or no class at all, as a Pest file, or one that does not parse, whose error the runner reports.
+     * PHPUnit refuses a file that declares only an abstract class, a trait, an interface or an enum,
+     * whose tests it runs under the classes that use them, each under its own file.
+     */
+    public static function declaresTests(string $path): bool
+    {
+        $statements = new ParserFactory()->createForHostVersion()->parse(Filesystem::read($path), new Collecting()) ?? [];
+        $declared = array_filter(new NodeFinder()->findInstanceOf($statements, ClassLike::class), static fn (ClassLike $class): bool => $class->name instanceof Identifier);
+
+        return $declared === [] || array_any($declared, static fn (ClassLike $class): bool => $class instanceof Class_ && ! $class->isAbstract());
+    }
+
+    /**
+     * The test files under a directory of a suite, or the file a suite lists.
+     *
+     * @param non-empty-string       $path
+     * @param list<non-empty-string> $excluded
      *
      * @return list<string>
      */
-    private static function under(string $path): array
+    private static function under(string $path, string $prefix, string $suffix, array $excluded): array
     {
         $files = [];
         $files[] = $path;
@@ -66,8 +88,7 @@ final readonly class TestFiles
             return $files;
         }
 
-        // Keyed by their paths.
-        return array_keys(iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path))));
+        return new Facade()->getFilesAsArray($path, $suffix, $prefix, $excluded);
     }
 
     /** @param list<string> $excluded */

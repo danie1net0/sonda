@@ -180,8 +180,50 @@ it('keeps the parent folders of a relative path, as PHPUnit does', function (): 
         [$directory . '/../../packages/acme/src/Generated'],
         [[$root . '/packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
         files: [$root . '/packages/acme/src/Money.php', $directory . '/.hidden/Secret.php', $directory . '/app/Order.php'],
+        defaultTestPaths: [[$root . '/packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
     ));
 });
+
+/**
+ * The test path of a suite of tests/<suite>, as the configuration reads it.
+ *
+ * @return array{string, string, string, list<string>}
+ */
+function suiteTestPath(string $directory, string $suite): array
+{
+    $testPath = [];
+    $testPath[] = $directory . '/tests/' . $suite;
+    $testPath[] = '';
+    $testPath[] = 'Test.php';
+    $testPath[] = [];
+
+    return $testPath;
+}
+
+it('reads the suites PHPUnit runs with no arguments apart: those defaultTestSuite lists, or all', function (string $attribute, array $suites): void {
+    $directory = configurationProject('src/Money.php', 'tests/Unit/MoneyTest.php', 'tests/Feature/HomeTest.php', 'tests/Integration/DatabaseTest.php');
+    $path = writeConfiguration($directory, <<<XML
+    <phpunit {$attribute}>
+        <testsuites>
+            <testsuite name="Unit"><directory>tests/Unit</directory></testsuite>
+            <testsuite name="Feature"><directory>tests/Feature</directory></testsuite>
+            <testsuite name="Integration"><directory>tests/Integration</directory></testsuite>
+        </testsuites>
+        <source><include><directory>src</directory></include></source>
+    </phpunit>
+    XML);
+    $testPath = static fn (string $suite): array => suiteTestPath($directory, $suite);
+
+    expect(TestConfiguration::load($path))
+        ->testPaths->toBe([$testPath('Unit'), $testPath('Feature'), $testPath('Integration')])
+        ->defaultTestPaths->toBe(array_map($testPath, $suites));
+})->with([
+    'one' => ['defaultTestSuite="Unit"', ['Unit']],
+    'several, in the order of the file' => ['defaultTestSuite="Integration,,Unit"', ['Unit', 'Integration']],
+    'a name no suite has' => ['defaultTestSuite="Browser"', []],
+    'none' => ['', ['Unit', 'Feature', 'Integration']],
+    'an empty one' => ['defaultTestSuite=""', ['Unit', 'Feature', 'Integration']],
+]);
 
 it('reads the memory_limit the tests get, and none without it', function (): void {
     $directory = configurationProject('src/Money.php');

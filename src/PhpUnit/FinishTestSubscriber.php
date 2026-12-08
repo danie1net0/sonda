@@ -11,6 +11,7 @@ use Sonda\Hits;
 use PHPUnit\Event\Code\{Test, TestMethod};
 use PHPUnit\Event\Test\{Finished, FinishedSubscriber};
 use PHPUnit\Metadata\Api\Groups;
+use PHPUnit\Metadata\DataProvider;
 use PHPUnit\TextUI\Configuration\Registry;
 
 use function in_array;
@@ -53,7 +54,7 @@ final class FinishTestSubscriber implements FinishedSubscriber
         $this->record($test);
     }
 
-    /** Records the end of a test, with its file and its size. */
+    /** Records the end of a test, with its file, its size and the files it depends on. */
     private function record(Test $test): void
     {
         // An exception here would reach PHPUnit as a mere warning and lose the probes of the test:
@@ -61,13 +62,64 @@ final class FinishTestSubscriber implements FinishedSubscriber
         try {
             $file = $this->file($test);
             $size = $this->size($test);
+            $dependencies = $this->dependencies($test);
         } catch (Throwable $throwable) {
             Hits::$problems["Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: {$throwable->getMessage()}"] = true;
             $file = $test->file();
             $size = 'unknown';
+            $dependencies = [];
         }
 
+        Hits::tests()->depend($file, $dependencies);
         Hits::finishTest($test->id(), $file, $size);
+    }
+
+    /**
+     * The files a test depends on, its own among them, for `--affected` to run it when one changes:
+     * those of the classes its class extends and of the traits they use, whose test methods PHPUnit
+     * runs under its class, and those of the classes of its data providers, with theirs.
+     *
+     * @return list<string>
+     */
+    private function dependencies(Test $test): array
+    {
+        $files = [];
+
+        if (! $test instanceof TestMethod) {
+            return $files;
+        }
+
+        $classNames = [$test->className()];
+
+        foreach ($test->metadata()->isDataProvider() as $provider) {
+            /** @var DataProvider $provider the collection holds only data providers */
+            $classNames[] = $provider->className();
+        }
+
+        foreach ($classNames as $className) {
+            $files = [...$files, ...$this->filesOf($className)];
+        }
+
+        return $files;
+    }
+
+    /**
+     * The files of a class, of the classes it extends and of the traits any of them uses.
+     *
+     * @param class-string $className
+     *
+     * @return list<string>
+     */
+    private function filesOf(string $className): array
+    {
+        $files = [];
+        $files[] = $this->fileOfClass($className);
+
+        foreach ([...class_uses($className), ...array_filter([get_parent_class($className)])] as $related) {
+            $files = [...$files, ...$this->filesOf($related)];
+        }
+
+        return $files;
     }
 
     /**

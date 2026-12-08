@@ -33,6 +33,16 @@ final class TestRecords
     public private(set) array $pairs = [];
 
     /**
+     * The files of the classes each test file takes tests or data from: the classes its test class
+     * extends, the traits they use, and the classes of the external data providers of its tests.
+     * PHPUnit runs the tests a class inherits under each class that inherits them, and records them
+     * under that class, so a change of one of those files changes the tests of this test file.
+     *
+     * @var array<string, array<string, true>> test file => file it depends on => true
+     */
+    public private(set) array $dependencies = [];
+
+    /**
      * Whether the merge that made these records left out of the coverage a test that one of the merged
      * records counted: the parent of an isolated test leaves it out where PHPUnit discarded what the
      * child ran, and the child counted it (see Hits::discarded()).
@@ -42,12 +52,13 @@ final class TestRecords
     /** @var array<string, array<string, int>> file id => probe ids packed => pair id */
     private array $pairIdLookup = [];
 
-    /** @return array{tests: array<string, TestRecord>, pairs: array<int, Pair>} */
+    /** @return array{tests: array<string, TestRecord>, pairs: array<int, Pair>, dependencies: array<string, array<string, true>>} */
     public function __serialize(): array
     {
         $data = [];
         $data['tests'] = $this->records;
         $data['pairs'] = $this->pairs;
+        $data['dependencies'] = $this->dependencies;
 
         return $data;
     }
@@ -55,14 +66,15 @@ final class TestRecords
     /**
      * The lookup of the pair ids is left out of the saved records and built again here.
      *
-     * @param array{tests?: array<string, TestRecord>, pairs: array<int, Pair>} $data
+     * @param array{tests?: array<string, TestRecord>, pairs: array<int, Pair>, dependencies?: array<string, array<string, true>>} $data
      *
-     * @throws TypeError saved by a version of sonda whose records, under another key, did not say whether they count (see Run::load())
+     * @throws TypeError saved by a version of sonda whose records, under another key, did not say whether they count, or did not keep what their test files depend on (see Run::load())
      */
     public function __unserialize(array $data): void
     {
         $this->records = $data['tests'] ?? throw new TypeError('These test records do not say whether each counts for the coverage.');
         $this->pairs = $data['pairs'];
+        $this->dependencies = $data['dependencies'] ?? throw new TypeError('These test records do not say what their test files depend on.');
 
         foreach ($this->pairs as $pairId => [$fileId, $packed]) {
             $this->pairIdLookup[$fileId][$packed] = $pairId;
@@ -107,6 +119,18 @@ final class TestRecords
     }
 
     /**
+     * Records the files a test file depends on (see $dependencies).
+     *
+     * @param list<string> $files
+     */
+    public function depend(string $testFile, array $files): void
+    {
+        foreach ($files as $file) {
+            $this->dependencies[$testFile][$file] = true;
+        }
+    }
+
+    /**
      * What the tests that count for the coverage hit, file by file.
      *
      * @return array<string, array<int, int>> file id => probe id => 1
@@ -147,9 +171,16 @@ final class TestRecords
         return $pairs;
     }
 
-    /** Adds the records of another table, their pairs moved into this one, joining those of a test both have. */
+    /**
+     * Adds the records of another table, their pairs moved into this one, joining those of a test
+     * both have, and the files its test files depend on.
+     */
     private function absorb(self $other): void
     {
+        foreach ($other->dependencies as $testFile => $files) {
+            $this->depend($testFile, array_keys($files));
+        }
+
         foreach ($other->records as $testId => [$testFile, $size, $passed, $seconds, $packedPairIds, $counted]) {
             $packedHits = $other->packedHitsOf($packedPairIds);
 
