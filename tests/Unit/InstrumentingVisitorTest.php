@@ -5125,6 +5125,9 @@ it('gives the null outcome of a `?->` no line where the chain goes on past the l
     'a `?->` call after it' => ["\$chain\n    ?->next\n    ?->name()"],
     'a key after it' => ["\$chain\n    ?->list\n    ['k']"],
     'an assignment of it' => ["\$value = \$chain\n    ?->name"],
+    'a property after it on its line, used on the next' => ["\$chain\n    ?->next->name\n    + 1"],
+    'a call after it on its line, used on the next' => ["\$chain\n    ?->next->name()\n    + 1"],
+    'a key after it on its line, used on the next' => ["\$chain\n    ?->list['k']\n    + 1"],
 ]);
 
 it('gives the null outcome of a `?->` the line it ends on where it is the key of a read that goes on past it, which reads by the value there', function (): void {
@@ -5176,6 +5179,17 @@ it('marks the line where the last operand of a short-circuit or a ternary ends c
     'a match in a ternary in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b ? 'b' : match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 7],
     'a match after `??` in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b\n            ?? match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 8],
     'a match without arms, which ends where it ends' => ["\$a\n        && match (\$x) {\n        }", 5],
+]);
+
+it('gives a match a short-circuit or a ternary ends with no line where it closes, past its last arm: PHP compiles nothing there', function (string $expression, int $closingLine): void {
+    // php -p: the `BOOL` and the `RETURN` of `return $a\n && match ($x) {...}` on line 6, the last arm, nothing on line 7.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a, \$b, \$x, \$y) {\n    return {$expression};\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->not->toContain($closingLine);
+})->with([
+    'a match after `&&`' => ["\$a\n        && match (\$x) {\n            1 => true,\n            default => false,\n        }", 7],
+    'a match after `??` in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b\n            ?? match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 9],
 ]);
 
 it('marks the end of a match on the line where its last arm ends compiling, through a ternary or a match that arm is', function (string $body, int $line, int $count): void {
@@ -5273,13 +5287,15 @@ it('counts a value PHP folds in the initializer of a static variable it evaluate
 ]);
 
 it('counts a value PHP folds on its own line outside the initializer of a static variable, and in a function the initializer holds', function (string $source): void {
+    // php -p: `QM_ASSIGN null` on line 4 in the arrow function `static $x = g(static fn ($v) => $v\n ?: null)` holds.
     [, $probes] = instrumentCode($source);
-    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+    $lines = array_map(static fn (Probe $probe): ?int => $probe->line, array_values($probes));
 
     expect($lines)->toContain(4);
 })->with([
     'code' => ["<?php\nfunction f(\$a) {\n    \$x = g(\$a)\n        ?: null;\n}\n"],
     'a closure in the initializer' => ["<?php\nfunction f(\$a) {\n    static \$x = g(static function (\$v) { return \$v\n        ?: null; });\n}\n"],
+    'an arrow function in the initializer' => ["<?php\nfunction f(\$a) {\n    static \$x = g(static fn (\$v) => \$v\n        ?: null);\n}\n"],
 ]);
 
 it('gives an operand that is a match on a variable of the function no line where PHP compiles nothing on the line it starts, and the line where it compares there', function (string $match, ?int $line): void {
