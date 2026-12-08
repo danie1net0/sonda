@@ -2135,6 +2135,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * a parameter of the function or method it is in: php-code-coverage takes every such line out of
      * the code of the function, and counts the statement on its other lines alone, where PHP compiles
      * the rest of it (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line).
+     * Those are the lines where a part evaluated whenever the statement is starts and gives code (see
+     * laterPartLines), and the line where the function returns once the statement is done (see
+     * implicitReturnLines): not a line of closing parentheses or brackets alone, where PHP compiles
+     * nothing.
      *
      * @return list<int>
      */
@@ -2148,11 +2152,38 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $lines;
         }
 
-        foreach ($this->ownLines($expression) as $ownLine) {
-            if ($ownLine > $line) {
-                $lines[] = $ownLine;
+        foreach ($this->evaluatedParts($expression) as $part) {
+            if ($this->givesCodeOnItsLine($part)) {
+                $lines[] = $this->valueLine($part);
             }
         }
+
+        $lines = [...$lines, ...$this->implicitReturnLines($statement)];
+
+        return array_values(array_unique(array_filter($lines, static fn (int $partLine): bool => $partLine > $line)));
+    }
+
+    /**
+     * The line of the closing brace of the function, where the last statement of its body ends on it:
+     * PHP returns from the function there once that statement is done (`RETURN null`, and
+     * `GENERATOR_RETURN` in a generator). Not after a return or a throw, which leave the function
+     * before. The statement is one of a function, a method or a hook (see isParameterLine).
+     *
+     * @return list<int>
+     */
+    private function implicitReturnLines(Node $statement): array
+    {
+        $lines = [];
+        /** @var FunctionLike $function */
+        $function = $this->scope['node'];
+        /** @var list<Stmt> $body the statement is one of it */
+        $body = $function->getStmts();
+
+        if (! $statement instanceof Expression || $statement->expr instanceof Throw_ || end($body) !== $statement || $function->getEndLine() !== $statement->getEndLine()) {
+            return $lines;
+        }
+
+        $lines[] = $function->getEndLine();
 
         return $lines;
     }

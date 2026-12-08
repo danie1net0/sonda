@@ -3335,7 +3335,7 @@ it('probes no line past a match that holds only closing parentheses or brackets,
     'an empty' => ["<?php\nreturn empty(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
     'an unset' => ["<?php\nunset(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
     'a throw' => ["<?php\nthrow new Exception(match (\$a) { 1 => 'one', default => 'other' }\n    );\n"],
-    'a yield' => ["<?php\nfunction g() { yield [match (\$a) { 1 => 'one', default => 'other' }\n    ];\n}\n"],
+    'a yield' => ["<?php\nfunction g(\$a) { yield [match (\$a) { 1 => 'one', default => 'other' }\n    ];\n}\n"],
     'the array of a foreach' => ["<?php\nforeach (\$lists[match (\$a) { 1 => 'one', default => 'other' }\n    ] as &\$value) {\n}\n"],
     'the target of a foreach' => ["<?php\nforeach (\$items as \$map[match (\$a) { 1 => 'one', default => 'other' }\n    ]) {\n}\n"],
     'an argument by reference' => ["<?php\nsort(\$lists[match (\$a) { 1 => 'one', default => 'other' }\n    ]);\n"],
@@ -5380,4 +5380,37 @@ it('probes no line past a short-circuit whose last operand ends on the line PHP 
     $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
 
     expect($lines)->not->toContain(4);
+});
+
+it('counts a statement on the line of a parameter on its other lines only where PHP compiles code of it: not a line of closing brackets alone', function (string $statement, array $lines): void {
+    // PCOV: `function k($a) { return strlen($a\n    ); }` runs `STRLEN` and `RETURN` on line 2, nothing on line 3.
+    [, $probes] = instrumentCode("<?php\nfunction k(\$a) { {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a call' => ["return strlen(\$a\n    );", []],
+    'an array' => ["return [\$a\n    ];", []],
+    'an array of a match' => ["return [match (\$a) { 1 => 'one', default => 'other' }\n    ];", []],
+    'a yield' => ["yield [\$a\n    ];", []],
+    'an operand on the next line' => ["return \$a\n    + 1;", [3]],
+    'a heredoc on the next line, on the line of its text' => ["return \$a . <<<X\n    text\n    X;", [3]],
+    'each line once' => ["return \$a\n    + 1 + 2;", [3]],
+]);
+
+it('counts the closing brace of a function on the line where its last statement, on the line of a parameter, ends: PHP returns there once that statement is done', function (string $statement, array $lines): void {
+    // PCOV: `GENERATOR_RETURN` on line 3 for `function g($a) { yield [$a\n    ]; }`.
+    [, $probes] = instrumentCode("<?php\nfunction g(\$a) { {$statement} }\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'an expression' => ["yield [\$a\n    ];", [3]],
+    'a return, which leaves before' => ["return [\$a\n    ];", []],
+    'a throw, which leaves before' => ["throw new Exception(\$a\n    );", []],
+    'a statement before another' => ["g(\$a\n    ); \$b = 1;", []],
+]);
+
+it('counts no closing brace for a statement on the line of a parameter that ends before it', function (): void {
+    [, $probes] = instrumentCode("<?php\nfunction g(\$a) { g(\$a\n    );\n}\n");
+
+    expect($probes[0]->extraLines)->toBe([]);
 });
