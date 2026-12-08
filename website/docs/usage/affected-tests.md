@@ -22,7 +22,8 @@ teaches the map nothing: a test seen first there would be mapped to those files 
 The map starts from a run of the whole suite that passes, with no arguments for the runner, which
 PHPUnit did not stop before its last test and in which a test of every test file of the suites
 finished: of the suites PHPUnit runs with no arguments (those `defaultTestSuite` names, or all),
-listed by PHPUnit's own file iterator (hidden directories left out), among the files that declare
+listed by PHPUnit's own file iterator (a pattern such as `tests/**` expanded as PHPUnit expands it,
+hidden directories left out), among the files that declare
 tests (an abstract class or a trait named like a test has none of its own: PHPUnit runs them under
 the classes that use it). A run with `--filter`, `--group`, test paths or a stop at the first
 failure, or one that failed, which may have stopped early, would start a map that knows only some

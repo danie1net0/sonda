@@ -15,6 +15,10 @@ use function dirname, in_array, strpos, substr, trim;
  * What sonda needs from the project's phpunit.xml: the bootstrap, the test suites and the
  * `<source>`, both as the files PHPUnit measures and as the directories that hold them. A
  * directory of `<source>` is its path, its prefix, its suffix, and whether it counts for the coverage.
+ * A path of a test suite is a directory, as the configuration names it, made absolute, a pattern
+ * left for PHPUnit's file iterator to expand as PHPUnit has it do, with the prefix and the suffix of
+ * its test files and what its suite excludes, the same way; or a file the suite lists, by its real
+ * path, with none of these.
  *
  * @phpstan-type Directory array{non-empty-string, string, non-empty-string, bool}
  * @phpstan-type TestPath array{non-empty-string, string, string, list<non-empty-string>}
@@ -27,7 +31,7 @@ final readonly class TestConfiguration
      * @param string|null    $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
      * @param list<string>   $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
      * @param list<string>   $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
-     * @param list<TestPath> $defaultTestPaths  the directories and files of the suites PHPUnit runs with no arguments, those `defaultTestSuite` names, or all, as real paths, each with the prefix and the suffix of its test files and the real paths its suite excludes (none for a file)
+     * @param list<TestPath> $defaultTestPaths  the directories and files of the suites PHPUnit runs with no arguments, those `defaultTestSuite` names, or all
      */
     public function __construct(
         public string $path,
@@ -282,9 +286,10 @@ final readonly class TestConfiguration
     }
 
     /**
-     * The directories and files of the test suites as real paths, the patterns expanded and what
-     * does not exist left out, as PHPUnit finds them: a directory with the prefix and the suffix of
-     * its test files, `Test.php` when it names none, and the paths its suite excludes; a file alone.
+     * The directories and files of the test suites, as PHPUnit hands them to its file iterator: a
+     * directory as the configuration names it, a pattern among them, with the prefix and the suffix
+     * of its test files, `Test.php` when it names none, and the paths its suite excludes; a file
+     * alone, by its real path, when it exists.
      *
      * @param array<int, string> $suiteNames the suites to read, by name, or none for all of them
      *
@@ -331,10 +336,7 @@ final readonly class TestConfiguration
 
         foreach ($suite->directory as $element) {
             $suffix = (string) $element['suffix'];
-
-            foreach (self::matches(Filesystem::absolute(trim((string) $element), $base)) as $directory) {
-                $testPaths[] = [Filesystem::realPath($directory), (string) $element['prefix'], $suffix !== '' ? $suffix : 'Test.php', $excluded];
-            }
+            $testPaths[] = [Filesystem::absolute(trim((string) $element), $base), (string) $element['prefix'], $suffix !== '' ? $suffix : 'Test.php', $excluded];
         }
 
         foreach ($suite->file as $element) {
@@ -349,9 +351,9 @@ final readonly class TestConfiguration
     }
 
     /**
-     * The real paths a suite excludes, as PHPUnit's file iterator resolves them: the directories a
-     * pattern matches, or the path itself, a file; none when nothing is there. An empty one, which
-     * PHPUnit passes over, would be the directory of the configuration.
+     * The paths a suite excludes, made absolute, patterns among them, for PHPUnit's file iterator to
+     * resolve as it does for PHPUnit. An empty one, which PHPUnit passes over, would be the directory
+     * of the configuration.
      *
      * @return list<non-empty-string>
      */
@@ -366,14 +368,10 @@ final readonly class TestConfiguration
                 continue;
             }
 
-            $pattern = Filesystem::absolute($pattern, $base);
-
-            foreach (self::matches($pattern) ?: [$pattern] as $path) {
-                $excluded[] = realpath($path);
-            }
+            $excluded[] = Filesystem::absolute($pattern, $base);
         }
 
-        return array_values(array_filter($excluded));
+        return $excluded;
     }
 
     private static function memoryLimit(SimpleXMLElement $xml): ?string

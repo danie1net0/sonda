@@ -23,9 +23,10 @@ final readonly class TestFiles
 {
     /**
      * The test files the suites hold on disk, as sorted real paths, listed as PHPUnit lists them, by
-     * the file iterator of the project's PHPUnit: under a directory, through its symbolic links,
-     * outside its hidden directories and those that cannot be read, where the version of PHPUnit
-     * leaves them out.
+     * the file iterator of the project's PHPUnit: under a directory, or under each a pattern matches
+     * (`**` at any depth, none included), through its symbolic links, outside its hidden directories
+     * and those that cannot be read, where the version of PHPUnit leaves them out, and outside what
+     * the suite excludes, resolved the same way.
      *
      * @param list<TestPath> $testPaths the directories and files of the test suites, as TestConfiguration reads them
      *
@@ -60,7 +61,8 @@ final readonly class TestFiles
     }
 
     /**
-     * The test files under a directory of a suite, or the file a suite lists.
+     * The test files under a directory of a suite, or under those its pattern matches, or the file
+     * a suite lists.
      *
      * @param non-empty-string       $path
      * @param list<non-empty-string> $excluded

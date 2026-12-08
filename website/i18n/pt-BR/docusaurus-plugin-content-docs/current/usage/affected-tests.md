@@ -22,7 +22,8 @@ não ensina nada ao mapa: um teste visto pela primeira vez ali ficaria mapeado s
 O mapa começa de uma rodada da suíte inteira que passa, sem argumentos para o runner, que o PHPUnit
 não parou antes do último teste e em que um teste de cada arquivo de teste das suítes terminou: das
 suítes que o PHPUnit roda sem argumentos (as que o `defaultTestSuite` nomeia, ou todas), listados
-pelo próprio iterador de arquivos do PHPUnit (diretórios ocultos de fora), entre os arquivos que
+pelo próprio iterador de arquivos do PHPUnit (um padrão como `tests/**` expandido como o PHPUnit o expande,
+diretórios ocultos de fora), entre os arquivos que
 declaram testes (uma classe abstrata ou um trait com nome de teste não tem testes seus: o PHPUnit
 os roda sob as classes que o usam). Uma rodada com `--filter`, `--group`, caminhos de teste ou parada na primeira falha, ou uma que falhou,
 que pode ter parado antes do fim, começaria um mapa que conhece só alguns dos testes, e um
