@@ -5332,6 +5332,17 @@ it('counts a ternary or a `??` PHP folds in the initializer of a static variable
     'a ternary that picks a constant, a new value' => ["(true\n        ? PHP_INT_SIZE\n        : 2)", [], [4, 5]],
 ]);
 
+it('leaves alone a ternary PHP folds in an item of an array the initializer of a static variable builds as code, key or value', function (string $initializer): void {
+    // php -p, for `static $x = [(true\n ? 'a'\n : 'b'), g($a)];`: `INIT_ARRAY` with `g($a)` on line 3, `ADD_ARRAY_ELEMENT string("a")` on line 4.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a) {\n    static \$x = {$initializer};\n}\n");
+    $branches = array_values(array_map(static fn (Probe $probe): ?int => $probe->line, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch)));
+
+    expect($branches)->toBe([3]);
+})->with([
+    'a value' => ["[(true\n        ? 'a'\n        : 'b'), g(\$a)]"],
+    'a key' => ["[(true\n        ? 'k'\n        : 'j') => g(\$a), g(\$a)]"],
+]);
+
 it('probes a ternary of a constant condition in the initializer of a static variable under what PHP does not fold through, which compiles it as code', function (): void {
     // php -p, for `static $x = @(true\n ? 1\n : 2);`: `JMPZ bool(true)` on line 3, `QM_ASSIGN int(1)` on line 4, `QM_ASSIGN int(2)` on line 5.
     [, $probes] = instrumentCode("<?php\nfunction f() {\n    static \$x = @(true\n        ? 1\n        : 2);\n}\n");
@@ -5619,6 +5630,13 @@ it('counts a statement that starts with a match on a variable on its first line 
     'a literal, which keeps its own line' => ['$max ?? 5', null],
     'a variable' => ['$max ?? $x', null],
 ]);
+
+it('counts a statement that starts with a match on a variable on its first line where the folding of the match, which takes an int and a string, ends at a condition that ends with a part PHP folded', function (): void {
+    // php -p: a match folds `1` and `'a'` both, unlike a switch; `QM_ASSIGN int(...)`, `IS_IDENTICAL` and `JMPNZ` on line 3.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$mode, \$max) {\n    return match (\$mode) {\n        1 => 1,\n        'a' => 2,\n        \$max ?? PHP_INT_MAX => 3,\n        default => 0,\n    };\n}\n");
+
+    expect($probes[0]->line)->toBe(3);
+});
 
 it('counts a statement that starts with a match on a variable in a method on its first line where the condition that ends the folding ends with a constant of its class', function (): void {
     // php -p: `QM_ASSIGN int(9)`, `IS_IDENTICAL` and `JMPNZ` on line 5, where PHP folded `self::LIMIT`.

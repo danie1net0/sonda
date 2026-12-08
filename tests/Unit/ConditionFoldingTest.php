@@ -395,6 +395,7 @@ it('tells a condition PHP does not fold whose last part it compiles is one it fo
     'a ternary that ends with a variable' => ['$x ? PHP_INT_MAX : $max', false],
     'a ternary of a constant condition that picks a constant' => ['$max ?? (true ? PHP_INT_SIZE : $x)', true],
     'a ternary of a constant condition that picks a variable' => ['$max ?? (false ? PHP_INT_SIZE : $x)', false],
+    'a ternary of a constant condition that picks a variable before a constant' => ['$max ?? (true ? $x : PHP_INT_SIZE)', false],
     'a property by a constant name' => ['$item->{PHP_EOL}', true],
     'a property by its name of a constant' => ['(PHP_EOL)->name', true],
     'a property by its name of a variable' => ['$item->name', false],

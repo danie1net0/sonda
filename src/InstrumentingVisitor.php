@@ -753,6 +753,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * The keys and the values of the items of an array, in order.
+     *
+     * @return list<Expr>
+     */
+    private function itemOperands(Array_ $array): array
+    {
+        $operands = [];
+
+        foreach ($array->items as $item) {
+            $operands = [...$operands, ...array_filter([$item->key, $item->value])];
+        }
+
+        return $operands;
+    }
+
+    /**
      * An initializer PHP evaluates at run time whose code starts past the line of its variable runs
      * that line the first time the statement runs (`INIT_FCALL`, `JMP_SET` on the line of `g($p) ?:`
      * for `static $x =\n g($p) ?: [1, 2];`), where the statement has no probe: a probe right before
@@ -821,11 +837,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $operands = [];
 
         if ($expression instanceof Array_) {
-            foreach ($expression->items as $item) {
-                $operands = [...$operands, ...array_filter([$item->key, $item->value])];
-            }
-
-            return $operands;
+            return $this->itemOperands($expression);
         }
 
         if (! array_any(ConditionFolding::FOLDED_THROUGH, static fn (string $kind): bool => $expression instanceof $kind)) {
@@ -3321,14 +3333,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line PHP compiles the end of a match an expression ends with on (see lastArmLine), through a
+     * The line PHP compiles the end of a match an expression ends with on (see operandEndLine), through a
      * ternary or a short-circuit it is the last operand of. None where the expression ends with
      * anything else, nor with a match without arms.
      */
     private function endingMatchLine(Expr $expression): ?int
     {
         return match (true) {
-            $expression instanceof Match_ && $expression->arms !== [] => $this->lastArmLine($expression->arms[array_key_last($expression->arms)]),
+            $expression instanceof Match_ => $this->operandEndLine($expression),
             $expression instanceof Ternary => $this->endingMatchLine($expression->else),
             $this->isShortCircuit($expression) => $this->endingMatchLine($expression->right),
             default => null,
@@ -3342,7 +3354,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      *
      * @param list<int> $unconditionalLines
      *
-     * @return list<int>
+     * @return array<int> in the order of the code
      */
     private function evaluatedLines(Node $node, array $unconditionalLines): array
     {
@@ -3361,7 +3373,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->collectEvaluationLines($node, false, $conditionalLines, $parts);
         $partLines = array_map(static fn (Node $part): int => $part->getStartLine(), $parts);
 
-        return array_values(array_diff($lines, array_diff($conditionalLines, [...$unconditionalLines, ...$partLines])));
+        return array_diff($lines, array_diff($conditionalLines, [...$unconditionalLines, ...$partLines]));
     }
 
     /**
