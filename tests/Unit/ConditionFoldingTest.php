@@ -377,6 +377,48 @@ it('tells the condition PHP evaluates last while compiling, the one that ends th
         ->and($folding->lastEvaluated(conditionList('1, 2'), false))->toBe(2);
 });
 
+it('tells a condition PHP does not fold whose last part it compiles is one it folded ahead, through what it folds the parts of', function (string $condition, bool $endsFolded): void {
+    // php -p, for `$max ?? PHP_INT_MAX` in `match ($mode)`: `COALESCE` on its line, `QM_ASSIGN int(...)`, `IS_IDENTICAL` and `JMPNZ`
+    // on the line of the subject, where PHP evaluated the condition ahead; `QM_ASSIGN int(5)` on the line of the 5 for `$max ?? 5`.
+    expect(new ConditionFolding([], [], [])->endsWithFoldedPart(firstExpressionOf("<?php\n{$condition};\n")))->toBe($endsFolded);
+})->with([
+    'a `??` that ends with a constant of PHP' => ['$max ?? PHP_INT_MAX', true],
+    'a `??` that ends with a negative number' => ['$max ?? -1', true],
+    'a `??` that ends with a read of a string' => ["\$max ?? 'abc'[0]", true],
+    'a `??` that ends with a literal, which keeps its own line' => ['$max ?? 5', false],
+    'a `??` that ends with a variable' => ['$max ?? $min', false],
+    'an operation that starts with a constant of PHP' => ['PHP_INT_SIZE + $step', false],
+    'an operation over a `??` that ends with a constant' => ['$step + ($max ?? PHP_INT_MAX)', true],
+    'a read by a constant' => ['$items[PHP_INT_SIZE]', true],
+    'a read by a variable' => ['$items[$key]', false],
+    'a ternary that ends with a constant' => ['$x ? $max : PHP_INT_MAX', true],
+    'a ternary that ends with a variable' => ['$x ? PHP_INT_MAX : $max', false],
+    'a ternary of a constant condition that picks a constant' => ['$max ?? (true ? PHP_INT_SIZE : $x)', true],
+    'a ternary of a constant condition that picks a variable' => ['$max ?? (false ? PHP_INT_SIZE : $x)', false],
+    'a ternary of a constant condition that picks a variable before a constant' => ['$max ?? (true ? $x : PHP_INT_SIZE)', false],
+    'a property by a constant name' => ['$item->{PHP_EOL}', true],
+    'a property by its name of a constant' => ['(PHP_EOL)->name', true],
+    'a property by its name of a variable' => ['$item->name', false],
+    'a property after `?->` by its name of a constant' => ['(PHP_EOL)?->name', true],
+    'a negation of a `??`' => ['-($max ?? PHP_INT_MAX)', true],
+    'a call, whose arguments PHP does not fold ahead' => ['f($max ?? PHP_INT_MAX)', false],
+]);
+
+it('gives the literal an expression PHP folds comes down to, the operand a constant ternary or `??` picks, and none for a new value', function (string $expression, ?string $literal): void {
+    $code = "<?php\n{$expression};\n";
+    $folded = new ConditionFolding([], [], [])->foldedLiteral(firstExpressionOf($code));
+
+    expect($folded instanceof Expr ? substr($code, $folded->getStartFilePos(), $folded->getEndFilePos() + 1 - $folded->getStartFilePos()) : null)->toBe($literal);
+})->with([
+    'a literal' => ['1', '1'],
+    'a ternary that picks a literal' => ["true ? 'a' : 'b'", "'a'"],
+    'a ternary that picks the other one' => ["false ? 'a' : 'b'", "'b'"],
+    'a `??` that picks its right operand' => ["null ?? 'n'", "'n'"],
+    'a `??` that picks its left operand' => ["'l' ?? 'n'", "'l'"],
+    'a constant of PHP, a new value' => ['PHP_INT_SIZE', null],
+    'a ternary that picks a constant' => ['true ? PHP_INT_SIZE : 1', null],
+]);
+
 it('tells the expressions PHP folds to a value of its own, which a literal is not', function (string $expression, bool $folds): void {
     expect(new ConditionFolding([], [], [])->foldsToNewValue(firstExpressionOf("<?php\n{$expression};\n")))->toBe($folds);
 })->with([

@@ -164,11 +164,16 @@ it('creates a by-reference arrow function without a warning for a variable missi
         ->and($reported(require writeSource($code)))->toBe([[null, 1], []]);
 });
 
-it('fingerprints the code of its sources and its mode', function (): void {
+it('fingerprints the code of its sources, its mode and the PHP it runs on: the version and the extensions, in order of name', function (): void {
     $contents = implode('', array_map(file_get_contents(...), Instrumenter::sources()));
+    $extensions = get_loaded_extensions();
+    sort($extensions);
+    $php = PHP_VERSION_ID . ':' . implode(',', $extensions);
 
-    expect(new Instrumenter()->fingerprint())->toBe(sha1($contents . '00'))
-        ->and(new Instrumenter(strict: true, fast: true)->fingerprint())->toBe(sha1($contents . '11'));
+    expect(new Instrumenter()->fingerprint())->toBe(sha1($contents . '00' . $php))
+        ->and(new Instrumenter(strict: true, fast: true)->fingerprint())->toBe(sha1($contents . '11' . $php))
+        // The extensions load in an order of their own: `Core` comes first.
+        ->and(get_loaded_extensions())->not->toBe($extensions);
 });
 
 it('takes as sources the files that decide its output', function (): void {
