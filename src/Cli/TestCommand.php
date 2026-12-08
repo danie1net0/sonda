@@ -724,7 +724,9 @@ final readonly class TestCommand
             return [];
         }
 
-        $testMap = TestMap::load($mapPath, $projectRoot);
+        // The configuration may put the tests of a test file in the group `arch`, with nothing a run sees.
+        $architecture = array_values(array_filter(TestFiles::in($configuration->archTestPaths), TestFiles::declaresTests(...)));
+        $testMap = TestMap::load($mapPath, $projectRoot)->withUnseen($architecture);
         $changes = $this->changedPaths($options, $selection, $mapPath, $projectRoot);
         $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), TestFiles::in($configuration->defaultTestPaths), $projectRoot);
 

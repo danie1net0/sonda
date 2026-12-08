@@ -125,6 +125,40 @@ it('reads the directories and files of every test suite, relative to the file', 
         ->and(TestFiles::in($testPaths))->toBe([$directory . '/modules/Blog/tests/PostTest.php', $directory . '/tests/Feature/HomeTest.php', $directory . '/tests/Smoke.php', $directory . '/tests/Unit/MoneyTest.php']);
 });
 
+it('reads apart the directories and files of the suites PHPUnit runs with no arguments that put their tests in the group arch, as PHPUnit reads their groups', function (): void {
+    $directory = configurationProject('src/Money.php', 'tests/Arch/LayersTest.php', 'tests/Unit/MoneyTest.php', 'tests/Rules.php', 'tests/Smoke.php', 'tests/Slow/ReportTest.php', 'tests/Other/OtherTest.php', 'tests/Browser/HomeTest.php');
+    $path = writeConfiguration($directory, <<<'XML'
+    <phpunit defaultTestSuite="Unit,Arch">
+        <testsuites>
+            <testsuite name="Unit">
+                <directory>tests/Unit</directory>
+                <directory groups="slow, arch ,">tests/Slow</directory>
+                <directory groups="architecture">tests/Other</directory>
+                <file groups="arch">tests/Rules.php</file>
+                <file groups="smoke">tests/Smoke.php</file>
+            </testsuite>
+            <testsuite name="Arch">
+                <directory groups="arch" suffix="Test.php">tests/Arch</directory>
+            </testsuite>
+            <testsuite name="Browser">
+                <directory groups="arch">tests/Browser</directory>
+            </testsuite>
+        </testsuites>
+        <source><include><directory>src</directory></include></source>
+    </phpunit>
+    XML);
+
+    $configuration = TestConfiguration::load($path);
+
+    expect($configuration->archTestPaths)->toBe([
+        [$directory . '/tests/Slow', '', 'Test.php', []],
+        [$directory . '/tests/Rules.php', '', '', []],
+        [$directory . '/tests/Arch', '', 'Test.php', []],
+    ])
+        ->and(TestFiles::in($configuration->archTestPaths))->toBe([$directory . '/tests/Arch/LayersTest.php', $directory . '/tests/Rules.php', $directory . '/tests/Slow/ReportTest.php'])
+        ->and(TestFiles::in($configuration->defaultTestPaths))->toBe([$directory . '/tests/Arch/LayersTest.php', $directory . '/tests/Other/OtherTest.php', $directory . '/tests/Rules.php', $directory . '/tests/Slow/ReportTest.php', $directory . '/tests/Smoke.php', $directory . '/tests/Unit/MoneyTest.php']);
+});
+
 it('reads the prefix of the test directories and what their suite excludes, as PHPUnit finds them', function (): void {
     $directory = configurationProject('tests/Unit/MoneyTest.php', 'tests/Unit/Fixtures/FailingTest.php', 'tests/Unit/LegacyTest.php', 'tests/Feature/HomeTest.php', 'modules/Blog/tests/Fixtures/PostTest.php', 'tests/Smoke.php');
     $path = writeConfiguration($directory, <<<'XML'

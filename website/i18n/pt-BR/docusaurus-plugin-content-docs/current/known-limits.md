@@ -193,14 +193,16 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   lê as classes com um parser ou por reflection, e uma classe que outro teste carregou antes dele não
   carrega de novo: as sondas não veem nada do que ele confere. O `--affected` roda, qualquer que seja
   a mudança, todo arquivo de teste com um teste no grupo `arch`, onde o `arch()` do Pest põe cada um
-  (Pest 3, 4 e 5), e todo arquivo de teste com um teste que não atingiu sonda nenhuma do `<source>`:
+  (Pest 3, 4 e 5), todo arquivo de teste que o `phpunit.xml` põe nele (`<directory groups="arch">`,
+  `<file groups="arch">`), e todo arquivo de teste com um teste que não atingiu sonda nenhuma do `<source>`:
   um teste que só usa reflection sobre classes, lê arquivos ou compara constantes, e também um pulado
   ou marcado como incompleto antes de rodar qualquer código, o `todo()` do Pest entre eles. O que ele
   não vê é um teste fora do grupo `arch` que inspeciona uma classe e também roda código do
   `<source>`: um teste de reflection num teste de feature do Laravel, cujo `setUp()` sobe a
   aplicação, ou um teste de arquitetura assim de outra ferramenta (PHPat, PHPArkitect). O
   `--affected` o roda só quando o que ele rodou muda; ponha-o no grupo `arch` (`#[Group('arch')]`,
-  `->group('arch')`) para o `--affected` rodá-lo sempre.
+  `->group('arch')`, `groups="arch"` no diretório ou no arquivo dele no `phpunit.xml`) para o
+  `--affected` rodá-lo sempre.
 - **Um arquivo de teste em que nenhum teste termina, no `--affected`.** O mapa de testes só começa
   de uma rodada em que um teste de cada arquivo de teste das suítes que o PHPUnit roda sem
   argumentos terminou, entre os arquivos que declaram testes. Um arquivo de teste em que nenhum teste

@@ -64,8 +64,9 @@ diretório oculto, ou numa suíte que o `defaultTestSuite` deixa de fora), cuja 
 nunca vê.
 
 Um arquivo de teste cujas dependências o mapa não consegue ver roda qualquer que seja a mudança: um
-com um teste de arquitetura, no grupo `arch`, onde o `arch()` do Pest põe cada um, que lê o código
-em vez de rodá-lo, e um com um teste que não atingiu sonda nenhuma, que não rodou código nenhum do
+com um teste de arquitetura, no grupo `arch`, onde o `arch()` do Pest põe cada um, ou onde o
+`phpunit.xml` põe os testes de um diretório ou de um arquivo de uma suíte que o PHPUnit roda sem
+argumentos (`<directory groups="arch">`, `<file groups="arch">`), que lê o código em vez de rodá-lo, e um com um teste que não atingiu sonda nenhuma, que não rodou código nenhum do
 `<source>`: um teste que só usa reflection sobre classes, lê arquivos ou compara constantes e cases
 de enum, ou um pulado antes de rodar qualquer código. O que um teste desses confere de uma classe as
 sondas não veem, nem uma classe que outro teste carregou antes dele, e uma mudança dessa classe o

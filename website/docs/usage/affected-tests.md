@@ -62,8 +62,9 @@ instead. Nor is one the whole suite does not run (in a hidden directory, or in a
 `defaultTestSuite` leaves out), whose failure the whole suite never sees.
 
 A test file whose dependencies the map cannot see runs whatever changed: one with an architecture
-test, in the group `arch`, where Pest's `arch()` puts each, which reads the code instead of running
-it, and one with a test that hit no probe at all, which ran no code of the `<source>`: a test that
+test, in the group `arch`, where Pest's `arch()` puts each, or where `phpunit.xml` puts the tests of
+a directory or a file of a suite PHPUnit runs with no arguments (`<directory groups="arch">`,
+`<file groups="arch">`), which reads the code instead of running it, and one with a test that hit no probe at all, which ran no code of the `<source>`: a test that
 only reflects on classes, reads files or compares constants and enum cases, or one skipped before it
 ran any code. What such a test checks of a class the probes do not see, nor a class another test
 loaded before it, and a change of that class would otherwise leave it out. The tests covering the

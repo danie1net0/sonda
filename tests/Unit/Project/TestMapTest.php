@@ -471,3 +471,9 @@ it('keeps the test files of the whole suite whose dependencies it cannot see, so
 
     expect($map->unseen)->toBe([$testFiles['ArchTest'], $testFiles['BeforeTest'], $testFiles['EmptyTest'], $testFiles['LoadedTest'], $testFiles['MixedTest']]);
 });
+
+it('adds test files whose dependencies it cannot see to those it knows, each once and sorted, keeping the rest', function (): void {
+    $map = new TestMap(['/project/tests/OrderTest.php' => ['/project/app/Order.php']], ['/project/tests/OrderTest.php' => ['/project/app/Status.php']], ['/project/app/Rates.php'], ['/project/tests/BigTest.php' => ['/project/tests/OrderTest.php']], ['/project/tests/MixedTest.php', '/project/tests/ZoneTest.php']);
+
+    expect($map->withUnseen(['/project/tests/ZoneTest.php', '/project/tests/Arch/LayersTest.php']))->toEqual(new TestMap($map->sources, $map->loaded, $map->ranOutside, $map->dependencies, ['/project/tests/Arch/LayersTest.php', '/project/tests/MixedTest.php', '/project/tests/ZoneTest.php']));
+});

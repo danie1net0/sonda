@@ -32,6 +32,7 @@ final readonly class TestConfiguration
      * @param list<string>   $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
      * @param list<string>   $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
      * @param list<TestPath> $defaultTestPaths  the directories and files of the suites PHPUnit runs with no arguments, those `defaultTestSuite` names, or all
+     * @param list<TestPath> $archTestPaths     those of them the configuration puts in the group `arch` (`groups="arch"`), whose tests inspect the code instead of running it
      */
     public function __construct(
         public string $path,
@@ -42,6 +43,7 @@ final readonly class TestConfiguration
         public array $sourceFiles = [],
         public array $files = [],
         public array $defaultTestPaths = [],
+        public array $archTestPaths = [],
     ) {
     }
 
@@ -95,6 +97,7 @@ final readonly class TestConfiguration
             $sourceFiles,
             self::coverageFiles($included, $includedFiles, $excluded, $excludedFiles),
             self::testPaths($xml, $base, self::defaultSuites($xml)),
+            self::testPaths($xml, $base, self::defaultSuites($xml), 'arch'),
         );
     }
 
@@ -292,10 +295,11 @@ final readonly class TestConfiguration
      * alone, by its real path, when it exists.
      *
      * @param array<int, string> $suiteNames the suites to read, by name, or none for all of them
+     * @param string|null        $group      the group whose directories and files to read, or null for all of them
      *
      * @return list<TestPath>
      */
-    private static function testPaths(SimpleXMLElement $xml, string $base, array $suiteNames): array
+    private static function testPaths(SimpleXMLElement $xml, string $base, array $suiteNames, ?string $group = null): array
     {
         $testPaths = [];
 
@@ -304,7 +308,7 @@ final readonly class TestConfiguration
                 continue;
             }
 
-            $testPaths = [...$testPaths, ...self::suiteTestPaths($suite, $base)];
+            $testPaths = [...$testPaths, ...self::suiteTestPaths($suite, $base, $group)];
         }
 
         return $testPaths;
@@ -324,22 +328,30 @@ final readonly class TestConfiguration
     }
 
     /**
-     * The directories and files of one test suite. What it excludes applies to its directories, not
-     * to the files it lists, as in PHPUnit.
+     * The directories and files of one test suite, those of a group or all. What it excludes applies
+     * to its directories, not to the files it lists, as in PHPUnit.
      *
      * @return list<TestPath>
      */
-    private static function suiteTestPaths(SimpleXMLElement $suite, string $base): array
+    private static function suiteTestPaths(SimpleXMLElement $suite, string $base, ?string $group): array
     {
         $excluded = self::suiteExclusions($suite, $base);
         $testPaths = [];
 
         foreach ($suite->directory as $element) {
+            if (! self::inGroup($element, $group)) {
+                continue;
+            }
+
             $suffix = (string) $element['suffix'];
             $testPaths[] = [Filesystem::absolute(trim((string) $element), $base), (string) $element['prefix'], $suffix !== '' ? $suffix : 'Test.php', $excluded];
         }
 
         foreach ($suite->file as $element) {
+            if (! self::inGroup($element, $group)) {
+                continue;
+            }
+
             $file = Filesystem::absolute(trim((string) $element), $base);
 
             if (is_file($file)) {
@@ -348,6 +360,16 @@ final readonly class TestConfiguration
         }
 
         return $testPaths;
+    }
+
+    /**
+     * Whether a directory or a file of a suite puts its tests in a group, as PHPUnit reads its
+     * `groups`: names separated by commas, the spaces around each left out. Any is among all of them
+     * (null).
+     */
+    private static function inGroup(SimpleXMLElement $element, ?string $group): bool
+    {
+        return $group === null || in_array($group, array_map(trim(...), explode(',', (string) $element['groups'])), true);
     }
 
     /**

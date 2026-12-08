@@ -993,6 +993,35 @@ it('runs only the test files the map says run what changed', function (): void {
         ->and(array_slice($runner->command, -1))->toBe([$root . '/tests/OrderTest.php']);
 });
 
+it('runs the test files the configuration puts in the group arch whatever changed, but those that declare no test', function (): void {
+    $root = fakeProject(<<<'XML'
+    <phpunit bootstrap="vendor/autoload.php">
+        <testsuites>
+            <testsuite name="Unit"><directory>tests/Unit</directory></testsuite>
+            <testsuite name="Arch"><directory groups="arch">tests/Arch</directory></testsuite>
+        </testsuites>
+        <source><include><directory>app</directory></include></source>
+    </phpunit>
+    XML);
+    mkdir($root . '/tests/Unit', 0o777, true);
+    mkdir($root . '/tests/Arch');
+    touch($root . '/tests/Unit/OrderTest.php');
+    touch($root . '/tests/Arch/LayersTest.php');
+    file_put_contents($root . '/tests/Arch/BaseTest.php', '<?php abstract class BaseTest {}');
+    gitRepository($root);
+    commitAll($root);
+    file_put_contents($root . '/app/Order.php', str_replace('return $quantity;', 'return $quantity; // changed', (string) file_get_contents($root . '/app/Order.php')));
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/Unit/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/Arch/LayersTest.php' => [$root . '/app/Rules.php']])->save(testMapPath($temporaryRoot, $root), $root);
+    $runner = new FakeRunner();
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("Running only the affected tests: tests/Arch/LayersTest.php, tests/Unit/OrderTest.php\n")
+        ->and(array_slice($runner->command, -2))->toBe([$root . '/tests/Arch/LayersTest.php', $root . '/tests/Unit/OrderTest.php']);
+});
+
 it('instruments the whole project for the affected tests, for the map to learn all they run, and reports only what changed', function (): void {
     $root = affectedFakeProject();
     file_put_contents($root . '/app/Invoice.php', "<?php\n\nfinal class Invoice\n{\n    public function total(): int\n    {\n        return 1;\n    }\n}\n");
