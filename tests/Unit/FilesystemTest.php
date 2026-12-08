@@ -66,7 +66,7 @@ it('refuses a directory of another user the process can write in, naming both us
 
     expect(fn () => Filesystem::privateDirectory('/tmp'))
         ->toThrow(RuntimeException::class, "The directory /tmp belongs to uid 0, and sonda runs as uid {$user}: use a directory of your own, or chown it to uid {$user} if it is meant to be that user's.");
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root owns /tmp');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) === 0, 'root owns /tmp');
 
 it("refuses, as root, a private directory of another user, naming both users, telling to chown it only if it is meant to be root's", function (): void {
     $directory = TemporaryDirectory::create() . '/of-another-user';
@@ -75,7 +75,7 @@ it("refuses, as root, a private directory of another user, naming both users, te
 
     expect(fn () => Filesystem::privateDirectory($directory))
         ->toThrow(RuntimeException::class, "The directory {$directory} belongs to uid 1234, and sonda runs as uid 0: use a directory of your own, or chown it to uid 0 if it is meant to be that user's.");
-})->skip(! function_exists('posix_geteuid') || posix_geteuid() !== 0, 'only root gives a directory away');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) !== 0, 'only root gives a directory away');
 
 it('says why nothing can be created in a private directory of its own, without blaming its owner or its mode', function (): void {
     $directory = TemporaryDirectory::create() . '/read-only';
@@ -87,12 +87,12 @@ it('says why nothing can be created in a private directory of its own, without b
     } finally {
         chmod($directory, 0o700);
     }
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) === 0, 'root writes anywhere');
 
 it('fails when the directory cannot be created', function (): void {
     expect(fn () => Filesystem::privateDirectory('/usr/sonda-cannot-create'))
         ->toThrow(RuntimeException::class, 'The directory /usr/sonda-cannot-create could not be created.');
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root creates anywhere');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) === 0, 'root creates anywhere');
 
 it('gives the user the process runs as, from a probe it leaves nowhere', function (): void {
     $directory = TemporaryDirectory::create();
@@ -104,14 +104,18 @@ it('gives the user the process runs as, from a probe it leaves nowhere', functio
         ->and(scandir($directory))->toBe(['.', '..']);
 });
 
-it('gives the user the process runs as without creating anything, where PHP has posix_geteuid()', function (): void {
-    $directory = TemporaryDirectory::create() . '/missing';
+it('gives the user the process runs as without creating anything, where PHP has posix_geteuid(), before any status file', function (): void {
+    $directory = TemporaryDirectory::create();
+    $status = $directory . '/status';
+    $other = posix_geteuid() + 1;
+    file_put_contents($status, "Uid:\t{$other}\t{$other}\t{$other}\t{$other}\n");
 
-    expect(Filesystem::processUser($directory))->toBe(posix_geteuid())
-        ->and(file_exists($directory))->toBeFalse();
+    expect(Filesystem::processUser($directory . '/missing'))->toBe(posix_geteuid())
+        ->and(Filesystem::processUser($directory . '/missing', static fn (string $function): bool => $function === 'posix_geteuid', $status))->toBe(posix_geteuid())
+        ->and(scandir($directory))->toBe(['.', '..', 'status']);
 })->skip(! function_exists('posix_geteuid'), 'posix is not installed.');
 
-it('gives the user the process runs as from a file it creates in the temporary directory, without posix_geteuid()', function (): void {
+it('gives the user the process runs as from a file it creates in the temporary directory, without posix_geteuid() or a status file', function (): void {
     $directory = TemporaryDirectory::create();
     $asked = [];
     $exists = static function (string $function) use (&$asked): bool {
@@ -120,10 +124,37 @@ it('gives the user the process runs as from a file it creates in the temporary d
         return false;
     };
 
-    expect(Filesystem::processUser($directory, $exists))->toBe(Filesystem::processOwner($directory))
+    expect(Filesystem::processUser($directory, $exists, $directory . '/no-status'))->toBe(Filesystem::processOwner($directory))
         ->and($asked)->toBe(['posix_geteuid'])
         ->and(scandir($directory))->toBe(['.', '..'])
-        ->and(static fn (): int => Filesystem::processUser($directory . '/missing', static fn (): bool => false))
+        ->and(static fn (): int => Filesystem::processUser($directory . '/missing', static fn (): bool => false, $directory . '/no-status'))
+        ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$directory}/missing: No such file or directory.");
+});
+
+it('gives the effective user of the status file without posix_geteuid(), creating nothing, even where nothing can be created', function (): void {
+    $directory = TemporaryDirectory::create();
+    $status = $directory . '/status';
+    file_put_contents($status, "Name:\tphp\nUmask:\t0022\nUid:\t1000\t4321\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\n");
+
+    expect(Filesystem::processUser($directory . '/missing', static fn (): bool => false, $status))->toBe(4321)
+        ->and(scandir($directory))->toBe(['.', '..', 'status']);
+});
+
+it('gives the user the process runs as from its status file in /proc without posix_geteuid(), creating nothing', function (): void {
+    $directory = TemporaryDirectory::create();
+
+    expect(Filesystem::processUser($directory . '/missing', static fn (): bool => false))->toBe(Filesystem::processOwner($directory))
+        ->and(scandir($directory))->toBe(['.', '..']);
+})->skip(! is_readable('/proc/self/status'), 'the system has no /proc');
+
+it('falls back to a file in the temporary directory for a status file of another form', function (): void {
+    $directory = TemporaryDirectory::create();
+    $status = $directory . '/status';
+    // NetBSD's: command, pid, ppid, pgid, sid, tty, flags, start, user and system time, wait channel, euid, ruid and groups.
+    file_put_contents($status, "php 4321 1 4321 4321 nodev ctty 1700000000,0 0,0 0,0 nochan 4321 4321 4321,4321\n");
+
+    expect(Filesystem::processUser($directory, static fn (): bool => false, $status))->toBe(Filesystem::processOwner($directory))
+        ->and(static fn (): int => Filesystem::processUser($directory . '/missing', static fn (): bool => false, $status))
         ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$directory}/missing: No such file or directory.");
 });
 
@@ -165,12 +196,12 @@ it('fails, with the reason, for a directory the process can write but not enter,
     expect($warnings)->toBe([])
         ->and(error_get_last())->toBeNull()
         ->and(scandir($directory))->toBe(['.', '..']);
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root enters anything');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) === 0, 'root enters anything');
 
 it('names the owner of a directory of another user where nothing can be created', function (): void {
     expect(static fn (): int => Filesystem::processOwner('/usr'))
         ->toThrow(RuntimeException::class, 'Nothing can be created in the directory /usr, which belongs to uid 0: ');
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) === 0, 'root writes anywhere');
 
 it('names no owner of a directory that is not there', function (): void {
     $directory = TemporaryDirectory::create() . '/missing';
@@ -217,7 +248,7 @@ it('fails when a directory cannot be ensured, without letting the warning throug
     expect(fn () => Filesystem::ensureDirectory('/usr/sonda-cannot-ensure'))
         ->toThrow(RuntimeException::class, 'The directory /usr/sonda-cannot-ensure could not be created.')
         ->and(error_get_last())->toBeNull();
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root creates anywhere');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) === 0, 'root creates anywhere');
 
 it('makes a path absolute under a base, leaving an absolute one as it is', function (string $path, string $absolute): void {
     expect(Filesystem::absolute($path, '/project'))->toBe($absolute);
@@ -365,7 +396,7 @@ it('refuses to write where the directory cannot be written, instead of falling b
     }
 
     expect(scandir($directory))->toBe(['.', '..']);
-})->skip(function_exists('posix_geteuid') && posix_geteuid() === 0, 'root writes anywhere');
+})->skip(Filesystem::processOwner(sys_get_temp_dir()) === 0, 'root writes anywhere');
 
 it('removes a link to a directory as a link, leaving the directory it points to', function (): void {
     $outside = TemporaryDirectory::create();

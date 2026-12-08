@@ -88,4 +88,11 @@ When it passes over an existing `~/.cache/sonda`, Sonda says why in a line that 
 directory either, Sonda stops with both reasons, and tells to set `XDG_CACHE_HOME` or `HOME` only
 when there was no `~/.cache/sonda` to pass over.
 
+The user Sonda runs as comes from `posix_geteuid()`, or, where PHP has no `posix` extension (a
+separate package on Fedora, RHEL and Alpine), from `/proc/self/status` (Linux): neither makes
+anything. Only where neither is there does Sonda learn it from a file it makes in the temporary
+directory; if nothing can be made there, it cannot tell whether `~/.cache/sonda` is its own, and
+stops with that reason alone, telling to set `XDG_CACHE_HOME`, or `TMPDIR` to a directory where it
+can make files.
+
 The test map of `--affected` lives there too, unless `--map` moves it.

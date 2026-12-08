@@ -12,7 +12,7 @@ use RuntimeException;
 use SplFileInfo;
 use SplFileObject;
 
-use function dirname, str_starts_with, substr;
+use function dirname, preg_match, str_starts_with, substr;
 
 final class Filesystem
 {
@@ -189,13 +189,15 @@ final class Filesystem
 
     /**
      * The user the process runs as, without creating anything where it need not: posix_geteuid() where
-     * PHP has it, the owner of a file it creates in the temporary directory otherwise (processOwner()).
+     * PHP has it, the effective uid in the status file of the process where the system has one (Linux),
+     * the owner of a file it creates in the temporary directory otherwise (processOwner()).
      *
      * @param (Closure(string): bool)|null $exists function_exists(), unless another is given
+     * @param string                       $status the status file of the process, unless another is given
      *
      * @throws RuntimeException when it must create that file and cannot, with the reason the system gives
      */
-    public static function processUser(string $temporaryDirectory, ?Closure $exists = null): int
+    public static function processUser(string $temporaryDirectory, ?Closure $exists = null, string $status = '/proc/self/status'): int
     {
         $exists ??= function_exists(...);
 
@@ -203,7 +205,7 @@ final class Filesystem
             return posix_geteuid();
         }
 
-        return self::processOwner($temporaryDirectory);
+        return self::effectiveUser($status) ?? self::processOwner($temporaryDirectory);
     }
 
     /**
@@ -235,6 +237,24 @@ final class Filesystem
         unlink($probe);
 
         return $owner;
+    }
+
+    /**
+     * The effective uid in the status file of the process, read without creating anything; none where
+     * the system has no such file, or one of another form (NetBSD's has its fields on one line).
+     */
+    private static function effectiveUser(string $status): ?int
+    {
+        if (! is_readable($status)) {
+            return null;
+        }
+
+        // "Uid:\t<real>\t<effective>\t<saved>\t<filesystem>"
+        if (preg_match('/^Uid:\s+\d+\s+(\d+)/m', self::read($status), $matches) !== 1) {
+            return null;
+        }
+
+        return (int) $matches[1];
     }
 
     /**

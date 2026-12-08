@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sonda\Cli;
 
+use Closure;
 use RuntimeException;
 use Sonda\Filesystem;
 
@@ -21,12 +22,17 @@ final class WorkDirectory
     /** What a failure tells to do when no cache under HOME was there to pass over. */
     private const string SET_A_DIRECTORY = 'For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.';
 
+    /** What a failure tells to do when the user the process runs as, whose the cache under HOME must be, cannot be learned. */
+    private const string SET_TMPDIR = 'Without posix_geteuid() or /proc, that is where sonda learns which user it runs as, to tell whether the cache under HOME is its own: for the work directory, set XDG_CACHE_HOME, or TMPDIR to a directory where sonda can create files.';
+
     /**
      * @param array<string, string> $environment
      * @param string                $temporaryDirectory the system's, for when neither XDG_CACHE_HOME nor a usable HOME is there
      * @param resource              $output             where it says why an existing cache under HOME is passed over
+     * @param (Closure(string): int)|null $processUser   the user the process runs as, given the temporary directory:
+     *                                                   Filesystem::processUser(), unless another is given
      */
-    public static function default(array $environment, string $temporaryDirectory, $output): string
+    public static function default(array $environment, string $temporaryDirectory, $output, ?Closure $processUser = null): string
     {
         $cacheHome = self::variable($environment, 'XDG_CACHE_HOME');
 
@@ -45,9 +51,10 @@ final class WorkDirectory
 
         $cache = self::under($home, '.cache/sonda');
         $existing = file_exists($cache);
+        $user = self::user($processUser ?? Filesystem::processUser(...), $temporary);
 
         try {
-            self::claim($cache, $temporary);
+            self::claim($cache, $user);
         } catch (RuntimeException $runtimeException) {
             return self::instead($existing, $runtimeException->getMessage(), $temporary, $output);
         }
@@ -64,11 +71,28 @@ final class WorkDirectory
      *
      * @throws RuntimeException with the reason
      */
-    private static function claim(string $cache, string $temporary): void
+    private static function claim(string $cache, int $user): void
     {
         // Whose it is before anything is made there, not even a probe: a file the process makes in a directory of another user is its own, not theirs.
-        Filesystem::requireOwner(self::nearestExisting($cache), Filesystem::processUser($temporary));
+        Filesystem::requireOwner(self::nearestExisting($cache), $user);
         Filesystem::privateDirectory($cache);
+    }
+
+    /**
+     * The user the process runs as, whose the cache under HOME must be. Without posix_geteuid() and
+     * /proc it is learned from a file made in the temporary directory, and where none can be made it
+     * is not learned at all: that is no fault of the cache, and the temporary directory, the only
+     * other place to work in, fails the same way.
+     *
+     * @param Closure(string): int $processUser
+     */
+    private static function user(Closure $processUser, string $temporary): int
+    {
+        try {
+            return $processUser($temporary);
+        } catch (RuntimeException $runtimeException) {
+            throw new RuntimeException("{$runtimeException->getMessage()} " . self::SET_TMPDIR, $runtimeException->getCode(), previous: $runtimeException);
+        }
     }
 
     /**
