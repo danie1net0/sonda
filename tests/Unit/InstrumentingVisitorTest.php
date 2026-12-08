@@ -5523,3 +5523,31 @@ it('counts a statement that starts with a match on a variable on its first line 
     'no arm' => ["match (\$mode) {\n    }"],
     'a subject PHP computes' => ["match (\$mode . 'x') {\n        'a' => 1,\n        default => 0,\n    }"],
 ]);
+
+it('marks the end of a match on the line PHP is on once it has compiled the body of the last arm, past its conditions and its arrow', function (string $lastArm, int $line): void {
+    // php -p: `QM_ASSIGN string("b")` and `RETURN` on line 6 for the last arm `2,\n        3 => 'b'`.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$v) {\n    return match (\$v) {\n        1 => 'a',\n        {$lastArm},\n    };\n}\n");
+    $lineProbes = array_values(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->lineStart === $probe->lineEnd && $probe->lineStart > 0));
+    $lines = array_map(static fn (Probe $probe): ?int => $probe->line, $lineProbes);
+
+    expect($lines)->toContain($line)
+        ->and($lines)->not->toContain(5);
+})->with([
+    'conditions on lines of their own' => ["2,\n        3 => 'b'", 6],
+    'a body on a line of its own' => ["3 =>\n            'b'", 6],
+    'an arrow on a line of its own' => ["3\n        => 'b'", 6],
+    'a default arm' => ["default =>\n            'b'", 6],
+    'a call, on the line of its last argument' => ["3 => strtoupper(\n            'b',\n            'c'\n        )", 7],
+    'a method call' => ["3 => \$v->m(\n            'b'\n        )", 6],
+    'an operation, on the line of its right operand' => ["3 => 'b'\n            . 'c'", 6],
+]);
+
+it('marks the end of a match on the line of the last arm where its body is a call without arguments', function (string $body): void {
+    [, $probes] = instrumentCode("<?php\nfunction f(\$v) {\n    return match (\$v) {\n        1 => 'a',\n        3 => {$body},\n    };\n}\n");
+    $lines = array_map(static fn (Probe $probe): ?int => $probe->line, array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch));
+
+    expect($lines)->toContain(5);
+})->with([
+    'no argument' => ['f()'],
+    'a callable' => ['f(...)'],
+]);

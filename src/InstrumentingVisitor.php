@@ -1484,13 +1484,28 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line PHP compiles the end of a match on, after its last arm: the line of that arm, or of the
-     * text of a heredoc or a nowdoc its body is, or the line where a match, a ternary or a
-     * short-circuit its body is ends (see operandEndLine).
+     * The line PHP compiles the end of a match on, after its last arm: the line it is on once it has
+     * compiled the body of that arm (see compiledEndLine), past the conditions of the arm and its `=>`
+     * (`QM_ASSIGN` and `RETURN` on the line of `'b'` in `2,\n3 =>\n'b'`).
      */
     private function lastArmLine(MatchArm $arm): int
     {
-        return $this->operandEndLine($arm->body) ?? $this->docStringValueLine($arm->body) ?? $arm->getStartLine();
+        return $this->compiledEndLine($arm->body);
+    }
+
+    /**
+     * The line PHP is on once it has compiled a value, which the code it compiles right after takes:
+     * where a match, a ternary or a short-circuit the value is ends (see operandEndLine), the line of
+     * the text of a heredoc or a nowdoc, the line of the last argument of a call, which PHP compiles
+     * last, and of the right operand of an operation; for any other value the line it starts.
+     */
+    private function compiledEndLine(Expr $value): int
+    {
+        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? match (true) {
+            $value instanceof CallLike && ! $value->isFirstClassCallable() && $value->getArgs() !== [] => $this->compiledEndLine($value->getArgs()[array_key_last($value->getArgs())]->value),
+            $value instanceof BinaryOp => $this->compiledEndLine($value->right),
+            default => $value->getStartLine(),
+        };
     }
 
     /**
