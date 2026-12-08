@@ -540,10 +540,22 @@ final readonly class ConditionFolding
         return true;
     }
 
-    /** The operand a ternary of a constant condition gives: the condition itself, for a short one that holds. */
+    /**
+     * The operand a ternary of a constant condition gives: the condition itself, for a short one that
+     * holds. The condition folds, by the error handler of value() if it reads a string by an offset a
+     * string only starts with, which warns here too.
+     */
     private function pickedOperand(Ternary $expression): Expr
     {
-        if (! $this->evaluator->evaluateDirectly($expression->cond)) {
+        set_error_handler($this->onError(...));
+
+        try {
+            $holds = $this->evaluator->evaluateDirectly($expression->cond);
+        } finally {
+            restore_error_handler();
+        }
+
+        if (! $holds) {
             return $expression->else;
         }
 
