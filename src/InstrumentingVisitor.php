@@ -452,7 +452,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The lines of the expression of an arrow function, up to the line PHP gives its value on: past
      * that of the text of a heredoc or a nowdoc it ends with, the closing label holds no code but the
-     * `RETURN null` PHP ends the function with, which never runs.
+     * `RETURN null` PHP ends the function with, which never runs. And the line where a function the
+     * expression ends with ends, where PHP returns it (see endingFunctionLines).
      *
      * @return list<int>
      */
@@ -464,6 +465,34 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         foreach ($this->ownLines($expression) as $line) {
             if ($line <= $valueLine) {
                 $lines[] = $line;
+            }
+        }
+
+        foreach ($this->endingFunctionLines($expression) as $line) {
+            if (! in_array($line, $lines, true)) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The line where a function nested in an expression, and evaluated whenever it is, ends as PHP
+     * sees it (see functionEndLine), when the expression ends with it: PHP compiles what takes the
+     * function there, the `RETURN` of a function that returns it (`fn ($v) => function () use ($v)
+     * {...}`, `fn () => [function () {...}]`). The lines of a nested function are none of the
+     * expression's own but its first (see ownLines).
+     *
+     * @return list<int>
+     */
+    private function endingFunctionLines(Expr $expression): array
+    {
+        $lines = [];
+
+        foreach ($this->evaluatedParts($expression) as $part) {
+            if (($part instanceof Closure || $part instanceof ArrowFunction) && $part->getEndLine() === $expression->getEndLine()) {
+                $lines[] = $this->functionEndLine($part);
             }
         }
 
@@ -1945,6 +1974,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                     ...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
                     ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
                     ...$this->linesPastParameterLine($statement),
+                    ...$this->returnedFunctionLines($statement),
                 ],
             ));
 
@@ -1973,6 +2003,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         foreach ($this->ownLines($expression) as $ownLine) {
             if ($ownLine > $line) {
                 $lines[] = $ownLine;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The line where a function a return gives back ends, past the line of the return: PHP returns it
+     * there (see endingFunctionLines).
+     *
+     * @return list<int>
+     */
+    private function returnedFunctionLines(Node $statement): array
+    {
+        $lines = [];
+
+        if (! $statement instanceof Return_ || ! $statement->expr instanceof Expr) {
+            return $lines;
+        }
+
+        foreach ($this->endingFunctionLines($statement->expr) as $line) {
+            if ($line > $statement->getStartLine()) {
+                $lines[] = $line;
             }
         }
 

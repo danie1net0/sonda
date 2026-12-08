@@ -595,7 +595,7 @@ it('leaves out of an arrow function the lines only an operand evaluated on some 
         [5, 8],
         [9, 11],
         [12, 13, 14],
-        [15],
+        [15, 17],
         [15, 17],
         [18, 19, 20, 21],
         [22, 23, 25],
@@ -5187,4 +5187,39 @@ it('marks the end of a match on the line where its last arm ends compiling, thro
 })->with([
     'a ternary, whose own value is on that line too' => ["\$y\n            ? 'a'\n            : 'b'", 7, 2],
     'a match, whose own last arm is on that line too' => ["match (\$y + 1) {\n            1 => 'a',\n            default => 'b',\n        }", 7, 2],
+]);
+
+it('counts the line where a function an arrow function returns ends as a line of the arrow function, where PHP returns it', function (string $expression, int $line): void {
+    // PCOV: the `RETURN` of the arrow function on the line of the `}` of the closure it returns.
+    [, $probes] = instrumentCode("<?php\n\$f = fn (\$v) => {$expression};\n");
+    [, $byReference] = instrumentCode("<?php\n\$f = fn &(array &\$v) => {$expression};\n");
+
+    expect($probes[1]->lines())->toContain($line)
+        ->and($byReference[1]->lines())->toContain($line);
+})->with([
+    'a closure' => ["function () use (\$v) {\n    return \$v;\n}", 4],
+    'a static closure' => ["static function () use (\$v) {\n    return \$v;\n}", 4],
+    'an array of a closure' => ["[function () {\n    return 1;\n}]", 4],
+    'an arrow function that ends with a heredoc, on the line of the token after it' => ["fn () => <<<X\n    inner\n    X", 4],
+]);
+
+it('takes no line of a function an arrow function holds where the arrow function goes on past it, and each line once', function (string $expression, array $lines): void {
+    [, $probes] = instrumentCode("<?php\n\$f = fn (\$v) => {$expression};\n");
+
+    expect($probes[1]->lines())->toBe($lines);
+})->with([
+    'a closure before the last item' => ["[function () {\n    return 1;\n},\n    \$v]", [2, 5, 2]],
+    'a closure on the line of the arrow function' => ['function () { return 1; }', [2, 2]],
+]);
+
+it('counts the line where a function a return gives back ends as a line of the return, past its own', function (string $statement, array $lines): void {
+    // PCOV: the `RETURN` of `return fn () => <<<X` on the line of the closing label, where the arrow function ends.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$v) {\n    {$statement};\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'an arrow function that ends with a heredoc' => ["return fn () => <<<X\n        inner\n        X", [5]],
+    'a closure' => ["return function () use (\$v) {\n        return \$v;\n    }", [5]],
+    'a closure on the line of the return' => ['return function () { return 1; }', []],
+    'a closure an assignment takes' => ["\$f = function () {\n        return 1;\n    }", []],
 ]);
