@@ -5426,3 +5426,15 @@ it('counts a value PHP folds in an arm of a match in the initializer of a static
     'a constant' => ['1 => PHP_INT_SIZE'],
     'an operation' => ['1 => 1 + 2'],
 ]);
+
+it('counts the variables of a static statement after its first on their own lines, where PHP binds them whenever the statement runs', function (string $statement, array $lines): void {
+    // php -p: `BIND_STATIC (ref) CV2($y)` on line 4 for `static $x = g($p)\n    ?: null, $y = 2;`, where `BIND_INIT_STATIC_OR_JMP` jumps once `$x` holds a value.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$p) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'after a value PHP folds' => ["static \$x = g(\$p)\n        ?: null, \$y = 2;", [4]],
+    'on lines of their own' => ["static \$x = 1,\n        \$y = 2,\n        \$z = 3;", [4, 5]],
+    'two on a line, which counts once' => ["static \$x = 1,\n        \$y = 2, \$z = 3;", [4]],
+    'on the line of the statement' => ['static $x = 1, $y = 2;', []],
+]);

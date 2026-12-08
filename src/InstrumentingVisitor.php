@@ -10,7 +10,7 @@ use ReflectionFunction;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Expr\Cast\Void_;
@@ -2124,6 +2124,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                     ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
                     ...$this->linesPastParameterLine($statement),
                     ...$this->returnedFunctionLines($statement),
+                    ...$this->laterStaticVariableLines($statement),
                 ],
             ));
 
@@ -2210,6 +2211,28 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $lines;
+    }
+
+    /**
+     * The lines where the variables of a static statement after its first start, past its own line:
+     * PHP binds each on the line of it (`BIND_STATIC`), whenever the statement runs, past an
+     * initializer before it, which it evaluates only once (`BIND_INIT_STATIC_OR_JMP` jumps there).
+     *
+     * @return list<int>
+     */
+    private function laterStaticVariableLines(Node $statement): array
+    {
+        $lines = [];
+
+        if (! $statement instanceof Static_) {
+            return $lines;
+        }
+
+        foreach (array_slice($statement->vars, 1) as $variable) {
+            $lines[] = $variable->getStartLine();
+        }
+
+        return array_values(array_unique(array_filter($lines, static fn (int $line): bool => $line > $statement->getStartLine())));
     }
 
     /** Whether a line holds a parameter of the function, method or hook the code is in. */
