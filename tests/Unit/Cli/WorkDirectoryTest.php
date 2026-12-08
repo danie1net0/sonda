@@ -11,6 +11,11 @@ dataset('ways of learning the user', [
     'without posix_geteuid() or /proc, from a file in the temporary directory' => ['/no/status'],
 ]);
 
+dataset('environments without a usable HOME', [
+    'without HOME' => [[]],
+    'with a HOME that is not there' => [['HOME' => '/no/home']],
+]);
+
 /**
  * The user this process runs as, as the owner of a file it creates: getmyuid() gives the owner of
  * the script instead, which differs when root runs a sonda owned by another user.
@@ -104,7 +109,7 @@ it('fails, naming the temporary directory and why, when the process can create n
     mkdir($temporary, 0o200);
 
     try {
-        WorkDirectory::default([], $temporary . $slash, memoryStream());
+        WorkDirectory::default([], $temporary . $slash, memoryStream(), static fn (): int => userOfThisProcess());
         $failure = null;
     } catch (RuntimeException $runtimeException) {
         $failure = $runtimeException;
@@ -117,6 +122,27 @@ it('fails, naming the temporary directory and why, when the process can create n
     expect($failure?->getMessage())->toBe("Nothing can be created in the directory {$temporary}, which belongs to uid {$user}: Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.")
         ->and($failure?->getPrevious()?->getMessage())->toBe("Nothing can be created in the directory {$temporary}, which belongs to uid {$user}: Permission denied.");
 })->with(['without a trailing slash' => '', 'with a trailing slash' => '/'])->skip(userOfThisProcess() === 0, 'root enters anything');
+
+it('fails advising to set XDG_CACHE_HOME or HOME, without a usable HOME, when the user is learned without the temporary directory', function (array $environment): void {
+    $temporary = TemporaryDirectory::create() . '/missing';
+
+    expect(static fn (): string => WorkDirectory::default($environment, $temporary, memoryStream(), static fn (): int => userOfThisProcess()))
+        ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$temporary}: No such file or directory. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.");
+})->with('environments without a usable HOME');
+
+it('fails advising to set XDG_CACHE_HOME or TMPDIR, not HOME, without a usable HOME, when without posix_geteuid() or /proc it cannot learn the user either', function (array $environment): void {
+    $temporary = TemporaryDirectory::create() . '/missing';
+
+    try {
+        WorkDirectory::default($environment, $temporary, memoryStream(), learningTheUser('/no/status'));
+        $failure = null;
+    } catch (RuntimeException $runtimeException) {
+        $failure = $runtimeException;
+    }
+
+    expect($failure?->getMessage())->toBe("Nothing can be created in the directory {$temporary}: No such file or directory. Without posix_geteuid() or /proc, that is where sonda learns which user it runs as, to tell whether the cache under HOME is its own: for the work directory, set XDG_CACHE_HOME, or TMPDIR to a directory where sonda can create files.")
+        ->and($failure?->getPrevious()?->getMessage())->toBe("Nothing can be created in the directory {$temporary}: No such file or directory.");
+})->with('environments without a usable HOME');
 
 it('makes nothing under a HOME that is not there, not even HOME itself', function (): void {
     $temporary = TemporaryDirectory::create();
@@ -188,7 +214,7 @@ it('fails, as root, naming the cache under HOME of another user, when the tempor
     chown($home . '/.cache/sonda', 1234);
     $temporary = TemporaryDirectory::create() . '/missing';
 
-    expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $temporary, memoryStream()))
+    expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $temporary, memoryStream(), static fn (): int => userOfThisProcess()))
         ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$temporary}: No such file or directory. Nor can the cache under HOME be used: The directory {$home}/.cache/sonda belongs to uid 1234, and sonda runs as uid 0: use a directory of your own, or chown it to uid 0 if it is meant to be that user's.");
 })->skip(userOfThisProcess() !== 0, 'only root gives a directory away');
 
@@ -231,7 +257,7 @@ it('fails, naming the cache under HOME it passed over and why, not HOME, when th
     $output = memoryStream();
 
     try {
-        WorkDirectory::default(['HOME' => $home], $temporary, $output);
+        WorkDirectory::default(['HOME' => $home], $temporary, $output, static fn (): int => userOfThisProcess());
         $failure = null;
     } catch (RuntimeException $runtimeException) {
         $failure = $runtimeException;
@@ -255,7 +281,7 @@ it('fails advising to set HOME when the cache under HOME it could not make was n
     mkdir($write, 0o200);
 
     try {
-        expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $write, memoryStream()))
+        expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $write, memoryStream(), static fn (): int => userOfThisProcess()))
             ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$write}, which belongs to uid " . userOfThisProcess() . ': Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.');
     } finally {
         chmod($write, 0o700);

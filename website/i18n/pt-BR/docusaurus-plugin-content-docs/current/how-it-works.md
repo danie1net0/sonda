@@ -89,13 +89,13 @@ de cache que pertença a outro usuário ou esteja aberto a outros. O diretório 
 Quando pula um `~/.cache/sonda` existente, o Sonda diz por quê numa linha que começa com `Warning:`
 e nomeia o diretório em que trabalha no lugar. Se nada pode ser criado no diretório temporário
 também, o Sonda para com os dois motivos, e só manda definir `XDG_CACHE_HOME` ou `HOME` quando não
-havia `~/.cache/sonda` para pular.
+havia `~/.cache/sonda` para pular e sabe com que usuário roda (abaixo).
 
 O usuário com que o Sonda roda vem de `posix_geteuid()`, ou, onde o PHP não tem a extensão `posix`
 (um pacote à parte no Fedora, no RHEL e no Alpine), de `/proc/self/status` (Linux): nenhum dos dois
 cria nada. Só onde nenhum dos dois existe o Sonda o descobre por um arquivo que cria no diretório
 temporário; se nada pode ser criado ali, ele não tem como saber se o `~/.cache/sonda` é seu, e para
 só com esse motivo, mandando definir `XDG_CACHE_HOME`, ou `TMPDIR` com um diretório onde consiga
-criar arquivos.
+criar arquivos, com ou sem `HOME`: um `HOME` seu não ajudaria.
 
 O mapa de testes do `--affected` fica ali também, a menos que `--map` o mova.

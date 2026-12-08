@@ -44,14 +44,16 @@ final class WorkDirectory
         $temporary = rtrim($temporaryDirectory, '/') ?: '/';
         $home = self::variable($environment, 'HOME');
 
+        $processUser ??= Filesystem::processUser(...);
+
         // A HOME that is not there is nobody's to make: `HOME=/nonexistent` of a system user would come out whole, root's.
         if ($home === null || ! is_dir($home)) {
-            return self::temporary($temporary, self::SET_A_DIRECTORY);
+            return self::withoutHome($temporary, $processUser);
         }
 
         $cache = self::under($home, '.cache/sonda');
         $existing = file_exists($cache);
-        $user = self::user($processUser ?? Filesystem::processUser(...), $temporary);
+        $user = self::user($processUser, $temporary);
 
         try {
             self::claim($cache, $user);
@@ -76,6 +78,25 @@ final class WorkDirectory
         // Whose it is before anything is made there, not even a probe: a file the process makes in a directory of another user is its own, not theirs.
         Filesystem::requireOwner(self::nearestExisting($cache), $user);
         Filesystem::privateDirectory($cache);
+    }
+
+    /**
+     * The temporary directory, for want of a usable HOME. Where nothing can be made there, a HOME of
+     * the user's own helps only if the user the process runs as can be learned without it: the
+     * failure tells what does.
+     *
+     * @param Closure(string): int $processUser
+     */
+    private static function withoutHome(string $temporary, Closure $processUser): string
+    {
+        try {
+            return self::temporary($temporary, self::SET_A_DIRECTORY);
+        } catch (RuntimeException $runtimeException) {
+            // Without posix_geteuid() or /proc this fails in turn, telling to set TMPDIR rather than HOME.
+            self::user($processUser, $temporary);
+
+            throw $runtimeException;
+        }
     }
 
     /**
