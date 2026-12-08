@@ -5441,6 +5441,7 @@ it('counts the variables of a static statement after its first on their own line
     'on lines of their own' => ["static \$x = 1,\n        \$y = 2,\n        \$z = 3;", [4, 5]],
     'two on a line, which counts once' => ["static \$x = 1,\n        \$y = 2, \$z = 3;", [4]],
     'on the line of the statement' => ['static $x = 1, $y = 2;', []],
+    'the first on a line of its own' => ["static\n        \$x = 1;", [4]],
 ]);
 
 it('gives the null outcome of a `?->` no line where `(void)` throws the value away: PHP only frees it there (`FREE`), which PCOV skips', function (string $member): void {
@@ -5577,6 +5578,9 @@ it('counts the line where a `?->` interpolated in a string reads its member with
     'a shell command' => ["return `echo {\$c\n        ?->name}`;", [4]],
     'a chain before it' => ["return \"v:{\$d->e\n        ?->name}\";", [4]],
     'a member on the line of its value' => ["return \"v:{\$c?->name}\";", []],
+    'a call' => ["return \"v:{\$c\n        ?->m()}\";", [4]],
+    'two of them' => ["return \"a:{\$c\n        ?->x} b:{\$c\n        ?->m()}\";", [4, 5]],
+    'an echo of a string before another' => ["echo \"a{\$c\n        ?->x}\", \"b{\$d}\";", [4]],
     'a `?->` out of a string, which probes its member' => ["return \$c\n        ?->name;", []],
     'a `?->` in a string past the start of its expression' => ["return \"v:{\$d[\$c\n        ?->k]}\";", []],
     'a return without a value' => ['return;', []],
@@ -5591,6 +5595,7 @@ it('counts an echo on the line of a parameter on its other lines, where PHP comp
 })->with([
     'a member on the next line' => ["echo \$u\n    ->name, \"\\n\";", [3]],
     'an expression on the next line' => ["echo 'a',\n    \$u->name, \"\\n\";", [3]],
+    'its first expression past the line, before the last' => ["echo \$u\n    ->name,\n    'x';", [3, 4]],
     'a closing bracket alone, before the closing brace' => ["echo json_encode([\$u,\n    ]);\n", []],
     'a closing bracket alone, with the closing brace' => ["echo json_encode([\$u,\n    ]);", [3]],
 ]);

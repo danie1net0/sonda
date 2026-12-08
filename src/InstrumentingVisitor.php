@@ -2175,15 +2175,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $lines;
         }
 
+        $candidates = [];
+
         foreach ($this->partsOf($expressions) as $part) {
             if ($this->givesCodeOnItsLine($part)) {
-                $lines[] = $this->valueLine($part);
+                $candidates[] = $this->valueLine($part);
             }
         }
 
-        $lines = [...$lines, ...$this->implicitReturnLines($statement)];
+        return $this->distinctLinesPast($line, [...$candidates, ...$this->implicitReturnLines($statement)]);
+    }
 
-        return array_values(array_unique(array_filter($lines, static fn (int $partLine): bool => $partLine > $line)));
+    /**
+     * The lines past a line, each once, in the order given.
+     *
+     * @param list<int> $candidates
+     *
+     * @return list<int>
+     */
+    private function distinctLinesPast(int $line, array $candidates): array
+    {
+        $lines = [];
+
+        foreach ($candidates as $candidate) {
+            if ($candidate > $line && ! in_array($candidate, $lines, true)) {
+                $lines[] = $candidate;
+            }
+        }
+
+        return $lines;
     }
 
     /**
@@ -2236,9 +2256,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines where the variables of a static statement after its first start, past its own line:
-     * PHP binds each on the line of it (`BIND_STATIC`), whenever the statement runs, past an
-     * initializer before it, which it evaluates only once (`BIND_INIT_STATIC_OR_JMP` jumps there).
+     * The lines where the variables of a static statement start, past its own line: PHP binds each on
+     * the line of it (`BIND_STATIC`), whenever the statement runs, past an initializer before it, which
+     * it evaluates only once (`BIND_INIT_STATIC_OR_JMP` jumps there).
      *
      * @return list<int>
      */
@@ -2250,11 +2270,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $lines;
         }
 
-        foreach (array_slice($statement->vars, 1) as $variable) {
+        foreach ($statement->vars as $variable) {
             $lines[] = $variable->getStartLine();
         }
 
-        return array_values(array_unique(array_filter($lines, static fn (int $line): bool => $line > $statement->getStartLine())));
+        return $this->distinctLinesPast($statement->getStartLine(), $lines);
     }
 
     /**
