@@ -19,8 +19,8 @@ of it the tests of each test file executed: a run of the whole project, and ever
 on what changed. A run narrowed by `--changed` or `--files` alone instruments only their files, and
 teaches the map nothing: a test seen first there would be mapped to those files alone.
 
-The map starts from a run of the whole suite that passes, with no arguments for the runner, which
-PHPUnit did not stop before its last test and in which a test of every test file of the suites
+The map starts from a run of the whole suite that passes, with no arguments for the runner but the
+configuration (`-c`, `--configuration`), which PHPUnit did not stop before its last test and in which a test of every test file of the suites
 finished: of the suites PHPUnit runs with no arguments (those `defaultTestSuite` names, or all),
 listed by PHPUnit's own file iterator (a pattern such as `tests/**` expanded as PHPUnit expands it,
 hidden directories left out), among the files that declare
@@ -43,10 +43,17 @@ When they are all that kept it from starting one (they narrowed nothing, as `--l
 `--colors=never`), it says so:
 
 ```
-The test map does not start from this run: the runner got arguments (--log-junit=junit.xml), and a map starts only from a run of the whole suite with none, so the next --affected runs the whole suite.
+The test map does not start from this run: the runner got arguments (--log-junit=junit.xml), and a map starts only from a run of the whole suite with none but a configuration, so the next --affected runs the whole suite.
 ```
 
 Once there is a map, every run that instruments the whole `<source>` adds to it, whatever it ran.
+
+Each configuration has a map of its own: the whole suite of `phpunit.unit.xml` is not that of
+`phpunit.xml`, and a run of one knows nothing of the test files only the other runs. A run with
+`-c phpunit.unit.xml` starts or adds to the map of that configuration and leaves the map of the
+project's own as it was, and `sonda test -c phpunit.unit.xml --changed=... --affected` chooses
+among the tests by the map of `phpunit.unit.xml`, running its whole suite until a run of that whole
+suite passes. The configuration is named by its real path, so `-c ./phpunit.xml` is the project's own.
 
 With `--affected`, together with `--changed` or `--files`, Sonda runs only the
 test files that execute what changed, plus the test files that changed and every test file that
@@ -62,8 +69,9 @@ instead. Nor is one the whole suite does not run (in a hidden directory, or in a
 `defaultTestSuite` leaves out), whose failure the whole suite never sees.
 
 A test file whose dependencies the map cannot see runs whatever changed: one with an architecture
-test, in the group `arch`, where Pest's `arch()` puts each, which reads the code instead of running
-it, and one with a test that hit no probe at all, which ran no code of the `<source>`: a test that
+test, in the group `arch`, where Pest's `arch()` puts each, or where `phpunit.xml` puts the tests of
+a directory or a file of a suite PHPUnit runs with no arguments (`<directory groups="arch">`,
+`<file groups="arch">`), which reads the code instead of running it, and one with a test that hit no probe at all, which ran no code of the `<source>`: a test that
 only reflects on classes, reads files or compares constants and enum cases, or one skipped before it
 ran any code. What such a test checks of a class the probes do not see, nor a class another test
 loaded before it, and a change of that class would otherwise leave it out. The tests covering the
@@ -96,7 +104,7 @@ The reasons:
 
 | Reason printed | When |
 |---|---|
-| `this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it` | no run of the whole suite has passed yet with no arguments for the runner and every test file run (the first run, or only runs with arguments for the runner, test paths among them, that failed, that PHPUnit stopped before its last test, or in which no test of some test file finished), the map file is missing or cannot be read, or it was saved by an older version of Sonda whose map this one does not read |
+| `this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it` | no run of the whole suite of the configuration has passed yet with no arguments for the runner but the configuration and every test file run (the first run, or only runs with arguments for the runner, test paths among them, that failed, that PHPUnit stopped before its last test, or in which no test of some test file finished), the map file is missing or cannot be read, or it was saved by an older version of Sonda whose map this one does not read (one before the map of each configuration among them) |
 | `<path> ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap` | code of a changed file of the `<source>` ran outside any test: in `setUpBeforeClass()` or a `#[BeforeClass]` method, in a data provider, in the bootstrap, after the last test or in a test that never finished. It counts for no test, as in PHPUnit's coverage, and any test may depend on it |
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
@@ -105,17 +113,20 @@ The reasons:
 | `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it, or a test file the map does not know, run or depended on |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | a test file that holds only an abstract class, a trait, an interface or an enum changed, and the map knows no test file that extends it, uses it or takes data from it: a new base class, say, which the map has not seen yet |
 
-Two other cases set `--affected` aside without a map lookup:
+Three other cases set `--affected` aside without a map lookup:
 
 - With a coverage floor (`--min-lines`, `--min-branches`), the whole suite runs anyway:
   `--affected ignored: with a coverage floor, the whole suite runs.`
 - With the tests to run already given to the runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
+- With the suites to run given to the runner (`--testsuite`, `--exclude-testsuite`), which PHPUnit
+  would pass over beside the test files `--affected` hands it, running tests of the whole suite in
+  place of theirs: `--affected ignored: the test suites to run were given.`
 
 A stale map never leaves an affected test out: it starts from a run of the whole suite, which ran
 a test of every test file there was to its end, and every run that instruments the whole
 `<source>` adds what the test files that ran execute and the test files they depend on, and takes
-away only the test files the whole suite no longer runs, never what a test file executes, since a run with
+away only the test files the whole suite of its configuration no longer runs, never what a test file executes, since a run with
 `--filter`, `--group` or a stop at the first failure runs only some tests of a file. A file of the `<source>` the map does not know makes the whole suite run, and so
 do one whose code ran outside the tests and one any of whose known tests was renamed or deleted
 since. What it can do is run extra tests.
@@ -131,8 +142,8 @@ run narrowed by `--changed` or `--files` alone leaves it as it was. Only a map t
 or one saved by an older version of Sonda, in a format this one does not read, counts as none, and
 the next run of the whole suite that passes builds it again.
 `--map=<file>` keeps it elsewhere, for example inside the project, so the CI cache carries it from
-one job to the next. The file stores paths relative to the project, so it serves a checkout in
-another directory, and it does not count as a change itself:
+one job to the next. The file holds the map of each configuration and stores paths relative to the
+project, so it serves a checkout in another directory, and it does not count as a change itself:
 
 ```yaml
 coverage:

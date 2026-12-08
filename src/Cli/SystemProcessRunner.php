@@ -21,6 +21,22 @@ final readonly class SystemProcessRunner implements ProcessRunner
     {
     }
 
+    /**
+     * The runner whose commands run on the descriptors of this process themselves, opened anew for
+     * each: handed to proc_open() as a stream, STDOUT or STDERR moves the offset of the file behind it
+     * back to where that stream last wrote, the start of it for one that wrote nothing, and with the
+     * output and the errors in the same file (`> log 2>&1`), which share that offset, the command
+     * would write over what this process wrote before it. Opened anew, a descriptor starts where the
+     * file is at. A filtered stream, as the test runner may make STDOUT, PHP refuses to hand to
+     * another process at all.
+     *
+     * @param Signals|null $signals where PHP has pcntl: the signals held off while the process runs (see run())
+     */
+    public static function onOwnDescriptors(?Signals $signals): self
+    {
+        return new self(['file', 'php://fd/0', 'r'], ['file', 'php://fd/1', 'w'], ['file', 'php://fd/2', 'w'], $signals);
+    }
+
     /** @throws Interrupted when a signal that ends a command came while the process ran, or before it started */
     public function run(array $command, array $environment, string $directory): int
     {

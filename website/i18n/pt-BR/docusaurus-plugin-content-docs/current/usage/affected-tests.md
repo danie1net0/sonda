@@ -19,8 +19,8 @@ dele os testes de cada arquivo de teste executaram: uma rodada do projeto inteir
 que mudou. Uma rodada estreitada só por `--changed` ou `--files` instrumenta só os arquivos deles e
 não ensina nada ao mapa: um teste visto pela primeira vez ali ficaria mapeado só a esses arquivos.
 
-O mapa começa de uma rodada da suíte inteira que passa, sem argumentos para o runner, que o PHPUnit
-não parou antes do último teste e em que um teste de cada arquivo de teste das suítes terminou: das
+O mapa começa de uma rodada da suíte inteira que passa, sem argumentos para o runner além da
+configuração (`-c`, `--configuration`), que o PHPUnit não parou antes do último teste e em que um teste de cada arquivo de teste das suítes terminou: das
 suítes que o PHPUnit roda sem argumentos (as que o `defaultTestSuite` nomeia, ou todas), listados
 pelo próprio iterador de arquivos do PHPUnit (um padrão como `tests/**` expandido como o PHPUnit o expande,
 diretórios ocultos de fora), entre os arquivos que
@@ -44,10 +44,18 @@ estreitá-la. Quando só eles impediram o mapa de começar (não estreitaram nad
 `--colors=never`), ela diz isso:
 
 ```
-The test map does not start from this run: the runner got arguments (--log-junit=junit.xml), and a map starts only from a run of the whole suite with none, so the next --affected runs the whole suite.
+The test map does not start from this run: the runner got arguments (--log-junit=junit.xml), and a map starts only from a run of the whole suite with none but a configuration, so the next --affected runs the whole suite.
 ```
 
 Havendo mapa, toda rodada que instrumenta o `<source>` inteiro acrescenta a ele, rode o que rodar.
+
+Cada configuração tem um mapa só seu: a suíte inteira do `phpunit.unit.xml` não é a do
+`phpunit.xml`, e uma rodada de uma não sabe nada dos arquivos de teste que só a outra roda. Uma
+rodada com `-c phpunit.unit.xml` começa ou acrescenta ao mapa dessa configuração e deixa o mapa da
+configuração do próprio projeto como estava, e `sonda test -c phpunit.unit.xml --changed=...
+--affected` escolhe os testes pelo mapa do `phpunit.unit.xml`, rodando a suíte inteira dele até uma
+rodada dessa suíte inteira passar. A configuração é nomeada pelo caminho real, então `-c
+./phpunit.xml` é a do próprio projeto.
 
 Com `--affected`, junto do `--changed` ou do `--files`, o Sonda roda só os
 arquivos de teste que executam o que mudou, mais os arquivos de teste que mudaram e todo arquivo de
@@ -64,8 +72,9 @@ diretório oculto, ou numa suíte que o `defaultTestSuite` deixa de fora), cuja 
 nunca vê.
 
 Um arquivo de teste cujas dependências o mapa não consegue ver roda qualquer que seja a mudança: um
-com um teste de arquitetura, no grupo `arch`, onde o `arch()` do Pest põe cada um, que lê o código
-em vez de rodá-lo, e um com um teste que não atingiu sonda nenhuma, que não rodou código nenhum do
+com um teste de arquitetura, no grupo `arch`, onde o `arch()` do Pest põe cada um, ou onde o
+`phpunit.xml` põe os testes de um diretório ou de um arquivo de uma suíte que o PHPUnit roda sem
+argumentos (`<directory groups="arch">`, `<file groups="arch">`), que lê o código em vez de rodá-lo, e um com um teste que não atingiu sonda nenhuma, que não rodou código nenhum do
 `<source>`: um teste que só usa reflection sobre classes, lê arquivos ou compara constantes e cases
 de enum, ou um pulado antes de rodar qualquer código. O que um teste desses confere de uma classe as
 sondas não veem, nem uma classe que outro teste carregou antes dele, e uma mudança dessa classe o
@@ -98,7 +107,7 @@ Os motivos:
 
 | Motivo impresso | Quando |
 |---|---|
-| `this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it` | nenhuma rodada da suíte inteira passou ainda sem argumentos para o runner e com todo arquivo de teste rodado (a primeira rodada, ou só rodadas com argumentos para o runner, caminhos de teste entre eles, que falharam, que o PHPUnit parou antes do último teste, ou em que nenhum teste de algum arquivo de teste terminou), o arquivo do mapa sumiu ou não pode ser lido, ou ele foi salvo por uma versão mais antiga do Sonda, cujo mapa esta não lê |
+| `this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it` | nenhuma rodada da suíte inteira da configuração passou ainda sem argumentos para o runner além da configuração e com todo arquivo de teste rodado (a primeira rodada, ou só rodadas com argumentos para o runner, caminhos de teste entre eles, que falharam, que o PHPUnit parou antes do último teste, ou em que nenhum teste de algum arquivo de teste terminou), o arquivo do mapa sumiu ou não pode ser lido, ou ele foi salvo por uma versão mais antiga do Sonda, cujo mapa esta não lê (as de antes do mapa de cada configuração entre elas) |
 | `<path> ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap` | código de um arquivo alterado do `<source>` rodou fora de qualquer teste: no `setUpBeforeClass()` ou num método `#[BeforeClass]`, num data provider, no bootstrap, depois do último teste ou num teste que nunca terminou. Ele não conta para nenhum teste, como na cobertura do PHPUnit, e qualquer teste pode depender dele |
 | `no known test runs <path>` | mudou um arquivo do `<source>` que nenhum teste conhecido executa: um arquivo novo, ou um nunca executado |
 | `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
@@ -107,17 +116,20 @@ Os motivos:
 | `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido, ou um arquivo de teste que o mapa não conhece, nem rodado nem como dependência |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | mudou um arquivo de teste que só tem uma classe abstrata, um trait, uma interface ou um enum, e o mapa não conhece arquivo de teste que o estenda, o use ou tire dados dele: uma classe base nova, por exemplo, que o mapa ainda não viu |
 
-Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
+Três outros casos deixam o `--affected` de lado sem consultar o mapa:
 
 - Com piso de cobertura (`--min-lines`, `--min-branches`), a suíte inteira roda de qualquer jeito:
   `--affected ignored: with a coverage floor, the whole suite runs.`
 - Com os testes a rodar já dados ao runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
+- Com as suítes a rodar dadas ao runner (`--testsuite`, `--exclude-testsuite`), que o PHPUnit
+  ignoraria ao lado dos arquivos de teste que o `--affected` lhe passa, rodando testes da suíte
+  inteira no lugar dos delas: `--affected ignored: the test suites to run were given.`
 
 Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
 inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cada rodada que
 instrumenta o `<source>` inteiro acrescenta o que os arquivos de teste que rodaram executam e os
-arquivos de teste de que eles dependem, e só tira os arquivos de teste que a suíte inteira não roda mais, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
+arquivos de teste de que eles dependem, e só tira os arquivos de teste que a suíte inteira da configuração dela não roda mais, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
 não conhece faz a suíte inteira rodar, e também um cujo código rodou fora dos testes e um de cujos
 testes conhecidos algum foi renomeado ou apagado desde então. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
@@ -133,8 +145,8 @@ e uma rodada estreitada só por `--changed` ou `--files` o deixa como estava. S�
 ser lido, ou um salvo por uma versão mais antiga do Sonda, num formato que esta não lê, conta como
 nenhum, e a próxima rodada da suíte inteira que passa o monta de novo.
 `--map=<arquivo>` o guarda em outro lugar, por exemplo dentro do projeto, para o cache do CI levá-lo
-de um job ao outro. O arquivo guarda caminhos relativos ao projeto, então serve a um checkout em
-outro diretório, e ele próprio não conta como mudança:
+de um job ao outro. O arquivo guarda o mapa de cada configuração, com caminhos relativos ao projeto,
+então serve a um checkout em outro diretório, e ele próprio não conta como mudança:
 
 ```yaml
 coverage:

@@ -34,8 +34,8 @@ final readonly class Restart
      * started, as under nohup, where PHP catches them with a handler of its own, which exec() would
      * reset to their default action.
      *
-     * The child runs on the descriptors of this process themselves, opened anew: the test runner
-     * may have put a filter on STDOUT, and PHP refuses to hand a filtered stream to another process.
+     * The child runs on the descriptors of this process themselves, opened anew (see
+     * SystemProcessRunner::onOwnDescriptors()).
      *
      * @param bool $canReplace   whether PHP has pcntl_exec()
      * @param bool $holdsSignals whether PHP has the pcntl and posix functions of Signals::native() (see Signals::available())
@@ -43,9 +43,8 @@ final readonly class Restart
     public static function native(bool $canReplace, bool $holdsSignals): self
     {
         $signals = Signals::native($holdsSignals);
-        $runner = new SystemProcessRunner(['file', 'php://fd/0', 'r'], ['file', 'php://fd/1', 'w'], ['file', 'php://fd/2', 'w'], $signals);
 
-        return new self($canReplace ? pcntl_exec(...) : null, $runner, exit(...));
+        return new self($canReplace ? pcntl_exec(...) : null, SystemProcessRunner::onOwnDescriptors($signals), exit(...));
     }
 
     /**

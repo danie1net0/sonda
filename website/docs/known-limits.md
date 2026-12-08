@@ -188,13 +188,15 @@ The limits found so far; an issue is welcome for any other.
   reads the classes with a parser or by reflection, and a class another test loaded before it does
   not load again: the probes see nothing of what it checks. `--affected` runs, whatever changed, every
   test file with a test in the group `arch`, where Pest's `arch()` puts each (Pest 3, 4 and 5), and
+  every test file `phpunit.xml` puts in it (`<directory groups="arch">`, `<file groups="arch">`), and
   every test file with a test that hit no probe of the `<source>` at all: a test that only reflects
   on classes, reads files or compares constants, and also one skipped or marked incomplete before it
   ran any code, Pest's `todo()` among them. What it misses is a test outside the group `arch` that
   inspects a class and also runs code of the `<source>`: a reflection test in a Laravel feature test,
   whose `setUp()` boots the application, or such an architecture test of another tool (PHPat,
   PHPArkitect). `--affected` runs it only when what it ran changes; put it in the group `arch`
-  (`#[Group('arch')]`, `->group('arch')`) for `--affected` to run it every time.
+  (`#[Group('arch')]`, `->group('arch')`, `groups="arch"` on its directory or file in `phpunit.xml`)
+  for `--affected` to run it every time.
 - **A test file none of whose tests finishes, under `--affected`.** The test map starts only from a
   run in which a test of every test file of the suites PHPUnit runs with no arguments finished,
   among the files that declare tests. A test file none of whose tests finishes in a run of the whole
