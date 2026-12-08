@@ -5311,3 +5311,73 @@ it('gives an operand that is a match on a variable of the function no line where
     'a condition PHP folds to a value of its own' => ["match (\$x) {\n        PHP_INT_MAX => 'max',\n    }", 3],
     'a subject with code of its own' => ["match (\$x + 1) {\n        \$x => 'elvis',\n    }", 3],
 ]);
+
+/** The lines instrumented code runs on, from a closure `$f` it calls with the arguments given: `$a`, then `$v`. */
+function linesRunByClosure(string $prefix, string $body, string $arguments): array
+{
+    [$code, $probes] = instrumentCode("<?php\n{$prefix}\n\$f = static function (\$a, \$v) {\n    {$body}\n};\n\$f({$arguments});\n");
+    Hits::$current['t'] = [];
+    runInstrumented($code);
+
+    return hitLinesOf($probes);
+}
+
+it('marks the line where a short-circuit or a ternary gives its value as run when its left side decides only where PCOV counts code there: not a value PHP sends to a function of its own (`SEND_VAL`)', function (string $prefix, string $call, bool $runs): void {
+    // PCOV: `return var_export($a ?? match ($v) {...}, true)` with $a set jumps to `SEND_VAL` on line 6, which it skips; to a method, `SEND_VAL_EX` there, which it counts.
+    $value = "\$a ?? match (\$v) {\n        1 => 'one',\n        default => 'x',\n    }";
+
+    $body = 'try { return ' . str_replace('VALUE', $value, $call) . '; } catch (\\Throwable) { return null; }';
+
+    expect(in_array(6, linesRunByClosure($prefix, $body, "'set', 1"), true))->toBe($runs);
+})->with([
+    'a function of PHP' => ['', 'var_export(VALUE, true)', false],
+    'a function of PHP by its full name in a namespace' => ['namespace N;', '\var_export(VALUE, true)', false],
+    'a function of PHP imported into a namespace' => ['namespace N; use function var_export;', 'var_export(VALUE, true)', false],
+    'a function of PHP after a ternary' => ['', "var_export(\$a ? 'a' : match (\$v) {\n        1 => 'one',\n        default => 'x',\n    }, true)", false],
+    'a function of PHP after `||`' => ['', "var_export(\$a || match (\$v) {\n        1 => true,\n        default => false,\n    }, true)", false],
+    'a function in a namespace PHP resolves as it runs' => ['namespace N;', 'var_export(VALUE, true)', true],
+    'a function PHP calls by a value' => ['', "('var_export')(VALUE, true)", true],
+    'a method' => ['', '(new \ArrayObject())->offsetSet(VALUE, 1)', true],
+    'a function of PHP by a named argument' => ['', 'var_export(value: VALUE, return: true)', true],
+    'a function PHP compiles to code of its own' => ['', "in_array(VALUE, ['one', 'x'])", true],
+    'a function of PHP after the parameters it takes' => ['', "array_push(\$a, 1, VALUE, 2)", false],
+    'a function of PHP by reference' => ['', "settype(VALUE, 'int')", true],
+    'a function declared after the file is instrumented' => ['if (true) { function sondaDeclaredLater($first, $second) { return $first; } }', 'sondaDeclaredLater(VALUE, 1)', true],
+    'the last argument, whose call the return uses on that line' => ['', 'strtoupper(VALUE)', true],
+]);
+
+it('marks the line where a value unpacked into a call ends as run only where the call uses its value on that line: PCOV skips `SEND_UNPACK`', function (string $call, string $arguments, bool $runs): void {
+    // PCOV: `array_merge(...($a ?? match ($v) {...}), ...)` with $a set jumps to `SEND_UNPACK` on line 6.
+    $value = "\$a ?? match (\$v) {\n        1 => [[1]],\n        default => [[2]],\n    }";
+
+    expect(in_array(6, linesRunByClosure('', 'return ' . str_replace('VALUE', $value, $call) . ';', $arguments), true))->toBe($runs);
+})->with([
+    'before another argument' => ['(new \ArrayObject())->offsetSet(...(VALUE), ...[1])', '[0], 1', false],
+    'the last argument of a call the return uses' => ['array_merge(...(VALUE))', '[[0]], 1', true],
+]);
+
+it('marks the last arm of a match as run only when that arm runs where the match is an argument PHP sends without code PCOV counts, before another argument', function (): void {
+    // PCOV: `var_export(match ($v) {...}, true)` with the first arm taken: `SEND_VAL` alone on the line of the last arm.
+    $match = "match (\$v) {\n        1 => 'one',\n        default => 'x',\n    }";
+
+    expect(linesRunByClosure('', "return var_export({$match}, true);", '0, 1'))->not->toContain(6)
+        ->and(linesRunByClosure('', "return strtoupper({$match});", '0, 1'))->toContain(6);
+});
+
+it('marks the lines where the code around a short-circuit or a ternary that ends with a match goes on past it as run whenever it gives a value', function (string $body, string $arguments): void {
+    // PCOV: `($a ?? match ($v) {...}) + 10` with $a set runs line 7, the `ADD`; `var_export($a ?? match ($v) {...}, true)`, the `RETURN` there.
+    $value = "\$a ?? match (\$v) {\n        1 => 1,\n        default => 2,\n    }";
+
+    expect(linesRunByClosure('', str_replace('VALUE', $value, $body), $arguments))->toContain(7);
+})->with([
+    'an operation' => ['return (VALUE) + 10;', '5, 1'],
+    'a call' => ['return var_export(VALUE, true);', '5, 1'],
+    'a ternary' => ["return var_export(\$a ? 'a' : match (\$v) {\n        1 => 1,\n        default => 2,\n    }, true);", '5, 1'],
+]);
+
+it('probes no line past a short-circuit whose last operand ends on the line PHP compiles its end on', function (): void {
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a, \$b) {\n    return (\$a ?? \$b)\n        + 10;\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->not->toContain(4);
+});
