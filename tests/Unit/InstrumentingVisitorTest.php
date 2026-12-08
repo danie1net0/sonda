@@ -5331,6 +5331,33 @@ it('counts a ternary or a `??` PHP folds in the initializer of a static variable
     'a ternary that picks a constant, a new value' => ["(true\n        ? PHP_INT_SIZE\n        : 2)", [], [4, 5]],
 ]);
 
+it('counts the line where the code of the initializer of a static variable starts past the line of the variable, the first time it runs', function (string $initializer, int $line): void {
+    // php -p, for `static $x =\n g($a) ?: [1,\n 2];`: `INIT_FCALL`, `DO_FCALL` and `JMP_SET` on line 4, `QM_ASSIGN array(...)` and
+    // `BIND_STATIC` on line 3.
+    [$code, $probes] = instrumentCode("<?php\n\$f = static function (\$a) {\n    static \$x = {$initializer};\n    return \$x;\n};\n\$f(1);\n\$f(1);\n");
+    $lineProbes = array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === $line);
+    Hits::$current['t'] = [];
+    runInstrumented($code);
+
+    expect($lineProbes)->toHaveCount(1)
+        ->and(Hits::$current['t'][array_key_first($lineProbes)] ?? 0)->toBe(1);
+})->with([
+    'a short ternary' => ["\n        intval(\$a) ?: [1,\n            2]", 4],
+    'an array whose first item starts past the variable' => ["[\n        intval(\$a) ?: [1,\n            2],\n    ]", 4],
+    'an array whose first item is a key and a value' => ["[\n        'k' => intval(\$a),\n    ]", 4],
+    'an array that starts with a literal' => ["[\n        1,\n        intval(\$a),\n    ]", 4],
+]);
+
+it('adds no probe of the initializer of a static variable whose code starts on the line of the variable, nor of one PHP folds', function (string $initializer): void {
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a) {\n    static \$x = {$initializer};\n}\n");
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe([3]);
+})->with([
+    'a call' => ['g($a)'],
+    'an empty array' => ['[]'],
+    'an array PHP folds' => ["[\n        1,\n    ]"],
+]);
+
 it('counts a value PHP folds on its own line outside the initializer of a static variable, and in a function the initializer holds', function (string $source): void {
     // php -p: `QM_ASSIGN null` on line 4 in the arrow function `static $x = g(static fn ($v) => $v\n ?: null)` holds.
     [, $probes] = instrumentCode($source);

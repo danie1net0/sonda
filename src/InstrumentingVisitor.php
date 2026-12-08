@@ -749,6 +749,44 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->leaveFoldedAheadAlone($node->default);
+        $this->initializerProbe($node, $node->default);
+    }
+
+    /**
+     * An initializer PHP evaluates at run time whose code starts past the line of its variable runs
+     * that line the first time the statement runs (`INIT_FCALL`, `JMP_SET` on the line of `g($p) ?:`
+     * for `static $x =\n g($p) ?: [1, 2];`), where the statement has no probe: a probe right before
+     * the initializer, which runs that once too. Not for one PHP folds, which it never compiles.
+     */
+    private function initializerProbe(StaticVar $variable, Expr $initializer): void
+    {
+        if ($this->conditionFolding()->foldsAhead($initializer)) {
+            return;
+        }
+
+        $line = $this->initializerLine($initializer);
+
+        if ($line <= $variable->getStartLine()) {
+            return;
+        }
+
+        $this->wrap($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $initializer);
+    }
+
+    /**
+     * The line of the first code of an initializer (see compiledLine): for an array PHP builds as
+     * code, that of its first item, whose key or value PHP compiles before it starts the array
+     * (`INIT_ARRAY` on the line of the value).
+     */
+    private function initializerLine(Expr $initializer): int
+    {
+        if (! $initializer instanceof Array_ || $initializer->items === []) {
+            return $this->compiledLine($initializer);
+        }
+
+        $first = $initializer->items[0];
+
+        return $this->initializerLine($first->key ?? $first->value);
     }
 
     /**
