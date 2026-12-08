@@ -362,8 +362,8 @@ final readonly class ConditionFolding
         }
 
         $operands = $this->subNodes($node);
-        /** @var Expr $last the operands of an operation, a read, a unary operator or a cast are expressions */
-        $last = $operands[array_key_last($operands)];
+        /** @var Expr $last the operands of an operation, a read, a unary operator or a cast are expressions, one at least */
+        $last = array_pop($operands);
 
         return $last;
     }

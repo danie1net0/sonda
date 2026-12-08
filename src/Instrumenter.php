@@ -102,7 +102,7 @@ final readonly class Instrumenter
             $contents .= Filesystem::read($source);
         }
 
-        return sha1($contents . (int) $this->strict . (int) $this->fast . self::php());
+        return sha1($contents . (int) $this->strict . (int) $this->fast . $this->php());
     }
 
     /**
@@ -112,7 +112,7 @@ final readonly class Instrumenter
      * InstrumentingVisitor::isSentByValue and ConditionFolding::isFoldedConstant), in the order of
      * their names: a copy made for another PHP is not used.
      */
-    private static function php(): string
+    private function php(): string
     {
         $extensions = get_loaded_extensions();
         sort($extensions);

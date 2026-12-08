@@ -406,7 +406,7 @@ it('gives the literal an expression PHP folds comes down to, the operand a const
     $code = "<?php\n{$expression};\n";
     $folded = new ConditionFolding([], [], [])->foldedLiteral(firstExpressionOf($code));
 
-    expect($folded === null ? null : substr($code, $folded->getStartFilePos(), $folded->getEndFilePos() + 1 - $folded->getStartFilePos()))->toBe($literal);
+    expect($folded instanceof Expr ? substr($code, $folded->getStartFilePos(), $folded->getEndFilePos() + 1 - $folded->getStartFilePos()) : null)->toBe($literal);
 })->with([
     'a literal' => ['1', '1'],
     'a ternary that picks a literal' => ["true ? 'a' : 'b'", "'a'"],

@@ -827,7 +827,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $operands;
         }
 
-        if (! $this->isFoldedThrough($expression)) {
+        if (! array_any(ConditionFolding::FOLDED_THROUGH, static fn (string $kind): bool => $expression instanceof $kind)) {
             return $operands;
         }
 
