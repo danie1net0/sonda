@@ -1496,12 +1496,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line PHP is on once it has compiled a value, which the code it compiles right after takes:
      * where a match, a ternary or a short-circuit the value is ends (see operandEndLine), the line of
-     * the text of a heredoc or a nowdoc, the line of the last argument of a call, which PHP compiles
-     * last, and of the right operand of an operation; for any other value the line it starts.
+     * the text of a heredoc or a nowdoc, the line where a closure or an arrow function ends as PHP sees
+     * it (see functionEndLine), the line of the last argument of a call, which PHP compiles last, and
+     * of the right operand of an operation; for any other value the line it starts.
      */
     private function compiledEndLine(Expr $value): int
     {
         return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? match (true) {
+            $value instanceof Closure, $value instanceof ArrowFunction => $this->functionEndLine($value),
             $value instanceof CallLike && ! $value->isFirstClassCallable() && $value->getArgs() !== [] => $this->compiledEndLine($value->getArgs()[array_key_last($value->getArgs())]->value),
             $value instanceof BinaryOp => $this->compiledEndLine($value->right),
             default => $value->getStartLine(),

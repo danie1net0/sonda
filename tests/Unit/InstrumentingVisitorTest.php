@@ -5618,6 +5618,9 @@ it('marks the end of a match on the line PHP is on once it has compiled the body
     'a call, on the line of its last argument' => ["3 => strtoupper(\n            'b',\n            'c'\n        )", 7],
     'a method call' => ["3 => \$v->m(\n            'b'\n        )", 6],
     'an operation, on the line of its right operand' => ["3 => 'b'\n            . 'c'", 6],
+    'a call whose last argument is an arrow function, on the line of the token after it' => ["3 => array_filter(\$v, fn (\$x) =>\n            \$x > 1)", 6],
+    'a call whose last argument is a closure, on the line of its closing brace' => ["3 => array_filter(\$v, function (\$x) {\n            return \$x;\n        })", 7],
+    'an arrow function, on the line of the token after it' => ["3 => fn () =>\n            1", 6],
 ]);
 
 it('marks the end of a match on the line of the last arm where its body is a call without arguments', function (string $body): void {
