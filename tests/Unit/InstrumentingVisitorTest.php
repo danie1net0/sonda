@@ -5540,6 +5540,49 @@ it('counts a statement that starts with a match on a variable in a method on its
     expect($probes[0]->line)->toBe(5);
 });
 
+it('counts a statement that starts with a match on a subject PHP compiles to a constant on no line where it compares on the lines of its arms', function (string $subject, ?int $line): void {
+    // php -p, for `match (true)`: `IS_SMALLER`, `IS_IDENTICAL T2 bool(true)` and `JMPNZ` on line 4, nothing on line 3; for a constant of
+    // the user, `FETCH_CONSTANT` on line 3.
+    $match = "match ({$subject}) {\n        \$x > 1 => 'a',\n        default => 'b',\n    }";
+
+    foreach (["return {$match};", "if ({$match}) { \$x = 1; }", "{$match};"] as $code) {
+        [, $probes] = instrumentCode("<?php\nfunction f(\$x) {\n    {$code}\n    return \$x;\n}\n");
+
+        expect($probes[0]->line)->toBe($line);
+    }
+})->with([
+    'true' => ['true', null],
+    'a number' => ['1', null],
+    'null' => ['null', null],
+    'a constant of PHP' => ['PHP_INT_SIZE', null],
+    'an operation on literals' => ['1 + 1', null],
+    'a constant of the user, which PHP fetches' => ['DEBUG', 3],
+    'a cast, which PHP compiles as code' => ["(int) '1'", 3],
+]);
+
+it('counts a statement that starts with a match on a constant of its own class on no line where it compares on the lines of its arms', function (string $subject, ?int $line): void {
+    // php -p: `IS_IDENTICAL string("a") string("a")` on line 6, nothing on line 5; `FETCH_CLASS_CONSTANT` there for `static::`.
+    [, $probes] = instrumentCode("<?php\nfinal class K {\n    private const MODE = 'a';\n    public function f(\$v) {\n        return match ({$subject}) {\n            'a' => \$v,\n            default => 0,\n        };\n    }\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'by self::' => ['self::MODE', null],
+    'by static::, which PHP looks up at run time' => ['static::MODE', 5],
+]);
+
+it('counts a statement whose code starts with a match after an operand PHP folds on no line where the match compares on the lines of its arms', function (string $statement, ?int $line): void {
+    // php -p, for `PHP_EOL . match ($mode) {...}`: `IS_IDENTICAL` on the lines of the arms, `CONCAT string("\n")` and `RETURN` on the line of
+    // the last one, nothing on line 3; `FETCH_CONSTANT` there for a constant of the user.
+    $match = "match (\$mode) {\n        'a' => 'b',\n        default => 'c',\n    }";
+    [, $probes] = instrumentCode("<?php\nfunction f(\$mode) {\n    " . str_replace('MATCH', $match, $statement) . "\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a constant of PHP' => ['return PHP_EOL . MATCH;', null],
+    'an operation on literals' => ['return 1 + 1 . MATCH;', null],
+    'a constant of the user, which PHP fetches' => ['return DEBUG . MATCH;', 3],
+]);
+
 it('counts a statement that starts with a match on a variable on its first line where PHP compares there: a jump table, or a match without conditions, which jumps there', function (string $match): void {
     // php -p: `MATCH` on line 3 for five strings; `JMP` on line 3 for a match without conditions.
     [, $probes] = instrumentCode("<?php\nfunction f(\$mode) {\n    return {$match};\n}\n");

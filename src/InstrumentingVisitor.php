@@ -2410,7 +2410,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function givesKeyCode(Yield_ $yield): bool
     {
-        return $yield->key instanceof Expr && $this->givesCode($yield->key) && ! $this->conditionFolding()->foldsInCode($yield->key);
+        return $yield->key instanceof Expr && $this->compilesToCode($yield->key);
+    }
+
+    /**
+     * Whether PHP compiles an expression to code of its own: not a literal nor a plain variable, nor
+     * a value it folds while compiling it (`1 + 1`, `-1`, `PHP_EOL`, `self::X`), which it takes as a
+     * constant operand.
+     */
+    private function compilesToCode(Expr $expression): bool
+    {
+        return $this->givesCode($expression) && ! $this->conditionFolding()->foldsInCode($expression);
     }
 
     /**
@@ -2861,8 +2871,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether PHP compiles code of an expression on the line it compiles it on first (see
-     * compiledLine). Not where that code is a match on a variable of the function that compares every
-     * condition on a line of its own (see ConditionFolding): the subject gives no code, and the match
+     * compiledLine). Not where that code is a match on a variable of the function, or on a value PHP
+     * takes as a constant operand (see compilesToCode), that compares every condition on a line of its
+     * own (see ConditionFolding): the subject gives no code, and the match
      * none on that line, its comparisons and its error (`MATCH_ERROR`) on the lines of its arms; but a
      * jump table (`MATCH`), and a condition PHP folds to a value of its own, compare on that line, and
      * a match without conditions jumps there (`JMP`) to its default arm or its error. So does the
@@ -2874,7 +2885,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $match = $this->leadingMatch($expression);
 
-        if (! $match instanceof Match_ || ! $this->isCompiledVariable($match->cond)) {
+        if (! $match instanceof Match_ || $this->compilesToCode($match->cond)) {
             return true;
         }
 
@@ -2908,7 +2919,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * operand of what PHP compiles after its operand, on the line PHP is on then: a unary operator, a
      * cast, `print`, `throw` (`BOOL_NOT`, `CAST`, `ECHO`, `THROW` on the line of the last arm), the
      * condition of a ternary, and the operand of an operation it computes first, past one that gives
-     * no code (see operationLine). Not an assignment, which PHP gives the line of its variable
+     * no code (see operationLine), a value it folds included (see compilesToCode). Not an assignment, which PHP gives the line of its variable
      * (`ASSIGN` there), nor `@`, which starts to silence before its operand (`BEGIN_SILENCE`).
      */
     private function leadingMatch(Expr $expression): ?Match_
@@ -2918,7 +2929,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof Print_, $expression instanceof Throw_ => $this->leadingMatch($expression->expr),
             $expression instanceof Ternary => $this->leadingMatch($expression->cond),
-            $expression instanceof BinaryOp => $this->leadingMatch($this->givesCode($expression->left) || $this->isShortCircuit($expression) ? $expression->left : $expression->right),
+            $expression instanceof BinaryOp => $this->leadingMatch($this->compilesToCode($expression->left) || $this->isShortCircuit($expression) ? $expression->left : $expression->right),
             default => null,
         };
     }
