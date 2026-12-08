@@ -5398,6 +5398,7 @@ it('counts a statement on the line of a parameter on its other lines only where 
     'an operand on the next line' => ["return \$a\n    + 1;", [3]],
     'a heredoc on the next line, on the line of its text' => ["return \$a . <<<X\n    text\n    X;", [3]],
     'each line once' => ["return \$a\n    + 1 + 2;", [3]],
+    'a literal an assignment writes, on the line of its variable' => ["\$a =\n    'literal';", []],
 ]);
 
 it('counts the closing brace of a function on the line where its last statement, on the line of a parameter, ends: PHP returns there once that statement is done', function (string $statement, array $lines): void {
@@ -5593,3 +5594,10 @@ it('counts an echo on the line of a parameter on its other lines, where PHP comp
     'a closing bracket alone, before the closing brace' => ["echo json_encode([\$u,\n    ]);\n", []],
     'a closing bracket alone, with the closing brace' => ["echo json_encode([\$u,\n    ]);", [3]],
 ]);
+
+it('gives the null outcome of a `?->` that ends a call before another argument the line of its member: PHP sends the value of a call by an opcode PCOV counts (`SEND_VAR`)', function (): void {
+    // php -p: `JMP_NULL` to `SEND_VAR` on line 3 for `var_export($c\n    ?->m(),\n    true)`.
+    [, $probes] = instrumentCode("<?php\nreturn var_export(\$c\n    ?->m(),\n    true);\n");
+
+    expect($probes)->toContainEqual(new Probe(null, false, '{main}', 2, 3, [3]));
+});
