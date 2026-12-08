@@ -5551,3 +5551,14 @@ it('marks the end of a match on the line of the last arm where its body is a cal
     'no argument' => ['f()'],
     'a callable' => ['f(...)'],
 ]);
+
+it('takes no line of an anonymous class an arrow function makes but the first, whose methods run only when called', function (string $expression, array $lines): void {
+    // PCOV: the lines of a method of the class never called stay not executed when the arrow function runs.
+    [, $probes] = instrumentCode("<?php\n\$make = fn (\$value) => {$expression};\n");
+    $arrow = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === '{closure}'))[0];
+
+    expect(array_values(array_unique($arrow->lines())))->toBe($lines);
+})->with([
+    'the class' => ["new class (\$value) {\n    public function never(): string\n    {\n        return 'never';\n    }\n}", [2]],
+    'the class before a part after it' => ["[new class {\n    public function never(): string\n    {\n        return 'never';\n    }\n},\n    \$value]", [2, 8]],
+]);

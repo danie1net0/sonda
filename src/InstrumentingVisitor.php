@@ -3042,9 +3042,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines an expression runs on whenever it is evaluated. Not those of nested functions: all but
-     * the first, which the function shares with the code around it (a function on a single line takes
-     * none away). Nor those only an operand evaluated on some paths holds, an arm of a ternary or of a
+     * The lines an expression runs on whenever it is evaluated. Not those of nested functions and
+     * classes: all but the first, which the function or the class shares with the code around it (a
+     * function on a single line takes none away); the methods of an anonymous class run only when
+     * called. Nor those only an operand evaluated on some paths holds, an arm of a ternary or of a
      * match, the right operand of `&&`, `||` or `??`: that operand has probes of its own. The line
      * where the expression ends stays, whichever operand ends there: the function returns on it.
      *
@@ -3056,7 +3057,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines a node runs on whenever it is evaluated: not those of nested functions but the first,
+     * The lines a node runs on whenever it is evaluated: not those of nested functions and classes but the first,
      * nor those only an operand evaluated on some paths holds, unless a part
      * evaluated whenever the node is starts there, or the line is one of those given.
      *
@@ -3067,13 +3068,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function evaluatedLines(Node $node, array $unconditionalLines): array
     {
         $lines = range($node->getStartLine(), $node->getEndLine());
-        $functions = new NodeFinder()->find(
+        $nested = new NodeFinder()->find(
             $node,
-            static fn (Node $found): bool => $found instanceof Closure || $found instanceof ArrowFunction,
+            static fn (Node $found): bool => $found instanceof Closure || $found instanceof ArrowFunction || $found instanceof ClassLike,
         );
 
-        foreach ($functions as $function) {
-            $lines = array_diff($lines, array_slice(range($function->getStartLine(), $function->getEndLine()), 1));
+        foreach ($nested as $declaration) {
+            $lines = array_diff($lines, array_slice(range($declaration->getStartLine(), $declaration->getEndLine()), 1));
         }
 
         $conditionalLines = [];
