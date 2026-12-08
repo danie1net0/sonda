@@ -61,8 +61,16 @@ quais o PHP nomeia as classes deles. Um arquivo de teste alterado que não decla
 possa rodar (uma classe abstrata, um trait) nunca é entregue ao runner, que o recusaria: rodam no
 lugar dele os arquivos de teste que dependem dele. Nem um que a suíte inteira não roda (num
 diretório oculto, ou numa suíte que o `defaultTestSuite` deixa de fora), cuja falha a suíte inteira
-nunca vê. Os testes que cobrem o código alterado são todos esses, então o veredito é o mesmo,
-em segundos em vez da suíte inteira. O comando diz o que está rodando:
+nunca vê.
+
+Um arquivo de teste cujas dependências o mapa não consegue ver roda qualquer que seja a mudança: um
+com um teste de arquitetura, no grupo `arch`, onde o `arch()` do Pest põe cada um, que lê o código
+em vez de rodá-lo, e um com um teste que não atingiu sonda nenhuma, que não rodou código nenhum do
+`<source>`: um teste que só usa reflection sobre classes, lê arquivos ou compara constantes e cases
+de enum, ou um pulado antes de rodar qualquer código. O que um teste desses confere de uma classe as
+sondas não veem, nem uma classe que outro teste carregou antes dele, e uma mudança dessa classe o
+deixaria de fora. Os testes que cobrem o código alterado são todos esses, então o veredito é o
+mesmo, em segundos em vez da suíte inteira. O comando diz o que está rodando:
 
 ```
 Running only the affected tests: tests/Unit/Actions/PlaceOrderTest.php
@@ -113,7 +121,8 @@ arquivos de teste de que eles dependem, e só tira os arquivos de teste que a su
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
 não conhece faz a suíte inteira rodar, e também um cujo código rodou fora dos testes e um de cujos
 testes conhecidos algum foi renomeado ou apagado desde então. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
-teste que usa só as constantes de uma classe que outro teste já carregou (veja as
+teste que também roda código do `<source>` e, além disso, usa só as constantes de uma classe que
+outro teste já carregou, ou inspeciona uma classe fora do grupo `arch` (veja as
 [limitações conhecidas](../known-limits.md)).
 
 ## `--map=<arquivo>`

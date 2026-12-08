@@ -177,12 +177,24 @@ The limits found so far; an issue is welcome for any other.
   of its code: Sonda sees such a use only in the test that loads the file. The map keeps that test
   apart, and a change of the file runs it once a test, of that run or of a later one, also runs the
   file's code; while no test runs it, a change of it runs the whole suite. A later test of the same
-  process that also uses only its constants, after another test loaded the file, stays unseen, and
-  `--affected` leaves it out when the file changes. So does a test that uses only the constants of a
+  process that also uses only its constants, after another test loaded the file, stays unseen when
+  it runs other code of the `<source>` too, and `--affected` leaves it out when the file changes (one
+  that runs none at all always runs, as the next item says). So does a test that uses only the constants of a
   class loaded outside any test (in `setUpBeforeClass()`, a data provider, the bootstrap): a file
   whose code runs there makes the whole suite run when it changes, but one only loaded there does
   not, since Pest's `covers()` loads every class it names as the test file loads, and a change of
   each would run the whole suite.
+- **A test that inspects code instead of running it, under `--affected`.** An architecture test
+  reads the classes with a parser or by reflection, and a class another test loaded before it does
+  not load again: the probes see nothing of what it checks. `--affected` runs, whatever changed, every
+  test file with a test in the group `arch`, where Pest's `arch()` puts each (Pest 3, 4 and 5), and
+  every test file with a test that hit no probe of the `<source>` at all: a test that only reflects
+  on classes, reads files or compares constants, and also one skipped or marked incomplete before it
+  ran any code, Pest's `todo()` among them. What it misses is a test outside the group `arch` that
+  inspects a class and also runs code of the `<source>`: a reflection test in a Laravel feature test,
+  whose `setUp()` boots the application, or such an architecture test of another tool (PHPat,
+  PHPArkitect). `--affected` runs it only when what it ran changes; put it in the group `arch`
+  (`#[Group('arch')]`, `->group('arch')`) for `--affected` to run it every time.
 - **A test file none of whose tests finishes, under `--affected`.** The test map starts only from a
   run in which a test of every test file of the suites PHPUnit runs with no arguments finished,
   among the files that declare tests. A test file none of whose tests finishes in a run of the whole

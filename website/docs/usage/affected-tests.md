@@ -59,8 +59,16 @@ them, through symbolic links and outside hidden directories, by the real paths P
 classes by. A changed test file that declares no test the runner can run (an abstract class, a
 trait) is never handed to the runner, which would refuse it: the test files that depend on it run
 instead. Nor is one the whole suite does not run (in a hidden directory, or in a suite
-`defaultTestSuite` leaves out), whose failure the whole suite never sees. The tests covering the changed code are all of those, so the verdict stays the same, in
-seconds instead of the whole suite. The command says what it is running:
+`defaultTestSuite` leaves out), whose failure the whole suite never sees.
+
+A test file whose dependencies the map cannot see runs whatever changed: one with an architecture
+test, in the group `arch`, where Pest's `arch()` puts each, which reads the code instead of running
+it, and one with a test that hit no probe at all, which ran no code of the `<source>`: a test that
+only reflects on classes, reads files or compares constants and enum cases, or one skipped before it
+ran any code. What such a test checks of a class the probes do not see, nor a class another test
+loaded before it, and a change of that class would otherwise leave it out. The tests covering the
+changed code are all of those, so the verdict stays the same, in seconds instead of the whole
+suite. The command says what it is running:
 
 ```
 Running only the affected tests: tests/Unit/Actions/PlaceOrderTest.php
@@ -111,8 +119,9 @@ away only the test files the whole suite no longer runs, never what a test file 
 `--filter`, `--group` or a stop at the first failure runs only some tests of a file. A file of the `<source>` the map does not know makes the whole suite run, and so
 do one whose code ran outside the tests and one any of whose known tests was renamed or deleted
 since. What it can do is run extra tests.
-What no run shows is a test that uses only the constants of a class another test already loaded
-(see the [known limits](../known-limits.md)).
+What no run shows is a test that also runs code of the `<source>` and, besides, uses only the
+constants of a class another test already loaded, or inspects a class outside the group `arch` (see
+the [known limits](../known-limits.md)).
 
 ## `--map=<file>`
 

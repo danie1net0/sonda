@@ -9,18 +9,20 @@ use Sonda\Filesystem;
 /**
  * The test files a change affects, by the test map: those whose tests ran a changed source file,
  * plus the test files that changed and those that depend on them, which extend them or take data
- * from them, but never one that declares no test the runner can run (an abstract class, a trait),
- * and never one the whole suite does not run. The test files the whole suite runs, as PHPUnit's own
- * file iterator lists them (see TestFiles::in()), are those the map knows and the only ones handed
- * to the runner. Whatever the map cannot answer for runs the whole suite: a source file whose code
- * ran outside the tests, one no test is known to run (new, or never run), one a known test of which
- * is gone or no longer among those the whole suite runs (its new name runs it, unknown to the map),
- * a test support file, a test file the whole suite does not run (in a hidden directory, in a suite
- * the configuration leaves out of a run with no arguments), whose own tests are never the whole
- * suite's but which a test of it may extend unknown to the map, and any other file (configuration,
- * routes, migrations, dependencies), since any test may read it, or a file of these deleted, which a
- * test may have read, unless the map knows it as a test file, and a changed test file that declares
- * no test the runner can run, on which no known test file depends.
+ * from them, and those whose dependencies the map cannot see (an architecture test, a test that
+ * only inspects classes), whatever changed, but never one that declares no test the runner can run
+ * (an abstract class, a trait), and never one the whole suite does not run. The test files the whole
+ * suite runs, as PHPUnit's own file iterator lists them (see TestFiles::in()), are those the map
+ * knows and the only ones handed to the runner. Whatever the map cannot answer for runs the whole
+ * suite: a source file whose code ran outside the tests, one no test is known to run (new, or never
+ * run), one a known test of which is gone or no longer among those the whole suite runs (its new
+ * name runs it, unknown to the map), a test support file, a test file the whole suite does not run
+ * (in a hidden directory, in a suite the configuration leaves out of a run with no arguments), whose
+ * own tests are never the whole suite's but which a test of the suite may extend unknown to the map,
+ * and any other file (configuration, routes, migrations, dependencies), since any test may read it,
+ * or a file of these deleted, which a test may have read, unless the map knows it as a test file,
+ * and a changed test file that declares no test the runner can run, on which no known test file
+ * depends.
  */
 final readonly class AffectedTests
 {
@@ -90,6 +92,9 @@ final readonly class AffectedTests
             }
         }
 
+        // What a test file depends on, when the map cannot see it, any change may touch.
+        $unseen = array_filter($map->unseen, static fn (string $testFile): bool => isset($inWholeSuite[$testFile]));
+        $tests = [...$tests, ...array_combine($unseen, $unseen)];
         ksort($tests);
 
         return new self(array_values($tests));

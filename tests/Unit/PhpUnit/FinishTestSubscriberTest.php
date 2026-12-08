@@ -8,6 +8,7 @@ use PHPUnit\Event\Code\Phpt;
 use PHPUnit\Event\Test\Finished;
 use PHPUnit\Event\Code\{Test, TestDox, TestMethod};
 use PHPUnit\Event\TestData\TestDataCollection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Metadata\{Metadata, MetadataCollection};
 use PHPUnit\Metadata\Parser\Registry as MetadataRegistry;
 use PHPUnit\TextUI\Configuration\{Configuration, Registry};
@@ -117,6 +118,7 @@ it('keeps the probes of a test whose details cannot be read, and says what went 
     expect(Hits::collected())->toBe(['abc' => [2 => 1]])
         ->and(recordsOf(Hits::tests())[$test->id()][0])->toBe('/project/tests/GoneTest.php')
         ->and(recordsOf(Hits::tests())[$test->id()][1])->toBe('unknown')
+        ->and(Hits::tests()->inspecting)->toBe([])
         // What PHPUnit says of a class it cannot load depends on whether assertions run.
         ->and(array_values(Hits::$problems))->toBe([true])
         ->and((string) array_key_first(Hits::$problems))->toStartWith('Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: ')
@@ -148,6 +150,41 @@ it('keeps no file a test that is not a method depends on', function (): void {
 
     expect(Hits::tests()->dependencies)->toBe([])
         ->and(Hits::$problems)->toBe([]);
+});
+
+it('keeps that a test file inspects the code when its test is in the group arch, on its method or on its class, where Pest puts an arch() test', function (object $testCase): void {
+    $test = testMethod($testCase::class, 'test_it', '/project/tests/ArchTest.php');
+
+    new FinishTestSubscriber()->notify(finished($test));
+
+    expect(Hits::tests()->inspecting)->toBe([(string) new ReflectionClass($testCase)->getFileName() => true])
+        ->and(Hits::tests()->records)->toHaveKey($test->id());
+})->with([
+    'on its method' => fn (): object => new class() {
+        #[Group('arch')]
+        public function test_it(): void
+        {
+        }
+    },
+    'on its class' => fn (): object => new #[Group('arch')] class {
+        public function test_it(): void
+        {
+        }
+    },
+]);
+
+it('keeps no test file inspecting the code for a test outside the group arch, or one that is not a method', function (): void {
+    $other = new #[Group('architecture')] class {
+        public function test_it(): void
+        {
+        }
+    };
+
+    new FinishTestSubscriber()->notify(finished(testMethod(SmallSizedTest::class)));
+    new FinishTestSubscriber()->notify(finished(testMethod($other::class)));
+    new FinishTestSubscriber()->notify(finished(new Phpt('/project/tests/a.phpt')));
+
+    expect(Hits::tests()->inspecting)->toBe([]);
 });
 
 /** A test method of UnsizedTest with the metadata given, as PHPUnit reads it from its class and from itself. */

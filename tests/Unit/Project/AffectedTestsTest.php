@@ -186,3 +186,12 @@ it('runs the test files that depend on a deleted test file the map knows, those 
     expect(AffectedTests::of([$root . '/tests/Unit/BaseTest.php', $root . '/tests/Unit/NewTest.php'], $map, $sources, $testFiles, $root))
         ->toEqual(new AffectedTests([$root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php']));
 });
+
+it('runs the test files whose dependencies the map cannot see whatever changed, those the whole suite runs', function (): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testFiles' => $testFiles] = affectedProject();
+    touch($root . '/tests/Unit/LeftOutTest.php');
+    $map = new TestMap($map->sources, unseen: [$root . '/tests/smoke.php', $root . '/tests/Unit/LeftOutTest.php', $root . '/tests/Unit/OrderTest.php']);
+
+    expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, $testFiles, $root))
+        ->toEqual(new AffectedTests([$root . '/tests/Unit/OrderTest.php', $root . '/tests/smoke.php']));
+});
