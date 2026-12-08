@@ -1123,12 +1123,84 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $function = $this->currentFunction();
         $start = $node->getStartLine();
         $end = $node->getEndLine();
-        $nonNull = $this->probe(new Probe(null, true, $function, $start, $end));
-        $null = $this->strict ? $this->probe(new Probe(null, true, $function, $start, $end)) : 'null';
+        $memberLines = $this->nullsafeMemberLines($node);
+        $nonNull = $this->probe(new Probe(null, true, $function, $start, $end, $memberLines));
+        $null = $this->nullProbe($start, $end, $this->nullsafeValueLines($node, $memberLines));
         $silentValue = isset($this->silentNodes[spl_object_id($node)]) ? ' ?? null' : '';
 
         $this->edits[] = Edit::opening($node->var->getStartFilePos(), self::HITS . "::nullsafe('" . $this->fileId . "', {$nonNull}, {$null}, ");
         $this->close($node->var->getEndFilePos() + 1, $silentValue . ')');
+    }
+
+    /**
+     * The line of the member a `?->` reads, when it is past the line its value ends: PHP reads it
+     * there (`FETCH_OBJ_R`, `INIT_METHOD_CALL`) only when the value is not null, and php-code-coverage
+     * 14.6 counts that line in a branch of its own, by what the driver reports for it. None on the
+     * line of the value, which counts with the code before it.
+     *
+     * @return list<int>
+     */
+    private function nullsafeMemberLines(NullsafeMethodCall|NullsafePropertyFetch $node): array
+    {
+        $lines = [];
+        $line = $node->name->getStartLine();
+
+        if ($line > $node->var->getEndLine()) {
+            $lines[] = $line;
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The line a `?->` whose member is on a line of its own ends on, where PHP compiles what uses the
+     * value of the chain (a return, an argument, an operator...), when the chain ends with it there:
+     * a null value skips the rest of the chain and goes right there (`JMP_NULL`), so the line runs
+     * whichever way the value goes. Not where the chain goes on past that line, nor where nothing
+     * uses the value there (see isValueUsedOn).
+     *
+     * @param list<int> $memberLines
+     *
+     * @return list<int>
+     */
+    private function nullsafeValueLines(NullsafeMethodCall|NullsafePropertyFetch $node, array $memberLines): array
+    {
+        $lines = [];
+        $line = $node->getEndLine();
+        $chain = $this->chainEnd($node);
+
+        if ($memberLines !== [] && $chain->getEndLine() === $line && $this->isValueUsedOn($chain, $line)) {
+            $lines[] = $line;
+        }
+
+        return $lines;
+    }
+
+    /** The end of the chain of reads a node is the object or the array of: the node itself, when nothing reads from it. */
+    private function chainEnd(Expr $node): Expr
+    {
+        $parent = $node->getAttribute('parent');
+
+        if (! $parent instanceof PropertyFetch && ! $parent instanceof NullsafePropertyFetch && ! $parent instanceof MethodCall && ! $parent instanceof NullsafeMethodCall && ! $parent instanceof ArrayDimFetch || $parent->var !== $node) {
+            return $node;
+        }
+
+        return $this->chainEnd($parent);
+    }
+
+    /**
+     * The probe of the null value before a `?->`: an outcome in strict mode, and in either mode the
+     * lines that run whether the value is null or not. None when it is neither.
+     *
+     * @param list<int> $valueLines
+     */
+    private function nullProbe(int $start, int $end, array $valueLines): int|string
+    {
+        if (! $this->strict && $valueLines === []) {
+            return 'null';
+        }
+
+        return $this->probe(new Probe(null, $this->strict, $this->currentFunction(), $start, $end, $valueLines));
     }
 
     /**
@@ -1834,11 +1906,54 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
                 $isOutcome && $isFirst ? $lastLine : 0,
-                [...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)), ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null)],
+                [
+                    ...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
+                    ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
+                    ...$this->linesPastParameterLine($statement),
+                ],
             ));
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
         }
+    }
+
+    /**
+     * The lines a return or an expression runs on past its first, when it starts on a line that holds
+     * a parameter of the function or method it is in: php-code-coverage takes every such line out of
+     * the code of the function, and counts the statement on its other lines alone, where PHP compiles
+     * the rest of it (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line).
+     *
+     * @return list<int>
+     */
+    private function linesPastParameterLine(Node $statement): array
+    {
+        $lines = [];
+        $line = $statement->getStartLine();
+        $expression = $statement instanceof Return_ || $statement instanceof Expression ? $statement->expr : null;
+
+        if (! $expression instanceof Expr || ! $this->isParameterLine($line)) {
+            return $lines;
+        }
+
+        foreach ($this->ownLines($expression) as $ownLine) {
+            if ($ownLine > $line) {
+                $lines[] = $ownLine;
+            }
+        }
+
+        return $lines;
+    }
+
+    /** Whether a line holds a parameter of the function, method or hook the code is in. */
+    private function isParameterLine(int $line): bool
+    {
+        $function = $this->scope['node'];
+
+        if (! $function instanceof Function_ && ! $function instanceof ClassMethod && ! $function instanceof PropertyHook) {
+            return false;
+        }
+
+        return array_any($function->getParams(), static fn (Param $parameter): bool => $line >= $parameter->getStartLine() && $line <= $parameter->getEndLine());
     }
 
     /**
