@@ -5287,13 +5287,15 @@ it('counts a value PHP folds in the initializer of a static variable it evaluate
 ]);
 
 it('counts a value PHP folds on its own line outside the initializer of a static variable, and in a function the initializer holds', function (string $source): void {
+    // php -p: `QM_ASSIGN null` on line 4 in the arrow function `static $x = g(static fn ($v) => $v\n ?: null)` holds.
     [, $probes] = instrumentCode($source);
-    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+    $lines = array_map(static fn (Probe $probe): ?int => $probe->line, array_values($probes));
 
     expect($lines)->toContain(4);
 })->with([
     'code' => ["<?php\nfunction f(\$a) {\n    \$x = g(\$a)\n        ?: null;\n}\n"],
     'a closure in the initializer' => ["<?php\nfunction f(\$a) {\n    static \$x = g(static function (\$v) { return \$v\n        ?: null; });\n}\n"],
+    'an arrow function in the initializer' => ["<?php\nfunction f(\$a) {\n    static \$x = g(static fn (\$v) => \$v\n        ?: null);\n}\n"],
 ]);
 
 it('gives an operand that is a match on a variable of the function no line where PHP compiles nothing on the line it starts, and the line where it compares there', function (string $match, ?int $line): void {
