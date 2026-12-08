@@ -5345,6 +5345,8 @@ it('counts the line where the code of the initializer of a static variable start
     'a short ternary' => ["\n        intval(\$a) ?: [1,\n            2]", 4],
     'an array whose first item starts past the variable' => ["[\n        intval(\$a) ?: [1,\n            2],\n    ]", 4],
     'an array whose first item is a key and a value' => ["[\n        'k' => intval(\$a),\n    ]", 4],
+    'an array whose first key is a literal on a line of its own, which gives no code' => ["[\n        'k'\n            => intval(\$a),\n    ]", 5],
+    'an array whose first key is code' => ["[\n        intval(\$a)\n            => 1,\n    ]", 4],
     'an array that starts with a literal' => ["[\n        1,\n        intval(\$a),\n    ]", 4],
 ]);
 

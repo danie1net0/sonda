@@ -775,8 +775,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line of the first code of an initializer (see compiledLine): for an array PHP builds as
-     * code, that of its first item, whose key or value PHP compiles before it starts the array
-     * (`INIT_ARRAY` on the line of the value).
+     * code, that of its first item, whose key and value PHP compiles before it starts the array
+     * (`INIT_ARRAY` on the line of the value): the key where it is code of its own, the value
+     * otherwise (see compilesToCode).
      */
     private function initializerLine(Expr $initializer): int
     {
@@ -786,7 +787,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $first = $initializer->items[0];
 
-        return $this->initializerLine($first->key ?? $first->value);
+        return $this->initializerLine($first->key instanceof Expr && $this->compilesToCode($first->key) ? $first->key : $first->value);
     }
 
     /**
