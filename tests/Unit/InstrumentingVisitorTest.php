@@ -5515,6 +5515,31 @@ it('counts a statement whose code starts with a match on a variable of the funct
     'a statement of something else' => ['unset($x);', 3],
 ]);
 
+it('counts a statement that starts with a match on a variable on its first line where the condition that ends the folding ends with a part PHP folded there', function (string $condition, ?int $line): void {
+    // php -p, for `$max ?? PHP_INT_MAX`: `COALESCE` on line 5, then `QM_ASSIGN int(...)`, `IS_IDENTICAL`, `JMPNZ` and the `JMP` to the
+    // default arm on line 3, where PHP evaluated the condition ahead; for `$max ?? 5`, all of them on line 5, `QM_ASSIGN int(5)` included.
+    $statement = "match (\$mode) {\n        'a' => 1,\n        {$condition} => 2,\n        default => 0,\n    }";
+
+    foreach (["return {$statement};", "if ({$statement}) { \$x = 1; }", "return ! {$statement};"] as $code) {
+        [, $probes] = instrumentCode("<?php\nfunction f(\$mode, \$max, \$x) {\n    {$code}\n    return \$x;\n}\n");
+
+        expect($probes[0]->line)->toBe($line);
+    }
+})->with([
+    'a constant of PHP' => ['$max ?? PHP_INT_MAX', 3],
+    'a negative number' => ['$max ?? -1', 3],
+    'a read of a string' => ["\$max ?? 'abc'[0]", 3],
+    'a literal, which keeps its own line' => ['$max ?? 5', null],
+    'a variable' => ['$max ?? $x', null],
+]);
+
+it('counts a statement that starts with a match on a variable in a method on its first line where the condition that ends the folding ends with a constant of its class', function (): void {
+    // php -p: `QM_ASSIGN int(9)`, `IS_IDENTICAL` and `JMPNZ` on line 5, where PHP folded `self::LIMIT`.
+    [, $probes] = instrumentCode("<?php\nfinal class K {\n    private const LIMIT = 9;\n    public function f(\$mode, \$max) {\n        return match (\$mode) {\n            'a' => 1,\n            \$max ?? self::LIMIT => 2,\n            default => 0,\n        };\n    }\n}\n");
+
+    expect($probes[0]->line)->toBe(5);
+});
+
 it('counts a statement that starts with a match on a variable on its first line where PHP compares there: a jump table, or a match without conditions, which jumps there', function (string $match): void {
     // php -p: `MATCH` on line 3 for five strings; `JMP` on line 3 for a match without conditions.
     [, $probes] = instrumentCode("<?php\nfunction f(\$mode) {\n    return {$match};\n}\n");

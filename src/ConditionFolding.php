@@ -232,6 +232,27 @@ final readonly class ConditionFolding
     }
 
     /**
+     * Whether the last part PHP compiles of a condition it does not fold, the one that ends the run,
+     * is a part it folded while it evaluated the condition ahead: a value of its own on the line PHP
+     * was at then, which the code PHP compiles after it takes too, up to the comparison of the
+     * condition (`QM_ASSIGN`, `IS_IDENTICAL` and `JMPNZ` on the line of the subject for `$max ??
+     * PHP_INT_MAX`). Only through what PHP folds the parts of (FOLDED_THROUGH): the last operand of
+     * an operation, the last operand of a ternary or the one a constant condition picks, the key of
+     * a read, the name of a property or, by its name, what it is read from, the operand of the
+     * others. A literal keeps its own line (see isLiteral).
+     */
+    public function endsWithFoldedPart(Expr $condition): bool
+    {
+        $part = $this->lastFoldedThroughOperand($condition);
+
+        if (! $part instanceof Expr) {
+            return false;
+        }
+
+        return $this->foldsToNewValue($part) || $this->endsWithFoldedPart($part);
+    }
+
+    /**
      * The keys of the reads of a string by an offset the key only starts with, by the integer PHP
      * folds them by (see leadingInteger), outermost first, in a condition PHP evaluates while
      * compiling: in all of it where it folds, and where it does not, the one that ends the run, in
@@ -305,6 +326,31 @@ final readonly class ConditionFolding
         }
 
         return $this->subNodes($node);
+    }
+
+    /**
+     * The operand PHP compiles last of a node it folds the parts of, none for another node (see
+     * endsWithFoldedPart).
+     */
+    private function lastFoldedThroughOperand(Expr $node): ?Expr
+    {
+        if (! array_any(self::FOLDED_THROUGH, static fn (string $kind): bool => $node instanceof $kind)) {
+            return null;
+        }
+
+        if ($node instanceof Ternary) {
+            return $this->folds($node->cond) ? $this->pickedOperand($node) : $node->else;
+        }
+
+        if ($node instanceof PropertyFetch || $node instanceof NullsafePropertyFetch) {
+            return $node->name instanceof Expr ? $node->name : $node->var;
+        }
+
+        $operands = $this->subNodes($node);
+        /** @var Expr $last the operands of an operation, a read, a unary operator or a cast are expressions */
+        $last = $operands[array_key_last($operands)];
+
+        return $last;
     }
 
     /** @param SplObjectStorage<Expr, int> $offsets */

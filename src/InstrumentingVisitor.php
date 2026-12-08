@@ -2865,8 +2865,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * condition on a line of its own (see ConditionFolding): the subject gives no code, and the match
      * none on that line, its comparisons and its error (`MATCH_ERROR`) on the lines of its arms; but a
      * jump table (`MATCH`), and a condition PHP folds to a value of its own, compare on that line, and
-     * a match without conditions jumps there (`JMP`) to its default arm or its error. The match is the
-     * expression, or what PHP compiles first in it (see leadingMatch).
+     * a match without conditions jumps there (`JMP`) to its default arm or its error. So does the
+     * comparison of the condition that ends the folding, when the last part PHP compiles of it is one
+     * it folded there (see ConditionFolding::endsWithFoldedPart). The match is the expression, or what
+     * PHP compiles first in it (see leadingMatch).
      */
     private function givesCodeOnCompiledLine(Expr $expression): bool
     {
@@ -2882,7 +2884,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $conditions = [...$conditions, ...$arm->conds ?? []];
         }
 
-        return $conditions === [] || count($this->conditionFolding()->matchComparisons($conditions)) < count($conditions);
+        $comparisons = $this->conditionFolding()->matchComparisons($conditions);
+
+        return $conditions === [] || count($comparisons) < count($conditions) || $this->endsFoldingOnItsLine($comparisons, $conditions);
+    }
+
+    /**
+     * Whether the comparison of the condition that ends the folding of a match, where PHP compares it
+     * as written, comes after a part of it PHP folded on the line of the match.
+     *
+     * @param array<int, Expr> $comparisons
+     * @param list<Expr>       $conditions
+     */
+    private function endsFoldingOnItsLine(array $comparisons, array $conditions): bool
+    {
+        $condition = $comparisons[$this->conditionFolding()->lastEvaluated($conditions, false)] ?? null;
+
+        return $condition instanceof Expr && $this->conditionFolding()->endsWithFoldedPart($condition);
     }
 
     /**
