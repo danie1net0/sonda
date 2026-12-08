@@ -392,3 +392,20 @@ it('counts the lines of code of a view by its template in the reports, not by it
     expect($clover)->toContain('<file name="' . $view . '">')
         ->and(substr_count($clover, 'loc="4" ncloc="2"'))->toBe(2);
 });
+
+it('reports no line on the first line of a statement that starts with a match on a variable PHP compares on the lines of its arms, which PCOV leaves out', function (): void {
+    // php-code-coverage 11 and 12 take the executable lines from the driver, where PCOV gives none for line 5: `IS_IDENTICAL` on
+    // lines 6 and 7, `RETURN` on line 7, nothing on lines 5 and 8 (the closing brace, after a return, is no line of code for them
+    // either). php-code-coverage 14 finds the lines of a statement by its own analysis.
+    $root = TemporaryDirectory::create();
+    $order = $root . '/Order.php';
+    $source = "<?php\n\nfunction pick(string \$mode): int\n{\n    return match (\$mode) {\n        'a' => 1,\n        default => 2,\n    };\n}\n";
+    file_put_contents($order, $source);
+    $result = new Instrumenter(false, false)->instrumentCode($source, $order, 'o');
+    new InstrumentationCache($root . '/cache')->store('key', $result);
+    $run = new Run($root . '/cache', ['o' => [$order, 'key']], ['o' => array_fill_keys(array_keys($result->probes), 1)]);
+
+    $lines = lineTestsOf(CoverageBuilder::build($run, [$order])->getData())[$order];
+
+    expect(array_keys($lines))->toBe([6, 7]);
+})->skip(onCoverage14(), 'php-code-coverage 14 counts the lines of a statement by its own analysis');
