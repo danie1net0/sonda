@@ -5162,3 +5162,29 @@ it('counts a statement on a line without a parameter, or in a closure, on its ow
     'a parameter on another line' => ["<?php\nfunction name(\n    \$user\n) { return \$user\n        ->name; }\n", 4],
     'a return without a value' => ["<?php\nfunction name(\$user) { return; }\n", 2],
 ]);
+
+it('marks the line where the last operand of a short-circuit or a ternary ends compiling as run whenever it gives a value: the last arm of a match, through those nested in it', function (string $expression, int $line): void {
+    // PCOV: `return $a\n && match ($x) {...}` with $a false runs line 6, the last arm, where PHP compiles the `BOOL` and the `RETURN`.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a, \$b, \$x, \$y) {\n    return {$expression};\n}\n");
+
+    expect($probes)->toContainEqual(new Probe($line, false, 'f', $line, $line));
+})->with([
+    'a match after `&&`' => ["\$a\n        && match (\$x) {\n            1 => true,\n            default => false,\n        }", 6],
+    'a match after `??`' => ["\$a\n        ?? match (\$x) {\n            1 => 'one',\n            default => 'other',\n        }", 6],
+    'a match in the else of a ternary' => ["\$a\n        ? 'yes'\n        : match (\$x) {\n            1 => 'one',\n            default => 'other',\n        }", 7],
+    'a match in the last arm of a match' => ["\$a\n        && match (\$x) {\n            1 => true,\n            default => match (\$y) {\n                1 => true,\n                default => false,\n            },\n        }", 8],
+    'a match in a ternary in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b ? 'b' : match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 7],
+    'a match after `??` in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b\n            ?? match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 8],
+    'a match without arms, which ends where it ends' => ["\$a\n        && match (\$x) {\n        }", 5],
+]);
+
+it('marks the end of a match on the line where its last arm ends compiling, through a ternary or a match that arm is', function (string $body, int $line, int $count): void {
+    // PCOV: with the first arm taken, the line of the else of the ternary in the last arm runs, the line of the arm does not.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$y) {\n    return match (\$x + 1) {\n        1 => 'one',\n        default => {$body},\n    };\n}\n");
+    $lineProbes = array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === $line);
+
+    expect($lineProbes)->toHaveCount($count);
+})->with([
+    'a ternary, whose own value is on that line too' => ["\$y\n            ? 'a'\n            : 'b'", 7, 2],
+    'a match, whose own last arm is on that line too' => ["match (\$y + 1) {\n            1 => 'a',\n            default => 'b',\n        }", 7, 2],
+]);

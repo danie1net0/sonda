@@ -7,7 +7,7 @@ namespace Sonda;
 use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
+use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
@@ -1340,13 +1340,49 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function valueUseProbe(Ternary|BinaryOp $node, Expr $lastOperand): void
     {
-        $line = $this->docStringValueLine($lastOperand) ?? $lastOperand->getEndLine();
+        $line = $this->valueEndLine($lastOperand);
 
         if ($line === $node->getStartLine() || ! $this->isValueUsedOn($node, $line)) {
             return;
         }
 
         $this->wrapAfter($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $node);
+    }
+
+    /**
+     * The line PHP compiles the end of a value on, where it goes on with the code that uses it: that of
+     * the end of a match, a ternary or a short-circuit it ends with (see operandEndLine), or of the
+     * text of a heredoc or a nowdoc, and for any other value the line it ends.
+     */
+    private function valueEndLine(Expr $value): int
+    {
+        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $value->getEndLine();
+    }
+
+    /**
+     * The line PHP compiles the end of a match, a ternary or a short-circuit on: past the operand it
+     * compiles last, the last arm of a match (see lastArmLine), the last operand of the others, on the
+     * line where that one ends, through those nested in it (`$a && match ($x) {...}` gives its value
+     * on the line of the last arm). None for any other value, nor for a match without arms.
+     */
+    private function operandEndLine(Expr $value): ?int
+    {
+        return match (true) {
+            $value instanceof Match_ && $value->arms !== [] => $this->lastArmLine($value->arms[array_key_last($value->arms)]),
+            $value instanceof Ternary => $this->valueEndLine($value->else),
+            $this->isShortCircuit($value) => $this->valueEndLine($value->right),
+            default => null,
+        };
+    }
+
+    /**
+     * The line PHP compiles the end of a match on, after its last arm: the line of that arm, or of the
+     * text of a heredoc or a nowdoc its body is, or the line where a match, a ternary or a
+     * short-circuit its body is ends (see operandEndLine).
+     */
+    private function lastArmLine(MatchArm $arm): int
+    {
+        return $this->operandEndLine($arm->body) ?? $this->docStringValueLine($arm->body) ?? $arm->getStartLine();
     }
 
     /**
@@ -1513,8 +1549,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return null;
         }
 
-        $lastArm = $node->arms[array_key_last($node->arms)];
-        $line = $this->docStringValueLine($lastArm->body) ?? $lastArm->getStartLine();
+        $line = $this->lastArmLine($node->arms[array_key_last($node->arms)]);
 
         if (! $this->isValueUsedOn($node, $line)) {
             return null;
