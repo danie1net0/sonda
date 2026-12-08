@@ -2154,7 +2154,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines a return or an expression runs on past its first, when it starts on a line that holds
+     * The lines a return, an echo or an expression runs on past its first, when it starts on a line that holds
      * a parameter of the function or method it is in: php-code-coverage takes every such line out of
      * the code of the function, and counts the statement on its other lines alone, where PHP compiles
      * the rest of it (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line).
@@ -2169,13 +2169,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $lines = [];
         $line = $statement->getStartLine();
-        $expression = $statement instanceof Return_ || $statement instanceof Expression ? $statement->expr : null;
+        $expressions = $this->statementExpressions($statement);
 
-        if (! $expression instanceof Expr || ! $this->isParameterLine($line)) {
+        if ($expressions === [] || ! $this->isParameterLine($line)) {
             return $lines;
         }
 
-        foreach ($this->evaluatedParts($expression) as $part) {
+        foreach ($this->partsOf($expressions) as $part) {
             if ($this->givesCodeOnItsLine($part)) {
                 $lines[] = $this->valueLine($part);
             }
@@ -2190,7 +2190,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The line of the closing brace of the function, where the last statement of its body ends on it:
      * PHP returns from the function there once that statement is done (`RETURN null`, and
      * `GENERATOR_RETURN` in a generator). Not after a return or a throw, which leave the function
-     * before. The statement is one of a function, a method or a hook (see isParameterLine).
+     * before. The statement is a return, an echo or an expression of a function, a method or a hook
+     * (see linesPastParameterLine).
      *
      * @return list<int>
      */
@@ -2202,7 +2203,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         /** @var list<Stmt> $body the statement is one of it */
         $body = $function->getStmts();
 
-        if (! $statement instanceof Expression || $statement->expr instanceof Throw_ || end($body) !== $statement || $function->getEndLine() !== $statement->getEndLine()) {
+        if ($statement instanceof Return_ || $statement instanceof Expression && $statement->expr instanceof Throw_ || end($body) !== $statement || $function->getEndLine() !== $statement->getEndLine()) {
             return $lines;
         }
 
@@ -2266,17 +2267,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function interpolatedMemberLines(Node $statement): array
     {
-        $parts = [];
-        $expressions = match (true) {
-            $statement instanceof Return_, $statement instanceof Expression => [$statement->expr],
-            $statement instanceof Echo_ => $statement->exprs,
-            default => [],
-        };
-
-        foreach (array_filter($expressions) as $expression) {
-            $parts = [...$parts, ...$this->evaluatedParts($expression)];
-        }
-
+        $parts = $this->partsOf($this->statementExpressions($statement));
         $starts = [];
 
         foreach ($parts as $part) {
@@ -2294,6 +2285,46 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $lines;
+    }
+
+    /**
+     * The expressions of a return, an echo or an expression statement, none for another statement.
+     *
+     * @return array<Expr>
+     */
+    private function statementExpressions(Node $statement): array
+    {
+        $expressions = [];
+
+        if ($statement instanceof Echo_) {
+            return $statement->exprs;
+        }
+
+        $expression = $statement instanceof Return_ || $statement instanceof Expression ? $statement->expr : null;
+
+        if ($expression instanceof Expr) {
+            $expressions[] = $expression;
+        }
+
+        return $expressions;
+    }
+
+    /**
+     * The parts of expressions evaluated whenever they are (see evaluatedParts).
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<Node>
+     */
+    private function partsOf(array $expressions): array
+    {
+        $parts = [];
+
+        foreach ($expressions as $expression) {
+            $parts = [...$parts, ...$this->evaluatedParts($expression)];
+        }
+
+        return $parts;
     }
 
     /** Whether a line holds a parameter of the function, method or hook the code is in. */

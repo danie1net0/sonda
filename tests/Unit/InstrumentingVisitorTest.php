@@ -5580,3 +5580,15 @@ it('counts the line where a `?->` interpolated in a string reads its member with
     'a return without a value' => ['return;', []],
     'another statement' => ["if (\"{\$c\n        ?->name}\") {}", []],
 ]);
+
+it('counts an echo on the line of a parameter on its other lines, where PHP compiles the rest of it', function (string $statement, array $lines): void {
+    // PCOV: `function f3(U $u) { echo $u\n    ->name, "\n"; }` runs `FETCH_OBJ_R`, the `ECHO`s and the closing brace on line 3.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$u) { {$statement} }\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a member on the next line' => ["echo \$u\n    ->name, \"\\n\";", [3]],
+    'an expression on the next line' => ["echo 'a',\n    \$u->name, \"\\n\";", [3]],
+    'a closing bracket alone, before the closing brace' => ["echo json_encode([\$u,\n    ]);\n", []],
+    'a closing bracket alone, with the closing brace' => ["echo json_encode([\$u,\n    ]);", [3]],
+]);
