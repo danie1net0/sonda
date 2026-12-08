@@ -2257,9 +2257,25 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * the literal the line its text starts, past the label (`RETURN string(...)` there), which
      * php-code-coverage counts as no line of code, as the other lines of the text.
      */
-    private function statementLine(Node $statement): int
+    private function statementLine(Node $statement): ?int
     {
+        $operand = $this->firstOperand($statement);
+
+        if ($operand instanceof Expr && ! $this->givesCodeOnCompiledLine($operand)) {
+            return null;
+        }
+
         return $this->docStringValueLine($this->leadingOperand($statement)) ?? $statement->getStartLine();
+    }
+
+    /** The operand whose code a return, an echo or an expression statement starts with: the value it returns, the first it echoes, what it computes. */
+    private function firstOperand(Node $statement): ?Expr
+    {
+        return match (true) {
+            $statement instanceof Return_, $statement instanceof Expression => $statement->expr,
+            $statement instanceof Echo_ => $statement->exprs[0],
+            default => null,
+        };
     }
 
     /**
@@ -2416,7 +2432,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         if ($statement instanceof If_) {
-            return $this->compiledLine($statement->cond);
+            return $this->givesCodeOnCompiledLine($statement->cond) ? $this->compiledLine($statement->cond) : null;
         }
 
         if (! $statement instanceof InlineHTML) {
@@ -2723,7 +2739,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
     {
         $this->foldingLine = $this->foldingLines[$expression] ?? null;
-        $line = $this->givesCodeOnStartLine($expression) ? $this->compiledLine($expression) : null;
+        $line = $this->givesCodeOnCompiledLine($expression) ? $this->compiledLine($expression) : null;
         $this->foldingLine = null;
 
         return $this->probe(new Probe(
@@ -2737,25 +2753,49 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether PHP compiles code of an expression on the line it starts. Not for a match on a variable
-     * of the function that compares every condition on a line of its own (see ConditionFolding): the
-     * subject gives no code, and the match none on that line, its comparisons and its error
-     * (`MATCH_ERROR`) on the lines of its arms; but a jump table (`MATCH`), and a condition PHP folds
-     * to a value of its own, compare on that line.
+     * Whether PHP compiles code of an expression on the line it compiles it on first (see
+     * compiledLine). Not where that code is a match on a variable of the function that compares every
+     * condition on a line of its own (see ConditionFolding): the subject gives no code, and the match
+     * none on that line, its comparisons and its error (`MATCH_ERROR`) on the lines of its arms; but a
+     * jump table (`MATCH`), and a condition PHP folds to a value of its own, compare on that line, and
+     * a match without conditions jumps there (`JMP`) to its default arm or its error. The match is the
+     * expression, or what PHP compiles first in it (see leadingMatch).
      */
-    private function givesCodeOnStartLine(Expr $expression): bool
+    private function givesCodeOnCompiledLine(Expr $expression): bool
     {
-        if (! $expression instanceof Match_ || ! $this->isCompiledVariable($expression->cond)) {
+        $match = $this->leadingMatch($expression);
+
+        if (! $match instanceof Match_ || ! $this->isCompiledVariable($match->cond)) {
             return true;
         }
 
         $conditions = [];
 
-        foreach ($expression->arms as $arm) {
+        foreach ($match->arms as $arm) {
             $conditions = [...$conditions, ...$arm->conds ?? []];
         }
 
-        return count($this->conditionFolding()->matchComparisons($conditions)) < count($conditions);
+        return $conditions === [] || count($this->conditionFolding()->matchComparisons($conditions)) < count($conditions);
+    }
+
+    /**
+     * The match whose code PHP compiles first in an expression, if any: the expression itself, or the
+     * operand of what PHP compiles after its operand, on the line PHP is on then: a unary operator, a
+     * cast, `print`, `throw` (`BOOL_NOT`, `CAST`, `ECHO`, `THROW` on the line of the last arm), the
+     * condition of a ternary, and the operand of an operation it computes first, past one that gives
+     * no code (see operationLine). Not an assignment, which PHP gives the line of its variable
+     * (`ASSIGN` there), nor `@`, which starts to silence before its operand (`BEGIN_SILENCE`).
+     */
+    private function leadingMatch(Expr $expression): ?Match_
+    {
+        return match (true) {
+            $expression instanceof Match_ => $expression,
+            $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
+            $expression instanceof Cast, $expression instanceof Print_, $expression instanceof Throw_ => $this->leadingMatch($expression->expr),
+            $expression instanceof Ternary => $this->leadingMatch($expression->cond),
+            $expression instanceof BinaryOp => $this->leadingMatch($this->givesCode($expression->left) || $this->isShortCircuit($expression) ? $expression->left : $expression->right),
+            default => null,
+        };
     }
 
     /**

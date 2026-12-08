@@ -2258,7 +2258,8 @@ it('probes a case and a match condition PHP compares on its own line where it co
     };
     PHP . "\n");
 
-    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, 7, 4, 5, 10, 9, 9, 10]);
+    // php -p: the echo of the match compiles nothing on line 7, its comparison on line 9.
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, null, 4, 5, 10, 9, 9, 10]);
 });
 
 it('probes on the line PHP compiles it on an elseif and a case PHP compares on its own line, past their operator', function (): void {
@@ -3435,7 +3436,8 @@ it('marks the line of the last arm of a match without a default arm whenever the
     {p1}$none = match ($value) {};
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            // php -p: nothing on line 2, the comparisons on the lines of the arms; `JMP` on line 6, the match without arms.
+            0 => new Probe(null, false, '{main}', 0, 0),
             1 => new Probe(6, false, '{main}', 0, 0),
             2 => new Probe(4, false, '{main}', 4, 4),
             3 => new Probe(3, false, '{main}', 3, 3),
@@ -5479,3 +5481,45 @@ it('runs the probe of the closing brace of a body that holds no code in the fast
     expect($code)->not->toContain('$__sonda')
         ->and(hitLinesOf($probes))->toBe([2, 3]);
 });
+
+it('counts a statement whose code starts with a match on a variable of the function that compares on the lines of its arms on no line: PHP compiles nothing on its first line', function (string $statement, ?int $line): void {
+    // php -p: for `return match ($mode) {...}`, `IS_IDENTICAL` on the lines of the arms, `RETURN` on the line of the last one, nothing on line 3.
+    $match = "match (\$mode) {\n        'a' => true,\n        default => false,\n    }";
+    [, $probes] = instrumentCode("<?php\nfunction f(\$mode, \$x) {\n    " . str_replace('MATCH', $match, $statement) . "\n    return \$x;\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a return' => ['return MATCH;', null],
+    'an echo' => ["echo MATCH, 'x';", null],
+    'an expression' => ['MATCH;', null],
+    'a negation' => ['return ! MATCH;', null],
+    'a bitwise negation' => ['return ~MATCH;', null],
+    'a minus' => ['return -MATCH;', null],
+    'a plus' => ['return +MATCH;', null],
+    'a cast' => ['return (int) MATCH;', null],
+    'a print' => ['print MATCH;', null],
+    'a throw' => ['throw MATCH;', null],
+    'the condition of a ternary' => ["return MATCH ? 'yes' : 'no';", null],
+    'the left operand of an operation' => ['return MATCH === true;', null],
+    'the right operand of an operation on a variable' => ['return $x . MATCH;', null],
+    'the right operand of an operation on a literal' => ['return 1 + MATCH;', null],
+    'an if' => ['if (MATCH) { $x = 1; }', null],
+    'a short-circuit on a variable, which decides on it first' => ['return $x && MATCH;', 3],
+    'an operation on a call, which PHP makes first' => ['return f($x, $x) . MATCH;', 3],
+    'an assignment, which PHP writes on the line of its variable' => ['$x = MATCH;', 3],
+    'a silenced match, which PHP starts to silence there' => ['return @MATCH;', 3],
+    'a method call, which PHP starts there' => ['return $x->m(MATCH);', 3],
+    'a statement of something else' => ['unset($x);', 3],
+]);
+
+it('counts a statement that starts with a match on a variable on its first line where PHP compares there: a jump table, or a match without conditions, which jumps there', function (string $match): void {
+    // php -p: `MATCH` on line 3 for five strings; `JMP` on line 3 for a match without conditions.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$mode) {\n    return {$match};\n}\n");
+
+    expect($probes[0]->line)->toBe(3);
+})->with([
+    'a jump table' => ["match (\$mode) {\n        'a' => 1,\n        'b' => 2,\n        default => 0,\n    }"],
+    'a default arm alone' => ["match (\$mode) {\n        default => 0,\n    }"],
+    'no arm' => ["match (\$mode) {\n    }"],
+    'a subject PHP computes' => ["match (\$mode . 'x') {\n        'a' => 1,\n        default => 0,\n    }"],
+]);
