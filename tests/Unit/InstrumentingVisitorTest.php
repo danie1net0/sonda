@@ -5325,6 +5325,12 @@ function linesRunByClosure(string $prefix, string $body, string $arguments): arr
     return hitLinesOf($probes);
 }
 
+/** A function of the user the process has before the code that calls it is instrumented. */
+function sondaDeclaredBefore(mixed $first, mixed $second): mixed
+{
+    return $first;
+}
+
 it('marks the line where a short-circuit or a ternary gives its value as run when its left side decides only where PCOV counts code there: not a value PHP sends to a function of its own (`SEND_VAL`)', function (string $prefix, string $call, bool $runs): void {
     // PCOV: `return var_export($a ?? match ($v) {...}, true)` with $a set jumps to `SEND_VAL` on line 6, which it skips; to a method, `SEND_VAL_EX` there, which it counts.
     $value = "\$a ?? match (\$v) {\n        1 => 'one',\n        default => 'x',\n    }";
@@ -5346,6 +5352,7 @@ it('marks the line where a short-circuit or a ternary gives its value as run whe
     'a function of PHP after the parameters it takes' => ['', "array_push(\$a, 1, VALUE, 2)", false],
     'a function of PHP by reference' => ['', "settype(VALUE, 'int')", true],
     'a function declared after the file is instrumented' => ['if (true) { function sondaDeclaredLater($first, $second) { return $first; } }', 'sondaDeclaredLater(VALUE, 1)', true],
+    'a function of the user declared before the file is instrumented, which PHP knows while compiling only in some runs' => ['', 'sondaDeclaredBefore(VALUE, 1)', true],
     'the last argument, whose call the return uses on that line' => ['', 'strtoupper(VALUE)', true],
 ]);
 

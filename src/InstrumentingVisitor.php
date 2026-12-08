@@ -1532,9 +1532,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP sends a value to a call by an opcode PCOV skips: unpacked into the arguments
      * (`SEND_UNPACK`), or a temporary value (a match, a ternary, a short-circuit) PHP passes by value
-     * to a function it knows while compiling (`SEND_VAL`). Not to a call it resolves only
-     * as it runs, a method or a function in a namespace by a name it falls back from (`SEND_VAL_EX`,
-     * which counts), nor to one it compiles to code of its own (see COMPILED_FUNCTIONS).
+     * to a function of its own it knows while compiling (`SEND_VAL`, see isSentByValue). Not to a call
+     * it resolves only as it runs, a method or a function in a namespace by a name it falls back from
+     * (`SEND_VAL_EX`, which counts), nor to one it compiles to code of its own (see COMPILED_FUNCTIONS).
      */
     private function isSentWithoutCode(Expr $value): bool
     {
@@ -1554,18 +1554,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether a temporary passed in a position goes by `SEND_VAL`: to a function PHP knows while
-     * compiling, by a name it resolves then (`\f()`, `f()` out of a namespace or imported), one of PHP
-     * or one already declared as the file is instrumented, which PHP has then too (not one the file
-     * itself declares before the call), but one PHP compiles to code of its own; and to a parameter
-     * that takes a value (`SEND_VAL_EX` for one by reference).
+     * Whether a temporary passed in a position goes by `SEND_VAL`: to a function of PHP, which it knows
+     * while compiling, by a name it resolves then (`\f()`, `f()` out of a namespace or imported), but
+     * one it compiles to code of its own; and to a parameter that takes a value (`SEND_VAL_EX` for one
+     * by reference). Not to a function of the user, which PHP knows while compiling only where a file
+     * it compiled before declared it, without opcache (which ignores the other files), as the run loads
+     * them: the copy, kept for the runs after, cannot hang on that order.
      */
     private function isSentByValue(Arg $argument): bool
     {
         $call = $argument->getAttribute('parent');
         $name = $call instanceof FuncCall ? $call->name->getAttribute('resolvedName') : null;
 
-        if (! $name instanceof Name || $argument->name instanceof Identifier || ! function_exists($name->toString()) || in_array($name->toLowerString(), self::COMPILED_FUNCTIONS, true)) {
+        if (! $name instanceof Name || $argument->name instanceof Identifier || ! $this->isFunctionOfPhp($name) || in_array($name->toLowerString(), self::COMPILED_FUNCTIONS, true)) {
             return false;
         }
 
@@ -1574,6 +1575,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $parameter = new ReflectionFunction($name->toString())->getParameters()[$position] ?? null;
 
         return $parameter?->canBePassedByValue() !== false;
+    }
+
+    /** Whether a function is one of PHP, which every run of it has, whatever the files it loads. */
+    private function isFunctionOfPhp(Name $name): bool
+    {
+        return function_exists($name->toString()) && new ReflectionFunction($name->toString())->isInternal();
     }
 
     /**
