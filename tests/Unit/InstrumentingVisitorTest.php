@@ -5562,3 +5562,21 @@ it('takes no line of an anonymous class an arrow function makes but the first, w
     'the class' => ["new class (\$value) {\n    public function never(): string\n    {\n        return 'never';\n    }\n}", [2]],
     'the class before a part after it' => ["[new class {\n    public function never(): string\n    {\n        return 'never';\n    }\n},\n    \$value]", [2, 8]],
 ]);
+
+it('counts the line where a `?->` interpolated in a string reads its member with the statement, where PHP compiles the rest of the string whether the value is null or not', function (string $statement, array $lines): void {
+    // PCOV, php-code-coverage 14.6: `return "v:{$c\n    ?->name}";` with $c null runs line 4, `FAST_CONCAT` and `RETURN`.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$c, \$d) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a return' => ["return \"v:{\$c\n        ?->name}\";", [4]],
+    'an echo, past its first expression' => ["echo 'a', \"v:{\$c\n        ?->name}\";", [4]],
+    'an expression' => ["\$x = \"v:{\$c\n        ?->name} and more\";", [4]],
+    'a shell command' => ["return `echo {\$c\n        ?->name}`;", [4]],
+    'a chain before it' => ["return \"v:{\$d->e\n        ?->name}\";", [4]],
+    'a member on the line of its value' => ["return \"v:{\$c?->name}\";", []],
+    'a `?->` out of a string, which probes its member' => ["return \$c\n        ?->name;", []],
+    'a `?->` in a string past the start of its expression' => ["return \"v:{\$d[\$c\n        ?->k]}\";", []],
+    'a return without a value' => ['return;', []],
+    'another statement' => ["if (\"{\$c\n        ?->name}\") {}", []],
+]);

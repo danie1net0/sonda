@@ -2145,6 +2145,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                     ...$this->linesPastParameterLine($statement),
                     ...$this->returnedFunctionLines($statement),
                     ...$this->laterStaticVariableLines($statement),
+                    ...$this->interpolatedMemberLines($statement),
                 ],
             ));
 
@@ -2253,6 +2254,46 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return array_values(array_unique(array_filter($lines, static fn (int $line): bool => $line > $statement->getStartLine())));
+    }
+
+    /**
+     * The lines where a `?->` at the start of an expression interpolated in a string, which has no
+     * probe of its own (see enterNullsafe), reads its member past the line of its value, in a return,
+     * an echo or an expression statement: PHP compiles the rest of the string there (`FAST_CONCAT`,
+     * `ROPE_ADD`), which runs whether the value is null or not.
+     *
+     * @return list<int>
+     */
+    private function interpolatedMemberLines(Node $statement): array
+    {
+        $parts = [];
+        $expressions = match (true) {
+            $statement instanceof Return_, $statement instanceof Expression => [$statement->expr],
+            $statement instanceof Echo_ => $statement->exprs,
+            default => [],
+        };
+
+        foreach (array_filter($expressions) as $expression) {
+            $parts = [...$parts, ...$this->evaluatedParts($expression)];
+        }
+
+        $starts = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof InterpolatedString || $part instanceof ShellExec) {
+                $starts = [...$starts, ...array_map(static fn (Node $interpolated): int => $interpolated->getStartFilePos(), $part->parts)];
+            }
+        }
+
+        $lines = [];
+
+        foreach ($parts as $part) {
+            if (($part instanceof NullsafePropertyFetch || $part instanceof NullsafeMethodCall) && in_array($part->var->getStartFilePos(), $starts, true)) {
+                $lines = [...$lines, ...$this->nullsafeMemberLines($part)];
+            }
+        }
+
+        return $lines;
     }
 
     /** Whether a line holds a parameter of the function, method or hook the code is in. */
