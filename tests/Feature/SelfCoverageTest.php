@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Filesystem;
-use Sonda\Project\TestMap;
+use Sonda\Project\{TestConfiguration, TestMap};
 
 /*
  * The tool runs in a process with the environment of the suite but for the TEST_TOKEN of the
@@ -78,7 +78,7 @@ it('keeps the map of --affected and the instrumented files for the next run, and
     $workDirectory = $cache . '/sonda/' . substr(sha1((string) realpath($root)), 0, 12);
     Filesystem::privateDirectory($cache . '/sonda');
     Filesystem::privateDirectory($workDirectory);
-    new TestMap([$root . '/tests/Unit/HitsTest.php' => []])->save($workDirectory . '/tests.map', (string) realpath($root));
+    new TestMap([$root . '/tests/Unit/HitsTest.php' => []])->save($workDirectory . '/tests.map', (string) realpath($root), TestConfiguration::find((string) realpath($root)));
 
     [$status, $text] = commandStatusAndOutput($command, $root, $environment);
     // Its cache listed, not globbed: the path may hold [, * or ?.

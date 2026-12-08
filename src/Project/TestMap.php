@@ -17,7 +17,9 @@ use function dirname, in_array;
  * it, and each run that instruments the whole project adds what the test files it ran ran, loaded
  * and depend on, and what ran outside them, and the test files whose dependencies it cannot see. It
  * knows only the test files the whole suite runs (see TestFiles::in()), the same ones `--affected`
- * chooses among.
+ * chooses among. A configuration has a map of its own, which only its runs teach: the whole suite
+ * of one is not that of another, and a run of one knows nothing of the test files only another
+ * runs. One file keeps the maps of all of them.
  */
 final readonly class TestMap
 {
@@ -30,9 +32,10 @@ final readonly class TestMap
      * format 3, no test file that another extends; those of format 4 named test files the whole suite
      * does not run, and left out a test file that another extends when it is reached through a
      * symbolic link or a pattern of the suite; those of format 5, no test file whose dependencies the
-     * map cannot see.
+     * map cannot see; those of format 6 kept a single map that the runs of every configuration taught
+     * and pruned.
      */
-    private const int FORMAT = 6;
+    private const int FORMAT = 7;
 
     /**
      * @param array<string, list<string>> $sources test file => source files its tests ran code of, sorted
@@ -46,36 +49,41 @@ final readonly class TestMap
     }
 
     /**
-     * The map saved at a path, or an empty one when there is none yet or it cannot be read. The
-     * file keeps the paths relative to the project, so that a map cached by CI serves a checkout
-     * of the project in another directory.
+     * The map of a configuration saved at a path, or an empty one when there is none yet or it
+     * cannot be read. The file keeps the paths relative to the project, the configurations' among
+     * them, so that a map cached by CI serves a checkout of the project in another directory.
+     *
+     * @param string $configuration the path of the configuration whose map it is (see key())
      */
-    public static function load(string $path, string $projectRoot): self
+    public static function load(string $path, string $projectRoot, string $configuration): self
     {
         $root = rtrim($projectRoot, '/');
-
-        // A missing or unreadable file fails the read.
-        try {
-            $read = self::unserialized(Filesystem::read($path));
-        } catch (RuntimeException) {
-            return new self();
-        }
+        $read = self::configurations($path)[self::key($configuration, $root)] ?? null;
 
         return self::validated($read)->mapped(static fn (string $path): string => Filesystem::absolute($path, $root));
     }
 
-    /** Written whole and then moved into place: a parallel run never reads half a map. */
-    public function save(string $path, string $projectRoot): void
+    /**
+     * Saved as the map of a configuration, beside those of the others the file keeps. Written whole
+     * and then moved into place: a parallel run never reads half a map.
+     *
+     * @param string $configuration the path of the configuration whose map it is (see key())
+     */
+    public function save(string $path, string $projectRoot, string $configuration): void
     {
         Filesystem::ensureDirectory(dirname($path));
-        $saved = [];
+        $map = [];
         $relative = $this->mapped(static fn (string $path): string => Filesystem::relative($path, $projectRoot));
+        $map['sources'] = $relative->sources;
+        $map['loaded'] = $relative->loaded;
+        $map['ranOutside'] = $relative->ranOutside;
+        $map['dependencies'] = $relative->dependencies;
+        $map['unseen'] = $relative->unseen;
+        $configurations = self::configurations($path);
+        $configurations[self::key($configuration, $projectRoot)] = $map;
+        $saved = [];
         $saved['format'] = self::FORMAT;
-        $saved['sources'] = $relative->sources;
-        $saved['loaded'] = $relative->loaded;
-        $saved['ranOutside'] = $relative->ranOutside;
-        $saved['dependencies'] = $relative->dependencies;
-        $saved['unseen'] = $relative->unseen;
+        $saved['configurations'] = $configurations;
 
         Filesystem::writeAtomically($path, serialize($saved));
     }
@@ -224,12 +232,44 @@ final readonly class TestMap
     }
 
     /**
-     * The map read, when it is of this format. Anything else is no map this version of the command
-     * wrote, and reads as an empty one.
+     * The maps a file keeps, by configuration, as read, when it is of this format; none when there is
+     * no file, it cannot be read, or holds anything else, no map this version of the command wrote.
+     *
+     * @return array<mixed>
+     */
+    private static function configurations(string $path): array
+    {
+        // A missing or unreadable file fails the read.
+        try {
+            $read = self::unserialized(Filesystem::read($path));
+        } catch (RuntimeException) {
+            return [];
+        }
+
+        if (! is_array($read) || ($read['format'] ?? null) !== self::FORMAT || ! is_array($read['configurations'] ?? null)) {
+            return [];
+        }
+
+        return $read['configurations'];
+    }
+
+    /**
+     * What names the map of a configuration in the file: its real path, relative to the project,
+     * whatever path named it (`./phpunit.xml`, a symbolic link), or the path given when nothing is
+     * there.
+     */
+    private static function key(string $configuration, string $projectRoot): string
+    {
+        return Filesystem::relative(realpath($configuration) ?: $configuration, $projectRoot);
+    }
+
+    /**
+     * The map of a configuration read, when it is one. Anything else is no map this version of the
+     * command wrote, and reads as an empty one.
      */
     private static function validated(mixed $read): self
     {
-        if (! is_array($read) || ($read['format'] ?? null) !== self::FORMAT) {
+        if (! is_array($read)) {
             return new self();
         }
 

@@ -158,10 +158,10 @@ final readonly class TestCommand
         [$run, $coverage, $unparsable] = $measured;
 
         if (! $instrumented->narrowsToFiles()) {
-            // The whole suite ran to its end only if the runner got no arguments and passed: a failure may
-            // have stopped it early, and a crash surely did. The tests --affected chose come only from
+            // The whole suite ran to its end only if the runner got no arguments but the configuration and
+            // passed: a failure may have stopped it early, and a crash surely did. The tests --affected chose come only from
             // a map there is, which any run teaches.
-            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0, $options->runnerArguments, $configuration, $output);
+            $this->updateTestMap($mapPath, $projectRoot, $run, $status === 0, $options, $configuration, $output);
         }
 
         $status = $this->report($options, $run, $coverage, $unparsable, $status, $projectRoot, $output);
@@ -274,23 +274,22 @@ final readonly class TestCommand
     }
 
     /**
-     * Teaches the map of the tests what the run learned, if the run teaches it anything (see
-     * TestMap::learnsFrom()). A run that passed with no arguments for the runner may still have run
-     * only some of the tests, which is said: it starts no map. Nor does one that passed with arguments
-     * for the runner, which may have narrowed it: when nothing else kept it from starting the map,
-     * that is said too. A map that cannot be read or saved costs only the speed of the next
-     * `--affected`, which then runs the whole suite: the coverage of this run still holds, so it is a
-     * warning and the command goes on.
+     * Teaches the map of the tests of the configuration what the run learned, if the run teaches it
+     * anything (see TestMap::learnsFrom()). A run that passed with no arguments for the runner but the
+     * configuration may still have run only some of the tests, which is said: it starts no map. Nor
+     * does one that passed with other arguments for the runner, which may have narrowed it: when
+     * nothing else kept it from starting the map, that is said too. A map that cannot be read or saved
+     * costs only the speed of the next `--affected`, which then runs the whole suite: the coverage of
+     * this run still holds, so it is a warning and the command goes on.
      *
-     * @param list<string> $runnerArguments
-     * @param resource     $output
+     * @param resource $output
      */
-    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $passed, array $runnerArguments, TestConfiguration $configuration, $output): void
+    private function updateTestMap(string $mapPath, string $projectRoot, Run $run, bool $passed, TestOptions $options, TestConfiguration $configuration, $output): void
     {
         try {
-            $testMap = TestMap::load($mapPath, $projectRoot);
+            $testMap = TestMap::load($mapPath, $projectRoot, $configuration->path);
             $testFiles = TestFiles::in($configuration->defaultTestPaths);
-            $obstacle = $passed && $testMap->sources === [] ? $this->mapObstacle($run, $runnerArguments, $testFiles, $projectRoot) : '';
+            $obstacle = $passed && $testMap->sources === [] ? $this->mapObstacle($run, $options, $testFiles, $projectRoot) : '';
 
             if ($obstacle !== '') {
                 fwrite($output, "The test map does not start from this run: {$obstacle}, so the next --affected runs the whole suite.\n");
@@ -298,11 +297,11 @@ final readonly class TestCommand
                 return;
             }
 
-            if (! $testMap->learnsFrom($passed && $runnerArguments === [])) {
+            if (! $testMap->learnsFrom($passed && $this->runsWholeSuite($options, $projectRoot))) {
                 return;
             }
 
-            $testMap->updatedWith($run, $testFiles)->save($mapPath, $projectRoot);
+            $testMap->updatedWith($run, $testFiles)->save($mapPath, $projectRoot, $configuration->path);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
@@ -310,19 +309,18 @@ final readonly class TestCommand
 
     /**
      * Why a run that passed starts no map, said when it is a single reason, or empty: one with no
-     * arguments for the runner ran only some of the tests (see partialRun()), and one with arguments
-     * that would otherwise have started it got them. With arguments that narrowed the run, which
-     * then also ran only some of the tests (a filter, a group), the arguments are the reason enough,
-     * and nothing is said.
+     * arguments for the runner but the configuration ran only some of the tests (see partialRun()),
+     * and one with other arguments that would otherwise have started it got them. With arguments that
+     * narrowed the run, which then also ran only some of the tests (a filter, a group), the arguments
+     * are the reason enough, and nothing is said.
      *
-     * @param list<string> $runnerArguments
-     * @param list<string> $testFiles       the test files the whole suite runs (see TestFiles::in())
+     * @param list<string> $testFiles the test files the whole suite runs (see TestFiles::in())
      */
-    private function mapObstacle(Run $run, array $runnerArguments, array $testFiles, string $projectRoot): string
+    private function mapObstacle(Run $run, TestOptions $options, array $testFiles, string $projectRoot): string
     {
         $partial = $this->partialRun($run, $testFiles, $projectRoot);
 
-        if ($runnerArguments === []) {
+        if ($this->runsWholeSuite($options, $projectRoot)) {
             return $partial;
         }
 
@@ -330,7 +328,19 @@ final readonly class TestCommand
             return '';
         }
 
-        return 'the runner got arguments (' . implode(' ', $runnerArguments) . '), and a map starts only from a run of the whole suite with none';
+        return 'the runner got arguments (' . implode(' ', $options->runnerArguments) . '), and a map starts only from a run of the whole suite with none but a configuration';
+    }
+
+    /**
+     * Whether the arguments for the runner leave it the whole suite: none, or only the configuration
+     * they name (`-c`, `--configuration`), whose whole suite it then runs, and whose map the run
+     * teaches (see TestMap).
+     */
+    private function runsWholeSuite(TestOptions $options, string $projectRoot): bool
+    {
+        $selection = $this->testSelection($options->runnerArguments, $options, $projectRoot);
+
+        return $selection->options === [] && $selection->paths === [] && $selection->suites === [];
     }
 
     /**
@@ -726,13 +736,13 @@ final readonly class TestCommand
 
         // The configuration may put the tests of a test file in the group `arch`, with nothing a run sees.
         $architecture = array_values(array_filter(TestFiles::in($configuration->archTestPaths), TestFiles::declaresTests(...)));
-        $testMap = TestMap::load($mapPath, $projectRoot)->withUnseen($architecture);
+        $testMap = TestMap::load($mapPath, $projectRoot, $configuration->path)->withUnseen($architecture);
         $changes = $this->changedPaths($options, $selection, $mapPath, $projectRoot);
         $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), TestFiles::in($configuration->defaultTestPaths), $projectRoot);
 
         if ($affected->tests === null) {
             // A filter or a group still narrows the run: only the whole project is measured.
-            $running = $options->runnerArguments === [] ? 'Running the whole suite' : 'Running the tests with the arguments for the runner';
+            $running = $this->runsWholeSuite($options, $projectRoot) ? 'Running the whole suite' : 'Running the tests with the arguments for the runner';
             fwrite($output, "{$running} and measuring the whole project: {$affected->reason}.\n");
 
             return null;
