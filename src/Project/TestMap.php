@@ -175,7 +175,7 @@ final readonly class TestMap
      * The map with more test files whose dependencies it cannot see, each once and sorted: those the
      * configuration puts in the group `arch`, whose tests a run sees with no metadata of the group.
      *
-     * @param list<string> $testFiles
+     * @param array<int, string> $testFiles
      */
     public function withUnseen(array $testFiles): self
     {

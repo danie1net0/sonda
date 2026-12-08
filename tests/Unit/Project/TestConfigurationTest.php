@@ -134,8 +134,8 @@ it('reads apart the directories and files of the suites PHPUnit runs with no arg
                 <directory>tests/Unit</directory>
                 <directory groups="slow, arch ,">tests/Slow</directory>
                 <directory groups="architecture">tests/Other</directory>
-                <file groups="arch">tests/Rules.php</file>
                 <file groups="smoke">tests/Smoke.php</file>
+                <file groups="arch">tests/Rules.php</file>
             </testsuite>
             <testsuite name="Arch">
                 <directory groups="arch" suffix="Test.php">tests/Arch</directory>

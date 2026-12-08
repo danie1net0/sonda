@@ -106,6 +106,7 @@ it('tells whether a test file declares tests the runner can run under it', funct
     'a trait' => ['<?php trait OrderTest {}', false],
     'an interface' => ['<?php interface OrderTest {}', false],
     'an enum' => ['<?php enum OrderTest {}', false],
+    'calls of a Pest file before an enum' => ["<?php it('opens', function () { expect(Status::Open)->not->toBeNull(); }); enum Status { case Open; }", true],
     'calls of a Pest file beside an enum' => ["<?php enum Status { case Open; } it('opens', function () { expect(Status::Open)->not->toBeNull(); });", true],
     'calls of a Pest file in a namespace, beside a trait and an interface' => ["<?php namespace Tests; trait Opens {} interface Opened {} test('opens', function () { expect(true)->toBeTrue(); });", true],
     'a call beside an abstract class' => ["<?php abstract class OrderTest {} uses(OrderTest::class);", true],
