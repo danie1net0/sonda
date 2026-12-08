@@ -5181,6 +5181,17 @@ it('marks the line where the last operand of a short-circuit or a ternary ends c
     'a match without arms, which ends where it ends' => ["\$a\n        && match (\$x) {\n        }", 5],
 ]);
 
+it('gives a match a short-circuit or a ternary ends with no line where it closes, past its last arm: PHP compiles nothing there', function (string $expression, int $closingLine): void {
+    // php -p: the `BOOL` and the `RETURN` of `return $a\n && match ($x) {...}` on line 6, the last arm, nothing on line 7.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a, \$b, \$x, \$y) {\n    return {$expression};\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->not->toContain($closingLine);
+})->with([
+    'a match after `&&`' => ["\$a\n        && match (\$x) {\n            1 => true,\n            default => false,\n        }", 7],
+    'a match after `??` in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b\n            ?? match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 9],
+]);
+
 it('marks the end of a match on the line where its last arm ends compiling, through a ternary or a match that arm is', function (string $body, int $line, int $count): void {
     // PCOV: with the first arm taken, the line of the else of the ternary in the last arm runs, the line of the arm does not.
     [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$y) {\n    return match (\$x + 1) {\n        1 => 'one',\n        default => {$body},\n    };\n}\n");
