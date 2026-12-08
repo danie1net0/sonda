@@ -36,10 +36,10 @@ final class WorkDirectory
 
         // PHP gives the temporary directory without its trailing slash: TMPDIR=/ comes as nothing.
         $temporary = rtrim($temporaryDirectory, '/') ?: '/';
-        $home = $environment['HOME'] ?? '';
+        $home = self::variable($environment, 'HOME');
 
         // A HOME that is not there is nobody's to make: `HOME=/nonexistent` of a system user would come out whole, root's.
-        if (! is_dir($home)) {
+        if ($home === null || ! is_dir($home)) {
             return self::temporary($temporary, self::SET_A_DIRECTORY);
         }
 
