@@ -5125,6 +5125,9 @@ it('gives the null outcome of a `?->` no line where the chain goes on past the l
     'a `?->` call after it' => ["\$chain\n    ?->next\n    ?->name()"],
     'a key after it' => ["\$chain\n    ?->list\n    ['k']"],
     'an assignment of it' => ["\$value = \$chain\n    ?->name"],
+    'a property after it on its line, used on the next' => ["\$chain\n    ?->next->name\n    + 1"],
+    'a call after it on its line, used on the next' => ["\$chain\n    ?->next->name()\n    + 1"],
+    'a key after it on its line, used on the next' => ["\$chain\n    ?->list['k']\n    + 1"],
 ]);
 
 it('gives the null outcome of a `?->` the line it ends on where it is the key of a read that goes on past it, which reads by the value there', function (): void {
