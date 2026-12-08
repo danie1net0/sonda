@@ -1037,6 +1037,21 @@ it('recognizes explicit test paths after Pest flags when deciding whether to use
         ->and(array_slice($runner->command, -2))->toBe(['--retry', 'tests/OrderTest.php']);
 });
 
+it('leaves the choice of the tests to the suites given to the runner, which test files beside them would override', function (string ...$suites): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root);
+    $runner = new FakeRunner();
+
+    [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--', ...$suites]), $temporaryRoot);
+
+    expect($output)->toStartWith("--affected ignored: the test suites to run were given.\n")
+        ->and(array_slice($runner->command, -count($suites)))->toBe($suites);
+})->with([
+    'a suite, its name apart' => ['--testsuite', 'integration'],
+    'a suite left out, its name inline' => ['--exclude-testsuite=unit'],
+]);
+
 it('uses the selected runner syntax for optional values when deciding whether tests were specified', function (bool $parallel, bool $hasParaTest, string $value, string $expectedOutput): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();

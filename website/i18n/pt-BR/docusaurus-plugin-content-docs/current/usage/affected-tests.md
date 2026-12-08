@@ -107,12 +107,15 @@ Os motivos:
 | `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido, ou um arquivo de teste que o mapa não conhece, nem rodado nem como dependência |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | mudou um arquivo de teste que só tem uma classe abstrata, um trait, uma interface ou um enum, e o mapa não conhece arquivo de teste que o estenda, o use ou tire dados dele: uma classe base nova, por exemplo, que o mapa ainda não viu |
 
-Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
+Três outros casos deixam o `--affected` de lado sem consultar o mapa:
 
 - Com piso de cobertura (`--min-lines`, `--min-branches`), a suíte inteira roda de qualquer jeito:
   `--affected ignored: with a coverage floor, the whole suite runs.`
 - Com os testes a rodar já dados ao runner (`sonda test --changed=... --affected tests/Unit`):
   `--affected ignored: the tests to run were given.`
+- Com as suítes a rodar dadas ao runner (`--testsuite`, `--exclude-testsuite`), que o PHPUnit
+  ignoraria ao lado dos arquivos de teste que o `--affected` lhe passa, rodando testes da suíte
+  inteira no lugar dos delas: `--affected ignored: the test suites to run were given.`
 
 Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
 inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cada rodada que

@@ -711,8 +711,8 @@ final readonly class TestCommand
 
     /**
      * The test files `--affected` runs, or null when the map sends the whole suite, or the tests the
-     * runner runs with its arguments. With a coverage floor, or test paths given to the runner,
-     * `--affected` stands aside (none).
+     * runner runs with its arguments. With a coverage floor, or test paths or suites given to the
+     * runner, `--affected` stands aside (none).
      *
      * @param resource $output
      *
@@ -743,7 +743,10 @@ final readonly class TestCommand
 
     /**
      * Whether `--affected` leaves the choice of the tests alone, saying why: a floor runs the
-     * whole suite, and tests given to the runner are the ones to run.
+     * whole suite, and tests given to the runner are the ones to run, by their paths or by their
+     * suites. Beside the test files `--affected` would hand it, the runner would pass over the suites
+     * asked for (`--testsuite`, `--exclude-testsuite`), and run tests of the whole suite in place of
+     * theirs.
      *
      * @param resource $output
      */
@@ -755,8 +758,16 @@ final readonly class TestCommand
             return true;
         }
 
-        if ($this->testSelection($options->runnerArguments, $options, $projectRoot)->paths !== []) {
+        $selection = $this->testSelection($options->runnerArguments, $options, $projectRoot);
+
+        if ($selection->paths !== []) {
             fwrite($output, "--affected ignored: the tests to run were given.\n");
+
+            return true;
+        }
+
+        if ($selection->suites !== []) {
+            fwrite($output, "--affected ignored: the test suites to run were given.\n");
 
             return true;
         }

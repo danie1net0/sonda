@@ -66,8 +66,9 @@ final readonly class TestSelection
      * @param list<string> $options the arguments that are not paths, minus `-c`/`--configuration` and its file
      *                              and minus the suite filters, `--testsuite` and `--exclude-testsuite`, with their values
      * @param list<string> $paths   test files and directories, as given
+     * @param list<string> $suites  the suite filters with their values, as given, which choose the tests to run as paths do
      */
-    public function __construct(public array $options, public array $paths, public ?string $configuration = null)
+    public function __construct(public array $options, public array $paths, public ?string $configuration = null, public array $suites = [])
     {
     }
 
@@ -77,6 +78,7 @@ final readonly class TestSelection
         $options = [];
         $paths = [];
         $configuration = null;
+        $suites = [];
         $count = count($runnerArguments);
 
         for ($index = 0; $index < $count; $index++) {
@@ -99,12 +101,15 @@ final readonly class TestSelection
             }
 
             if (in_array($argument, self::SUITE_FILTERS, true)) {
+                array_push($suites, ...array_slice($runnerArguments, $index, 2));
                 $index++;
 
                 continue;
             }
 
             if (self::isInlineSuiteFilter($argument)) {
+                $suites[] = $argument;
+
                 continue;
             }
 
@@ -123,7 +128,7 @@ final readonly class TestSelection
             }
         }
 
-        return new self($options, $paths, $configuration);
+        return new self($options, $paths, $configuration, $suites);
     }
 
     /**

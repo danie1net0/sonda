@@ -114,7 +114,8 @@ it('drops the suite filters with their values, separate or inline, keeping the p
     $selection = TestSelection::of(['--testsuite', 'Unit', 'tests/Unit', '--exclude-testsuite=Feature', 'tests/Feature', '--testsuite=Unit', '--exclude-testsuite', 'Slow', '--no-progress', '--testsuite']);
 
     expect($selection->options)->toBe(['--no-progress'])
-        ->and($selection->paths)->toBe(['tests/Unit', 'tests/Feature']);
+        ->and($selection->paths)->toBe(['tests/Unit', 'tests/Feature'])
+        ->and($selection->suites)->toBe(['--testsuite', 'Unit', '--exclude-testsuite=Feature', '--testsuite=Unit', '--exclude-testsuite', 'Slow', '--testsuite']);
 });
 
 it('keeps an option that only starts like a suite filter', function (): void {
