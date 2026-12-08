@@ -5071,7 +5071,8 @@ it('counts the line of a member a `?->` reads on a line of its own as not run wh
 
     expect($result)->toBe([null, null, null])
         ->and(hitLinesOf($probes))->toContain(4, 14)
-        ->not->toContain(8, 13);
+        ->not->toContain(8)
+        ->not->toContain(13);
 })->with([
     'plain' => false,
     'strict' => true,
