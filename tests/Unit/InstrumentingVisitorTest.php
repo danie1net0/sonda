@@ -5438,3 +5438,15 @@ it('counts the variables of a static statement after its first on their own line
     'two on a line, which counts once' => ["static \$x = 1,\n        \$y = 2, \$z = 3;", [4]],
     'on the line of the statement' => ['static $x = 1, $y = 2;', []],
 ]);
+
+it('gives the null outcome of a `?->` no line where `(void)` throws the value away: PHP only frees it there (`FREE`), which PCOV skips', function (string $member): void {
+    // PCOV, PHP 8.5: `(void) $c\n    ?->m();` with $c null runs no code on line 4.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$c) {\n    (void) \$c\n        {$member};\n}\n");
+    $probesOfTheLine = array_filter($probes, static fn (Probe $probe): bool => in_array(4, $probe->lines(), true));
+
+    expect($probesOfTheLine)->toHaveCount(1)
+        ->and(array_values($probesOfTheLine)[0]->isBranch)->toBeTrue();
+})->with([
+    'a call' => ['?->m()'],
+    'a property' => ['?->p'],
+])->skip(PHP_VERSION_ID < 80500, 'PHP parses `(void)` from 8.5 on');

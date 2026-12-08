@@ -265,7 +265,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Empty_ => $this->silenceEmpty($node->expr),
             $node instanceof CoalesceAssignment => $this->enterCoalesceAssignment($node),
             $node instanceof Assign, $node instanceof AssignOp => $this->markAssignedValue($node),
-            $node instanceof Expression => $this->markUnusedValue($node->expr),
+            $node instanceof Expression, $node instanceof Void_ => $this->markUnusedValue($node->expr),
             $node instanceof Ternary => $this->enterTernary($node),
             $node instanceof Match_ => $this->enterMatch($node),
             default => null,
@@ -1636,7 +1636,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $value->getStartLine();
     }
 
-    /** A value a statement only computes is used by nothing. */
+    /** A value a statement only computes, or `(void)` throws away, is used by nothing (`FREE`, which PCOV skips). */
     private function markUnusedValue(Expr $expression): void
     {
         $id = spl_object_id($expression);
