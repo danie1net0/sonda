@@ -214,7 +214,7 @@ it('fails, as root, naming the cache under HOME of another user, when the tempor
     chown($home . '/.cache/sonda', 1234);
     $temporary = TemporaryDirectory::create() . '/missing';
 
-    expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $temporary, memoryStream()))
+    expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $temporary, memoryStream(), static fn (): int => userOfThisProcess()))
         ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$temporary}: No such file or directory. Nor can the cache under HOME be used: The directory {$home}/.cache/sonda belongs to uid 1234, and sonda runs as uid 0: use a directory of your own, or chown it to uid 0 if it is meant to be that user's.");
 })->skip(userOfThisProcess() !== 0, 'only root gives a directory away');
 
@@ -257,7 +257,7 @@ it('fails, naming the cache under HOME it passed over and why, not HOME, when th
     $output = memoryStream();
 
     try {
-        WorkDirectory::default(['HOME' => $home], $temporary, $output);
+        WorkDirectory::default(['HOME' => $home], $temporary, $output, static fn (): int => userOfThisProcess());
         $failure = null;
     } catch (RuntimeException $runtimeException) {
         $failure = $runtimeException;
@@ -281,7 +281,7 @@ it('fails advising to set HOME when the cache under HOME it could not make was n
     mkdir($write, 0o200);
 
     try {
-        expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $write, memoryStream()))
+        expect(static fn (): string => WorkDirectory::default(['HOME' => $home], $write, memoryStream(), static fn (): int => userOfThisProcess()))
             ->toThrow(RuntimeException::class, "Nothing can be created in the directory {$write}, which belongs to uid " . userOfThisProcess() . ': Permission denied. For the work directory, set XDG_CACHE_HOME or HOME to a directory of your own.');
     } finally {
         chmod($write, 0o700);
