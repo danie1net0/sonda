@@ -5316,6 +5316,21 @@ it('counts a value PHP folds in the initializer of a static variable it evaluate
     'a literal, which keeps its line' => ["?: 'a'", 4, true],
 ]);
 
+it('counts a ternary or a `??` PHP folds in the initializer of a static variable on the line of the literal it comes down to, which keeps its own', function (string $operand, array $lines, array $otherLines): void {
+    // php -p: for `g($a) ?? (true\n ? 'a'\n : 'b')`, `QM_ASSIGN string("a")` and `BIND_STATIC` on line 4, the line of `? 'a'`, nothing on line
+    // 5; for a constant it picks, `QM_ASSIGN int(8)` on line 3, the line of the variable.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a) {\n    static \$x = g(\$a) ?? {$operand};\n}\n");
+    $probed = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect(array_values(array_intersect([4, 5], $probed)))->toBe($lines)
+        ->and(array_values(array_diff([4, 5], $probed)))->toBe($otherLines);
+})->with([
+    'a ternary that picks a literal' => ["(true\n        ? 'a'\n        : 'b')", [4], [5]],
+    'a ternary that picks the other literal' => ["(false\n        ? 'a'\n        : 'b')", [5], [4]],
+    'a `??` that picks a literal' => ["(null\n        ?? 'a')", [4], [5]],
+    'a ternary that picks a constant, a new value' => ["(true\n        ? PHP_INT_SIZE\n        : 2)", [], [4, 5]],
+]);
+
 it('counts a value PHP folds on its own line outside the initializer of a static variable, and in a function the initializer holds', function (string $source): void {
     // php -p: `QM_ASSIGN null` on line 4 in the arrow function `static $x = g(static fn ($v) => $v\n ?: null)` holds.
     [, $probes] = instrumentCode($source);

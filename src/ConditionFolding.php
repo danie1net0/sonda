@@ -290,6 +290,21 @@ final readonly class ConditionFolding
     }
 
     /**
+     * The literal an expression PHP folds ahead comes down to, a condition or the initializer of a
+     * static variable: PHP keeps the operand a constant ternary or `??` picks, with its own line, and
+     * computes a new value, on the line it is at then, for anything else.
+     */
+    public function foldedLiteral(Expr $expression): ?Expr
+    {
+        return match (true) {
+            $this->isLiteral($expression) => $expression,
+            $expression instanceof Ternary => $this->foldedLiteral($this->pickedOperand($expression)),
+            $expression instanceof Coalesce => $this->foldedLiteral($this->evaluated($expression->left) === null ? $expression->right : $expression->left),
+            default => null,
+        };
+    }
+
+    /**
      * Keeps the keys of the parts of a node PHP folds in place: of the whole node where it folds, of
      * those it folds through otherwise.
      *
@@ -523,20 +538,6 @@ final readonly class ConditionFolding
         }
 
         return true;
-    }
-
-    /**
-     * The literal a folded condition comes down to: PHP keeps the operand a constant ternary or `??`
-     * picks, and computes a new value, on the line of the switch or match, for anything else.
-     */
-    private function foldedLiteral(Expr $expression): ?Expr
-    {
-        return match (true) {
-            $this->isLiteral($expression) => $expression,
-            $expression instanceof Ternary => $this->foldedLiteral($this->pickedOperand($expression)),
-            $expression instanceof Coalesce => $this->foldedLiteral($this->evaluated($expression->left) === null ? $expression->right : $expression->left),
-            default => null,
-        };
     }
 
     /** The operand a ternary of a constant condition gives: the condition itself, for a short one that holds. */

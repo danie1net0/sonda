@@ -402,6 +402,21 @@ it('tells a condition PHP does not fold whose last part it compiles is one it fo
     'a call, whose arguments PHP does not fold ahead' => ['f($max ?? PHP_INT_MAX)', false],
 ]);
 
+it('gives the literal an expression PHP folds comes down to, the operand a constant ternary or `??` picks, and none for a new value', function (string $expression, ?string $literal): void {
+    $code = "<?php\n{$expression};\n";
+    $folded = new ConditionFolding([], [], [])->foldedLiteral(firstExpressionOf($code));
+
+    expect($folded === null ? null : substr($code, $folded->getStartFilePos(), $folded->getEndFilePos() + 1 - $folded->getStartFilePos()))->toBe($literal);
+})->with([
+    'a literal' => ['1', '1'],
+    'a ternary that picks a literal' => ["true ? 'a' : 'b'", "'a'"],
+    'a ternary that picks the other one' => ["false ? 'a' : 'b'", "'b'"],
+    'a `??` that picks its right operand' => ["null ?? 'n'", "'n'"],
+    'a `??` that picks its left operand' => ["'l' ?? 'n'", "'l'"],
+    'a constant of PHP, a new value' => ['PHP_INT_SIZE', null],
+    'a ternary that picks a constant' => ['true ? PHP_INT_SIZE : 1', null],
+]);
+
 it('tells the expressions PHP folds to a value of its own, which a literal is not', function (string $expression, bool $folds): void {
     expect(new ConditionFolding([], [], [])->foldsToNewValue(firstExpressionOf("<?php\n{$expression};\n")))->toBe($folds);
 })->with([

@@ -744,11 +744,62 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function enterStaticVariable(StaticVar $node): void
     {
-        if (! $node->default instanceof Expr || ! $this->conditionFolding()->foldsAhead($node->default)) {
+        if (! $node->default instanceof Expr) {
             return;
         }
 
-        $this->leaveAlone($node->default);
+        $this->leaveFoldedAheadAlone($node->default);
+    }
+
+    /**
+     * Leaves alone what PHP folds of the initializer of a static variable before it compiles it: all
+     * of it, or where PHP leaves it to the run, each part it folds, as far as it folds through what
+     * holds them (ConditionFolding::FOLDED_THROUGH, an array). PHP never compiles a ternary or a `??`
+     * it folded (`QM_ASSIGN string("a")` for `g() ?? (true ? 'a' : 'b')`): a probe on an operand it
+     * drops would count a line with no code.
+     */
+    private function leaveFoldedAheadAlone(Expr $expression): void
+    {
+        if ($this->conditionFolding()->foldsAhead($expression)) {
+            $this->leaveAlone($expression);
+
+            return;
+        }
+
+        foreach ($this->foldedAheadOperands($expression) as $operand) {
+            $this->leaveFoldedAheadAlone($operand);
+        }
+    }
+
+    /**
+     * The operands of an expression PHP folds the parts of while it evaluates it ahead: the keys and
+     * the values of an array, and those of the nodes ConditionFolding::FOLDED_THROUGH holds.
+     *
+     * @return list<Expr>
+     */
+    private function foldedAheadOperands(Expr $expression): array
+    {
+        $operands = [];
+
+        if ($expression instanceof Array_) {
+            foreach ($expression->items as $item) {
+                $operands = [...$operands, ...array_filter([$item->key, $item->value])];
+            }
+
+            return $operands;
+        }
+
+        if (! $this->isFoldedThrough($expression)) {
+            return $operands;
+        }
+
+        foreach ($expression->getSubNodeNames() as $name) {
+            if ($expression->$name instanceof Expr) {
+                $operands[] = $expression->$name;
+            }
+        }
+
+        return $operands;
     }
 
     private function enterScope(Node $function, string $name, bool $local): void
@@ -1426,14 +1477,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function valueEndLine(Expr $value): int
     {
-        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $this->staticFoldedLine($value) ?? $value->getEndLine();
+        return $this->staticFoldedLine($value) ?? $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $value->getEndLine();
     }
 
     /**
      * The line of the variable a static variable initializer PHP evaluates at run time starts, for a
      * value of it PHP folds (a name it knows, an operation on values, an array of them), but a literal:
      * PHP folds those parts of the initializer before it compiles it, into values it gives that line
-     * (`QM_ASSIGN null` there for `static $x = g()\n    ?: null;`). None for any other expression.
+     * (`QM_ASSIGN null` there for `static $x = g()\n    ?: null;`). A ternary or a `??` it folds comes
+     * down to the operand it picks, which keeps its own line where it is a literal (`QM_ASSIGN
+     * string("a")` on the line of `? 'a'` for `g() ?? (true\n ? 'a'\n : 'b')`, see
+     * ConditionFolding::foldedLiteral): the code that takes it stays there. None for any other
+     * expression.
      */
     private function staticFoldedLine(Expr $expression): ?int
     {
@@ -1441,6 +1496,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         if (! $variable instanceof StaticVar || ! $this->conditionFolding()->foldsToNewValue($expression)) {
             return null;
+        }
+
+        $literal = $this->conditionFolding()->foldedLiteral($expression);
+
+        if ($literal instanceof Expr) {
+            return $this->valueLine($literal);
         }
 
         return $variable->getStartLine();
