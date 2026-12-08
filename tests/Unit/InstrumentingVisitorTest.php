@@ -5257,3 +5257,27 @@ it('counts a block on no line of its own, its braces holding no code, and what i
         3 => new Probe(5, false, '{main}', 0, 0),
     ]);
 });
+
+it('counts a value PHP folds in the initializer of a static variable it evaluates at run time on the line of the variable, where PHP folds it', function (string $operand, int $line, bool $hasLine): void {
+    // php -p: `QM_ASSIGN null` on line 3, the line of `static $x`, for `?: null` on line 4.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a) {\n    static \$x = g(\$a)\n        {$operand};\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect(in_array($line, $lines, true))->toBe($hasLine);
+})->with([
+    'a constant' => ['?: null', 4, false],
+    'an operation' => ['?: 1 + 2', 4, false],
+    'the else of a ternary' => ["? 'yes'\n        : false", 5, false],
+    'after `??`' => ['?? PHP_INT_MAX', 4, false],
+    'a literal, which keeps its line' => ["?: 'a'", 4, true],
+]);
+
+it('counts a value PHP folds on its own line outside the initializer of a static variable, and in a function the initializer holds', function (string $source): void {
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->toContain(4);
+})->with([
+    'code' => ["<?php\nfunction f(\$a) {\n    \$x = g(\$a)\n        ?: null;\n}\n"],
+    'a closure in the initializer' => ["<?php\nfunction f(\$a) {\n    static \$x = g(static function (\$v) { return \$v\n        ?: null; });\n}\n"],
+]);

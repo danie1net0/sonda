@@ -1385,7 +1385,44 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function valueEndLine(Expr $value): int
     {
-        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $value->getEndLine();
+        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $this->staticFoldedLine($value) ?? $value->getEndLine();
+    }
+
+    /**
+     * The line of the variable a static variable initializer PHP evaluates at run time starts, for a
+     * value of it PHP folds (a name it knows, an operation on values, an array of them), but a literal:
+     * PHP folds those parts of the initializer before it compiles it, into values it gives that line
+     * (`QM_ASSIGN null` there for `static $x = g()\n    ?: null;`). None for any other expression.
+     */
+    private function staticFoldedLine(Expr $expression): ?int
+    {
+        $variable = $this->staticVariableOf($expression);
+
+        if (! $variable instanceof StaticVar || ! $this->conditionFolding()->foldsToNewValue($expression)) {
+            return null;
+        }
+
+        return $variable->getStartLine();
+    }
+
+    /**
+     * The static variable whose initializer a node is part of, up to the statement or the function it
+     * is in. A node inside a statement has a parent.
+     */
+    private function staticVariableOf(Node $node): ?StaticVar
+    {
+        /** @var Node $parent */
+        $parent = $node->getAttribute('parent');
+
+        if ($parent instanceof Stmt || $parent instanceof FunctionLike) {
+            return null;
+        }
+
+        if ($parent instanceof StaticVar) {
+            return $parent;
+        }
+
+        return $this->staticVariableOf($parent);
     }
 
     /**
@@ -2244,6 +2281,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function compiledLine(Expr $expression): int
     {
+        $staticLine = $this->staticFoldedLine($expression);
+
+        if ($staticLine !== null) {
+            return $staticLine;
+        }
+
         if ($this->isFoldedValue($expression)) {
             return $this->foldingLine;
         }
