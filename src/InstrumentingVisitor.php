@@ -2153,6 +2153,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                     ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
                     ...$this->linesPastParameterLine($statement),
                     ...$this->returnedFunctionLines($statement),
+                    ...$this->calledFunctionLines($statement),
                     ...$this->laterStaticVariableLines($statement),
                     ...$this->interpolatedMemberLines($statement),
                 ],
@@ -2262,6 +2263,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $lines;
+    }
+
+    /**
+     * The lines where a closure or an arrow function the statement calls in place ends as PHP sees it
+     * (see functionEndLine), past the line of the statement: PHP calls it there (`INIT_DYNAMIC_CALL` on
+     * the line of `})();`) whenever the statement runs, right after it makes the function. That line
+     * is none of the function's own, which ends where PHP compiles the end of its value (see ownLines).
+     *
+     * @return list<int>
+     */
+    private function calledFunctionLines(Node $statement): array
+    {
+        $candidates = [];
+
+        foreach ($this->partsOf($this->statementExpressions($statement)) as $part) {
+            if ($part instanceof FuncCall && ($part->name instanceof Closure || $part->name instanceof ArrowFunction)) {
+                $candidates[] = $this->functionEndLine($part->name);
+            }
+        }
+
+        return $this->distinctLinesPast($statement->getStartLine(), $candidates);
     }
 
     /**
@@ -3177,13 +3199,40 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * function on a single line takes none away); the methods of an anonymous class run only when
      * called. Nor those only an operand evaluated on some paths holds, an arm of a ternary or of a
      * match, the right operand of `&&`, `||` or `??`: that operand has probes of its own. The line
-     * where the expression ends stays, whichever operand ends there: the function returns on it.
+     * where the expression ends stays, whichever operand ends there: the function returns on it. But
+     * an expression that ends with a match has no code past the line PHP compiles the end of the
+     * match on, where its `}` stands (see endingMatchLine): the function returns on that line
+     * (`RETURN` on the line of the last arm for `fn ($v) => match ($v) {...}`).
      *
      * @return list<int>
      */
     private function ownLines(Expr $expression): array
     {
-        return $this->evaluatedLines($expression, [$expression->getEndLine()]);
+        $endLine = $this->endingMatchLine($expression) ?? $expression->getEndLine();
+        $lines = [];
+
+        foreach ($this->evaluatedLines($expression, [$expression->getEndLine()]) as $line) {
+            if ($line <= $endLine) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The line PHP compiles the end of a match an expression ends with on (see lastArmLine), through a
+     * ternary or a short-circuit it is the last operand of. None where the expression ends with
+     * anything else, nor with a match without arms.
+     */
+    private function endingMatchLine(Expr $expression): ?int
+    {
+        return match (true) {
+            $expression instanceof Match_ && $expression->arms !== [] => $this->lastArmLine($expression->arms[array_key_last($expression->arms)]),
+            $expression instanceof Ternary => $this->endingMatchLine($expression->else),
+            $this->isShortCircuit($expression) => $this->endingMatchLine($expression->right),
+            default => null,
+        };
     }
 
     /**

@@ -590,9 +590,10 @@ it('leaves out of an arrow function the lines only an operand evaluated on some 
 
     $bodies = array_filter($probes, static fn (Probe $probe): bool => $probe->extraLines !== []);
 
+    // php -p: the `RETURN` of the match on line 7, its last arm, nothing on line 8, its `}`.
     expect(array_values(array_map(static fn (Probe $probe): array => $probe->extraLines, $bodies)))->toBe([
         [2, 4],
-        [5, 8],
+        [5],
         [9, 11],
         [12, 13, 14],
         [15, 17],
@@ -601,6 +602,32 @@ it('leaves out of an arrow function the lines only an operand evaluated on some 
         [22, 23, 25],
     ]);
 });
+
+it('gives a function whose expression ends with a match no line past the one PHP compiles the end of the match on, where its `}` stands', function (string $code, array $lines): void {
+    // php -p, for `fn ($v) => match ($v) {...};`: `RETURN` on line 4, the last arm, nothing on line 5.
+    [, $probes] = instrumentCode("<?php\n{$code}\n");
+    $bodies = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->extraLines !== []));
+
+    expect($bodies[0]->extraLines)->toBe($lines);
+})->with([
+    'an arrow function' => ["\$f = fn (\$v) => match (\$v) {\n    1 => 'a',\n    default => 'b',\n};", [2]],
+    'a ternary that ends with a match' => ["\$f = fn (\$v) => \$v ? 'a' : match (\$v) {\n    1 => 'a',\n    default => 'b',\n};", [2]],
+    'a short-circuit that ends with a match' => ["\$f = fn (\$v) => \$v ?? match (\$v) {\n    1 => 'a',\n    default => 'b',\n};", [2]],
+    'a match whose last arm is a closure, whose lines are its own' => ["\$f = fn (\$v) => match (\$v) {\n    1 => 'a',\n    default => function () {\n        return 1;\n    },\n};", [2]],
+    'a short hook' => ["final class K {\n    public string \$name { get => match (\$this->name) {\n        'a' => 'b',\n        default => 'c',\n    }; }\n}", [3]],
+]);
+
+it('counts the line where a function a statement calls in place ends as a line of the statement, where PHP calls it', function (string $function, int $line): void {
+    // php -p, for `$r = (fn () => match ($x) {...})();`: `INIT_DYNAMIC_CALL` and `DO_FCALL` on line 6, past the `}` of the match.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x) {\n    \$r = ({$function})();\n    return \$r;\n}\n");
+
+    expect($probes[0]->extraLines)->toContain($line)
+        ->and($probes[0]->line)->toBe(3);
+})->with([
+    'an arrow function that ends with a match' => ["fn () => match (\$x) {\n        1 => 1,\n        default => 2,\n    }", 6],
+    'an arrow function, on the line of the token after it' => ["fn () => \$x\n    ", 4],
+    'a closure' => ["function () use (\$x) {\n        return \$x;\n    }", 5],
+]);
 
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
