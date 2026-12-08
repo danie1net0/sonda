@@ -2560,7 +2560,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
     {
         $this->foldingLine = $this->foldingLines[$expression] ?? null;
-        $line = $this->compiledLine($expression);
+        $line = $this->givesCodeOnStartLine($expression) ? $this->compiledLine($expression) : null;
         $this->foldingLine = null;
 
         return $this->probe(new Probe(
@@ -2571,6 +2571,28 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression->getEndLine(),
             $extraLines,
         ));
+    }
+
+    /**
+     * Whether PHP compiles code of an expression on the line it starts. Not for a match on a variable
+     * of the function that compares every condition on a line of its own (see ConditionFolding): the
+     * subject gives no code, and the match none on that line, its comparisons and its error
+     * (`MATCH_ERROR`) on the lines of its arms; but a jump table (`MATCH`), and a condition PHP folds
+     * to a value of its own, compare on that line.
+     */
+    private function givesCodeOnStartLine(Expr $expression): bool
+    {
+        if (! $expression instanceof Match_ || ! $this->isCompiledVariable($expression->cond)) {
+            return true;
+        }
+
+        $conditions = [];
+
+        foreach ($expression->arms as $arm) {
+            $conditions = [...$conditions, ...$arm->conds ?? []];
+        }
+
+        return count($this->conditionFolding()->matchComparisons($conditions)) < count($conditions);
     }
 
     /**

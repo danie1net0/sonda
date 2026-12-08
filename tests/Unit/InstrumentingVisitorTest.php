@@ -5281,3 +5281,17 @@ it('counts a value PHP folds on its own line outside the initializer of a static
     'code' => ["<?php\nfunction f(\$a) {\n    \$x = g(\$a)\n        ?: null;\n}\n"],
     'a closure in the initializer' => ["<?php\nfunction f(\$a) {\n    static \$x = g(static function (\$v) { return \$v\n        ?: null; });\n}\n"],
 ]);
+
+it('gives an operand that is a match on a variable of the function no line where PHP compiles nothing on the line it starts, and the line where it compares there', function (string $match, ?int $line): void {
+    // php -p: for `$x => 'elvis'`, `IS_IDENTICAL` and `MATCH_ERROR` on line 4, nothing on line 3; a jump table, `MATCH` on line 3.
+    [, $probes] = instrumentCode("<?php\n\$r = \$y\n    ?: {$match};\n");
+    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineStart === 3 && $probe->lineEnd > 3))[0];
+
+    expect($operand->line)->toBe($line);
+})->with([
+    'compared on the line of its arm' => ["match (\$x) {\n        \$x => 'elvis',\n    }", null],
+    'with a default arm' => ["match (\$x) {\n        1 => 'one',\n        default => 'other',\n    }", null],
+    'a jump table' => ["match (\$x) {\n        1 => 'one',\n        2 => 'two',\n    }", 3],
+    'a condition PHP folds to a value of its own' => ["match (\$x) {\n        PHP_INT_MAX => 'max',\n    }", 3],
+    'a subject with code of its own' => ["match (\$x + 1) {\n        \$x => 'elvis',\n    }", 3],
+]);
