@@ -15,9 +15,8 @@ use function dirname, in_array;
  * runs, with the source files whose code ran outside any test and the test files each test file
  * depends on: what tells the tests a change affects. A run of the whole suite that passes starts
  * it, and each run that instruments the whole project adds what the test files it ran ran, loaded
- * and depend on, and what ran outside them.
- *
- * @phpstan-import-type TestPath from TestConfiguration
+ * and depend on, and what ran outside them. It knows only the test files the whole suite runs (see
+ * TestFiles::in()), the same ones `--affected` chooses among.
  */
 final readonly class TestMap
 {
@@ -27,15 +26,17 @@ final readonly class TestMap
      * since a run only ever adds to a map. The maps saved before the format had a number may name an
      * abstract test case or a trait as a test file, which PHPUnit refuses to run; those of format 2
      * kept no source file that a test only loaded, nor any whose code ran outside the tests; those of
-     * format 3, no test file that another extends.
+     * format 3, no test file that another extends; those of format 4 named test files the whole suite
+     * does not run, and left out a test file that another extends when it is reached through a
+     * symbolic link or a pattern of the suite.
      */
-    private const int FORMAT = 4;
+    private const int FORMAT = 5;
 
     /**
      * @param array<string, list<string>> $sources test file => source files its tests ran code of, sorted
      * @param array<string, list<string>> $loaded     test file => source files its tests only loaded, no probe of them hit, sorted
      * @param list<string>                $ranOutside source files whose code ran outside any test (see Hits::ranOutsideTests()), sorted
-     * @param array<string, list<string>> $dependencies test file => the other test files of the suites it depends on (see TestRecords::$dependencies), sorted
+     * @param array<string, list<string>> $dependencies test file => the other test files of the whole suite it depends on (see TestRecords::$dependencies), sorted
      */
     public function __construct(public array $sources = [], public array $loaded = [], public array $ranOutside = [], public array $dependencies = [])
     {
@@ -109,16 +110,18 @@ final readonly class TestMap
 
     /**
      * The map after a run: each test file it ran maps to what it mapped before and what its tests
-     * ran and loaded now, and to the test files of the suites it depends on, and what ran outside
-     * the tests joins what did before; a test file gone from disk leaves the map. A run tells only
-     * what it ran, which may be some of the tests of a file (a filter, a group, a stop at the first
-     * failure, a crash): that a test file no longer runs a source file never comes from a run, or the
-     * map would leave out a test the change of that file affects.
+     * ran and loaded now, and to the test files of the whole suite it depends on, and what ran
+     * outside the tests joins what did before; a test file the whole suite does not run, gone from
+     * disk or left out of the suites since, leaves the map, and one a run gave the runner outside
+     * them never enters it. A run tells only what it ran, which may be some of the tests of a file (a
+     * filter, a group, a stop at the first failure, a crash): that a test file no longer runs a source
+     * file never comes from a run, or the map would leave out a test the change of that file affects.
      *
-     * @param list<TestPath> $testPaths the directories and files of the test suites, as TestConfiguration reads them
+     * @param list<string> $testFiles the test files the whole suite runs (see TestFiles::in())
      */
-    public function updatedWith(Run $run, array $testPaths): self
+    public function updatedWith(Run $run, array $testFiles): self
     {
+        $inWholeSuite = array_flip($testFiles);
         $ran = [];
         $loaded = [];
 
@@ -140,9 +143,9 @@ final readonly class TestMap
         $ranOutside = [...$this->ranOutside, ...array_map(static fn (int|string $fileId): string => $run->files[$fileId][0], array_keys($run->ranOutside))];
         $ranOutside = array_unique($ranOutside);
         sort($ranOutside);
-        $dependencies = $this->merged($this->dependencies, $this->testDependencies($run, $testPaths));
+        $dependencies = $this->merged($this->dependencies, $this->testDependencies($run, $inWholeSuite));
 
-        return new self($this->kept($this->merged($this->sources, $ran)), $this->kept($this->merged($this->loaded, $loaded)), $ranOutside, $this->kept($dependencies));
+        return new self($this->kept($this->merged($this->sources, $ran), $inWholeSuite), $this->kept($this->merged($this->loaded, $loaded), $inWholeSuite), $ranOutside, $this->kept($dependencies, $inWholeSuite));
     }
 
     /**
@@ -255,18 +258,19 @@ final readonly class TestMap
     }
 
     /**
-     * The test files of the suites each test file of a run depends on, its own left out.
+     * The test files of the whole suite each test file of a run depends on, its own left out: the
+     * same test files `--affected` knows, by their real paths, those PHP names their classes by.
      *
-     * @param list<TestPath> $testPaths
+     * @param array<string, int> $inWholeSuite the test files the whole suite runs, as keys
      *
      * @return array<string, array<int, string>>
      */
-    private function testDependencies(Run $run, array $testPaths): array
+    private function testDependencies(Run $run, array $inWholeSuite): array
     {
         $dependencies = [];
 
         foreach ($run->tests->dependencies as $testFile => $files) {
-            $dependencies[$testFile] = array_filter(array_keys($files), static fn (string $file): bool => $file !== $testFile && TestFiles::contains($file, $testPaths));
+            $dependencies[$testFile] = array_filter(array_keys($files), static fn (string $file): bool => $file !== $testFile && isset($inWholeSuite[$file]));
         }
 
         return $dependencies;
@@ -292,15 +296,16 @@ final readonly class TestMap
     }
 
     /**
-     * The test files still on disk, sorted.
+     * The test files the whole suite runs, sorted.
      *
      * @param array<string, list<string>> $sources
+     * @param array<string, int>          $inWholeSuite the test files the whole suite runs, as keys
      *
      * @return array<string, list<string>>
      */
-    private function kept(array $sources): array
+    private function kept(array $sources, array $inWholeSuite): array
     {
-        $kept = array_filter($sources, is_file(...), ARRAY_FILTER_USE_KEY);
+        $kept = array_intersect_key($sources, $inWholeSuite);
         ksort($kept);
 
         return $kept;

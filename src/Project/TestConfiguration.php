@@ -22,20 +22,18 @@ use function dirname, in_array, strpos, substr, trim;
 final readonly class TestConfiguration
 {
     /**
-     * @param list<string> $sourceDirectories the directories of `<source><include>` that count for the coverage, patterns expanded, those that exist
-     * @param list<string> $excludedPaths     the directories and files `<source><exclude>` leaves out whole, whatever their names
-     * @param list<TestPath> $testPaths the directories and files of the test suites, as real paths, each with the prefix and the suffix of its test files and the real paths its suite excludes (none for a file)
-     * @param string|null  $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
-     * @param list<string> $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
-     * @param list<string> $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
-     * @param list<TestPath> $defaultTestPaths the directories and files of the suites PHPUnit runs with no arguments, as $testPaths: those `defaultTestSuite` names, or all
+     * @param list<string>   $sourceDirectories the directories of `<source><include>` that count for the coverage, patterns expanded, those that exist
+     * @param list<string>   $excludedPaths     the directories and files `<source><exclude>` leaves out whole, whatever their names
+     * @param string|null    $memoryLimit       the memory_limit of `<php><ini>`, what the tests may use
+     * @param list<string>   $sourceFiles       the files of `<source><include><file>` that count for the coverage, those that exist
+     * @param list<string>   $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
+     * @param list<TestPath> $defaultTestPaths  the directories and files of the suites PHPUnit runs with no arguments, those `defaultTestSuite` names, or all, as real paths, each with the prefix and the suffix of its test files and the real paths its suite excludes (none for a file)
      */
     public function __construct(
         public string $path,
         public ?string $bootstrap,
         public array $sourceDirectories,
         public array $excludedPaths,
-        public array $testPaths = [],
         public ?string $memoryLimit = null,
         public array $sourceFiles = [],
         public array $files = [],
@@ -89,7 +87,6 @@ final readonly class TestConfiguration
             $bootstrap,
             $sources,
             [...self::wholeDirectories($excluded, [...array_column($included, 2), ...array_keys($includedFiles)]), ...$excludedFiles],
-            self::testPaths($xml, $base, []),
             self::memoryLimit($xml),
             $sourceFiles,
             self::coverageFiles($included, $includedFiles, $excluded, $excludedFiles),

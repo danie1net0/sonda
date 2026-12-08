@@ -89,23 +89,6 @@ it('lists none for no suite', function (): void {
     expect(TestFiles::in([]))->toBe([]);
 });
 
-it('tells whether a path is a test file of the suites', function (string $file, bool $isTest): void {
-    $root = '/project';
-    $testPaths = [[$root . '/tests/Unit', 'Order', 'Test.php', [$root . '/tests/Unit/Legacy', $root . '/tests/Unit/OrderOldTest.php']], [$root . '/tests/smoke.php', '', '', []]];
-
-    expect(TestFiles::contains($root . '/' . $file, $testPaths))->toBe($isTest);
-})->with([
-    'with the prefix and the suffix' => ['tests/Unit/OrderEditTest.php', true],
-    'deeper down' => ['tests/Unit/Deep/OrderEditTest.php', true],
-    'listed alone' => ['tests/smoke.php', true],
-    'without the prefix' => ['tests/Unit/CartTest.php', false],
-    'without the suffix' => ['tests/Unit/OrderHelper.php', false],
-    'the prefix only on its directory' => ['tests/Unit/Order/CartTest.php', false],
-    'beside the directory, with its name as prefix' => ['tests/UnitOrderTest.php', false],
-    'under an excluded directory' => ['tests/Unit/Legacy/OrderEditTest.php', false],
-    'excluded by its path' => ['tests/Unit/OrderOldTest.php', false],
-]);
-
 it('tells whether a test file declares tests the runner can run under it', function (string $code, bool $declaresTests): void {
     $path = TemporaryDirectory::create() . '/OrderTest.php';
     file_put_contents($path, $code);

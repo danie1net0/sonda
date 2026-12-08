@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Run;
-use Sonda\Project\TestMap;
+use Sonda\Project\{TestFiles, TestMap};
 use Tests\Fixtures\RevivalWitness;
 
 /**
@@ -35,7 +35,7 @@ function runOfTests(array $hitsByTestFile): Run
 function savedMap(mixed $sources, mixed $loaded = [], mixed $ranOutside = [], mixed $dependencies = []): string
 {
     $saved = [];
-    $saved['format'] = 4;
+    $saved['format'] = 5;
     $saved['sources'] = $sources;
     $saved['loaded'] = $loaded;
     $saved['ranOutside'] = $ranOutside;
@@ -88,15 +88,16 @@ it('reads a map of another format as an empty one, for the run to build it again
     'an older format' => [serialize(['format' => 1, 'sources' => ['tests/ATest.php' => ['app/A.php']]])],
     'the format that kept no source file only loaded' => [serialize(['format' => 2, 'sources' => ['tests/ATest.php' => ['app/A.php']]])],
     'the format that kept no test file another depends on' => [serialize(['format' => 3, 'sources' => ['tests/ATest.php' => ['app/A.php']], 'loaded' => [], 'ranOutside' => []])],
-    'a newer format' => [serialize(['format' => 5, 'sources' => ['tests/ATest.php' => ['app/A.php']], 'loaded' => [], 'ranOutside' => [], 'dependencies' => []])],
-    'a format that is no number' => [serialize(['format' => '4', 'sources' => ['tests/ATest.php' => ['app/A.php']], 'loaded' => [], 'ranOutside' => [], 'dependencies' => []])],
+    'the format that knew test files the whole suite does not run' => [serialize(['format' => 4, 'sources' => ['tests/ATest.php' => ['app/A.php']], 'loaded' => [], 'ranOutside' => [], 'dependencies' => []])],
+    'a newer format' => [serialize(['format' => 6, 'sources' => ['tests/ATest.php' => ['app/A.php']], 'loaded' => [], 'ranOutside' => [], 'dependencies' => []])],
+    'a format that is no number' => [serialize(['format' => '5', 'sources' => ['tests/ATest.php' => ['app/A.php']], 'loaded' => [], 'ranOutside' => [], 'dependencies' => []])],
     'no format' => [serialize(['sources' => ['tests/ATest.php' => ['app/A.php']]])],
     'an object with a format and sources' => ['O:8:"stdClass":2:{s:6:"format";i:2;s:7:"sources";a:1:{s:15:"tests/ATest.php";a:1:{i:0;s:9:"app/A.php";}}}'],
 ]);
 
 it('reads a map of this format without sources as an empty one', function (): void {
     $path = TemporaryDirectory::create() . '/tests.map';
-    file_put_contents($path, serialize(['format' => 4]));
+    file_put_contents($path, serialize(['format' => 5]));
 
     expect(TestMap::load($path, '/project'))->toEqual(new TestMap());
 });
@@ -212,8 +213,8 @@ it('reads anything but test files mapped to lists of source files as an empty ma
     'a cut file' => [substr(savedMap(['tests/ATest.php' => ['app/A.php']]), 0, 40)],
     'a scalar' => [savedMap('tests/ATest.php')],
     'a list of paths' => [savedMap(['tests/ATest.php'])],
-    'a map object without its properties' => ['a:2:{s:6:"format";i:4;s:7:"sources";O:21:"Sonda\\Project\\TestMap":0:{}}'],
-    'a map object with another property' => ['a:2:{s:6:"format";i:4;s:7:"sources";O:21:"Sonda\\Project\\TestMap":1:{s:5:"tests";a:0:{}}}'],
+    'a map object without its properties' => ['a:2:{s:6:"format";i:5;s:7:"sources";O:21:"Sonda\\Project\\TestMap":0:{}}'],
+    'a map object with another property' => ['a:2:{s:6:"format";i:5;s:7:"sources";O:21:"Sonda\\Project\\TestMap":1:{s:5:"tests";a:0:{}}}'],
     'a map object with its sources' => [savedMap(new TestMap(['tests/ATest.php' => ['app/A.php']]))],
     'a whole map object' => [serialize(new TestMap(['tests/ATest.php' => ['app/A.php']]))],
     'sources that are no array' => [savedMap(['tests/ATest.php' => 'app/A.php'])],
@@ -248,9 +249,10 @@ it('lists the test files none of whose tests a run recorded, among those that de
 });
 
 it('maps each test file of a run to the source files its tests ran, sorted', function (): void {
-    [$firstTest, $secondTest] = existingTestFiles();
+    $testFiles = existingTestFiles();
+    [$firstTest, $secondTest] = $testFiles;
 
-    $map = new TestMap()->updatedWith(runOfTests([$firstTest => ['/app/Z.php', '/app/A.php'], $secondTest => []]), []);
+    $map = new TestMap()->updatedWith(runOfTests([$firstTest => ['/app/Z.php', '/app/A.php'], $secondTest => []]), $testFiles);
 
     expect($map->sources)->toBe([$firstTest => ['/app/A.php', '/app/Z.php'], $secondTest => []]);
 });
@@ -262,7 +264,7 @@ it('merges the tests of one test file, each source file once', function (): void
         $firstTest . '::second' => [$firstTest, 'unknown', true, 0.0, ['x' => pack('V', 1), 'y' => pack('V', 0)]],
     ]));
 
-    expect(new TestMap()->updatedWith($run, [])->sources)->toBe([$firstTest => ['/app/X.php', '/app/Y.php', '/app/Z.php']]);
+    expect(new TestMap()->updatedWith($run, [$firstTest])->sources)->toBe([$firstTest => ['/app/X.php', '/app/Y.php', '/app/Z.php']]);
 });
 
 it('keeps apart the source files a test only loaded, which no test runs for a change of them while no test runs their code', function (): void {
@@ -271,7 +273,7 @@ it('keeps apart the source files a test only loaded, which no test runs for a ch
         $firstTest . '::first' => [$firstTest, 'unknown', true, 0.0, ['s' => '', 'o' => pack('V', 0)]],
     ]));
 
-    $map = new TestMap()->updatedWith($run, []);
+    $map = new TestMap()->updatedWith($run, [$firstTest]);
 
     expect($map->sources)->toBe([$firstTest => ['/app/Order.php']])
         ->and($map->loaded)->toBe([$firstTest => ['/app/Status.php']])
@@ -279,14 +281,15 @@ it('keeps apart the source files a test only loaded, which no test runs for a ch
 });
 
 it('runs for a change of a source file the test files that only loaded it once a test runs its code', function (): void {
-    [$firstTest, $secondTest, $thirdTest] = existingTestFiles();
+    $testFiles = existingTestFiles();
+    [$firstTest, $secondTest, $thirdTest] = $testFiles;
     $run = new Run('/cache', ['o' => ['/app/Order.php', 'k'], 'z' => ['/app/Zone.php', 'k']], [], testRecords([
         $thirdTest . '::limit' => [$thirdTest, 'unknown', true, 0.0, ['z' => '', 'o' => '']],
         $secondTest . '::total' => [$secondTest, 'unknown', true, 0.0, ['o' => pack('V', 0)]],
         $firstTest . '::zone' => [$firstTest, 'unknown', true, 0.0, ['z' => '']],
     ]));
 
-    $map = new TestMap()->updatedWith($run, []);
+    $map = new TestMap()->updatedWith($run, $testFiles);
 
     expect($map->sources)->toBe([$firstTest => [], $secondTest => ['/app/Order.php'], $thirdTest => []])
         ->and($map->loaded)->toBe([$firstTest => ['/app/Zone.php'], $thirdTest => ['/app/Order.php', '/app/Zone.php']])
@@ -295,18 +298,20 @@ it('runs for a change of a source file the test files that only loaded it once a
 });
 
 it('adds what a test file only loaded to what it loaded before, and forgets the test files gone from disk', function (): void {
-    [$firstTest, $secondTest] = existingTestFiles();
+    $testFiles = existingTestFiles();
+    [$firstTest, $secondTest] = $testFiles;
     $run = new Run('/cache', ['o' => ['/app/Order.php', 'k']], [], testRecords([
         $firstTest . '::limit' => [$firstTest, 'unknown', true, 0.0, ['o' => '']],
     ]));
 
-    $map = new TestMap([], [$firstTest => ['/app/Zone.php'], $secondTest => ['/app/Kept.php'], '/gone/OrderTest.php' => ['/app/Order.php']])->updatedWith($run, []);
+    $map = new TestMap([], [$firstTest => ['/app/Zone.php'], $secondTest => ['/app/Kept.php'], '/gone/OrderTest.php' => ['/app/Order.php']])->updatedWith($run, $testFiles);
 
     expect($map->loaded)->toBe([$firstTest => ['/app/Order.php', '/app/Zone.php'], $secondTest => ['/app/Kept.php']]);
 });
 
 it('keeps a test file that only loaded a source file, for a change of it to run that test once a later run adds one that runs its code', function (): void {
-    [$firstTest, $secondTest] = existingTestFiles();
+    $testFiles = existingTestFiles();
+    [$firstTest, $secondTest] = $testFiles;
     $root = dirname($firstTest);
     $path = TemporaryDirectory::create() . '/tests.map';
     $limit = new Run('/cache', ['o' => [$root . '/app/Order.php', 'k']], [], testRecords([
@@ -316,10 +321,10 @@ it('keeps a test file that only loaded a source file, for a change of it to run 
         $secondTest . '::total' => [$secondTest, 'unknown', true, 0.0, ['o' => pack('V', 0)]],
     ]));
 
-    new TestMap()->updatedWith($limit, [])->save($path, $root);
+    new TestMap()->updatedWith($limit, $testFiles)->save($path, $root);
 
     expect(TestMap::load($path, $root)->testsOf($root . '/app/Order.php'))->toBe([])
-        ->and(TestMap::load($path, $root)->updatedWith($total, [])->testsOf($root . '/app/Order.php'))->toEqualCanonicalizing([$firstTest, $secondTest]);
+        ->and(TestMap::load($path, $root)->updatedWith($total, $testFiles)->testsOf($root . '/app/Order.php'))->toEqualCanonicalizing([$firstTest, $secondTest]);
 });
 
 it('adds the source files whose code a run ran outside the tests to those of before, each once and sorted', function (): void {
@@ -329,10 +334,11 @@ it('adds the source files whose code a run ran outside the tests to those of bef
 });
 
 it('adds what a test file ran to what it ran before, and keeps the test files the run did not run', function (): void {
-    [$firstTest, $secondTest] = existingTestFiles();
+    $testFiles = existingTestFiles();
+    [$firstTest, $secondTest] = $testFiles;
     $before = new TestMap([$firstTest => ['/app/Kept.php', '/app/Measured.php'], $secondTest => ['/app/Other.php']]);
 
-    $map = $before->updatedWith(runOfTests([$firstTest => ['/app/New.php', '/app/Measured.php']]), []);
+    $map = $before->updatedWith(runOfTests([$firstTest => ['/app/New.php', '/app/Measured.php']]), $testFiles);
 
     expect($map->sources)->toBe([$firstTest => ['/app/Kept.php', '/app/Measured.php', '/app/New.php'], $secondTest => ['/app/Other.php']]);
 });
@@ -347,21 +353,24 @@ it('keeps what the tests of a file ran when a run ran only some of them', functi
         $firstTest . '::first' => [$firstTest, 'unknown', true, 0.0, ['a' => pack('V', 0)]],
     ]));
 
-    expect(new TestMap()->updatedWith($full, [])->updatedWith($filtered, [])->testsOf('/app/B.php'))->toBe([$firstTest]);
+    expect(new TestMap()->updatedWith($full, [$firstTest])->updatedWith($filtered, [$firstTest])->testsOf('/app/B.php'))->toBe([$firstTest]);
 });
 
-it('forgets the test files gone from disk', function (): void {
-    [$firstTest] = existingTestFiles();
+it('forgets the test files the whole suite no longer runs, gone from disk or left out of the suites, and learns none it does not run', function (): void {
+    [$firstTest, $secondTest, $thirdTest] = existingTestFiles();
+    $run = runOfTests([$secondTest => ['/app/B.php'], $thirdTest => ['/app/C.php']]);
+    $run->tests->depend($thirdTest, [$firstTest]);
 
-    $map = new TestMap(['/gone/GoneTest.php' => ['/app/A.php'], $firstTest => ['/app/A.php']])->updatedWith(runOfTests([]), []);
+    $map = new TestMap(['/gone/GoneTest.php' => ['/app/A.php'], $firstTest => ['/app/A.php'], $secondTest => ['/app/A.php']], [$secondTest => ['/app/Z.php']], [], [$secondTest => [$firstTest]])->updatedWith($run, [$firstTest]);
 
-    expect($map->sources)->toBe([$firstTest => ['/app/A.php']]);
+    expect($map)->toEqual(new TestMap([$firstTest => ['/app/A.php']]));
 });
 
 it('sorts the test files', function (): void {
-    [$firstTest, $secondTest, $thirdTest] = existingTestFiles();
+    $testFiles = existingTestFiles();
+    [$firstTest, $secondTest, $thirdTest] = $testFiles;
 
-    $map = new TestMap([$thirdTest => [], $firstTest => []])->updatedWith(runOfTests([$secondTest => []]), []);
+    $map = new TestMap([$thirdTest => [], $firstTest => []])->updatedWith(runOfTests([$secondTest => []]), $testFiles);
 
     expect(array_keys($map->sources))->toBe([$firstTest, $secondTest, $thirdTest]);
 });
@@ -391,18 +400,35 @@ it('leaves no error behind for the error handlers that come after its own', func
         ->and(error_get_last())->toBeNull();
 });
 
-it('maps each test file of a run to the other test files of the suites it depends on, sorted, added to those it depended on', function (): void {
+it('maps each test file of a run to the other test files of the whole suite it depends on, sorted, added to those it depended on', function (): void {
     [$firstTest, $secondTest, $thirdTest] = existingTestFiles();
     $directory = dirname($firstTest);
+    touch($directory . '/BaseTest.php');
+    touch($directory . '/LeftOutTest.php');
     $run = runOfTests([$firstTest => [], $secondTest => []]);
-    $run->tests->depend($firstTest, [$firstTest, $thirdTest, '/vendor/phpunit/phpunit/src/Framework/TestCase.php', $directory . '/Support/Helper.php', $secondTest]);
+    $run->tests->depend($firstTest, [$firstTest, $thirdTest, '/vendor/phpunit/phpunit/src/Framework/TestCase.php', $directory . '/Support/Helper.php', $directory . '/LeftOutTest.php', $secondTest]);
     $run->tests->depend($secondTest, [$secondTest]);
 
     $before = new TestMap([], [], [], [$firstTest => [$directory . '/BaseTest.php'], '/gone/GoneTest.php' => [$secondTest]]);
 
-    $map = $before->updatedWith($run, [[$directory, '', 'Test.php', []]]);
+    $map = $before->updatedWith($run, [$directory . '/BaseTest.php', $firstTest, $secondTest, $thirdTest]);
 
     expect($map->dependencies)->toBe([$firstTest => [$secondTest, $directory . '/BaseTest.php', $thirdTest], $secondTest => []])
         ->and($map->dependentsOf($thirdTest))->toBe([$firstTest])
         ->and($map->dependentsOf($firstTest))->toBe([]);
+});
+
+it('keeps that a test file depends on a test file of the whole suite reached through a symbolic link, by its real path', function (): void {
+    $root = TemporaryDirectory::create();
+    mkdir($root . '/tests');
+    mkdir($root . '/shared');
+    file_put_contents($root . '/tests/BigOrderTest.php', '<?php final class BigOrderTest extends OrderTest {}');
+    file_put_contents($root . '/shared/OrderTest.php', '<?php class OrderTest {}');
+    symlink($root . '/shared', $root . '/tests/Shared');
+    $run = runOfTests([$root . '/tests/BigOrderTest.php' => [], $root . '/shared/OrderTest.php' => []]);
+    $run->tests->depend($root . '/tests/BigOrderTest.php', [$root . '/tests/BigOrderTest.php', $root . '/shared/OrderTest.php']);
+
+    $map = new TestMap()->updatedWith($run, TestFiles::in([[$root . '/tests', '', 'Test.php', []]]));
+
+    expect($map->dependentsOf($root . '/shared/OrderTest.php'))->toBe([$root . '/tests/BigOrderTest.php']);
 });

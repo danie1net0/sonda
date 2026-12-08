@@ -1404,7 +1404,7 @@ it('still takes as changed a file beside a report, or a configuration of the pro
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--html=reports', '--clover=clover.xml']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running the whole suite and measuring the whole project: {$changed} changed and is neither a <source> file nor a test.\n");
+    expect($output)->toStartWith("Running the whole suite and measuring the whole project: {$changed} changed and is neither a <source> file nor a test file the whole suite runs.\n");
 })->with(['reports.html', 'clover.xml.old', '.sonda-0123abcd.phpunit.xml.dist', 'sonda-0123abcd.phpunit.xml', '.sonda-0123abcg.phpunit.xml']);
 
 it('warns when the details of some test could not be read, keeping the coverage', function (): void {

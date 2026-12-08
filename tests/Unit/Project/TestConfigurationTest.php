@@ -86,7 +86,7 @@ it('reads a configuration without bootstrap or exclusions', function (): void {
         ->bootstrap->toBeNull()
         ->sourceDirectories->toBe([$directory . '/src'])
         ->excludedPaths->toBe([])
-        ->testPaths->toBe([])
+        ->defaultTestPaths->toBe([])
         ->files->toBe([$directory . '/src/Money.php']);
 });
 
@@ -111,7 +111,7 @@ it('reads the directories and files of every test suite, relative to the file', 
     </phpunit>
     XML);
 
-    expect(TestConfiguration::load($path)->testPaths)->toBe([
+    expect(TestConfiguration::load($path)->defaultTestPaths)->toBe([
         [$directory . '/tests/Unit', '', 'Test.php', []],
         [$directory . '/tests/Smoke.php', '', '', []],
         [$directory . '/tests/Feature', '', 'Test.php', []],
@@ -142,7 +142,7 @@ it('reads the prefix of the test directories and what their suite excludes, as P
     </phpunit>
     XML);
 
-    expect(TestConfiguration::load($path)->testPaths)->toBe([
+    expect(TestConfiguration::load($path)->defaultTestPaths)->toBe([
         [$directory . '/tests/Unit', 'Money', 'Test.php', [$directory . '/tests/Unit/Fixtures', $directory . '/tests/Unit/LegacyTest.php', $directory . '/modules/Blog/tests/Fixtures']],
         [$directory . '/tests/Smoke.php', '', '', []],
         [$directory . '/tests/Feature', '', 'Test.php', []],
@@ -178,7 +178,6 @@ it('keeps the parent folders of a relative path, as PHPUnit does', function (): 
         $directory . '/../../vendor/autoload.php',
         [$directory . '/app', $directory . '/../../packages/acme/src', $directory . '/.hidden'],
         [$directory . '/../../packages/acme/src/Generated'],
-        [[$root . '/packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
         files: [$root . '/packages/acme/src/Money.php', $directory . '/.hidden/Secret.php', $directory . '/app/Order.php'],
         defaultTestPaths: [[$root . '/packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
     ));
@@ -214,9 +213,7 @@ it('reads the suites PHPUnit runs with no arguments apart: those defaultTestSuit
     XML);
     $testPath = static fn (string $suite): array => suiteTestPath($directory, $suite);
 
-    expect(TestConfiguration::load($path))
-        ->testPaths->toBe([$testPath('Unit'), $testPath('Feature'), $testPath('Integration')])
-        ->defaultTestPaths->toBe(array_map($testPath, $suites));
+    expect(TestConfiguration::load($path)->defaultTestPaths)->toBe(array_map($testPath, $suites));
 })->with([
     'one' => ['defaultTestSuite="Unit"', ['Unit']],
     'several, in the order of the file' => ['defaultTestSuite="Integration,,Unit"', ['Unit', 'Integration']],

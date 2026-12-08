@@ -845,7 +845,7 @@ it('runs the whole suite when a change reaches beyond the source and the tests',
     [$status, $output] = sonda($root, 'test', '--changed=master', '--affected');
 
     expect($status)->toBe(0, $output)
-        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: routes.php changed and is neither a <source> file nor a test.\n")
+        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: routes.php changed and is neither a <source> file nor a test file the whole suite runs.\n")
         ->toContain('OK (2 tests, 3 assertions)');
 });
 
