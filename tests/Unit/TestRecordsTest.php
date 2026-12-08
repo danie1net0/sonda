@@ -221,3 +221,27 @@ it('keeps the files each test file depends on, each once, through a save and a m
             '/tests/CartTest.php' => ['/tests/BaseTest.php' => true],
         ]);
 });
+
+it('refuses records saved by a version of sonda whose records did not keep which test files inspect the code', function (): void {
+    $serialized = 'O:17:"Sonda\\TestRecords":3:{s:5:"tests";a:0:{}s:5:"pairs";a:0:{}s:12:"dependencies";a:0:{}}';
+
+    expect(fn (): mixed => unserialize($serialized))
+        ->toThrow(TypeError::class, 'These test records do not say which test files inspect the code.');
+});
+
+it('keeps the test files that inspect the code, each once, through a save and a merge', function (): void {
+    $records = new TestRecords();
+    $records->inspect('/tests/ArchTest.php');
+    $records->inspect('/tests/ArchTest.php');
+
+    $other = new TestRecords();
+    $other->inspect('/tests/LayersTest.php');
+    $other->inspect('/tests/ArchTest.php');
+
+    /** @var TestRecords $saved */
+    $saved = unserialize(serialize($records));
+
+    expect(new TestRecords()->inspecting)->toBe([])
+        ->and($saved->inspecting)->toBe(['/tests/ArchTest.php' => true])
+        ->and(TestRecords::merge([$saved, $other])->inspecting)->toBe(['/tests/ArchTest.php' => true, '/tests/LayersTest.php' => true]);
+});

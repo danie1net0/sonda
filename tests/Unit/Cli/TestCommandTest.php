@@ -1332,15 +1332,17 @@ it('reports only the gaps of what changed, with paths from the root of the repos
         ->and(array_column(array_column($issues, 'location'), 'path'))->toBe(['project/app/Order.php', 'project/app/Order.php']);
 });
 
-it('keeps the test map where --map says, relative to the project', function (): void {
+it('keeps the test map where --map says, relative to the project, and runs a test file whose test hit no probe whatever changed', function (): void {
     $root = affectedFakeProject();
     $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []]]);
 
     runTestCommand($runner, $root, TestOptions::parse(['--map=.cache/sonda/tests.map']), TemporaryDirectory::create());
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--map=.cache/sonda/tests.map', '--no-parallel']), TemporaryDirectory::create());
 
-    expect(TestMap::load($root . '/.cache/sonda/tests.map', $root)->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
-        ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
+    expect(TestMap::load($root . '/.cache/sonda/tests.map', $root))
+        ->sources->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
+        ->unseen->toBe([$root . '/tests/OtherTest.php'])
+        ->and($output)->toStartWith("Running only the affected tests: tests/OrderTest.php, tests/OtherTest.php\n");
 });
 
 it('warns and still reports the coverage and the verdict when the test map cannot be saved', function (): void {
@@ -1360,7 +1362,7 @@ it('leaves the map out of what changed even when --map reaches it through anothe
     runTestCommand($runner, $root, TestOptions::parse(['--map=.cache/sonda/tests.map']), TemporaryDirectory::create());
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--map=tests/../.cache/sonda/tests.map', '--no-parallel']), TemporaryDirectory::create());
 
-    expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n");
+    expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php, tests/OtherTest.php\n");
 });
 
 it('leaves out of what changed the reports asked for and the configurations generated for ParaTest, which Sonda writes into the project', function (): void {
@@ -1404,7 +1406,7 @@ it('still takes as changed a file beside a report, or a configuration of the pro
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--html=reports', '--clover=clover.xml']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running the whole suite and measuring the whole project: {$changed} changed and is neither a <source> file nor a test.\n");
+    expect($output)->toStartWith("Running the whole suite and measuring the whole project: {$changed} changed and is neither a <source> file nor a test file the whole suite runs.\n");
 })->with(['reports.html', 'clover.xml.old', '.sonda-0123abcd.phpunit.xml.dist', 'sonda-0123abcd.phpunit.xml', '.sonda-0123abcg.phpunit.xml']);
 
 it('warns when the details of some test could not be read, keeping the coverage', function (): void {

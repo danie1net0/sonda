@@ -54,7 +54,10 @@ final class FinishTestSubscriber implements FinishedSubscriber
         $this->record($test);
     }
 
-    /** Records the end of a test, with its file, its size and the files it depends on. */
+    /**
+     * Records the end of a test, with its file, its size, the files it depends on and whether it
+     * inspects the code instead of running it.
+     */
     private function record(Test $test): void
     {
         // An exception here would reach PHPUnit as a mere warning and lose the probes of the test:
@@ -63,15 +66,32 @@ final class FinishTestSubscriber implements FinishedSubscriber
             $file = $this->file($test);
             $size = $this->size($test);
             $dependencies = $this->dependencies($test);
+            $inspects = $this->inspects($test);
         } catch (Throwable $throwable) {
             Hits::$problems["Sonda could not read the file or the size of some test; the coverage is the same, but --affected and --covered-by may come out incomplete: {$throwable->getMessage()}"] = true;
             $file = $test->file();
             $size = 'unknown';
             $dependencies = [];
+            $inspects = false;
         }
 
         Hits::tests()->depend($file, $dependencies);
+
+        if ($inspects) {
+            Hits::tests()->inspect($file);
+        }
+
         Hits::finishTest($test->id(), $file, $size);
+    }
+
+    /**
+     * Whether a test inspects the code instead of running it: an architecture test, in the group
+     * `arch`, where Pest's `arch()` puts each, whose class or itself is in it. The groups PHPUnit adds
+     * of its own (`__phpunit_covers_...`) are never that one.
+     */
+    private function inspects(Test $test): bool
+    {
+        return $test instanceof TestMethod && in_array('arch', new Groups()->groups($test->className(), $test->methodName()), true);
     }
 
     /**

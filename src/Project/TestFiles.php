@@ -11,12 +11,11 @@ use PhpParser\Node\Stmt\{Class_, ClassLike};
 use SebastianBergmann\FileIterator\Facade;
 use Sonda\Filesystem;
 
-use function str_starts_with;
-
 /**
  * The test files of the suites, as TestConfiguration reads their directories and files: those a
  * suite lists, and those one of its directories holds with the prefix and the suffix of its test
- * files, outside what the suite excludes.
+ * files, outside what the suite excludes. Those of the suites PHPUnit runs with no arguments are
+ * the test files the whole suite runs, the only ones the test map knows and `--affected` runs.
  *
  * @phpstan-import-type TestPath from TestConfiguration
  */
@@ -24,9 +23,10 @@ final readonly class TestFiles
 {
     /**
      * The test files the suites hold on disk, as sorted real paths, listed as PHPUnit lists them, by
-     * the file iterator of the project's PHPUnit: under a directory, through its symbolic links,
-     * outside its hidden directories and those that cannot be read, where the version of PHPUnit
-     * leaves them out.
+     * the file iterator of the project's PHPUnit: under a directory, or under each a pattern matches
+     * (`**` at any depth, none included), through its symbolic links, outside its hidden directories
+     * and those that cannot be read, where the version of PHPUnit leaves them out, and outside what
+     * the suite excludes, resolved the same way.
      *
      * @param list<TestPath> $testPaths the directories and files of the test suites, as TestConfiguration reads them
      *
@@ -47,17 +47,6 @@ final readonly class TestFiles
     }
 
     /**
-     * Whether a path is a test file of the suites: one they list, or one of their directories holds
-     * with the prefix and the suffix of its test files, outside what its suite excludes.
-     *
-     * @param list<TestPath> $testPaths
-     */
-    public static function contains(string $path, array $testPaths): bool
-    {
-        return array_any($testPaths, static fn (array $testPath): bool => $path === $testPath[0] || self::isTestOf($path, ...$testPath));
-    }
-
-    /**
      * Whether a test file declares tests the runner can run under it: a class that is not abstract,
      * or no class at all, as a Pest file, or one that does not parse, whose error the runner reports.
      * PHPUnit refuses a file that declares only an abstract class, a trait, an interface or an enum,
@@ -72,7 +61,8 @@ final readonly class TestFiles
     }
 
     /**
-     * The test files under a directory of a suite, or the file a suite lists.
+     * The test files under a directory of a suite, or under those its pattern matches, or the file
+     * a suite lists.
      *
      * @param non-empty-string       $path
      * @param list<non-empty-string> $excluded
@@ -89,19 +79,5 @@ final readonly class TestFiles
         }
 
         return new Facade()->getFilesAsArray($path, $suffix, $prefix, $excluded);
-    }
-
-    /** @param list<string> $excluded */
-    private static function isTestOf(string $path, string $directory, string $prefix, string $suffix, array $excluded): bool
-    {
-        $isNamedAsTest = str_starts_with(basename($path), $prefix) && str_ends_with($path, $suffix);
-
-        return str_starts_with($path, $directory . '/') && $isNamedAsTest && ! self::isExcluded($path, $excluded);
-    }
-
-    /** @param list<string> $excluded */
-    private static function isExcluded(string $path, array $excluded): bool
-    {
-        return array_any($excluded, static fn (string $exclusion): bool => $path === $exclusion || str_starts_with($path, $exclusion . '/'));
     }
 }

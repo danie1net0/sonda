@@ -9,15 +9,20 @@ use Sonda\Filesystem;
 /**
  * The test files a change affects, by the test map: those whose tests ran a changed source file,
  * plus the test files that changed and those that depend on them, which extend them or take data
- * from them, but never one that declares no test the runner can run (an abstract class, a trait).
- * Whatever the map cannot answer for runs the whole suite: a source file whose code ran outside
- * the tests, one no test is known to run (new, or never run), one a known test of which is gone (its
- * new name runs it, unknown to the map), a test support file, and any other file (configuration,
- * routes, migrations, dependencies), since any test may read it, or a file of these deleted, which
- * a test may have read, and a changed test file that declares no test the runner can run, on which
- * no known test file depends.
- *
- * @phpstan-import-type TestPath from TestConfiguration
+ * from them, and those whose dependencies the map cannot see (an architecture test, a test that
+ * only inspects classes), whatever changed, but never one that declares no test the runner can run
+ * (an abstract class, a trait), and never one the whole suite does not run. The test files the whole
+ * suite runs, as PHPUnit's own file iterator lists them (see TestFiles::in()), are those the map
+ * knows and the only ones handed to the runner. Whatever the map cannot answer for runs the whole
+ * suite: a source file whose code ran outside the tests, one no test is known to run (new, or never
+ * run), one a known test of which is gone or no longer among those the whole suite runs (its new
+ * name runs it, unknown to the map), a test support file, a test file the whole suite does not run
+ * (in a hidden directory, in a suite the configuration leaves out of a run with no arguments), whose
+ * own tests are never the whole suite's but which a test of the suite may extend unknown to the map,
+ * and any other file (configuration, routes, migrations, dependencies), since any test may read it,
+ * or a file of these deleted, which a test may have read, unless the map knows it as a test file,
+ * and a changed test file that declares no test the runner can run, on which no known test file
+ * depends.
  */
 final readonly class AffectedTests
 {
@@ -32,24 +37,25 @@ final readonly class AffectedTests
     }
 
     /**
-     * @param list<string>                $changed     every changed path, deleted ones included, as real paths
-     * @param list<string>                $sourceFiles every source file of the project
-     * @param list<TestPath> $testPaths the directories and files of the test suites, as TestConfiguration reads them
+     * @param list<string> $changed     every changed path, deleted ones included, as real paths
+     * @param list<string> $sourceFiles every source file of the project
+     * @param list<string> $testFiles   the test files the whole suite runs (see TestFiles::in())
      */
-    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testPaths, string $projectRoot): self
+    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testFiles, string $projectRoot): self
     {
         if ($map->sources === []) {
             return new self(null, 'this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it');
         }
 
         $isSource = array_flip($sourceFiles);
+        $inWholeSuite = array_flip($testFiles);
         $ranOutside = array_flip($map->ranOutside);
         $changedSources = array_filter($changed, static fn (string $path): bool => isset($isSource[$path]));
         $tests = [];
 
         foreach ($changedSources as $source) {
             $runners = $map->testsOf($source);
-            $unknown = self::unknownRunners($source, $runners, isset($ranOutside[$source]), $projectRoot);
+            $unknown = self::unknownRunners($source, $runners, isset($ranOutside[$source]), $inWholeSuite, $projectRoot);
 
             if ($unknown !== '') {
                 return new self(null, $unknown);
@@ -59,16 +65,19 @@ final readonly class AffectedTests
         }
 
         foreach (array_diff($changed, $changedSources) as $path) {
-            if (! isset($map->sources[$path]) && ! TestFiles::contains($path, $testPaths)) {
-                return new self(null, self::unknownChange($path, $projectRoot));
+            $dependents = $map->dependentsOf($path);
+            $unknown = self::unknownChange($path, isset($map->sources[$path]) || $dependents !== [], $inWholeSuite, $projectRoot);
+
+            if ($unknown !== '') {
+                return new self(null, $unknown);
             }
 
-            // One deleted since has nothing left to run either.
-            $dependents = array_filter($map->dependentsOf($path), is_file(...));
+            // One the whole suite no longer runs has nothing left to run either.
+            $dependents = array_filter($dependents, static fn (string $dependent): bool => isset($inWholeSuite[$dependent]));
             $tests = [...$tests, ...array_combine($dependents, $dependents)];
 
             // A test file deleted since has nothing left to run of its own.
-            if (! is_file($path)) {
+            if (! isset($inWholeSuite[$path])) {
                 continue;
             }
 
@@ -83,6 +92,9 @@ final readonly class AffectedTests
             }
         }
 
+        // What a test file depends on, when the map cannot see it, any change may touch.
+        $unseen = array_filter($map->unseen, static fn (string $testFile): bool => isset($inWholeSuite[$testFile]));
+        $tests = [...$tests, ...array_combine($unseen, $unseen)];
         ksort($tests);
 
         return new self(array_values($tests));
@@ -91,12 +103,14 @@ final readonly class AffectedTests
     /**
      * Why the map cannot tell the test files that run a source file, or empty when it can: its code
      * ran outside any test, where any test may depend on it, no test file is known to run it, or one
-     * known to is gone, renamed perhaps, with what it ran under a name the map does not know.
+     * known to is gone, renamed perhaps, with what it ran under a name the map does not know, or no
+     * longer among those the whole suite runs, which the runner must not get.
      *
-     * @param list<string> $runners    the test files the map knows run it
-     * @param bool         $ranOutside whether its code ran outside any test
+     * @param list<string>       $runners      the test files the map knows run it
+     * @param bool               $ranOutside   whether its code ran outside any test
+     * @param array<string, int> $inWholeSuite the test files the whole suite runs, as keys
      */
-    private static function unknownRunners(string $source, array $runners, bool $ranOutside, string $projectRoot): string
+    private static function unknownRunners(string $source, array $runners, bool $ranOutside, array $inWholeSuite, string $projectRoot): string
     {
         $relativeSource = Filesystem::relative($source, $projectRoot);
 
@@ -109,23 +123,40 @@ final readonly class AffectedTests
         }
 
         foreach ($runners as $runner) {
-            if (! is_file($runner)) {
-                return Filesystem::relative($runner, $projectRoot) . ", which ran {$relativeSource}, is gone";
+            if (! isset($inWholeSuite[$runner])) {
+                return Filesystem::relative($runner, $projectRoot) . ", which ran {$relativeSource}, " . self::absence($runner);
             }
         }
 
         return '';
     }
 
-    /** Why a path that is neither a <source> file nor a test runs the whole suite. */
-    private static function unknownChange(string $path, string $projectRoot): string
+    /** How a test file the map knows is missing from those the whole suite runs. */
+    private static function absence(string $testFile): string
+    {
+        return is_file($testFile) ? 'is no longer a test file the whole suite runs' : 'is gone';
+    }
+
+    /**
+     * Why a path that is not a <source> file runs the whole suite, or empty when it is a test file the
+     * map answers for: one the whole suite runs, or one deleted that the map knows, which a test the
+     * whole suite runs may have depended on.
+     *
+     * @param bool               $known        whether the map knows it as a test file, run or depended on
+     * @param array<string, int> $inWholeSuite the test files the whole suite runs, as keys
+     */
+    private static function unknownChange(string $path, bool $known, array $inWholeSuite, string $projectRoot): string
     {
         $relative = Filesystem::relative($path, $projectRoot);
 
-        if (! file_exists($path)) {
-            return "{$relative} was deleted";
+        if (isset($inWholeSuite[$path])) {
+            return '';
         }
 
-        return "{$relative} changed and is neither a <source> file nor a test";
+        if (file_exists($path)) {
+            return "{$relative} changed and is neither a <source> file nor a test file the whole suite runs";
+        }
+
+        return $known ? '' : "{$relative} was deleted";
     }
 }

@@ -182,12 +182,25 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   guarda esse teste à parte, e uma mudança do arquivo o roda quando algum teste, daquela rodada ou
   de uma posterior, também roda o código do arquivo; enquanto nenhum teste o roda, uma mudança nele
   roda a suíte inteira. Um teste posterior do mesmo processo que também usa só as constantes, depois
-  que outro teste carregou o arquivo, continua invisível, e o `--affected` o deixa de fora quando o
-  arquivo muda. O mesmo vale para um teste que usa só as constantes de uma classe carregada fora de
+  que outro teste carregou o arquivo, continua invisível quando roda também outro código do
+  `<source>`, e o `--affected` o deixa de fora quando o arquivo muda (um que não roda código nenhum
+  roda sempre, como diz o próximo item). O mesmo vale para um teste que usa só as constantes de uma classe carregada fora de
   qualquer teste (no `setUpBeforeClass()`, num data provider, no bootstrap): um arquivo cujo código
   roda ali faz a suíte inteira rodar quando muda, mas um só carregado ali não, já que o `covers()`
   do Pest carrega toda classe que nomeia quando o arquivo de teste carrega, e uma mudança em cada uma
   rodaria a suíte inteira.
+- **Um teste que inspeciona o código em vez de rodá-lo, no `--affected`.** Um teste de arquitetura
+  lê as classes com um parser ou por reflection, e uma classe que outro teste carregou antes dele não
+  carrega de novo: as sondas não veem nada do que ele confere. O `--affected` roda, qualquer que seja
+  a mudança, todo arquivo de teste com um teste no grupo `arch`, onde o `arch()` do Pest põe cada um
+  (Pest 3, 4 e 5), e todo arquivo de teste com um teste que não atingiu sonda nenhuma do `<source>`:
+  um teste que só usa reflection sobre classes, lê arquivos ou compara constantes, e também um pulado
+  ou marcado como incompleto antes de rodar qualquer código, o `todo()` do Pest entre eles. O que ele
+  não vê é um teste fora do grupo `arch` que inspeciona uma classe e também roda código do
+  `<source>`: um teste de reflection num teste de feature do Laravel, cujo `setUp()` sobe a
+  aplicação, ou um teste de arquitetura assim de outra ferramenta (PHPat, PHPArkitect). O
+  `--affected` o roda só quando o que ele rodou muda; ponha-o no grupo `arch` (`#[Group('arch')]`,
+  `->group('arch')`) para o `--affected` rodá-lo sempre.
 - **Um arquivo de teste em que nenhum teste termina, no `--affected`.** O mapa de testes só começa
   de uma rodada em que um teste de cada arquivo de teste das suítes que o PHPUnit roda sem
   argumentos terminou, entre os arquivos que declaram testes. Um arquivo de teste em que nenhum teste

@@ -22,7 +22,8 @@ teaches the map nothing: a test seen first there would be mapped to those files 
 The map starts from a run of the whole suite that passes, with no arguments for the runner, which
 PHPUnit did not stop before its last test and in which a test of every test file of the suites
 finished: of the suites PHPUnit runs with no arguments (those `defaultTestSuite` names, or all),
-listed by PHPUnit's own file iterator (hidden directories left out), among the files that declare
+listed by PHPUnit's own file iterator (a pattern such as `tests/**` expanded as PHPUnit expands it,
+hidden directories left out), among the files that declare
 tests (an abstract class or a trait named like a test has none of its own: PHPUnit runs them under
 the classes that use it). A run with `--filter`, `--group`, test paths or a stop at the first
 failure, or one that failed, which may have stopped early, would start a map that knows only some
@@ -51,11 +52,23 @@ With `--affected`, together with `--changed` or `--files`, Sonda runs only the
 test files that execute what changed, plus the test files that changed and every test file that
 depends on one of them: that extends its class or uses it as a trait, since PHPUnit runs the
 inherited tests under each class that inherits them, or that takes data from it
-(`#[DataProviderExternal]`). The map keeps, for each test file, the other test files of the suites
-it depends on. A changed test file that declares no test the runner can run (an abstract class, a
+(`#[DataProviderExternal]`). The map keeps, for each test file, the other test files of the whole
+suite it depends on. The test files it knows, and the only ones handed to the runner, are those the
+whole suite runs: of the suites PHPUnit runs with no arguments, as PHPUnit's own file iterator lists
+them, through symbolic links and outside hidden directories, by the real paths PHP names their
+classes by. A changed test file that declares no test the runner can run (an abstract class, a
 trait) is never handed to the runner, which would refuse it: the test files that depend on it run
-instead. The tests covering the changed code are all of those, so the verdict stays the same, in
-seconds instead of the whole suite. The command says what it is running:
+instead. Nor is one the whole suite does not run (in a hidden directory, or in a suite
+`defaultTestSuite` leaves out), whose failure the whole suite never sees.
+
+A test file whose dependencies the map cannot see runs whatever changed: one with an architecture
+test, in the group `arch`, where Pest's `arch()` puts each, which reads the code instead of running
+it, and one with a test that hit no probe at all, which ran no code of the `<source>`: a test that
+only reflects on classes, reads files or compares constants and enum cases, or one skipped before it
+ran any code. What such a test checks of a class the probes do not see, nor a class another test
+loaded before it, and a change of that class would otherwise leave it out. The tests covering the
+changed code are all of those, so the verdict stays the same, in seconds instead of the whole
+suite. The command says what it is running:
 
 ```
 Running only the affected tests: tests/Unit/Actions/PlaceOrderTest.php
@@ -87,8 +100,9 @@ The reasons:
 | `<path> ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap` | code of a changed file of the `<source>` ran outside any test: in `setUpBeforeClass()` or a `#[BeforeClass]` method, in a data provider, in the bootstrap, after the last test or in a test that never finished. It counts for no test, as in PHPUnit's coverage, and any test may depend on it |
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
-| `<path> changed and is neither a <source> file nor a test` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it |
-| `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it |
+| `<test>, which ran <path>, is no longer a test file the whole suite runs` | a test file the map knows executes a changed file of the `<source>` is still there, but the whole suite no longer runs it (`phpunit.xml` changed since the map learned it): the runner must not get it |
+| `<path> changed and is neither a <source> file nor a test file the whole suite runs` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it, or a test file the whole suite does not run (in a hidden directory, in a suite `defaultTestSuite` leaves out): its own tests do not count, but a test of the whole suite may extend it, which the map does not keep |
+| `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it, or a test file the map does not know, run or depended on |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | a test file that holds only an abstract class, a trait, an interface or an enum changed, and the map knows no test file that extends it, uses it or takes data from it: a new base class, say, which the map has not seen yet |
 
 Two other cases set `--affected` aside without a map lookup:
@@ -101,12 +115,13 @@ Two other cases set `--affected` aside without a map lookup:
 A stale map never leaves an affected test out: it starts from a run of the whole suite, which ran
 a test of every test file there was to its end, and every run that instruments the whole
 `<source>` adds what the test files that ran execute and the test files they depend on, and takes
-away only the test files that are gone, never what a test file executes, since a run with
+away only the test files the whole suite no longer runs, never what a test file executes, since a run with
 `--filter`, `--group` or a stop at the first failure runs only some tests of a file. A file of the `<source>` the map does not know makes the whole suite run, and so
 do one whose code ran outside the tests and one any of whose known tests was renamed or deleted
 since. What it can do is run extra tests.
-What no run shows is a test that uses only the constants of a class another test already loaded
-(see the [known limits](../known-limits.md)).
+What no run shows is a test that also runs code of the `<source>` and, besides, uses only the
+constants of a class another test already loaded, or inspects a class outside the group `arch` (see
+the [known limits](../known-limits.md)).
 
 ## `--map=<file>`
 

@@ -22,7 +22,8 @@ não ensina nada ao mapa: um teste visto pela primeira vez ali ficaria mapeado s
 O mapa começa de uma rodada da suíte inteira que passa, sem argumentos para o runner, que o PHPUnit
 não parou antes do último teste e em que um teste de cada arquivo de teste das suítes terminou: das
 suítes que o PHPUnit roda sem argumentos (as que o `defaultTestSuite` nomeia, ou todas), listados
-pelo próprio iterador de arquivos do PHPUnit (diretórios ocultos de fora), entre os arquivos que
+pelo próprio iterador de arquivos do PHPUnit (um padrão como `tests/**` expandido como o PHPUnit o expande,
+diretórios ocultos de fora), entre os arquivos que
 declaram testes (uma classe abstrata ou um trait com nome de teste não tem testes seus: o PHPUnit
 os roda sob as classes que o usam). Uma rodada com `--filter`, `--group`, caminhos de teste ou parada na primeira falha, ou uma que falhou,
 que pode ter parado antes do fim, começaria um mapa que conhece só alguns dos testes, e um
@@ -52,11 +53,24 @@ Com `--affected`, junto do `--changed` ou do `--files`, o Sonda roda só os
 arquivos de teste que executam o que mudou, mais os arquivos de teste que mudaram e todo arquivo de
 teste que depende de um deles: que estende a classe dele ou o usa como trait, já que o PHPUnit roda
 os testes herdados sob cada classe que os herda, ou que tira dados dele (`#[DataProviderExternal]`).
-O mapa guarda, de cada arquivo de teste, os outros arquivos de teste das suítes de que ele depende.
-Um arquivo de teste alterado que não declara teste que o runner possa rodar (uma classe abstrata, um
-trait) nunca é entregue ao runner, que o recusaria: rodam no lugar dele os arquivos de teste que
-dependem dele. Os testes que cobrem o código alterado são todos esses, então o veredito é o mesmo,
-em segundos em vez da suíte inteira. O comando diz o que está rodando:
+O mapa guarda, de cada arquivo de teste, os outros arquivos de teste da suíte inteira de que ele
+depende. Os arquivos de teste que ele conhece, e os únicos entregues ao runner, são os que a suíte
+inteira roda: das suítes que o PHPUnit roda sem argumentos, como o próprio iterador de arquivos do
+PHPUnit os lista, seguindo links simbólicos e fora de diretórios ocultos, pelos caminhos reais pelos
+quais o PHP nomeia as classes deles. Um arquivo de teste alterado que não declara teste que o runner
+possa rodar (uma classe abstrata, um trait) nunca é entregue ao runner, que o recusaria: rodam no
+lugar dele os arquivos de teste que dependem dele. Nem um que a suíte inteira não roda (num
+diretório oculto, ou numa suíte que o `defaultTestSuite` deixa de fora), cuja falha a suíte inteira
+nunca vê.
+
+Um arquivo de teste cujas dependências o mapa não consegue ver roda qualquer que seja a mudança: um
+com um teste de arquitetura, no grupo `arch`, onde o `arch()` do Pest põe cada um, que lê o código
+em vez de rodá-lo, e um com um teste que não atingiu sonda nenhuma, que não rodou código nenhum do
+`<source>`: um teste que só usa reflection sobre classes, lê arquivos ou compara constantes e cases
+de enum, ou um pulado antes de rodar qualquer código. O que um teste desses confere de uma classe as
+sondas não veem, nem uma classe que outro teste carregou antes dele, e uma mudança dessa classe o
+deixaria de fora. Os testes que cobrem o código alterado são todos esses, então o veredito é o
+mesmo, em segundos em vez da suíte inteira. O comando diz o que está rodando:
 
 ```
 Running only the affected tests: tests/Unit/Actions/PlaceOrderTest.php
@@ -88,8 +102,9 @@ Os motivos:
 | `<path> ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap` | código de um arquivo alterado do `<source>` rodou fora de qualquer teste: no `setUpBeforeClass()` ou num método `#[BeforeClass]`, num data provider, no bootstrap, depois do último teste ou num teste que nunca terminou. Ele não conta para nenhum teste, como na cobertura do PHPUnit, e qualquer teste pode depender dele |
 | `no known test runs <path>` | mudou um arquivo do `<source>` que nenhum teste conhecido executa: um arquivo novo, ou um nunca executado |
 | `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
-| `<path> changed and is neither a <source> file nor a test` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo |
-| `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido |
+| `<test>, which ran <path>, is no longer a test file the whole suite runs` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` continua lá, mas a suíte inteira não o roda mais (o `phpunit.xml` mudou depois que o mapa o aprendeu): o runner não pode recebê-lo |
+| `<path> changed and is neither a <source> file nor a test file the whole suite runs` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo, ou um arquivo de teste que a suíte inteira não roda (num diretório oculto, numa suíte que o `defaultTestSuite` deixa de fora): os testes dele não contam, mas um teste da suíte inteira pode estendê-lo, o que o mapa não guarda |
+| `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido, ou um arquivo de teste que o mapa não conhece, nem rodado nem como dependência |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | mudou um arquivo de teste que só tem uma classe abstrata, um trait, uma interface ou um enum, e o mapa não conhece arquivo de teste que o estenda, o use ou tire dados dele: uma classe base nova, por exemplo, que o mapa ainda não viu |
 
 Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
@@ -102,11 +117,12 @@ Dois outros casos deixam o `--affected` de lado sem consultar o mapa:
 Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
 inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cada rodada que
 instrumenta o `<source>` inteiro acrescenta o que os arquivos de teste que rodaram executam e os
-arquivos de teste de que eles dependem, e só tira os arquivos de teste que sumiram, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
+arquivos de teste de que eles dependem, e só tira os arquivos de teste que a suíte inteira não roda mais, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
 não conhece faz a suíte inteira rodar, e também um cujo código rodou fora dos testes e um de cujos
 testes conhecidos algum foi renomeado ou apagado desde então. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
-teste que usa só as constantes de uma classe que outro teste já carregou (veja as
+teste que também roda código do `<source>` e, além disso, usa só as constantes de uma classe que
+outro teste já carregou, ou inspeciona uma classe fora do grupo `arch` (veja as
 [limitações conhecidas](../known-limits.md)).
 
 ## `--map=<arquivo>`

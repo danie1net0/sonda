@@ -43,6 +43,15 @@ final class TestRecords
     public private(set) array $dependencies = [];
 
     /**
+     * The test files with a test that inspects the code instead of running it: an architecture test,
+     * in the group `arch`, where Pest's `arch()` puts each. What it reads of a class, the probes do
+     * not see, nor a class another test loaded before it.
+     *
+     * @var array<string, true> test file => true
+     */
+    public private(set) array $inspecting = [];
+
+    /**
      * Whether the merge that made these records left out of the coverage a test that one of the merged
      * records counted: the parent of an isolated test leaves it out where PHPUnit discarded what the
      * child ran, and the child counted it (see Hits::discarded()).
@@ -52,13 +61,14 @@ final class TestRecords
     /** @var array<string, array<string, int>> file id => probe ids packed => pair id */
     private array $pairIdLookup = [];
 
-    /** @return array{tests: array<string, TestRecord>, pairs: array<int, Pair>, dependencies: array<string, array<string, true>>} */
+    /** @return array{tests: array<string, TestRecord>, pairs: array<int, Pair>, dependencies: array<string, array<string, true>>, inspecting: array<string, true>} */
     public function __serialize(): array
     {
         $data = [];
         $data['tests'] = $this->records;
         $data['pairs'] = $this->pairs;
         $data['dependencies'] = $this->dependencies;
+        $data['inspecting'] = $this->inspecting;
 
         return $data;
     }
@@ -66,15 +76,16 @@ final class TestRecords
     /**
      * The lookup of the pair ids is left out of the saved records and built again here.
      *
-     * @param array{tests?: array<string, TestRecord>, pairs: array<int, Pair>, dependencies?: array<string, array<string, true>>} $data
+     * @param array{tests?: array<string, TestRecord>, pairs: array<int, Pair>, dependencies?: array<string, array<string, true>>, inspecting?: array<string, true>} $data
      *
-     * @throws TypeError saved by a version of sonda whose records, under another key, did not say whether they count, or did not keep what their test files depend on (see Run::load())
+     * @throws TypeError saved by a version of sonda whose records, under another key, did not say whether they count, or did not keep what their test files depend on or which inspect the code (see Run::load())
      */
     public function __unserialize(array $data): void
     {
         $this->records = $data['tests'] ?? throw new TypeError('These test records do not say whether each counts for the coverage.');
         $this->pairs = $data['pairs'];
         $this->dependencies = $data['dependencies'] ?? throw new TypeError('These test records do not say what their test files depend on.');
+        $this->inspecting = $data['inspecting'] ?? throw new TypeError('These test records do not say which test files inspect the code.');
 
         foreach ($this->pairs as $pairId => [$fileId, $packed]) {
             $this->pairIdLookup[$fileId][$packed] = $pairId;
@@ -130,6 +141,12 @@ final class TestRecords
         }
     }
 
+    /** Records that a test of a test file inspects the code instead of running it (see $inspecting). */
+    public function inspect(string $testFile): void
+    {
+        $this->inspecting[$testFile] = true;
+    }
+
     /**
      * What the tests that count for the coverage hit, file by file.
      *
@@ -173,13 +190,15 @@ final class TestRecords
 
     /**
      * Adds the records of another table, their pairs moved into this one, joining those of a test
-     * both have, and the files its test files depend on.
+     * both have, and the files its test files depend on, and those that inspect the code.
      */
     private function absorb(self $other): void
     {
         foreach ($other->dependencies as $testFile => $files) {
             $this->depend($testFile, array_keys($files));
         }
+
+        $this->inspecting += $other->inspecting;
 
         foreach ($other->records as $testId => [$testFile, $size, $passed, $seconds, $packedPairIds, $counted]) {
             $packedHits = $other->packedHitsOf($packedPairIds);

@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-use Sonda\Project\TestConfiguration;
+use SebastianBergmann\FileIterator\Facade;
+use Sonda\Project\{TestConfiguration, TestFiles};
 
 function writeConfiguration(string $directory, string $xml, string $name = 'phpunit.xml'): string
 {
@@ -86,7 +87,7 @@ it('reads a configuration without bootstrap or exclusions', function (): void {
         ->bootstrap->toBeNull()
         ->sourceDirectories->toBe([$directory . '/src'])
         ->excludedPaths->toBe([])
-        ->testPaths->toBe([])
+        ->defaultTestPaths->toBe([])
         ->files->toBe([$directory . '/src/Money.php']);
 });
 
@@ -111,13 +112,17 @@ it('reads the directories and files of every test suite, relative to the file', 
     </phpunit>
     XML);
 
-    expect(TestConfiguration::load($path)->testPaths)->toBe([
+    $testPaths = TestConfiguration::load($path)->defaultTestPaths;
+
+    expect($testPaths)->toBe([
         [$directory . '/tests/Unit', '', 'Test.php', []],
         [$directory . '/tests/Smoke.php', '', '', []],
-        [$directory . '/tests/Feature', '', 'Test.php', []],
-        [$directory . '/tests/Feature', '', '.phpt', []],
-        [$directory . '/modules/Blog/tests', '', 'Test.php', []],
-    ]);
+        [$directory . '/tests/Feature/', '', 'Test.php', []],
+        [$directory . '/tests/../tests/Feature', '', '.phpt', []],
+        [$directory . '/modules/*/tests', '', 'Test.php', []],
+        [$directory . '/tests/Missing', '', 'Test.php', []],
+    ])
+        ->and(TestFiles::in($testPaths))->toBe([$directory . '/modules/Blog/tests/PostTest.php', $directory . '/tests/Feature/HomeTest.php', $directory . '/tests/Smoke.php', $directory . '/tests/Unit/MoneyTest.php']);
 });
 
 it('reads the prefix of the test directories and what their suite excludes, as PHPUnit finds them', function (): void {
@@ -142,11 +147,34 @@ it('reads the prefix of the test directories and what their suite excludes, as P
     </phpunit>
     XML);
 
-    expect(TestConfiguration::load($path)->testPaths)->toBe([
-        [$directory . '/tests/Unit', 'Money', 'Test.php', [$directory . '/tests/Unit/Fixtures', $directory . '/tests/Unit/LegacyTest.php', $directory . '/modules/Blog/tests/Fixtures']],
+    $testPaths = TestConfiguration::load($path)->defaultTestPaths;
+
+    expect($testPaths)->toBe([
+        [$directory . '/tests/Unit', 'Money', 'Test.php', [$directory . '/tests/Unit/Missing', $directory . '/tests/Unit/Fixtures', $directory . '/tests/Unit/LegacyTest.php', $directory . '/modules/*/tests/Fixtures']],
         [$directory . '/tests/Smoke.php', '', '', []],
         [$directory . '/tests/Feature', '', 'Test.php', []],
-    ]);
+    ])
+        ->and(TestFiles::in($testPaths))->toBe([$directory . '/tests/Feature/HomeTest.php', $directory . '/tests/Smoke.php', $directory . '/tests/Unit/MoneyTest.php']);
+});
+
+it('lists the test files of a suite whose pattern PHPUnit expands at any depth, the directory it starts from included, outside what an exclusion of the same kind matches', function (): void {
+    $directory = configurationProject('src/Money.php', 'tests/OrderTest.php', 'tests/Big/BigOrderTest.php', 'tests/Big/Deeper/DeepOrderTest.php', 'tests/Big/Fixtures/FixtureTest.php', 'tests/Fixtures/OtherFixtureTest.php');
+    $path = writeConfiguration($directory, <<<'XML'
+    <phpunit>
+        <testsuites>
+            <testsuite name="All">
+                <directory>tests/**</directory>
+                <exclude>tests/**/Fixtures</exclude>
+            </testsuite>
+        </testsuites>
+        <source><include><directory>src</directory></include></source>
+    </phpunit>
+    XML);
+
+    $testFiles = TestFiles::in(TestConfiguration::load($path)->defaultTestPaths);
+
+    expect($testFiles)->toBe([$directory . '/tests/Big/BigOrderTest.php', $directory . '/tests/Big/Deeper/DeepOrderTest.php', $directory . '/tests/OrderTest.php'])
+        ->and($testFiles)->toBe(new Facade()->getFilesAsArray($directory . '/tests/**', 'Test.php', '', [$directory . '/tests/**/Fixtures']));
 });
 
 it('keeps the parent folders of a relative path, as PHPUnit does', function (): void {
@@ -178,9 +206,8 @@ it('keeps the parent folders of a relative path, as PHPUnit does', function (): 
         $directory . '/../../vendor/autoload.php',
         [$directory . '/app', $directory . '/../../packages/acme/src', $directory . '/.hidden'],
         [$directory . '/../../packages/acme/src/Generated'],
-        [[$root . '/packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
         files: [$root . '/packages/acme/src/Money.php', $directory . '/.hidden/Secret.php', $directory . '/app/Order.php'],
-        defaultTestPaths: [[$root . '/packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
+        defaultTestPaths: [[$directory . '/../../packages/acme/tests', '', 'Test.php', []], [$root . '/project/Smoke.php', '', '', []]],
     ));
 });
 
@@ -214,9 +241,7 @@ it('reads the suites PHPUnit runs with no arguments apart: those defaultTestSuit
     XML);
     $testPath = static fn (string $suite): array => suiteTestPath($directory, $suite);
 
-    expect(TestConfiguration::load($path))
-        ->testPaths->toBe([$testPath('Unit'), $testPath('Feature'), $testPath('Integration')])
-        ->defaultTestPaths->toBe(array_map($testPath, $suites));
+    expect(TestConfiguration::load($path)->defaultTestPaths)->toBe(array_map($testPath, $suites));
 })->with([
     'one' => ['defaultTestSuite="Unit"', ['Unit']],
     'several, in the order of the file' => ['defaultTestSuite="Integration,,Unit"', ['Unit', 'Integration']],

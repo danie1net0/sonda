@@ -25,7 +25,6 @@ use function dirname, implode, str_starts_with, substr, trim;
  * and the methods they touch; in a new file or one named in `--files=`, the whole file.
  *
  * @phpstan-import-type Gaps from Uncovered
- * @phpstan-import-type TestPath from TestConfiguration
  */
 final readonly class TestCommand
 {
@@ -290,7 +289,8 @@ final readonly class TestCommand
     {
         try {
             $testMap = TestMap::load($mapPath, $projectRoot);
-            $obstacle = $passed && $testMap->sources === [] ? $this->mapObstacle($run, $runnerArguments, $configuration->defaultTestPaths, $projectRoot) : '';
+            $testFiles = TestFiles::in($configuration->defaultTestPaths);
+            $obstacle = $passed && $testMap->sources === [] ? $this->mapObstacle($run, $runnerArguments, $testFiles, $projectRoot) : '';
 
             if ($obstacle !== '') {
                 fwrite($output, "The test map does not start from this run: {$obstacle}, so the next --affected runs the whole suite.\n");
@@ -302,7 +302,7 @@ final readonly class TestCommand
                 return;
             }
 
-            $testMap->updatedWith($run, $configuration->testPaths)->save($mapPath, $projectRoot);
+            $testMap->updatedWith($run, $testFiles)->save($mapPath, $projectRoot);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
@@ -315,12 +315,12 @@ final readonly class TestCommand
      * then also ran only some of the tests (a filter, a group), the arguments are the reason enough,
      * and nothing is said.
      *
-     * @param list<string>   $runnerArguments
-     * @param list<TestPath> $testPaths       the directories and files of the suites PHPUnit runs with no arguments
+     * @param list<string> $runnerArguments
+     * @param list<string> $testFiles       the test files the whole suite runs (see TestFiles::in())
      */
-    private function mapObstacle(Run $run, array $runnerArguments, array $testPaths, string $projectRoot): string
+    private function mapObstacle(Run $run, array $runnerArguments, array $testFiles, string $projectRoot): string
     {
-        $partial = $this->partialRun($run, $testPaths, $projectRoot);
+        $partial = $this->partialRun($run, $testFiles, $projectRoot);
 
         if ($runnerArguments === []) {
             return $partial;
@@ -338,15 +338,15 @@ final readonly class TestCommand
      * it ran them all: PHPUnit stopped it before its last test, or no test of some test file of the
      * suites finished.
      *
-     * @param list<TestPath> $testPaths
+     * @param list<string> $testFiles
      */
-    private function partialRun(Run $run, array $testPaths, string $projectRoot): string
+    private function partialRun(Run $run, array $testFiles, string $projectRoot): string
     {
         if ($run->aborted) {
             return 'PHPUnit stopped it before its last test, as the configuration asks';
         }
 
-        $unrecorded = TestMap::unrecorded($run, TestFiles::in($testPaths));
+        $unrecorded = TestMap::unrecorded($run, $testFiles);
 
         return $unrecorded === [] ? '' : 'no test of ' . $this->namedTests($unrecorded, $projectRoot) . ' finished';
     }
@@ -726,7 +726,7 @@ final readonly class TestCommand
 
         $testMap = TestMap::load($mapPath, $projectRoot);
         $changes = $this->changedPaths($options, $selection, $mapPath, $projectRoot);
-        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), $configuration->testPaths, $projectRoot);
+        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), TestFiles::in($configuration->defaultTestPaths), $projectRoot);
 
         if ($affected->tests === null) {
             // A filter or a group still narrows the run: only the whole project is measured.
