@@ -407,5 +407,6 @@ it('reports no line on the first line of a statement that starts with a match on
 
     $lines = lineTestsOf(CoverageBuilder::build($run, [$order])->getData())[$order];
 
-    expect(array_keys($lines))->toBe([6, 7]);
+    // php-code-coverage 11 and 12 give the lines in the order the driver reported them, not sorted.
+    expect(array_keys($lines))->toEqualCanonicalizing([6, 7])->toHaveCount(2);
 })->skip(onCoverage14(), 'php-code-coverage 14 counts the lines of a statement by its own analysis');
