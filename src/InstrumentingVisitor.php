@@ -2924,12 +2924,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * An expression statement PHP compiles to no code, whose line it never runs: a variable of the
-     * function, a value it folds, `(void)` over either (`$c;`, `[1, 2];`, `-1;`, `PHP_INT_MAX;`).
+     * A statement PHP compiles to no code of its own, whose line it never runs: an expression
+     * statement of a variable of the function, a value it folds, `(void)` over either (`$c;`,
+     * `[1, 2];`, `-1;`, `PHP_INT_MAX;`), and a block, whose braces hold none (`{}`, `{ $c; }`): the
+     * code of what it holds counts on the lines of its statements.
      */
     private function givesNoCode(Node $statement): bool
     {
-        return $statement instanceof Expression && $this->compilesToNothing($statement->expr);
+        return $statement instanceof Block || $statement instanceof Expression && $this->compilesToNothing($statement->expr);
     }
 
     private function compilesToNothing(Expr $expression): bool

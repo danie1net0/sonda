@@ -1703,7 +1703,7 @@ it('keeps the probe of a catch line in PHP mode when its first statement is a <?
     'strict and fast' => [true, true],
 ]);
 
-it('probes the statements of a standalone block', function (): void {
+it('probes the statements of a standalone block, which counts on no line of its own', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     {
@@ -1718,7 +1718,7 @@ it('probes the statements of a standalone block', function (): void {
     }
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            0 => new Probe(null, false, '{main}', 0, 0),
             1 => new Probe(3, false, '{main}', 0, 0),
         ]);
 });
@@ -5245,3 +5245,15 @@ it('counts the line where a function a return gives back ends as a line of the r
     'a closure on the line of the return' => ['return function () { return 1; }', []],
     'a closure an assignment takes' => ["\$f = function () {\n        return 1;\n    }", []],
 ]);
+
+it('counts a block on no line of its own, its braces holding no code, and what it holds on the lines of its statements', function (): void {
+    // PCOV: no data for the lines of `{}` and of the braces of `{ ... }`.
+    [, $probes] = instrumentCode("<?php\n\$a = 1;\n{}\n{\n    \$b = 2;\n}\n");
+
+    expect($probes)->toEqual([
+        0 => new Probe(2, false, '{main}', 0, 0),
+        1 => new Probe(null, false, '{main}', 0, 0),
+        2 => new Probe(null, false, '{main}', 0, 0),
+        3 => new Probe(5, false, '{main}', 0, 0),
+    ]);
+});
