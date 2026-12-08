@@ -5414,3 +5414,15 @@ it('counts no closing brace for a statement on the line of a parameter that ends
 
     expect($probes[0]->extraLines)->toBe([]);
 });
+
+it('counts a value PHP folds in an arm of a match in the initializer of a static variable on the line of the arm, where PHP compiles the arm', function (string $arm): void {
+    // php -p: `QM_ASSIGN int(8)` on line 4 for `1 => PHP_INT_SIZE` in `static $x = match (g($p)) {...}`.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$p) {\n    static \$x = match (g(\$p)) {\n        {$arm},\n        default => null,\n    };\n}\n");
+    $arms = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineStart === 4));
+
+    expect($arms)->toHaveCount(1)
+        ->and($arms[0]->line)->toBe(4);
+})->with([
+    'a constant' => ['1 => PHP_INT_SIZE'],
+    'an operation' => ['1 => 1 + 2'],
+]);

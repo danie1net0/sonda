@@ -1443,14 +1443,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The static variable whose initializer a node is part of, up to the statement or the function it
-     * is in. A node inside a statement has a parent.
+     * is in, or the arm of a match, which PHP compiles on the line of the arm, folded or not
+     * (`QM_ASSIGN int(8)` there for `1 => PHP_INT_SIZE`). A node inside a statement has a parent.
      */
     private function staticVariableOf(Node $node): ?StaticVar
     {
         /** @var Node $parent */
         $parent = $node->getAttribute('parent');
 
-        if ($parent instanceof Stmt || $parent instanceof FunctionLike) {
+        if ($parent instanceof Stmt || $parent instanceof FunctionLike || $parent instanceof MatchArm) {
             return null;
         }
 
