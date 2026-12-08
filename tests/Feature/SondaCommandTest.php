@@ -824,6 +824,20 @@ it('runs only the tests of the changed code once a run has mapped them, and the 
         ->toContain('OK (2 tests, 3 assertions)');
 });
 
+it('keeps what it says before the run in a file that takes both its output and its errors, as `> log 2>&1` gives it', function (): void {
+    $root = committedSondaProject();
+    file_put_contents($root . '/src/Shipping.php', str_replace('final class', "/** changed */\nfinal class", (string) file_get_contents($root . '/src/Shipping.php')));
+    $log = TemporaryDirectory::create() . '/log';
+    $process = proc_open([PHP_BINARY, dirname(__DIR__, 2) . '/bin/sonda', 'test', '--changed=master', '--affected', '--no-parallel'], [1 => ['file', $log, 'w'], 2 => ['redirect', 1]], $pipes, $root, [...inheritedEnvironment(), 'XDG_CACHE_HOME' => $root . '/.cache']);
+    $status = proc_close($process);
+    $output = (string) file_get_contents($log);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it.\n")
+        ->toContain('OK (2 tests, 3 assertions)')
+        ->toContain("\nCoverage: lines ");
+});
+
 it('keeps affected selection enabled when runner options have separate values', function (): void {
     $root = committedSondaProject();
     sonda($root, 'test');

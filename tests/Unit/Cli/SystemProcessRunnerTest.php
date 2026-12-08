@@ -80,6 +80,37 @@ it('runs a command in a directory with the streams and environment given, and re
         ->and(file_get_contents($directory . '/error.txt'))->toBe('err');
 })->with(['not passing signals on' => false, 'passing signals on' => true]);
 
+/**
+ * What a script writes to a file that takes both its output and its errors, as `> log 2>&1` gives
+ * it: a line on its output, then a command run by the runner it builds that writes on both, then
+ * another line.
+ */
+function sharedLog(string $runner): string
+{
+    $directory = TemporaryDirectory::create();
+    $script = $directory . '/script.php';
+    $code = "<?php\nrequire " . var_export(dirname(__DIR__, 3) . '/autoload.php', true) . ";\n"
+        . "fwrite(STDOUT, \"before\\n\");\n"
+        . "{$runner}->run(['/bin/sh', '-c', 'echo output; echo error >&2'], [], __DIR__);\n"
+        . "fwrite(STDOUT, \"after\\n\");\n";
+    file_put_contents($script, $code);
+    $process = proc_open([PHP_BINARY, $script], [1 => ['file', $directory . '/log', 'w'], 2 => ['redirect', 1]], $pipes);
+    proc_close($process);
+
+    return (string) file_get_contents($directory . '/log');
+}
+
+it('runs the commands on the descriptors of this process opened anew, after what this process wrote to a file its output and errors share', function (string $signals): void {
+    expect(sharedLog(SystemProcessRunner::class . '::onOwnDescriptors(' . $signals . ')'))->toBe("before\noutput\nerror\nafter\n");
+})->with([
+    'not holding signals' => ['null'],
+    'holding signals, where PHP can' => ['\\' . Signals::class . '::native(\\' . Signals::class . '::available())'],
+]);
+
+it('reads the input of this process', function (): void {
+    expect(new ReflectionProperty(SystemProcessRunner::class, 'input')->getValue(SystemProcessRunner::onOwnDescriptors(null)))->toBe(['file', 'php://fd/0', 'r']);
+});
+
 it('gives 128 plus the signal that ended the process, as the shells do', function (bool $passesSignalsOn): void {
     $directory = TemporaryDirectory::create();
     $runner = new SystemProcessRunner(STDIN, stream($directory . '/output.txt', 'w'), STDERR, $passesSignalsOn ? systemSignals() : null);
