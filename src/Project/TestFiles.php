@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Sonda\Project;
 
-use PhpParser\Node\Identifier;
+use PhpParser\Node\{Identifier, Stmt};
 use PhpParser\{NodeFinder, ParserFactory};
 use PhpParser\ErrorHandler\Collecting;
-use PhpParser\Node\Stmt\{Class_, ClassLike};
+use PhpParser\Node\Expr\Include_;
+use PhpParser\Node\Stmt\{Class_, ClassLike, Expression, Namespace_};
 use SebastianBergmann\FileIterator\Facade;
 use Sonda\Filesystem;
 
@@ -48,16 +49,36 @@ final readonly class TestFiles
 
     /**
      * Whether a test file declares tests the runner can run under it: a class that is not abstract,
-     * or no class at all, as a Pest file, or one that does not parse, whose error the runner reports.
-     * PHPUnit refuses a file that declares only an abstract class, a trait, an interface or an enum,
-     * whose tests it runs under the classes that use them, each under its own file.
+     * or code at its top, as a Pest file declares its tests with calls, an enum or a trait of its
+     * own beside them, or no class at all, or one that does not parse, whose error the runner
+     * reports. PHPUnit refuses a file that declares only an abstract class, a trait, an interface or
+     * an enum, whose tests it runs under the classes that use them, each under its own file.
      */
     public static function declaresTests(string $path): bool
     {
         $statements = new ParserFactory()->createForHostVersion()->parse(Filesystem::read($path), new Collecting()) ?? [];
         $declared = array_filter(new NodeFinder()->findInstanceOf($statements, ClassLike::class), static fn (ClassLike $class): bool => $class->name instanceof Identifier);
 
-        return $declared === [] || array_any($declared, static fn (ClassLike $class): bool => $class instanceof Class_ && ! $class->isAbstract());
+        return $declared === [] || self::runsCodeAtTheTop($statements) || array_any($declared, static fn (ClassLike $class): bool => $class instanceof Class_ && ! $class->isAbstract());
+    }
+
+    /**
+     * Whether a file runs code at its top, in a namespace or not, as the calls of a Pest file that
+     * declare its tests (test(), it(), describe()): an expression outside any function or class, but
+     * a require or an include, which a file of PHPUnit that declares only an abstract class may start
+     * with.
+     *
+     * @param array<Stmt> $statements
+     */
+    private static function runsCodeAtTheTop(array $statements): bool
+    {
+        $topLevel = [];
+
+        foreach ($statements as $statement) {
+            $topLevel = [...$topLevel, ...($statement instanceof Namespace_ ? $statement->stmts : [$statement])];
+        }
+
+        return array_any($topLevel, static fn (Stmt $statement): bool => $statement instanceof Expression && ! $statement->expr instanceof Include_);
     }
 
     /**
