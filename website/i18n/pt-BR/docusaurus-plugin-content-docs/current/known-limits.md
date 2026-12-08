@@ -102,7 +102,9 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   nessa linha. Na cópia instrumentada, a sonda de um case literal antes dessa condição encerra a
   sequência: o PHP compila a condição como está escrita, e o aviso, `Undefined array key` de
   `$lista[PHP_EOL]` ou o `DivisionByZeroError` de `$valor % ZERO`, por exemplo, cita a linha da
-  condição. A cobertura é a mesma; só muda a linha que a mensagem dá.
+  condição. O erro de um `match` que nenhum braço aceita (`UnhandledMatchError::getLine()`) e o
+  aviso de um assunto indefinido mudam do mesmo jeito, da linha do `match` para a linha do seu
+  último braço. A cobertura é a mesma; só muda a linha que a mensagem dá.
 - **A linha de um aviso do código logo depois de um ternário, de um `??` ou de um match.** O PHP dá
   ao código que compila depois de uma expressão, a comparação de um `case`, um `echo`, a linha da
   última parte da expressão que compilou. O Sonda sonda um ternário, um `??` ou um match logo

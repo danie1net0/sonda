@@ -101,7 +101,9 @@ The limits found so far; an issue is welcome for any other.
   the instrumented copy the probe of a literal case before that condition ends the run: PHP
   compiles the condition as written, and the warning, `Undefined array key` for `$list[PHP_EOL]` or
   the `DivisionByZeroError` of `$value % ZERO` for example, names the line of the condition. The
-  coverage is the same; only the line the message gives differs.
+  error of a `match` no arm takes (`UnhandledMatchError::getLine()`) and the warning of an
+  undefined subject move the same way, from the line of the `match` to the line of its last arm.
+  The coverage is the same; only the line the message gives differs.
 - **The line of a warning of the code right after a ternary, a `??` or a match.** PHP gives the
   code it compiles after an expression, the comparison of a `case`, an `echo`, the line of the last
   part of the expression it compiled. Sonda probes a ternary, a `??` or a match right after it gives

@@ -1570,7 +1570,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * goes right after the subject, which a temporary then holds: not a variable of the function,
      * which PHP compares as it stands at each arm, after an arm before it may have changed it. That
      * one gives its value without code: the probe goes before the match (see probeBeforeMatch), and
-     * its id comes back.
+     * its id comes back. A match without a default arm throws when no arm takes the subject, and runs
+     * no code on that line then (`MATCH_ERROR` on another): its probe goes right after the match,
+     * which runs when the match gives a value.
      */
     private function lastArmProbe(Match_ $node): ?int
     {
@@ -1585,6 +1587,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $id = $this->probe(new Probe($line, false, $this->currentFunction(), $line, $line));
+
+        if (! array_any($node->arms, static fn (MatchArm $arm): bool => $arm->conds === null)) {
+            $this->wrapAfter($id, $node);
+
+            return null;
+        }
 
         if ($this->isCompiledVariable($node->cond)) {
             return $id;

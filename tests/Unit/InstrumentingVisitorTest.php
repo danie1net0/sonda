@@ -2707,20 +2707,20 @@ it('folds the self:: constants of a class in its methods, not in another class, 
             {p0}$inner = new class {
                 public function rate($value)
                 {
-                    {p2}return {o3}match ($value) {
+                    {p2}return {a}match ($value) {
                         {o4}self::LOW{c} => {o5}'low'{c},
                         {o6}-1{c} => {o7}'none'{c},
-                    }{c};
+                    }{z3};
                 }
             };
 
-            {p1}return {a}[{a}{o8}match ($value) {
+            {p1}return {a}[{a}{a}match ($value) {
                 self::LOW => {o11}'low'{c},
                 -1 => {o12}'none'{c},
-            }{c}{z9}, fn () => {o13}{o14}match ($value) {
+            }{z8}{z9}, fn () => {o13}{a}match ($value) {
                 {o15}self::LOW{c} => {o16}'low'{c},
                 {o17}-1{c} => {o18}'none'{c},
-            }{c}{c}]{z10};
+            }{z14}{c}]{z10};
         }
     }
     trait Rated
@@ -2729,10 +2729,10 @@ it('folds the self:: constants of a class in its methods, not in another class, 
 
         public function rate($value)
         {
-            {p19}return {o20}match ($value) {
+            {p19}return {a}match ($value) {
                 {o21}self::LOW{c} => {o22}'low'{c},
                 {o23}-1{c} => {o24}'none'{c},
-            }{c};
+            }{z20};
         }
     }
     PHP_WRAP . "\n"));
@@ -3416,7 +3416,7 @@ it('keeps a foreach by reference over an element a match picks working on the ar
     expect(runInstrumented($code))->toBe(['one' => [2, 3], 'other' => [3]]);
 });
 
-it('marks the line of the last arm whenever the match runs, where what uses its value is compiled right after it', function (): void {
+it('marks the line of the last arm of a match without a default arm whenever the match gives a value, where what uses its value is compiled right after it', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     echo match ($status) {
@@ -3428,10 +3428,10 @@ it('marks the line of the last arm whenever the match runs, where what uses its 
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}echo {o2}match ($status) {
+    {p0}echo {a}match ($status) {
         {o3}Status::Active{c} => {o4}'success'{c},
         {o5}Status::Suspended{c} => {o6}'danger'{c},
-    }{c};
+    }{z2};
     {p1}$none = match ($value) {};
     PHP . "\n"))
         ->and($probes)->toEqual([
@@ -5187,6 +5187,28 @@ it('marks the end of a match on the line where its last arm ends compiling, thro
 })->with([
     'a ternary, whose own value is on that line too' => ["\$y\n            ? 'a'\n            : 'b'", 7, 2],
     'a match, whose own last arm is on that line too' => ["match (\$y + 1) {\n            1 => 'a',\n            default => 'b',\n        }", 7, 2],
+]);
+
+it('marks the last arm of a match without a default arm as run only when the match gives a value: it throws on no arm, without running that line', function (int $code, bool $runsLastArm): void {
+    // PCOV: `label(3)` runs `MATCH` on line 3 and `MATCH_ERROR`, not line 5.
+    $source = "<?php\n\$label = static function (\$code) {\n    return match (\$code) {\n        1 => 'one',\n        2 => 'two',\n    };\n};\ntry { \$label({$code}); } catch (\\UnhandledMatchError) {}\n";
+    [$code, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+    runInstrumented($code);
+
+    expect(in_array(5, hitLinesOf($probes), true))->toBe($runsLastArm);
+})->with([
+    'no arm' => [3, false],
+    'the first arm' => [1, true],
+]);
+
+it('probes the last arm of a match without a default arm right after the match, whatever its subject', function (string $subject): void {
+    [$code] = instrumentCode("<?php\nreturn match ({$subject}) {\n    1 => 'one',\n    2 => 'two',\n};\n");
+
+    expect($code)->toBe(expected("<?php\n{p0}return {a}match ({$subject}) {\n    1 => {o2}'one'{c},\n    2 => {o3}'two'{c},\n}{z1};\n"));
+})->with([
+    'a variable' => ['$x'],
+    'an expression' => ['$x + 1'],
 ]);
 
 it('counts the line where a function an arrow function returns ends as a line of the arrow function, where PHP returns it', function (string $expression, int $line): void {
