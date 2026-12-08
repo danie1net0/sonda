@@ -415,11 +415,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $class->name instanceof Identifier ? $this->namespace . $class->name->toString() : 'class@anonymous';
     }
 
-    /** @param array<Node>|null $statements null for abstract and interface methods */
+    /**
+     * A body that holds no code PHP compiles runs only its closing brace (see holdsNoCode).
+     *
+     * @param array<Node>|null $statements null for abstract and interface methods
+     */
     private function enterFunction(Node $function, string $name, ?array $statements): void
     {
         $instrumentable = $this->instrumentable($statements ?? []);
-        $local = $this->fast && $instrumentable !== [];
+        $holdsNoCode = $this->holdsNoCode($instrumentable);
+        $local = $this->fast && ! $holdsNoCode;
 
         $this->enterScope($function, $name, $local);
 
@@ -427,7 +432,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        if ($instrumentable === []) {
+        if ($holdsNoCode) {
             $this->closingBraceProbe($function);
 
             return;
@@ -3155,6 +3160,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function givesNoCode(Node $statement): bool
     {
         return $statement instanceof Block || $statement instanceof Expression && $this->compilesToNothing($statement->expr);
+    }
+
+    /**
+     * Whether statements hold no code PHP compiles: none at all, or only statements that give none
+     * (see givesNoCode), through the blocks that hold them (`{ {} }`, `{ { $c; } }`).
+     *
+     * @param list<Node> $statements
+     */
+    private function holdsNoCode(array $statements): bool
+    {
+        return array_all($statements, fn (Node $statement): bool => $statement instanceof Block ? $this->holdsNoCode($this->instrumentable($statement->stmts)) : $this->givesNoCode($statement));
     }
 
     private function compilesToNothing(Expr $expression): bool

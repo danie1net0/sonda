@@ -3736,7 +3736,7 @@ it('leaves alone the operands of an array PHP folds while compiling it as code, 
 
 it('counts a statement PHP compiles to no code on no line, and one that gives code on its own', function (string $statement, ?int $line): void {
     // php -p: no opcode for a variable of the function, nor for a value PHP folds; `CAST`, `FETCH_CONSTANT`, `INIT_ARRAY`, `FETCH_THIS` and the like for the rest.
-    [, $probes] = instrumentCode("<?php\nfunction f(\$c) {\n    {$statement}\n}\n");
+    [, $probes] = instrumentCode("<?php\nfunction f(\$c) {\n    {$statement}\n    return \$c;\n}\n");
 
     expect($probes[0]->line)->toBe($line);
 })->with([
@@ -3755,7 +3755,7 @@ it('counts a statement PHP compiles to no code on no line, and one that gives co
 ]);
 
 it('counts a `(void)` cast over what PHP compiles to no code on no line', function (string $statement, ?int $line): void {
-    [, $probes] = instrumentCode("<?php\nfunction f(\$c) {\n    {$statement}\n}\n");
+    [, $probes] = instrumentCode("<?php\nfunction f(\$c) {\n    {$statement}\n    return \$c;\n}\n");
 
     expect($probes[0]->line)->toBe($line);
 })->with([
@@ -5450,3 +5450,32 @@ it('gives the null outcome of a `?->` no line where `(void)` throws the value aw
     'a call' => ['?->m()'],
     'a property' => ['?->p'],
 ])->skip(PHP_VERSION_ID < 80500, 'PHP parses `(void)` from 8.5 on');
+
+it('probes the closing brace of a function whose body holds no code PHP compiles, where it returns', function (string $body): void {
+    // PCOV: `function only() { {} }` runs line 2, the `RETURN null` of the closing brace.
+    [, $probes] = instrumentCode("<?php\nfunction only(\$c) {$body}\n");
+
+    expect($probes)->toContainEqual(new Probe(2, true, 'only', 2, 2));
+})->with([
+    'an empty block' => ['{ {} }'],
+    'a block of a comment' => ['{ { /* nothing */ } }'],
+    'a block of a variable' => ['{ { $c; } }'],
+    'blocks in a block' => ['{ { {} {} } }'],
+    'a variable' => ['{ $c; }'],
+]);
+
+it('probes no closing brace of a function whose body holds code in a block, which takes it into its first statement', function (string $mode): void {
+    [$code, $probes] = instrumentCode("<?php\nfunction only(\$c) { { \$c++; } }\n", fast: $mode === 'fast');
+
+    expect($probes)->not->toContainEqual(new Probe(2, true, 'only', 2, 2))
+        ->and($code)->toContain($mode === 'fast' ? '$__sonda' : "Hits::\$current['f']");
+})->with(['plain', 'fast']);
+
+it('runs the probe of the closing brace of a body that holds no code in the fast mode, which binds no reference there', function (): void {
+    [$code, $probes] = instrumentCode("<?php\n\$f = function (\$c) { { \$c; } };\n\$f(1);\n", fast: true);
+    Hits::$current['t'] = [];
+    runInstrumented($code);
+
+    expect($code)->not->toContain('$__sonda')
+        ->and(hitLinesOf($probes))->toBe([2, 3]);
+});
