@@ -398,6 +398,7 @@ it('tells a condition PHP does not fold whose last part it compiles is one it fo
     'a property by a constant name' => ['$item->{PHP_EOL}', true],
     'a property by its name of a constant' => ['(PHP_EOL)->name', true],
     'a property by its name of a variable' => ['$item->name', false],
+    'a property after `?->` by its name of a constant' => ['(PHP_EOL)?->name', true],
     'a negation of a `??`' => ['-($max ?? PHP_INT_MAX)', true],
     'a call, whose arguments PHP does not fold ahead' => ['f($max ?? PHP_INT_MAX)', false],
 ]);

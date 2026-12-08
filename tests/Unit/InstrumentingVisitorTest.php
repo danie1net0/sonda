@@ -615,6 +615,7 @@ it('gives a function whose expression ends with a match no line past the one PHP
     'a short-circuit that ends with a match' => ["\$f = fn (\$v) => \$v ?? match (\$v) {\n    1 => 'a',\n    default => 'b',\n};", [2]],
     'a match whose last arm is a closure, whose lines are its own' => ["\$f = fn (\$v) => match (\$v) {\n    1 => 'a',\n    default => function () {\n        return 1;\n    },\n};", [2]],
     'a short hook' => ["final class K {\n    public string \$name { get => match (\$this->name) {\n        'a' => 'b',\n        default => 'c',\n    }; }\n}", [3]],
+    'a match without arms, which ends where it ends' => ["\$f = fn (\$v) => match (\$v) {\n};", [2, 3]],
 ]);
 
 it('counts the line where a function a statement calls in place ends as a line of the statement, where PHP calls it', function (string $function, int $line): void {
@@ -5330,6 +5331,14 @@ it('counts a ternary or a `??` PHP folds in the initializer of a static variable
     'a `??` that picks a literal' => ["(null\n        ?? 'a')", [4], [5]],
     'a ternary that picks a constant, a new value' => ["(true\n        ? PHP_INT_SIZE\n        : 2)", [], [4, 5]],
 ]);
+
+it('probes a ternary of a constant condition in the initializer of a static variable under what PHP does not fold through, which compiles it as code', function (): void {
+    // php -p, for `static $x = @(true\n ? 1\n : 2);`: `JMPZ bool(true)` on line 3, `QM_ASSIGN int(1)` on line 4, `QM_ASSIGN int(2)` on line 5.
+    [, $probes] = instrumentCode("<?php\nfunction f() {\n    static \$x = @(true\n        ? 1\n        : 2);\n}\n");
+    $branches = array_values(array_map(static fn (Probe $probe): ?int => $probe->line, array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch)));
+
+    expect($branches)->toBe([3, 4, 5]);
+});
 
 it('counts the line where the code of the initializer of a static variable starts past the line of the variable, the first time it runs', function (string $initializer, int $line): void {
     // php -p, for `static $x =\n g($a) ?: [1,\n 2];`: `INIT_FCALL`, `DO_FCALL` and `JMP_SET` on line 4, `QM_ASSIGN array(...)` and
