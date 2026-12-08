@@ -595,7 +595,7 @@ it('leaves out of an arrow function the lines only an operand evaluated on some 
         [5, 8],
         [9, 11],
         [12, 13, 14],
-        [15],
+        [15, 17],
         [15, 17],
         [18, 19, 20, 21],
         [22, 23, 25],
@@ -1703,7 +1703,7 @@ it('keeps the probe of a catch line in PHP mode when its first statement is a <?
     'strict and fast' => [true, true],
 ]);
 
-it('probes the statements of a standalone block', function (): void {
+it('probes the statements of a standalone block, which counts on no line of its own', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     {
@@ -1718,7 +1718,7 @@ it('probes the statements of a standalone block', function (): void {
     }
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            0 => new Probe(null, false, '{main}', 0, 0),
             1 => new Probe(3, false, '{main}', 0, 0),
         ]);
 });
@@ -2707,20 +2707,20 @@ it('folds the self:: constants of a class in its methods, not in another class, 
             {p0}$inner = new class {
                 public function rate($value)
                 {
-                    {p2}return {o3}match ($value) {
+                    {p2}return {a}match ($value) {
                         {o4}self::LOW{c} => {o5}'low'{c},
                         {o6}-1{c} => {o7}'none'{c},
-                    }{c};
+                    }{z3};
                 }
             };
 
-            {p1}return {a}[{a}{o8}match ($value) {
+            {p1}return {a}[{a}{a}match ($value) {
                 self::LOW => {o11}'low'{c},
                 -1 => {o12}'none'{c},
-            }{c}{z9}, fn () => {o13}{o14}match ($value) {
+            }{z8}{z9}, fn () => {o13}{a}match ($value) {
                 {o15}self::LOW{c} => {o16}'low'{c},
                 {o17}-1{c} => {o18}'none'{c},
-            }{c}{c}]{z10};
+            }{z14}{c}]{z10};
         }
     }
     trait Rated
@@ -2729,10 +2729,10 @@ it('folds the self:: constants of a class in its methods, not in another class, 
 
         public function rate($value)
         {
-            {p19}return {o20}match ($value) {
+            {p19}return {a}match ($value) {
                 {o21}self::LOW{c} => {o22}'low'{c},
                 {o23}-1{c} => {o24}'none'{c},
-            }{c};
+            }{z20};
         }
     }
     PHP_WRAP . "\n"));
@@ -3335,7 +3335,7 @@ it('probes no line past a match that holds only closing parentheses or brackets,
     'an empty' => ["<?php\nreturn empty(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
     'an unset' => ["<?php\nunset(\$list[match (\$a) { 1 => 'one', default => 'other' }]\n    );\n"],
     'a throw' => ["<?php\nthrow new Exception(match (\$a) { 1 => 'one', default => 'other' }\n    );\n"],
-    'a yield' => ["<?php\nfunction g(\$a) { yield [match (\$a) { 1 => 'one', default => 'other' }\n    ];\n}\n"],
+    'a yield' => ["<?php\nfunction g() { yield [match (\$a) { 1 => 'one', default => 'other' }\n    ];\n}\n"],
     'the array of a foreach' => ["<?php\nforeach (\$lists[match (\$a) { 1 => 'one', default => 'other' }\n    ] as &\$value) {\n}\n"],
     'the target of a foreach' => ["<?php\nforeach (\$items as \$map[match (\$a) { 1 => 'one', default => 'other' }\n    ]) {\n}\n"],
     'an argument by reference' => ["<?php\nsort(\$lists[match (\$a) { 1 => 'one', default => 'other' }\n    ]);\n"],
@@ -3416,7 +3416,7 @@ it('keeps a foreach by reference over an element a match picks working on the ar
     expect(runInstrumented($code))->toBe(['one' => [2, 3], 'other' => [3]]);
 });
 
-it('marks the line of the last arm whenever the match runs, where what uses its value is compiled right after it', function (): void {
+it('marks the line of the last arm of a match without a default arm whenever the match gives a value, where what uses its value is compiled right after it', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
     echo match ($status) {
@@ -3428,10 +3428,10 @@ it('marks the line of the last arm whenever the match runs, where what uses its 
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}echo {o2}match ($status) {
+    {p0}echo {a}match ($status) {
         {o3}Status::Active{c} => {o4}'success'{c},
         {o5}Status::Suspended{c} => {o6}'danger'{c},
-    }{c};
+    }{z2};
     {p1}$none = match ($value) {};
     PHP . "\n"))
         ->and($probes)->toEqual([
@@ -5014,3 +5014,284 @@ it('preserves the behavior of compiled Livewire slot cleanup', function (bool $h
 
     expect(array_key_exists('__slots', $variables))->toBeFalse();
 })->with([true, false]);
+
+/**
+ * The lines of the probes the instrumented code hit on the file `t`, each once, in order.
+ *
+ * @param array<int, Probe> $probes
+ *
+ * @return list<int>
+ */
+function hitLinesOf(array $probes): array
+{
+    $lines = [];
+
+    foreach (array_keys(Hits::$current['t'] ?? []) as $id) {
+        foreach ($probes[$id]->lines() as $line) {
+            $lines[$line] = $line;
+        }
+    }
+
+    ksort($lines);
+
+    return array_values($lines);
+}
+
+/** Three closures that read a value by `?->` with the member on a line of its own, called with the value given. */
+function nullsafeOnLinesOfTheirOwn(string $value): string
+{
+    return <<<PHP
+    <?php
+    \$read = static function (\$chain) {
+        return \$chain
+            ?->name;
+    };
+    \$assign = static function (\$chain) {
+        \$value = \$chain
+            ?->name;
+        return \$value;
+    };
+    \$chain = static function (\$chain) {
+        return \$chain
+            ?->next
+            ?->name;
+    };
+    {$value}
+    return [\$read(\$item), \$assign(\$item), \$chain(\$item)];
+    PHP . "\n";
+}
+
+it('counts the line of a member a `?->` reads on a line of its own as not run when the value is null, but the line where PHP uses the value of the chain', function (bool $strict): void {
+    // PCOV, php-code-coverage 14.6: the `RETURN` of lines 4 and 14 executed, the `FETCH_OBJ_R` of lines 8 and 13 not; each line is a branch of its own.
+    [$code, $probes] = instrumentCode(nullsafeOnLinesOfTheirOwn('$item = null;'), $strict);
+    Hits::$current['t'] = [];
+    $result = runInstrumented($code);
+
+    expect($result)->toBe([null, null, null])
+        ->and(hitLinesOf($probes))->toContain(4, 14)
+        ->not->toContain(8, 13);
+})->with([
+    'plain' => false,
+    'strict' => true,
+]);
+
+it('counts the line of a member a `?->` reads on a line of its own as run when the value is not null', function (bool $strict): void {
+    [$code, $probes] = instrumentCode(nullsafeOnLinesOfTheirOwn("\$item = new stdClass();\n\$item->name = 'n';\n\$item->next = \$item;"), $strict);
+    Hits::$current['t'] = [];
+    $result = runInstrumented($code);
+
+    expect($result)->toBe(['n', 'n', 'n'])
+        ->and(hitLinesOf($probes))->toContain(4, 8, 13, 14);
+})->with([
+    'plain' => false,
+    'strict' => true,
+]);
+
+it('gives the outcomes of a `?->` the line of its member past its value, and the null one the line the chain ends on where PHP uses its value, as a probe of its own outside strict mode', function (bool $strict): void {
+    [$code, $probes] = instrumentCode("<?php\nreturn \$chain\n    ?->name;\n", $strict);
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return \Sonda\Hits::nullsafe('f', 1, 2, $chain)
+        ?->name;
+    PHP . "\n"))
+        ->and($probes[1])->toEqual(new Probe(null, true, '{main}', 2, 3, [3]))
+        ->and($probes[2])->toEqual(new Probe(null, $strict, '{main}', 2, 3, [3]));
+})->with([
+    'plain' => false,
+    'strict' => true,
+]);
+
+it('gives the outcomes of a `?->` no line where its member is on the line of its value, which counts with the code before it', function (): void {
+    [$code, $probes] = instrumentCode("<?php\nreturn \$chain?->name;\n");
+
+    expect($code)->toBe(expected(<<<'PHP'
+    <?php
+    {p0}return \Sonda\Hits::nullsafe('f', 1, null, $chain)?->name;
+    PHP . "\n"))
+        ->and($probes[1])->toEqual(new Probe(null, true, '{main}', 2, 2));
+});
+
+it('gives the null outcome of a `?->` no line where the chain goes on past the line it ends, or where nothing uses the value there', function (string $expression): void {
+    [$code, $probes] = instrumentCode("<?php\nreturn {$expression};\n");
+    preg_match('/nullsafe\(\'f\', (\d+), null, \$chain\)/', $code, $nullsafe);
+
+    expect($nullsafe)->toHaveCount(2)
+        ->and($probes[(int) $nullsafe[1]]->lines())->toBe([3]);
+})->with([
+    'a property after it' => ["\$chain\n    ?->next()\n    ->name"],
+    'a call after it' => ["\$chain\n    ?->next\n    ->name()"],
+    'a `?->` after it' => ["\$chain\n    ?->next\n    ?->name"],
+    'a `?->` call after it' => ["\$chain\n    ?->next\n    ?->name()"],
+    'a key after it' => ["\$chain\n    ?->list\n    ['k']"],
+    'an assignment of it' => ["\$value = \$chain\n    ?->name"],
+]);
+
+it('gives the null outcome of a `?->` the line it ends on where it is the key of a read that goes on past it, which reads by the value there', function (): void {
+    [, $probes] = instrumentCode("<?php\nreturn \$list[\$chain\n    ?->key\n];\n");
+
+    expect($probes[2])->toEqual(new Probe(null, false, '{main}', 2, 3, [3]));
+});
+
+it('counts a return or an expression on the line of a parameter on its other lines, where PHP compiles the rest of it: php-code-coverage leaves that line out', function (string $declaration, string $statement, string $closing, string $function): void {
+    // PCOV: `FETCH_OBJ_R` and `RETURN` on line 4; php-code-coverage takes the lines of the parameters out of the function.
+    [, $probes] = instrumentCode("<?php\nclass A {\n    {$declaration} {$statement}\n        ->name; }{$closing}\n}\n");
+    $first = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === $function))[0];
+
+    expect($first)->toEqual(new Probe(3, true, $function, 3, 4, [4]));
+})->with([
+    'a method' => ['public function name(A $user): string {', 'return $user', '', 'A->name'],
+    'a method, an expression' => ['public function name(A $user): void {', '$this->name = $user', '', 'A->name'],
+    'a hook' => ['public string $name { set(string $value) {', '$this->name = $value', ' }', '{hook}'],
+]);
+
+it('counts a statement of a function on the line of a parameter on its other lines', function (): void {
+    [, $probes] = instrumentCode("<?php\nfunction name(\$user) { return \$user\n    ->name; }\n");
+
+    expect($probes[0])->toEqual(new Probe(2, true, 'name', 2, 3, [3]));
+});
+
+it('counts a statement on a line without a parameter, or in a closure, on its own line alone: php-code-coverage leaves only the lines of a parameter of a function or a method out', function (string $source, int $line): void {
+    [, $probes] = instrumentCode($source);
+    $statements = array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->line === $line);
+
+    expect(array_values($statements)[0]->extraLines)->toBe([]);
+})->with([
+    'a closure' => ["<?php\n\$f = function (\$user) { return \$user\n        ->name; };\n", 2],
+    'a body on its own line' => ["<?php\nfunction name(\$user) {\n    return \$user\n        ->name; }\n", 3],
+    'a parameter on another line' => ["<?php\nfunction name(\n    \$user\n) { return \$user\n        ->name; }\n", 4],
+    'a return without a value' => ["<?php\nfunction name(\$user) { return; }\n", 2],
+]);
+
+it('marks the line where the last operand of a short-circuit or a ternary ends compiling as run whenever it gives a value: the last arm of a match, through those nested in it', function (string $expression, int $line): void {
+    // PCOV: `return $a\n && match ($x) {...}` with $a false runs line 6, the last arm, where PHP compiles the `BOOL` and the `RETURN`.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a, \$b, \$x, \$y) {\n    return {$expression};\n}\n");
+
+    expect($probes)->toContainEqual(new Probe($line, false, 'f', $line, $line));
+})->with([
+    'a match after `&&`' => ["\$a\n        && match (\$x) {\n            1 => true,\n            default => false,\n        }", 6],
+    'a match after `??`' => ["\$a\n        ?? match (\$x) {\n            1 => 'one',\n            default => 'other',\n        }", 6],
+    'a match in the else of a ternary' => ["\$a\n        ? 'yes'\n        : match (\$x) {\n            1 => 'one',\n            default => 'other',\n        }", 7],
+    'a match in the last arm of a match' => ["\$a\n        && match (\$x) {\n            1 => true,\n            default => match (\$y) {\n                1 => true,\n                default => false,\n            },\n        }", 8],
+    'a match in a ternary in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b ? 'b' : match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 7],
+    'a match after `??` in the else of a ternary' => ["\$a\n        ? 'yes'\n        : (\$b\n            ?? match (\$x) {\n            1 => 'one',\n            default => 'other',\n        })", 8],
+    'a match without arms, which ends where it ends' => ["\$a\n        && match (\$x) {\n        }", 5],
+]);
+
+it('marks the end of a match on the line where its last arm ends compiling, through a ternary or a match that arm is', function (string $body, int $line, int $count): void {
+    // PCOV: with the first arm taken, the line of the else of the ternary in the last arm runs, the line of the arm does not.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$y) {\n    return match (\$x + 1) {\n        1 => 'one',\n        default => {$body},\n    };\n}\n");
+    $lineProbes = array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->line === $line);
+
+    expect($lineProbes)->toHaveCount($count);
+})->with([
+    'a ternary, whose own value is on that line too' => ["\$y\n            ? 'a'\n            : 'b'", 7, 2],
+    'a match, whose own last arm is on that line too' => ["match (\$y + 1) {\n            1 => 'a',\n            default => 'b',\n        }", 7, 2],
+]);
+
+it('marks the last arm of a match without a default arm as run only when the match gives a value: it throws on no arm, without running that line', function (int $code, bool $runsLastArm): void {
+    // PCOV: `label(3)` runs `MATCH` on line 3 and `MATCH_ERROR`, not line 5.
+    $source = "<?php\n\$label = static function (\$code) {\n    return match (\$code) {\n        1 => 'one',\n        2 => 'two',\n    };\n};\ntry { \$label({$code}); } catch (\\UnhandledMatchError) {}\n";
+    [$code, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+    runInstrumented($code);
+
+    expect(in_array(5, hitLinesOf($probes), true))->toBe($runsLastArm);
+})->with([
+    'no arm' => [3, false],
+    'the first arm' => [1, true],
+]);
+
+it('probes the last arm of a match without a default arm right after the match, whatever its subject', function (string $subject): void {
+    [$code] = instrumentCode("<?php\nreturn match ({$subject}) {\n    1 => 'one',\n    2 => 'two',\n};\n");
+
+    expect($code)->toBe(expected("<?php\n{p0}return {a}match ({$subject}) {\n    1 => {o2}'one'{c},\n    2 => {o3}'two'{c},\n}{z1};\n"));
+})->with([
+    'a variable' => ['$x'],
+    'an expression' => ['$x + 1'],
+]);
+
+it('counts the line where a function an arrow function returns ends as a line of the arrow function, where PHP returns it', function (string $expression, int $line): void {
+    // PCOV: the `RETURN` of the arrow function on the line of the `}` of the closure it returns.
+    [, $probes] = instrumentCode("<?php\n\$f = fn (\$v) => {$expression};\n");
+    [, $byReference] = instrumentCode("<?php\n\$f = fn &(array &\$v) => {$expression};\n");
+
+    expect($probes[1]->lines())->toContain($line)
+        ->and($byReference[1]->lines())->toContain($line);
+})->with([
+    'a closure' => ["function () use (\$v) {\n    return \$v;\n}", 4],
+    'a static closure' => ["static function () use (\$v) {\n    return \$v;\n}", 4],
+    'an array of a closure' => ["[function () {\n    return 1;\n}]", 4],
+    'an arrow function that ends with a heredoc, on the line of the token after it' => ["fn () => <<<X\n    inner\n    X", 4],
+]);
+
+it('takes no line of a function an arrow function holds where the arrow function goes on past it, and each line once', function (string $expression, array $lines): void {
+    [, $probes] = instrumentCode("<?php\n\$f = fn (\$v) => {$expression};\n");
+
+    expect($probes[1]->lines())->toBe($lines);
+})->with([
+    'a closure before the last item' => ["[function () {\n    return 1;\n},\n    \$v]", [2, 5, 2]],
+    'a closure on the line of the arrow function' => ['function () { return 1; }', [2, 2]],
+]);
+
+it('counts the line where a function a return gives back ends as a line of the return, past its own', function (string $statement, array $lines): void {
+    // PCOV: the `RETURN` of `return fn () => <<<X` on the line of the closing label, where the arrow function ends.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$v) {\n    {$statement};\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'an arrow function that ends with a heredoc' => ["return fn () => <<<X\n        inner\n        X", [5]],
+    'a closure' => ["return function () use (\$v) {\n        return \$v;\n    }", [5]],
+    'a closure on the line of the return' => ['return function () { return 1; }', []],
+    'a closure an assignment takes' => ["\$f = function () {\n        return 1;\n    }", []],
+]);
+
+it('counts a block on no line of its own, its braces holding no code, and what it holds on the lines of its statements', function (): void {
+    // PCOV: no data for the lines of `{}` and of the braces of `{ ... }`.
+    [, $probes] = instrumentCode("<?php\n\$a = 1;\n{}\n{\n    \$b = 2;\n}\n");
+
+    expect($probes)->toEqual([
+        0 => new Probe(2, false, '{main}', 0, 0),
+        1 => new Probe(null, false, '{main}', 0, 0),
+        2 => new Probe(null, false, '{main}', 0, 0),
+        3 => new Probe(5, false, '{main}', 0, 0),
+    ]);
+});
+
+it('counts a value PHP folds in the initializer of a static variable it evaluates at run time on the line of the variable, where PHP folds it', function (string $operand, int $line, bool $hasLine): void {
+    // php -p: `QM_ASSIGN null` on line 3, the line of `static $x`, for `?: null` on line 4.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$a) {\n    static \$x = g(\$a)\n        {$operand};\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect(in_array($line, $lines, true))->toBe($hasLine);
+})->with([
+    'a constant' => ['?: null', 4, false],
+    'an operation' => ['?: 1 + 2', 4, false],
+    'the else of a ternary' => ["? 'yes'\n        : false", 5, false],
+    'after `??`' => ['?? PHP_INT_MAX', 4, false],
+    'a literal, which keeps its line' => ["?: 'a'", 4, true],
+]);
+
+it('counts a value PHP folds on its own line outside the initializer of a static variable, and in a function the initializer holds', function (string $source): void {
+    [, $probes] = instrumentCode($source);
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect($lines)->toContain(4);
+})->with([
+    'code' => ["<?php\nfunction f(\$a) {\n    \$x = g(\$a)\n        ?: null;\n}\n"],
+    'a closure in the initializer' => ["<?php\nfunction f(\$a) {\n    static \$x = g(static function (\$v) { return \$v\n        ?: null; });\n}\n"],
+]);
+
+it('gives an operand that is a match on a variable of the function no line where PHP compiles nothing on the line it starts, and the line where it compares there', function (string $match, ?int $line): void {
+    // php -p: for `$x => 'elvis'`, `IS_IDENTICAL` and `MATCH_ERROR` on line 4, nothing on line 3; a jump table, `MATCH` on line 3.
+    [, $probes] = instrumentCode("<?php\n\$r = \$y\n    ?: {$match};\n");
+    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineStart === 3 && $probe->lineEnd > 3))[0];
+
+    expect($operand->line)->toBe($line);
+})->with([
+    'compared on the line of its arm' => ["match (\$x) {\n        \$x => 'elvis',\n    }", null],
+    'with a default arm' => ["match (\$x) {\n        1 => 'one',\n        default => 'other',\n    }", null],
+    'a jump table' => ["match (\$x) {\n        1 => 'one',\n        2 => 'two',\n    }", 3],
+    'a condition PHP folds to a value of its own' => ["match (\$x) {\n        PHP_INT_MAX => 'max',\n    }", 3],
+    'a subject with code of its own' => ["match (\$x + 1) {\n        \$x => 'elvis',\n    }", 3],
+]);
