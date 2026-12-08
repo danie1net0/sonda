@@ -10,6 +10,8 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Ternary;
 use PhpParser\NodeVisitor\{NameResolver, ParentConnectingVisitor};
 
+use function implode;
+
 /**
  * Source-level instrumenter: inserts probe text, which holds no newline, at byte offsets of the
  * original source and takes none of its newlines away, so line numbers never move.
@@ -61,7 +63,7 @@ final readonly class Instrumenter
         return new InstrumentationResult(SourceEditor::apply($code, $visitor->edits()), $visitor->probes());
     }
 
-    /** Changes whenever the instrumented output could change: part of the cache key of instrumented files. */
+    /** Changes whenever the instrumented output could change, with the PHP that runs too: part of the cache key of instrumented files and views. */
     public function fingerprint(): string
     {
         return $this->fingerprint;
@@ -100,7 +102,22 @@ final readonly class Instrumenter
             $contents .= Filesystem::read($source);
         }
 
-        return sha1($contents . (int) $this->strict . (int) $this->fast);
+        return sha1($contents . (int) $this->strict . (int) $this->fast . self::php());
+    }
+
+    /**
+     * The PHP the output is made for: its version, which decides what the parser takes and what PHP
+     * folds while compiling (a cast from 8.5 on, see ConditionFolding), and its extensions, whose
+     * functions and constants decide how a value is sent to a call and what folds (see
+     * InstrumentingVisitor::isSentByValue and ConditionFolding::isFoldedConstant), in the order of
+     * their names: a copy made for another PHP is not used.
+     */
+    private static function php(): string
+    {
+        $extensions = get_loaded_extensions();
+        sort($extensions);
+
+        return PHP_VERSION_ID . ':' . implode(',', $extensions);
     }
 
     /**
