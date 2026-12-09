@@ -2756,30 +2756,73 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The function a part of an expression makes for a call, which PHP goes on with where the function
      * ends: a closure or an arrow function called in place (`INIT_DYNAMIC_CALL` on the line of
      * `})();`), an arrow function passed to a call where PHP compiles more of the call on the line
-     * of the token after it (see continuesCall), and one whose value PHP takes there (see
-     * isTakenRightAfter). None for any other part.
+     * of the token after it (see continuesCall), and a closure or an arrow function whose value PHP
+     * takes there (see isTakenRightAfter). None for any other part.
      */
     private function calledFunction(Node $part): Closure|ArrowFunction|null
     {
         return match (true) {
             $part instanceof FuncCall && ($part->name instanceof Closure || $part->name instanceof ArrowFunction) => $part->name,
-            $part instanceof ArrowFunction && ($this->continuesCall($part) || $this->isTakenRightAfter($part)) => $part,
+            $part instanceof ArrowFunction && $this->continuesCall($part) => $part,
+            ($part instanceof Closure || $part instanceof ArrowFunction) && $this->isTakenRightAfter($part) => $part,
             default => null,
         };
     }
 
     /**
-     * Whether PHP compiles the code that takes an arrow function, which it makes without calling it,
-     * right after it, on the line of the token after it (see functionEndLine): an item of an array
+     * Whether PHP compiles the code that takes a closure or an arrow function, which it makes without
+     * calling it, right after it, where the function ends (see functionEndLine): an item of an array
      * (`INIT_ARRAY`, `ADD_ARRAY_ELEMENT`), an operand of a ternary, of a short-circuit or an arm of a
-     * match (`QM_ASSIGN`, `JMPZ`, `BOOL`).
+     * match (`QM_ASSIGN`, `JMPZ`, `BOOL`), and an operand of an operator (see takesOperand) or a
+     * yielded key or value, when nothing PHP compiles after it in that operator or `yield` ends past
+     * that line (see laterOperand): `IS_IDENTICAL`, `INSTANCEOF`, `CAST`, `BOOL_NOT`, `YIELD` then go
+     * on the line where what comes after ends.
      */
-    private function isTakenRightAfter(ArrowFunction $function): bool
+    private function isTakenRightAfter(Closure|ArrowFunction $function): bool
     {
-        /** @var Node $parent an arrow function is an expression of another node */
+        /** @var Node $parent a function is an expression of another node */
         $parent = $function->getAttribute('parent');
 
-        return $parent instanceof ArrayItem || $parent instanceof Ternary || $parent instanceof MatchArm || $this->isShortCircuit($parent);
+        if ($parent instanceof ArrayItem || $parent instanceof Ternary || $parent instanceof MatchArm || $this->isShortCircuit($parent)) {
+            return true;
+        }
+
+        if (! $this->takesOperand($parent)) {
+            return false;
+        }
+
+        $later = $this->laterOperand($function);
+
+        return ! $later instanceof Expr || $this->valueEndLine($later) === $this->functionEndLine($function);
+    }
+
+    /**
+     * Whether a node is an operator or a `yield` that PHP compiles to code of its own after its
+     * operands, a pipe the call of the function on its right (`INIT_DYNAMIC_CALL`).
+     */
+    private function takesOperand(Node $node): bool
+    {
+        return $node instanceof BinaryOp || $node instanceof Yield_ || $node instanceof Instanceof_
+            || $node instanceof Cast || $node instanceof BooleanNot || $node instanceof BitwiseNot || $node instanceof UnaryMinus
+            || $node instanceof UnaryPlus || $node instanceof ErrorSuppress || $node instanceof Clone_ || $node instanceof Print_;
+    }
+
+    /**
+     * The operand PHP compiles after an expression in the operator or the `yield` it is part of: the
+     * right operand after the left one, the value after the key, the class after the object, unless
+     * a name, which gives no code. None after the last operand.
+     */
+    private function laterOperand(Expr $operand): ?Expr
+    {
+        /** @var Node $parent an operand is part of another node */
+        $parent = $operand->getAttribute('parent');
+
+        return match (true) {
+            $parent instanceof BinaryOp && $operand === $parent->left => $parent->right,
+            $parent instanceof Yield_ && $operand === $parent->key => $parent->value,
+            $parent instanceof Instanceof_ && $operand === $parent->expr && $parent->class instanceof Expr => $parent->class,
+            default => null,
+        };
     }
 
     /**
