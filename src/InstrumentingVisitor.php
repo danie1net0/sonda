@@ -3559,18 +3559,34 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * An operation is compiled after its operands, on the line of the right one when the left one is
-     * a plain variable. A short-circuit decides on the left one first, but where PHP folded it, in a
-     * condition it compares with parts it folded: there the left operand is a value, which gives no
-     * code, and a short-circuit it does not decide comes down to its right one (`BOOL` there).
+     * An operation is compiled after its operands, on the line of the right one when the left one
+     * gives no code (see givesNoOperandCode). A short-circuit decides on the left one first, but where
+     * PHP folded it, in a condition it compares with parts it folded: there the left operand is a
+     * value, which gives no code, and a short-circuit it does not decide comes down to its right one
+     * (`BOOL` there).
      */
     private function operationLine(BinaryOp $operation): int
     {
-        if ($this->isFoldedValue($operation->left) || ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation))) {
+        if ($this->isFoldedValue($operation->left) || ($this->givesNoOperandCode($operation) && ! $this->isShortCircuit($operation))) {
             return $this->compiledLine($operation->right);
         }
 
         return $this->compiledLine($operation->left);
+    }
+
+    /**
+     * Whether the left operand of an operation gives no code of its own: a plain variable, or a value
+     * PHP folds it to while compiling, a literal or a constant of PHP (`CONCAT string("b") CV($n)` on
+     * the line of `$n` for `'b'\n. $n`), but in an operation PHP folds whole, which gives no code at
+     * all, and leaves its line to the code that takes its value.
+     */
+    private function givesNoOperandCode(BinaryOp $operation): bool
+    {
+        if ($this->isCompiledVariable($operation->left)) {
+            return true;
+        }
+
+        return $this->conditionFolding()->foldsInCode($operation->left) && ! $this->conditionFolding()->foldsInCode($operation);
     }
 
     /**

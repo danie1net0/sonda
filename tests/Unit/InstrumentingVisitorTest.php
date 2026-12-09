@@ -2432,6 +2432,11 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'an empty' => ["empty(\n    \$a)", 3],
     'an operation on a variable, on the line of its right operand' => ["\$a\n    + 1", 3],
     'an operation on a call, on the line of the call' => ["count(\$a)\n    + 1", 2],
+    'an operation on a literal, on the line of its right operand' => ["'b'\n    . \$a", 3],
+    'an operation on a number, on the line of its right operand' => ["2\n    * \$a", 3],
+    'an operation on a constant PHP folds, on the line of its right operand' => ["PHP_EOL\n    . \$a", 3],
+    'an operation on a constant PHP does not fold, on the line of the constant' => ["A\n    . \$a", 2],
+    'an operation on a concatenation with a literal on its left, on the line of the variable' => ["'d'\n    . \$a\n    . 'e'", 3],
     'a ?? on a variable, on the line of the variable' => ["\$a\n    ?? 1", 2],
     'an element of a variable variable, on the line of the variable' => ["\$\$a\n    [0]", 2],
     'an element of a superglobal, on the line of the superglobal' => ["\$_SERVER\n    ['argc']", 2],
@@ -2461,6 +2466,12 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'an element of a literal array, on the line of its key' => ["[1, 2]\n    [\$a]", 3],
     'a property of an element, on the line of its key' => ["\$a\n    [0]->b", 3],
 ]);
+
+it('counts an assignment of an operation PHP folds whole on the line of its variable, where PHP writes the value it folded', function (): void {
+    [, $probes] = instrumentCode("<?php\n\$value = 1\n    + 2;\n");
+
+    expect($probes[0])->toEqual(new Probe(2, false, '{main}', 0, 0));
+});
 
 it('counts an if whose condition assigns what code gives on the line of that code, and on the line where it writes, when that is another', function (): void {
     $probeOf = static fn (string $statement): Probe => instrumentCode("<?php\n{$statement} {\n    echo 1;\n}\n")[1][0];
