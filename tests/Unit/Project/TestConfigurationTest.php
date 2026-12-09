@@ -159,6 +159,46 @@ it('reads apart the directories and files of the suites PHPUnit runs with no arg
         ->and(TestFiles::in($configuration->defaultTestPaths))->toBe([$directory . '/tests/Arch/LayersTest.php', $directory . '/tests/Other/OtherTest.php', $directory . '/tests/Rules.php', $directory . '/tests/Slow/ReportTest.php', $directory . '/tests/Smoke.php', $directory . '/tests/Unit/MoneyTest.php']);
 });
 
+it('passes over the directories and files of the suites whose phpVersion the PHP that runs the tests does not meet, as PHPUnit does', function (): void {
+    $directory = configurationProject('src/Money.php', 'tests/Unit/MoneyTest.php', 'tests/Next/NextTest.php', 'tests/Legacy/LegacyTest.php', 'tests/Same/SameTest.php', 'tests/Below/BelowTest.php', 'tests/Empty/EmptyTest.php', 'tests/Arch/LayersTest.php', 'tests/New.php', 'tests/Old.php');
+    $path = writeConfiguration($directory, <<<'XML'
+    <phpunit>
+        <testsuites>
+            <testsuite name="Unit">
+                <directory>tests/Unit</directory>
+                <directory phpVersion="99.0">tests/Next</directory>
+                <directory phpVersion="8.0" phpVersionOperator="&lt;">tests/Legacy</directory>
+                <directory phpVersionOperator="&lt;=">tests/Same</directory>
+                <directory phpVersionOperator="lt">tests/Below</directory>
+                <directory phpVersion="" phpVersionOperator="gt">tests/Empty</directory>
+                <directory groups="arch" phpVersion="99.0">tests/Arch</directory>
+                <file phpVersion="99.0">tests/New.php</file>
+                <file phpVersion="8.0" phpVersionOperator="ge">tests/Old.php</file>
+            </testsuite>
+        </testsuites>
+        <source><include><directory>src</directory></include></source>
+    </phpunit>
+    XML);
+
+    $configuration = TestConfiguration::load($path);
+
+    expect($configuration->defaultTestPaths)->toBe([
+        [$directory . '/tests/Unit', '', 'Test.php', []],
+        [$directory . '/tests/Same', '', 'Test.php', []],
+        [$directory . '/tests/Empty', '', 'Test.php', []],
+        [$directory . '/tests/Old.php', '', '', []],
+    ])
+        ->and($configuration->archTestPaths)->toBe([]);
+});
+
+it('fails on a phpVersionOperator PHPUnit does not take', function (string $operator): void {
+    $directory = configurationProject('src/Money.php', 'tests/Unit/MoneyTest.php');
+    $path = writeConfiguration($directory, "<phpunit><testsuites><testsuite name=\"Unit\"><directory phpVersionOperator=\"{$operator}\">tests/Unit</directory></testsuite></testsuites><source><include><directory>src</directory></include></source></phpunit>");
+
+    expect(fn (): TestConfiguration => TestConfiguration::load($path))
+        ->toThrow(RuntimeException::class, "The phpVersionOperator \"{$operator}\" of a test suite is not one PHPUnit takes: <, lt, <=, le, >, gt, >=, ge, ==, =, eq, !=, <>, ne.");
+})->with(['newer', '']);
+
 it('reads the prefix of the test directories and what their suite excludes, as PHPUnit finds them', function (): void {
     $directory = configurationProject('tests/Unit/MoneyTest.php', 'tests/Unit/Fixtures/FailingTest.php', 'tests/Unit/LegacyTest.php', 'tests/Feature/HomeTest.php', 'modules/Blog/tests/Fixtures/PostTest.php', 'tests/Smoke.php');
     $path = writeConfiguration($directory, <<<'XML'

@@ -68,8 +68,9 @@ PHPUnit os lista, seguindo links simbólicos e fora de diretórios ocultos, pelo
 quais o PHP nomeia as classes deles. Um arquivo de teste alterado que não declara teste que o runner
 possa rodar (uma classe abstrata, um trait) nunca é entregue ao runner, que o recusaria: rodam no
 lugar dele os arquivos de teste que dependem dele. Nem um que a suíte inteira não roda (num
-diretório oculto, ou numa suíte que o `defaultTestSuite` deixa de fora), cuja falha a suíte inteira
-nunca vê.
+diretório oculto, numa suíte que o `defaultTestSuite` deixa de fora, ou num diretório ou arquivo de
+uma suíte cujo `phpVersion` o PHP que roda os testes não atende, que o PHPUnit pula), cuja falha a
+suíte inteira nunca vê.
 
 Um arquivo de teste cujas dependências o mapa não consegue ver roda qualquer que seja a mudança: um
 com um teste de arquitetura, no grupo `arch`, onde o `arch()` do Pest põe cada um, ou onde o

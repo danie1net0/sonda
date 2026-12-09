@@ -65,8 +65,9 @@ whole suite runs: of the suites PHPUnit runs with no arguments, as PHPUnit's own
 them, through symbolic links and outside hidden directories, by the real paths PHP names their
 classes by. A changed test file that declares no test the runner can run (an abstract class, a
 trait) is never handed to the runner, which would refuse it: the test files that depend on it run
-instead. Nor is one the whole suite does not run (in a hidden directory, or in a suite
-`defaultTestSuite` leaves out), whose failure the whole suite never sees.
+instead. Nor is one the whole suite does not run (in a hidden directory, in a suite
+`defaultTestSuite` leaves out, or in a directory or a file of a suite whose `phpVersion` the PHP
+running the tests does not meet, which PHPUnit passes over), whose failure the whole suite never sees.
 
 A test file whose dependencies the map cannot see runs whatever changed: one with an architecture
 test, in the group `arch`, where Pest's `arch()` puts each, or where `phpunit.xml` puts the tests of

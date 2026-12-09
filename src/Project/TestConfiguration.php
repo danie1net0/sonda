@@ -9,7 +9,7 @@ use SebastianBergmann\FileIterator\Facade;
 use SimpleXMLElement;
 use Sonda\Filesystem;
 
-use function dirname, in_array, strpos, substr, trim;
+use function dirname, implode, in_array, strpos, substr, trim;
 
 /**
  * What sonda needs from the project's phpunit.xml: the bootstrap, the test suites and the
@@ -18,13 +18,21 @@ use function dirname, in_array, strpos, substr, trim;
  * A path of a test suite is a directory, as the configuration names it, made absolute, a pattern
  * left for PHPUnit's file iterator to expand as PHPUnit has it do, with the prefix and the suffix of
  * its test files and what its suite excludes, the same way; or a file the suite lists, by its real
- * path, with none of these.
+ * path, with none of these. A directory or a file whose `phpVersion` the PHP that runs the tests
+ * does not meet is none, as PHPUnit passes over it.
  *
  * @phpstan-type Directory array{non-empty-string, string, non-empty-string, bool}
  * @phpstan-type TestPath array{non-empty-string, string, string, list<non-empty-string>}
  */
 final readonly class TestConfiguration
 {
+    /**
+     * The operators PHPUnit takes in the `phpVersionOperator` of a directory or a file of a suite.
+     *
+     * @var list<non-empty-string>
+     */
+    private const array VERSION_OPERATORS = ['<', 'lt', '<=', 'le', '>', 'gt', '>=', 'ge', '==', '=', 'eq', '!=', '<>', 'ne'];
+
     /**
      * @param list<string>   $sourceDirectories the directories of `<source><include>` that count for the coverage, patterns expanded, those that exist
      * @param list<string>   $excludedPaths     the directories and files `<source><exclude>` leaves out whole, whatever their names
@@ -295,7 +303,7 @@ final readonly class TestConfiguration
      * The directories and files of the test suites, as PHPUnit hands them to its file iterator: a
      * directory as the configuration names it, a pattern among them, with the prefix and the suffix
      * of its test files, `Test.php` when it names none, and the paths its suite excludes; a file
-     * alone, by its real path, when it exists.
+     * alone, by its real path, when it exists; but those PHPUnit passes over on this version of PHP.
      *
      * @param array<int, string> $suiteNames the suites to read, by name, or none for all of them
      * @param string|null        $group      the group whose directories and files to read, or null for all of them
@@ -331,8 +339,8 @@ final readonly class TestConfiguration
     }
 
     /**
-     * The directories and files of one test suite, those of a group or all. What it excludes applies
-     * to its directories, not to the files it lists, as in PHPUnit.
+     * The directories and files of one test suite, those of a group or all, those PHPUnit reads on
+     * this version of PHP. What it excludes applies to its directories, not to the files it lists, as in PHPUnit.
      *
      * @return list<TestPath>
      */
@@ -342,7 +350,7 @@ final readonly class TestConfiguration
         $testPaths = [];
 
         foreach ($suite->directory as $element) {
-            if (! self::inGroup($element, $group)) {
+            if (! self::inGroup($element, $group) || ! self::readOnThisPhp($element)) {
                 continue;
             }
 
@@ -351,7 +359,7 @@ final readonly class TestConfiguration
         }
 
         foreach ($suite->file as $element) {
-            if (! self::inGroup($element, $group)) {
+            if (! self::inGroup($element, $group) || ! self::readOnThisPhp($element)) {
                 continue;
             }
 
@@ -373,6 +381,24 @@ final readonly class TestConfiguration
     private static function inGroup(SimpleXMLElement $element, ?string $group): bool
     {
         return $group === null || in_array($group, array_map(trim(...), explode(',', (string) $element['groups'])), true);
+    }
+
+    /**
+     * Whether PHPUnit reads a directory or a file of a suite on the PHP that runs the tests, the one
+     * that runs Sonda: when its version meets the `phpVersion` of the element by its
+     * `phpVersionOperator`, its own version by `>=` when it names none. PHPUnit refuses any other
+     * operator than those it lists.
+     */
+    private static function readOnThisPhp(SimpleXMLElement $element): bool
+    {
+        $version = isset($element['phpVersion']) ? (string) $element['phpVersion'] : PHP_VERSION;
+        $operator = isset($element['phpVersionOperator']) ? (string) $element['phpVersionOperator'] : '>=';
+
+        if (! in_array($operator, self::VERSION_OPERATORS, true)) {
+            throw new RuntimeException("The phpVersionOperator \"{$operator}\" of a test suite is not one PHPUnit takes: " . implode(', ', self::VERSION_OPERATORS) . '.');
+        }
+
+        return version_compare(PHP_VERSION, $version, $operator);
     }
 
     /**
