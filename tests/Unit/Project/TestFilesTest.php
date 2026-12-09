@@ -49,7 +49,13 @@ it('leaves out the test files under a hidden directory, as PHPUnit does', functi
 });
 
 it('lists the test files under a linked directory by their real paths, the ones PHP names them by once loaded', function (): void {
-    $root = directoryWithFiles('tests/OrderTest.php', 'shared/CartTest.php');
+    // PHPUnit leaves out a file a link leads to outside the directory of the suite when a folder of
+    // its real path is hidden, as one of a TMPDIR of /tmp/.cache would be.
+    $root = TemporaryDirectory::visible();
+    mkdir($root . '/tests');
+    mkdir($root . '/shared');
+    touch($root . '/tests/OrderTest.php');
+    touch($root . '/shared/CartTest.php');
     symlink($root . '/shared', $root . '/tests/Shared');
 
     expect(TestFiles::in([[$root . '/tests', '', 'Test.php', []]]))->toBe([$root . '/shared/CartTest.php', $root . '/tests/OrderTest.php']);

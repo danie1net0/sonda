@@ -473,15 +473,36 @@ final class TemporaryDirectory
     /** A new temporary directory, which the end of the test leaves for its caller to remove. */
     public static function unlisted(): string
     {
-        $directory = sys_get_temp_dir() . '/sonda-test-' . bin2hex(random_bytes(8));
-        mkdir($directory, 0o700, true);
+        return self::madeIn(sys_get_temp_dir());
+    }
 
-        return (string) realpath($directory);
+    /**
+     * A new temporary directory none of whose folders is hidden, removed at the end of the test: one
+     * in the temporary directory, or in the nearest folder above it that is not hidden (/tmp for a
+     * TMPDIR of /tmp/.cache). The file iterator of PHPUnit leaves out a file that a symbolic link
+     * leads to when a folder of its real path is hidden, and only one made here lists as PHPUnit
+     * lists it wherever the temporary directory is.
+     */
+    public static function visible(): string
+    {
+        $directory = self::madeIn((string) preg_replace('=/\.[^/]*(/.*)?$=', '', (string) realpath(sys_get_temp_dir())));
+
+        self::$created[] = $directory;
+
+        return $directory;
     }
 
     public static function remove(string $directory): void
     {
         Filesystem::removeDirectory($directory);
+    }
+
+    private static function madeIn(string $parent): string
+    {
+        $directory = $parent . '/sonda-test-' . bin2hex(random_bytes(8));
+        mkdir($directory, 0o700, true);
+
+        return (string) realpath($directory);
     }
 }
 
@@ -533,7 +554,10 @@ final class IsolatedWorkingDirectory
  * command of git rebase -x, and with them every git of the suite would commit, branch and configure
  * there. And it keeps them away from a repository around the temporary directory (a TMPDIR inside a
  * work tree): git stops looking for one at that directory, where every repository of the suite is
- * made. Every GIT_ variable goes away but the ones of environment(). The environment reaches the
+ * made. And it lets git work on the repository of the suite when another user owns its checkout
+ * (root on a mounted tree, or a user on one of root): git refuses it as of dubious ownership, and
+ * the safe.directory of the user's global configuration, which the suite turns off, cannot let it
+ * in. Every GIT_ variable goes away but the ones of environment(). The environment reaches the
  * git processes the tests start, and goes back to what it was after each test.
  */
 final class IsolatedGit
@@ -574,11 +598,13 @@ final class IsolatedGit
         $environment = [];
         $environment['GIT_CONFIG_GLOBAL'] = '/dev/null';
         $environment['GIT_CONFIG_NOSYSTEM'] = '1';
-        $environment['GIT_CONFIG_COUNT'] = '2';
+        $environment['GIT_CONFIG_COUNT'] = '3';
         $environment['GIT_CONFIG_KEY_0'] = 'core.excludesFile';
         $environment['GIT_CONFIG_VALUE_0'] = '/dev/null';
         $environment['GIT_CONFIG_KEY_1'] = 'core.attributesFile';
         $environment['GIT_CONFIG_VALUE_1'] = '/dev/null';
+        $environment['GIT_CONFIG_KEY_2'] = 'safe.directory';
+        $environment['GIT_CONFIG_VALUE_2'] = (string) realpath(dirname(__DIR__, 2));
         $environment['GIT_CEILING_DIRECTORIES'] = (string) realpath(sys_get_temp_dir());
 
         return $environment;

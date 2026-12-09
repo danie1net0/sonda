@@ -457,7 +457,8 @@ it('maps each test file of a run to the other test files of the whole suite it d
 });
 
 it('keeps that a test file depends on a test file of the whole suite reached through a symbolic link, by its real path', function (): void {
-    $root = TemporaryDirectory::create();
+    // Outside any hidden folder, which would keep PHPUnit from listing what the link leads to.
+    $root = TemporaryDirectory::visible();
     mkdir($root . '/tests');
     mkdir($root . '/shared');
     file_put_contents($root . '/tests/BigOrderTest.php', '<?php final class BigOrderTest extends OrderTest {}');
