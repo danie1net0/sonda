@@ -2136,8 +2136,28 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->leaveFoldedAlone($condition, $compared);
 
         if ($compared instanceof Expr) {
-            $this->wrapConditional($compared, false);
+            $this->wrapConditional($compared, false, $this->foldedComparisonLines($compared));
         }
+    }
+
+    /**
+     * The line PHP compares the condition that ends the folding of a match on, where the last part it
+     * compiles of it is one it folded there, on the line of the subject (see keepFoldingLine and
+     * ConditionFolding::endsWithFoldedPart): the comparison (`IS_IDENTICAL`, `JMPNZ`) and the jump to
+     * the default arm run there only when the match evaluates that condition, after an arm before it
+     * did not take the subject. None for another condition.
+     *
+     * @return list<int>
+     */
+    private function foldedComparisonLines(Expr $compared): array
+    {
+        $lines = [];
+
+        if (isset($this->foldingLines[$compared]) && $this->conditionFolding()->endsWithFoldedPart($compared)) {
+            $lines[] = $this->foldingLines[$compared];
+        }
+
+        return $lines;
     }
 
     /**
@@ -2972,13 +2992,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * An operand PHP evaluates only on some paths. Its probe, and those inside it, run whenever the
      * code of the operand does, not whenever the code around it does: their lines count as probed
      * inside the operand only, and are left to probe for the code after it.
+     *
+     * @param list<int> $extraLines
      */
-    private function wrapConditional(Expr $operand, bool $isBranch): void
+    private function wrapConditional(Expr $operand, bool $isBranch, array $extraLines = []): void
     {
         $probedLines = $this->probedLines;
         $this->conditionalOperands[$operand] = $operand;
 
-        $this->wrapExpression($operand, $isBranch);
+        $this->wrapExpression($operand, $isBranch, $extraLines);
 
         $this->probedLines = $probedLines;
     }
@@ -3019,10 +3041,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * own (see ConditionFolding): the subject gives no code, and the match
      * none on that line, its comparisons and its error (`MATCH_ERROR`) on the lines of its arms; but a
      * jump table (`MATCH`), and a condition PHP folds to a value of its own, compare on that line, and
-     * a match without conditions jumps there (`JMP`) to its default arm or its error. So does the
-     * comparison of the condition that ends the folding, when the last part PHP compiles of it is one
-     * it folded there (see ConditionFolding::endsWithFoldedPart). The match is the expression, or what
-     * PHP compiles first in it (see leadingMatch).
+     * a match without conditions jumps there (`JMP`) to its default arm or its error. The comparison of
+     * the condition that ends the folding may run there too, when the last part PHP compiles of it is
+     * one it folded there, but only on the path that evaluates that condition: its probe holds the line
+     * (see foldedComparisonLines). The match is the expression, or what PHP compiles first in it (see
+     * leadingMatch).
      */
     private function givesCodeOnCompiledLine(Expr $expression): bool
     {
@@ -3038,23 +3061,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $conditions = [...$conditions, ...$arm->conds ?? []];
         }
 
-        $comparisons = $this->conditionFolding()->matchComparisons($conditions);
-
-        return $conditions === [] || count($comparisons) < count($conditions) || $this->endsFoldingOnItsLine($comparisons, $conditions);
-    }
-
-    /**
-     * Whether the comparison of the condition that ends the folding of a match, where PHP compares it
-     * as written, comes after a part of it PHP folded on the line of the match.
-     *
-     * @param array<int, Expr> $comparisons
-     * @param list<Expr>       $conditions
-     */
-    private function endsFoldingOnItsLine(array $comparisons, array $conditions): bool
-    {
-        $condition = $comparisons[$this->conditionFolding()->lastEvaluated($conditions, false)] ?? null;
-
-        return $condition instanceof Expr && $this->conditionFolding()->endsWithFoldedPart($condition);
+        return $conditions === [] || count($this->conditionFolding()->matchComparisons($conditions)) < count($conditions);
     }
 
     /**
