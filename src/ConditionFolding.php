@@ -14,11 +14,12 @@ use PhpParser\Node\Expr\Cast\{Array_ as ArrayCast, Bool_ as BoolCast, Double, In
 use PhpParser\Node\Scalar\{Float_, Int_, MagicConst, String_};
 use PhpParser\Node\Scalar\MagicConst\Line;
 use PhpParser\Node\Stmt\{ClassConst, Class_, Interface_};
+use ReflectionClass;
 use ReflectionConstant;
 use SplObjectStorage;
 use TypeError;
 
-use function is_numeric, preg_match, str_starts_with;
+use function class_exists, is_numeric, preg_match, str_starts_with;
 
 /**
  * Which conditions of a switch or a match PHP compares on a line of their own, as its opcodes show.
@@ -45,7 +46,9 @@ use function is_numeric, preg_match, str_starts_with;
  * class constants it folded where they are declared, before the code, but the deprecated ones: by
  * `self::` in a class (not in a trait, nor in a closure), and by name, the public ones, for a class
  * the file declares before, which PHP binds while compiling it (at the top of the file or of a
- * namespace, implementing no interface, using no trait, extending none or one bound so). It never
+ * namespace, implementing no interface, using no trait, extending none or one PHP knows so or as
+ * its own); by name too, those of its own classes and interfaces, which it always knows, but the
+ * deprecated ones and the enum cases (`\ArrayObject::STD_PROP_LIST`, `\DateTimeInterface::ATOM`). It never
  * folds `static::`, `parent::` but its class, an enum case, nor an operation that warns or throws. It folds a constant of the user, or of a class of another file,
  * only when it is defined before PHP compiles the file, which only the run knows: such a constant
  * counts as not folded, as an enum case.
@@ -148,7 +151,7 @@ final readonly class ConditionFolding
     {
         $classes = $this->fileClasses;
         // An interface extends a list, none where PHP binds it.
-        $inherited = $class->extends instanceof Name ? $this->fileClasses[$this->resolvedClass($class->extends)->toLowerString()] ?? null : [];
+        $inherited = $class->extends instanceof Name ? $this->knownClassConstants($this->resolvedClass($class->extends)) : [];
 
         if ($inherited === null) {
             return $classes;
@@ -775,8 +778,9 @@ final readonly class ConditionFolding
     }
 
     /**
-     * `Name::class`, or a constant PHP folded of the class it compiles, by `self::`, or of a class of
-     * the file it binds: a dynamic class or name waits for the run, as `static::` and `parent::` do.
+     * `Name::class`, or a constant PHP folded of the class it compiles, by `self::`, or of a class it
+     * knows by name (see knownClassConstants): a dynamic class or name waits for the run, as
+     * `static::` and `parent::` do.
      */
     private function classConstant(ClassConstFetch $expression): mixed
     {
@@ -791,7 +795,7 @@ final readonly class ConditionFolding
         $constants = match ($expression->class->toLowerString()) {
             'self' => $this->classConstants,
             'static', 'parent' => [],
-            default => $this->fileClasses[$this->resolvedClass($expression->class)->toLowerString()] ?? [],
+            default => $this->knownClassConstants($this->resolvedClass($expression->class)) ?? [],
         };
 
         if (! array_key_exists($expression->name->toString(), $constants)) {
@@ -799,6 +803,51 @@ final readonly class ConditionFolding
         }
 
         return $constants[$expression->name->toString()];
+    }
+
+    /**
+     * The constants a name of a class folds outside it, where PHP knows the class while compiling:
+     * one the file binds before, or one of its own (see internalClassConstants). None for another,
+     * which only the run knows.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function knownClassConstants(Name $class): ?array
+    {
+        return $this->fileClasses[$class->toLowerString()] ?? $this->internalClassConstants($class->toString());
+    }
+
+    /**
+     * The constants PHP folds of one of its own classes or interfaces, which it knows while compiling
+     * any code: every one, public as all of them are, but the deprecated ones, whose use warns, and
+     * the cases of an enum, objects. None for a class of the user, nor for one not declared, which
+     * this does not autoload.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function internalClassConstants(string $class): ?array
+    {
+        if (! class_exists($class, false) && ! interface_exists($class, false)) {
+            return null;
+        }
+
+        $reflection = new ReflectionClass($class);
+
+        if (! $reflection->isInternal()) {
+            return null;
+        }
+
+        $constants = [];
+
+        foreach ($reflection->getReflectionConstants() as $constant) {
+            if ($constant->isDeprecated() || is_object($constant->getValue())) {
+                continue;
+            }
+
+            $constants[$constant->getName()] = $constant->getValue();
+        }
+
+        return $constants;
     }
 
     /** The name `::class` gives: the one the imports and the namespace give a class, and where the code is that of `self` and `parent`. */

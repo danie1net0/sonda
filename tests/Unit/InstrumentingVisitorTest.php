@@ -915,6 +915,47 @@ it('runs the initializer of a static variable once, probes included, and keeps a
         ->and(Hits::$current['t'])->toEqual([0 => 1, 1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1]);
 });
 
+it('leaves alone a static variable PHP folds from a constant of one of its own classes, known before the first call as in the original', function (): void {
+    // php -p: BIND_STATIC alone, the value in place; getStaticVariables() gives it before the call.
+    $source = static fn (string $name): string => <<<PHP
+    <?php
+    function {$name}(): array
+    {
+        static \$flag =
+            ArrayObject::STD_PROP_LIST;
+        static \$formats = [
+            'atom' => DateTimeInterface::ATOM,
+        ];
+
+        return [\$flag, \$formats];
+    }
+
+    return [new ReflectionFunction('{$name}')->getStaticVariables(), {$name}()];
+    PHP . "\n";
+    [$code] = instrumentCode($source('sondaInternalConstantCopy'));
+    Hits::$current['t'] = [];
+    $formats = [];
+    $formats['atom'] = DateTimeInterface::ATOM;
+    $before = [];
+    $before['flag'] = 1;
+    $before['formats'] = $formats;
+
+    expect($code)->toContain(expected("    {p1}static \$flag =\n        ArrayObject::STD_PROP_LIST;\n    {p2}static \$formats = [\n        'atom' => DateTimeInterface::ATOM,\n    ];\n"))
+        ->and(runInstrumented($code))->toBe([$before, [1, $formats]])
+        ->and(eval('?>' . $source('sondaInternalConstantOriginal')))->toBe([$before, [1, $formats]]);
+});
+
+it('folds in a switch the constants of the classes and the interfaces of PHP itself, but a deprecated one and an enum case', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with([
+    'a constant of a class' => ["<?php\n" . switchOn('ArrayObject::STD_PROP_LIST'), 'ArrayObject::STD_PROP_LIST'],
+    'a constant of an interface' => ["<?php\n" . switchOn('DateTimeInterface::ATOM'), 'DateTimeInterface::ATOM'],
+    'a constant a class inherits from one of PHP' => ["<?php\nclass Bag extends ArrayObject {}\n" . switchOn('Bag::ARRAY_AS_PROPS'), 'Bag::ARRAY_AS_PROPS'],
+    'a class of the namespace by the same name' => ["<?php\nnamespace App;\n" . switchOn('ArrayObject::STD_PROP_LIST'), '«ArrayObject::STD_PROP_LIST»'],
+    'an enum case' => ["<?php\n" . switchOn('RoundingMode::HalfAwayFromZero'), '«RoundingMode::HalfAwayFromZero»'],
+    'a deprecated constant, from 8.5 on' => ["<?php\n" . switchOn('DateTime::RFC7231'), PHP_VERSION_ID >= 80500 ? '«DateTime::RFC7231»' : 'DateTime::RFC7231'],
+]);
+
 it('probes the statements of a declare block', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php

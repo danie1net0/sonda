@@ -514,6 +514,47 @@ it('folds a constant of a class the file binds before, by the name the namespace
         ->and(comparedConditions('Rates::LOW, -1', true, '', [], $classes))->toBe([0 => 'Rates::LOW', 1 => '-1']);
 });
 
+it('folds a constant of a class or an interface of PHP itself by the name it resolves to, but a deprecated one and an enum case', function (): void {
+    // php -p: a MATCH jump table on the line of the match; getStaticVariables() gives the value of `static $a = \ArrayObject::STD_PROP_LIST;` before the call.
+    expect(comparedConditions('ArrayObject::STD_PROP_LIST, DateTimeInterface::ATOM, arrayobject::ARRAY_AS_PROPS', false))->toBe([])
+        ->and(comparedConditions('-1, ArrayObject::STD_PROP_LIST, -2', true, 'namespace App;'))->toBe([1 => 'ArrayObject::STD_PROP_LIST', 2 => '-2'])
+        ->and(comparedConditions('-1, AO::STD_PROP_LIST, -2', true, 'namespace App; use ArrayObject as AO;'))->toBe([])
+        ->and(comparedConditions('RoundingMode::HalfAwayFromZero, -1', false))->toBe([0 => 'RoundingMode::HalfAwayFromZero', 1 => '-1'])
+        ->and(comparedConditions('DateTime::RFC7231, -1', false))->toBe(PHP_VERSION_ID >= 80500 ? [0 => 'DateTime::RFC7231', 1 => '-1'] : []);
+});
+
+it('leaves to the run a constant of a class of the user loaded already, and autoloads no class to tell', function (): void {
+    $requested = [];
+    $autoloader = static function (string $class) use (&$requested): void {
+        $requested[] = $class;
+    };
+    spl_autoload_register($autoloader);
+
+    try {
+        $unknown = comparedConditions('-1, \\Nowhere\\Rates::LOW, -2', true);
+    } finally {
+        spl_autoload_unregister($autoloader);
+    }
+
+    expect(comparedConditions('-1, Modifiers::PUBLIC, -2', true, 'use PhpParser\\Modifiers;'))->toBe([1 => 'Modifiers::PUBLIC', 2 => '-2'])
+        ->and($unknown)->toBe([1 => '\\Nowhere\\Rates::LOW', 2 => '-2'])
+        ->and($requested)->toBe([]);
+});
+
+it('adds a class the file binds with the constants it inherits from a class of PHP itself', function (): void {
+    $own = [];
+    $own['LIMIT'] = 3;
+    $bag = [];
+    $bag['LIMIT'] = 3;
+    $bag['STD_PROP_LIST'] = 1;
+    $bag['ARRAY_AS_PROPS'] = 2;
+    $classes = [];
+    $classes['app\\bag'] = $bag;
+
+    expect(new ConditionFolding([], [], [])->withClass(declaredClass('<?php namespace App; class Bag extends \\ArrayObject { const LIMIT = 3; }'), $own))->toBe($classes)
+        ->and(new ConditionFolding([], [], [])->withClass(declaredClass('<?php namespace App; class Bag extends ArrayObject { const LIMIT = 3; }'), $own))->toBe([]);
+});
+
 it('adds a class the file binds, with the constants it inherits from one bound before, and not one whose parent waits for the run', function (): void {
     $rates = [];
     $rates['LOW'] = 1;
