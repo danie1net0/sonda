@@ -564,13 +564,13 @@ final readonly class TestCommand
     }
 
     /**
-     * The bootstrap Sonda's own runs after itself: the one given to the runner, which wins over the
-     * configuration's, as in the runner, but for the autoload, which Sonda loads anyway. One that
-     * does not exist stops the command before the runner starts, as a missing file of --files does.
+     * The bootstrap Sonda's own runs after itself: the one the runner would run, but for the
+     * autoload, which Sonda loads anyway. One that does not exist stops the command before the
+     * runner starts, as a missing file of --files does.
      */
     private function chainedBootstrap(TestOptions $options, TestConfiguration $configuration, string $projectRoot, string $autoload): string
     {
-        $bootstrap = $options->bootstrap !== null ? Filesystem::absolute($options->bootstrap, $projectRoot) : $configuration->bootstrap;
+        $bootstrap = $this->runnerBootstrap($options, $configuration, $projectRoot);
 
         if ($bootstrap === null) {
             return '';
@@ -581,6 +581,20 @@ final readonly class TestCommand
         }
 
         return realpath($bootstrap) !== realpath($autoload) ? $bootstrap : '';
+    }
+
+    /**
+     * The bootstrap the runner would run: the one given to it, which wins over the configuration's,
+     * or the configuration's, unless the runner leaves it aside (`--no-configuration`), when it runs
+     * none: Sonda's run must not pass where the runner alone fails.
+     */
+    private function runnerBootstrap(TestOptions $options, TestConfiguration $configuration, string $projectRoot): ?string
+    {
+        if ($options->bootstrap !== null) {
+            return Filesystem::absolute($options->bootstrap, $projectRoot);
+        }
+
+        return $this->testSelection($options->runnerArguments, $options, $projectRoot)->readsConfiguration() ? $configuration->bootstrap : null;
     }
 
     /** @param resource $output */
@@ -668,9 +682,11 @@ final readonly class TestCommand
 
     /**
      * The arguments for the runner. ParaTest takes a single test path on its command line: with
-     * several, in parallel, they go into a configuration generated beside the project's one. Not
-     * beside `--test-files-file`, whose files would take the place of the suite generated, paths and
-     * all: ParaTest refuses the option, and PHPUnit takes the paths as given.
+     * several, in parallel, they go into a configuration generated beside the project's one, a copy
+     * of it with their suite, or their suite alone when the runner reads none (`--no-configuration`),
+     * which the configuration named beside it then stands for. Not beside `--test-files-file`, whose
+     * files would take the place of the suite generated, paths and all: ParaTest refuses the option,
+     * and PHPUnit takes the paths as given.
      *
      * @param list<string> $affectedTests the test files `--affected` chose, after the runner's own arguments
      *
@@ -688,7 +704,7 @@ final readonly class TestCommand
         // Named before it is there: where no pcntl holds a signal off, the run that the signal ends
         // leaves it in the project, and the next run removes it.
         $runs->generates($generated);
-        SuiteConfiguration::write($generated, $configuration->path, $selection->paths, $projectRoot, $selection->testSuffixes());
+        SuiteConfiguration::write($generated, $selection->readsConfiguration() ? $configuration->path : null, $selection->paths, $projectRoot, $selection->testSuffixes());
 
         return new RunnerInvocation([...$selection->options, '--configuration=' . $generated], $generated);
     }

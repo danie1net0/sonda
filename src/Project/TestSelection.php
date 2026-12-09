@@ -191,6 +191,16 @@ final readonly class TestSelection
     }
 
     /**
+     * Whether the runner reads a configuration: the one named (`-c`, `--configuration`), which it
+     * reads even beside `--no-configuration`, or its own, unless `--no-configuration` leaves it
+     * aside, and with it its bootstrap, its suites, its groups and its `<php>` settings.
+     */
+    public function readsConfiguration(): bool
+    {
+        return ! $this->ignoresConfiguration || $this->configuration !== null;
+    }
+
+    /**
      * The suffixes of the test files in the directories given, as the runner takes them: those of
      * every `--test-suffix`, which older versions of PHPUnit separate by commas, or its own.
      *

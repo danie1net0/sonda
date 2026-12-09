@@ -68,7 +68,9 @@ recusa também com o valor junto, como recusa `--al` por `--all` e `--no-conf` p
 paralelo do mesmo jeito: o ParaTest só aceita um na linha de comando, então o Sonda os põe num
 `phpunit.xml` gerado ao lado do do projeto (`.sonda-<8 dígitos hexadecimais>.phpunit.xml`), apagado
 no fim. Ao lado do `--test-files-file`, cujos arquivos tomariam o lugar dessa suíte, os caminhos vão
-ao runner como foram dados.
+ao runner como foram dados. Com `--no-configuration` dado ao runner e sem `-c`, o runner não lê
+`phpunit.xml` nenhum, e a rodada também não: o Sonda não encadeia o bootstrap dele, e o
+`phpunit.xml` que gera para vários caminhos só tem a suíte deles.
 
 ### Sinais
 

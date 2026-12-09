@@ -68,7 +68,9 @@ too, as it refuses `--al` for `--all` and `--no-conf` for `--no-configuration`, 
 parallel just the same: ParaTest only takes one on the command line, so Sonda puts them in a
 `phpunit.xml` generated next to the project's (`.sonda-<8 hex digits>.phpunit.xml`), deleted at the
 end. Beside `--test-files-file`, whose files would take the place of that suite, the paths go to the
-runner as given.
+runner as given. With `--no-configuration` given to the runner and no `-c`, the runner reads no
+`phpunit.xml`, and neither does the run: Sonda chains no bootstrap of it, and the `phpunit.xml` it
+generates for several paths holds their suite alone.
 
 ### Signals
 

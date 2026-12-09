@@ -197,6 +197,23 @@ it('chains the bootstrap given to the runner in place of the configuration one, 
     'after the separator' => [['--', '--filter=Order', '--bootstrap', 'tests/ci.php']],
 ]);
 
+it('chains no bootstrap of the configuration the runner leaves aside with --no-configuration, but the one given to it, or that of a configuration named', function (array $arguments, string $chained): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    mkdir($root . '/tests');
+    file_put_contents($root . '/tests/bootstrap.php', '<?php');
+    file_put_contents($root . '/tests/ci.php', '<?php');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--no-parallel', '--', '--no-configuration', ...$arguments]), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', $chained === '' ? '' : $root . '/' . $chained);
+})->with([
+    'none given' => [[], ''],
+    'one given' => [['--bootstrap=tests/ci.php'], 'tests/ci.php'],
+    // The runner reads a configuration named, --no-configuration or not.
+    'a configuration named' => [['-c', 'phpunit.xml'], 'tests/bootstrap.php'],
+]);
+
 it('refuses a bootstrap to chain that does not exist, given or from the configuration, before running anything', function (array $arguments, string $bootstrap): void {
     $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
     mkdir($root . '/tests/bootstrap.php', 0777, true);
@@ -571,6 +588,20 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and($series->command[1])->toBe('vendor/bin/phpunit')
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
 });
+
+it('generates for several paths in parallel, when the runner leaves the configuration aside with --no-configuration, one with their suite alone, unless a configuration is named', function (array $arguments, bool $copied): void {
+    $root = projectWithGeneratedConfiguration();
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--', '--no-configuration', ...$arguments, 'tests/Unit', 'tests/Feature']), TemporaryDirectory::create());
+
+    expect(str_contains($runner->generatedConfiguration, '<source>'))->toBe($copied)
+        ->and($runner->generatedConfiguration)->toContain('<testsuites><testsuite name="sonda"><directory suffix="Test.php">' . $root . '/tests/Unit</directory>')
+        ->and(array_slice($runner->command, -2, 1))->toBe(['--no-configuration']);
+})->with([
+    'none named' => [[], false],
+    'one named' => [['-c', 'phpunit.xml'], true],
+]);
 
 it('names the configuration it generates in the lock of the run, for a later run to remove it should a signal end this one first', function (): void {
     $root = projectWithGeneratedConfiguration();
