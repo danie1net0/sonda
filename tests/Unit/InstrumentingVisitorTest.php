@@ -6463,7 +6463,7 @@ it('counts the jump over what follows an if whose condition gives no code on its
     'a cast on the next line, which PHP gives the line of its operand' => ["if ((bool)\n    \$n === false) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
     'print on the next line, which PHP gives the line of its operand' => ["if (print\n    \$n) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
     'clone on the next line, which PHP gives the line of its operand' => ["\$o = new stdClass();\nif (clone\n    \$o) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 11]],
-    'include under @ on the next line, which PHP gives the line of its operand' => ["if (@include\n    " . var_export(dirname(__DIR__) . '/Fixtures/Project/chained.php', true) . ") {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'include under @ on the next line, which PHP gives the line of its operand' => ["if (@include\n    " . var_export(__DIR__ . '/../Fixtures/Project/chained.php', true) . ") {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
     'empty() on the next line, which PHP gives the line of its operand' => ["if (empty(\n    \$l)) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
 ]);
 
