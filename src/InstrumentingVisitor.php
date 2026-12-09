@@ -1018,13 +1018,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * A probe at the end of the body of an if or an elseif an elseif or an else follows, on the line
      * PHP gives its condition (see syntaxLine), where the condition gives no code on that line (see
-     * givesCodeOnSyntaxLine): PHP jumps over what follows there (`JMP`), only
-     * when the body runs to its end, and has no such path where it cannot (see fallsThrough). The line
-     * is no line probed for the code around it. The probe
-     * goes right before what follows in the alternative syntax, before the `}` that closes a body in
-     * braces, or after the statement of one without, inside the braces it gets (see body): the code
-     * of the owner closing at one place goes in the order it comes, and the body comes after; an empty
-     * body without braces, a lone `;`, gets braces to hold it (see braceEmptyBody).
+     * givesCodeOnSyntaxLine): PHP jumps over what follows there (`JMP`), only when the body runs to
+     * its end, and has no such path where it cannot (see fallsThrough). The line is no line probed
+     * for the code around it. The probe goes right before what follows in the alternative syntax,
+     * before the `}` that closes a body in braces, or after the statement of one without, inside the
+     * braces it gets (see body): the code of the owner closing at one place goes in the order it
+     * comes, and the body comes after; an empty body without braces, a lone `;`, gets braces to hold
+     * it (see braceEmptyBody).
      */
     private function jumpOverFollowerProbe(If_ $if, If_|ElseIf_ $owner, ?Node $follower): void
     {
@@ -1075,10 +1075,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether PHP compiles code of a condition on the line it gives it (see syntaxLine), where it
-     * compiles its first code (see compiledLine): not where that code waits for a value past that line,
-     * a concatenation of literals the parser folds there or a variable read on a later line (`IS_IDENTICAL`
-     * on the second line of `$s === 'a'\n . 'b'` and of `$s\n === $t`), nor for a leading match that
-     * gives no code of its own (see givesCodeOnCompiledLine).
+     * compiles its first code (see compiledLine): not where that code waits for a value past that
+     * line, a concatenation of literals the parser folds there or a variable read on a later line
+     * (`IS_IDENTICAL` on the second line of `$s === 'a'\n . 'b'` and of `$s\n === $t`), nor for a
+     * leading match that gives no code of its own (see givesCodeOnCompiledLine).
      */
     private function givesCodeOnSyntaxLine(Expr $condition): bool
     {
@@ -1215,15 +1215,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line PHP gives an expression, that of its first operand for an operation, a ternary, a
      * unary operator, a cast, `@`, `print`, `clone`, `include`, `empty()` and `isset()`, and of its
-     * subject for a match, which PHP gives the elements of an if
-     * (`JMP` over what follows on the line of the subject of `if (!\n match ($n) {...})`). A value the
-     * parser folds has the line it gives it (see valueLine): the text of a heredoc, the token after a
-     * concatenation of literals (`JMP` on the line of `. 'b' ===` for `if ('a'\n . 'b' === ...)`).
+     * subject for a match, which PHP gives the elements of an if (`JMP` over what follows on the line
+     * of the subject of `if (!\n match ($n) {...})`). A value the parser folds has the line it gives
+     * it (see valueLine): the text of a heredoc, the token after a concatenation of literals (`JMP`
+     * on the line of `. 'b' ===` for `if ('a'\n . 'b' === ...)`).
      */
     private function syntaxLine(Expr $expression): int
     {
         return match (true) {
-            $expression instanceof Concat && $this->conditionFolding()->isLiteral($expression) => $this->valueLine($expression),
+            $this->isLiteralConcatenation($expression) => $this->valueLine($expression),
             $expression instanceof Match_, $expression instanceof Ternary => $this->syntaxLine($expression->cond),
             $expression instanceof BinaryOp => $this->syntaxLine($expression->left),
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
