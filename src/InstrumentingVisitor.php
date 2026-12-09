@@ -1112,9 +1112,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** Whether a `goto` of the function the label is in, or of the file-level code, jumps to it. */
     private function isGotoTarget(Label $label): bool
     {
-        $function = $this->scope['node'];
-        $statements = $function instanceof FunctionLike ? (array) $function->getStmts() : $this->fileStatements;
-        $gotos = new NodeFinder()->findInstanceOf($statements, Goto_::class);
+        $gotos = new NodeFinder()->findInstanceOf($this->scope['node'] ?? $this->fileStatements, Goto_::class);
 
         return array_any($gotos, static fn (Goto_ $goto): bool => $goto->name->name === $label->name->name);
     }

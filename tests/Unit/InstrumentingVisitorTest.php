@@ -6502,6 +6502,7 @@ it('puts no probe on the jump over what follows a body that cannot run to its en
     'a switch without default' => ['switch ($n) { case 1: return 1; }', true],
     'a switch whose last case runs to its end' => ['switch ($n) { default: return 1; case 2: echo 2; }', true],
     'a switch a break ends' => ['switch ($n) { case 1: if ($n) { break; } return 1; default: return 2; }', true],
+    'a switch a break in an else ends' => ['switch ($n) { case 1: if ($n) { return 1; } else { break; } default: return 2; }', true],
     'a switch a break of a loop inside it ends' => ['switch ($n) { case 1: foreach ([1] as $x) { break 2; } return 1; default: return 2; }', true],
     'a try whose catch runs to its end' => ['try { return 1; } catch (Exception) { echo 2; }', true],
     'a try whose finally returns' => ['try { echo 1; } finally { return 2; }', true],
@@ -6519,6 +6520,16 @@ it('takes the label of the file-level code a goto of that code jumps to for one 
 })->with([
     'a goto to it' => ['goto back;', true],
     'a goto to another label' => ["goto forth;\n        forth:", false],
+]);
+
+it('takes the label of a function for one PHP goes on from only where a goto of that function names it', function (string $jump, bool $isProbed): void {
+    $source = "<?php\nfunction sondaJumpOther() {\n    goto back;\n    back:\n    return 0;\n}\nfunction sondaJumpLabel(int \$n) {\n    foreach ([1] as \$once) {\n        if (match (\$n) {\n            0 => true,\n            default => false,\n        }) {\n            {$jump}return 1;\n            back:\n            echo 2;\n        } else {\n            echo 'else';\n        }\n    }\n}\n";
+    [, $probes] = instrumentCode($source);
+
+    expect(in_array([9, false, 'sondaJumpLabel', 9, 9], array_map(probeFields(...), $probes), true))->toBe($isProbed);
+})->with([
+    'a goto of another function' => ['', false],
+    'a goto of the function' => ['goto back; ', true],
 ]);
 
 it('braces an empty body without braces, a lone ; or a closing tag in its place, to hold the probe of the jump over what follows', function (string $body, string $braced): void {
