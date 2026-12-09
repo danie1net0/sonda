@@ -8,6 +8,7 @@ pest()
     ->beforeEach(function (): void {
         useNativeFileWrapper();
         IsolatedGit::begin();
+        IsolatedWorkingDirectory::begin();
         resetHits();
     })
     ->afterEach(function (): void {
@@ -16,6 +17,7 @@ pest()
         // first use of a class there (Filesystem, under self-coverage) would load its instrumented copy.
         useNativeFileWrapper();
         IsolatedGit::end();
+        IsolatedWorkingDirectory::end();
 
         foreach (TemporaryDirectory::$created as $directory) {
             TemporaryDirectory::remove($directory);

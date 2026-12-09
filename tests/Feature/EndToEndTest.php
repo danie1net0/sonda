@@ -9,12 +9,15 @@ use PHPUnit\Event\Facade;
 use PHPUnit\Framework\Attributes\Retry;
 
 /**
+ * Runs a command in the working directory of the test, or in another one: report.php runs from the
+ * root of the project, which is this repository for the fixture, whose vendor it uses.
+ *
  * @param list<string>          $command
  * @param array<string, string> $environment
  */
-function runCommand(array $command, array $environment = []): string
+function runCommand(array $command, array $environment = [], ?string $directory = null): string
 {
-    [$status, $output] = commandStatusAndOutput($command, dirname(__DIR__, 2), [...inheritedEnvironment(), ...$environment]);
+    [$status, $output] = commandStatusAndOutput($command, $directory ?? (string) getcwd(), [...inheritedEnvironment(), ...$environment]);
 
     expect($status)->toBe(0, $output);
 
@@ -47,7 +50,7 @@ function measureFixtureProject(array $runner, array $environment = []): array
     $cachedBefore = resultCacheOf($resultCache);
 
     $output = runCommand(
-        [...$runner, '-c', $project . '/phpunit.xml', '--bootstrap', 'bootstrap.php', '--cache-directory', $directory . '/phpunit'],
+        [...$runner, '-c', $project . '/phpunit.xml', '--bootstrap', dirname(__DIR__, 2) . '/bootstrap.php', '--cache-directory', $directory . '/phpunit'],
         [
             'SONDA_AUTOLOAD' => $project . '/autoload.php',
             'SONDA_TARGET' => Settings::listValue([$project . '/src']),
@@ -62,7 +65,7 @@ function measureFixtureProject(array $runner, array $environment = []): array
             ...$environment,
         ],
     );
-    $report = runCommand([PHP_BINARY, 'report.php', $directory . '/runs', $project . '/src', $directory . '/coverage.cov', $project . '/src/Ignored']);
+    $report = runCommand([PHP_BINARY, 'report.php', $directory . '/runs', $project . '/src', $directory . '/coverage.cov', $project . '/src/Ignored'], [], dirname(__DIR__, 2));
 
     [$data] = coverageFile($directory . '/coverage.cov');
     $lines = [];
@@ -147,7 +150,7 @@ it('runs the commands of the fixture without the token of the parallel worker th
 });
 
 it('measures a PHPUnit run of a project and writes its report', function (): void {
-    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage']);
+    $measured = measureFixtureProject([PHP_BINARY, dirname(__DIR__, 2) . '/vendor/bin/phpunit', '--no-coverage']);
 
     expect($measured['output'])->toContain('chained bootstrap ran')->toContain('OK (2 tests, 3 assertions)')
         ->and($measured['runFiles'])->toBe(1);
@@ -156,7 +159,7 @@ it('measures a PHPUnit run of a project and writes its report', function (): voi
 });
 
 it('measures a parallel run, merging the run of each worker', function (): void {
-    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/paratest', '--processes', '2']);
+    $measured = measureFixtureProject([PHP_BINARY, dirname(__DIR__, 2) . '/vendor/bin/paratest', '--processes', '2']);
 
     expect($measured['output'])->toContain('OK (2 tests, 3 assertions)')
         ->and($measured['runFiles'])->toBeGreaterThanOrEqual(2);
@@ -165,7 +168,7 @@ it('measures a parallel run, merging the run of each worker', function (): void 
 });
 
 it('measures the tests that run each in a process of its own, with what each of them hit', function (): void {
-    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--process-isolation']);
+    $measured = measureFixtureProject([PHP_BINARY, dirname(__DIR__, 2) . '/vendor/bin/phpunit', '--no-coverage', '--process-isolation']);
 
     expect($measured['output'])->toContain('OK (2 tests, 3 assertions)')
         ->and($measured['tests'])->toBe([
@@ -180,7 +183,7 @@ it('instruments in the process of an isolated test only the files its parent loa
     $project = __DIR__ . '/../Fixtures/Project';
     // The tests in the target: PHPUnit includes them by their paths, which the parent leaves without probes.
     $measured = measureFixtureProject(
-        [PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--process-isolation'],
+        [PHP_BINARY, dirname(__DIR__, 2) . '/vendor/bin/phpunit', '--no-coverage', '--process-isolation'],
         ['SONDA_TARGET' => Settings::listValue([$project . '/src', $project . '/tests'])],
     );
 
@@ -194,7 +197,7 @@ it('instruments in the process of an isolated test only the files its parent loa
 });
 
 it('measures a run that retries each test that fails, as PHPUnit runs it before telling that the test started, also with static properties backed up', function (): void {
-    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--retry', '2', '--static-backup']);
+    $measured = measureFixtureProject([PHP_BINARY, dirname(__DIR__, 2) . '/vendor/bin/phpunit', '--no-coverage', '--retry', '2', '--static-backup']);
 
     expect($measured['output'])->toContain('OK (2 tests, 3 assertions)');
 
@@ -202,7 +205,7 @@ it('measures a run that retries each test that fails, as PHPUnit runs it before 
 })->skip(! class_exists(Retry::class), 'Only PHPUnit 13 retries a test.');
 
 it('counts every attempt of a test that #[Retry] runs again, each for itself where PHPUnit tells of it as it runs', function (): void {
-    $measured = measureFixtureProject([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', __DIR__ . '/../Fixtures/Project/retried/RetriedDiscountTest.php']);
+    $measured = measureFixtureProject([PHP_BINARY, dirname(__DIR__, 2) . '/vendor/bin/phpunit', '--no-coverage', __DIR__ . '/../Fixtures/Project/retried/RetriedDiscountTest.php']);
     $test = RetriedDiscountTest::class . '::testRatesSmallOrdersAtTheSecondAttempt';
     // Before 13.4.2, PHPUnit tells of the last attempt only, once all ran: it takes what every attempt hit.
     $onlyTheLast = [];
@@ -225,7 +228,7 @@ it("keeps the instrumented code out of OPcache, which would give it to a later i
     // Cached before sonda runs: the run must not get the original code from the cache.
     $before = runCommand($costOfShipping);
 
-    $measured = measureFixtureProject([...$opcache, 'vendor/bin/phpunit', '--no-coverage']);
+    $measured = measureFixtureProject([...$opcache, dirname(__DIR__, 2) . '/vendor/bin/phpunit', '--no-coverage']);
 
     // Cached by the run, the instrumented code would ask for the class of sonda's probes.
     expect($before)->toBe('10')

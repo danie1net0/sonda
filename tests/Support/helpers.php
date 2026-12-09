@@ -463,10 +463,18 @@ final class TemporaryDirectory
 
     public static function create(): string
     {
-        $directory = sys_get_temp_dir() . '/sonda-test-' . bin2hex(random_bytes(8));
-        mkdir($directory, 0o700, true);
+        $directory = self::unlisted();
 
         self::$created[] = $directory;
+
+        return $directory;
+    }
+
+    /** A new temporary directory, which the end of the test leaves for its caller to remove. */
+    public static function unlisted(): string
+    {
+        $directory = sys_get_temp_dir() . '/sonda-test-' . bin2hex(random_bytes(8));
+        mkdir($directory, 0o700, true);
 
         return (string) realpath($directory);
     }
@@ -474,6 +482,43 @@ final class TemporaryDirectory
     public static function remove(string $directory): void
     {
         Filesystem::removeDirectory($directory);
+    }
+}
+
+/**
+ * Runs each test in a directory of its own, made for it and removed after it, as its working
+ * directory: a relative path the code under test writes to (a mutant that drops the directory of a
+ * cache, a run or a lock file from its path) lands there, and not in the repository the suite runs
+ * from. A test that needs a file of the repository names it from __DIR__. The working directory goes
+ * back to what it was after each test.
+ */
+final class IsolatedWorkingDirectory
+{
+    private static string $previous = '';
+
+    private static string $directory = '';
+
+    public static function begin(): void
+    {
+        self::$previous = (string) getcwd();
+        self::$directory = TemporaryDirectory::unlisted();
+        chdir(self::$directory);
+    }
+
+    public static function end(): void
+    {
+        chdir(self::$previous);
+
+        // Left empty, as almost every test leaves it, the directory goes without Filesystem: its lines
+        // would count as covered by every test of the suite, and the filter of the tests that run each
+        // of their mutants would outgrow the length of one argument of a command.
+        if (scandir(self::$directory) === ['.', '..']) {
+            rmdir(self::$directory);
+
+            return;
+        }
+
+        TemporaryDirectory::remove(self::$directory);
     }
 }
 

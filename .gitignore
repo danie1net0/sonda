@@ -22,22 +22,9 @@ npm-debug.log
 /.fleet
 /.vscode
 
-# Left at the root by mutants of the paths the tests write (pest --mutate)
-/*.ser
-/*.map
-/.php
-/key.*
-/gl.json
-/*.phpunit.xml
-/.cache/
-/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*
-/view.*
-/[0-9]*/
-
 # Site da documentação (Docusaurus)
 /website/node_modules
 /website/build
 /website/.docusaurus
 !/website/package-lock.json
 /.claude/launch.json
-/*.list
