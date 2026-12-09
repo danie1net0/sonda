@@ -536,14 +536,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * takes it last, before the closing label: through the right operand of an operation, the value
      * of an assignment, the key of a read, the name of a property, the value of the last item of an
      * array, and the unary operators, the casts, `print` and `@` over it. None where PHP compiles
-     * code on the closing label, a call (`DO_ICALL` there) or a ternary, nor where the parser folds
-     * a concatenation of literals into a value it gives the line it ends, nor where anything else
-     * comes last.
+     * code on the closing label, a call (`DO_ICALL` there) or a ternary, nor where anything else
+     * comes last. A concatenation of literals the parser folds into a value on the line of the token
+     * after it, past the label: the expression is compiled on that line (see valueLine), which its
+     * probe holds.
      */
     private function endingDocStringValueLine(?Node $node): ?int
     {
         return match (true) {
-            $node instanceof Concat && $this->conditionFolding()->isLiteral($node) => null,
             $node instanceof BinaryOp => $this->endingDocStringValueLine($node->right),
             $node instanceof Assign, $node instanceof AssignOp, $node instanceof Cast, $node instanceof UnaryMinus, $node instanceof UnaryPlus,
             $node instanceof BooleanNot, $node instanceof BitwiseNot, $node instanceof Print_, $node instanceof ErrorSuppress => $this->endingDocStringValueLine($node->expr),
@@ -2921,7 +2921,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
             $expression instanceof PreInc, $expression instanceof PreDec, $expression instanceof PostInc, $expression instanceof PostDec,
             $expression instanceof NullsafePropertyFetch, $expression instanceof NullsafeMethodCall => $this->compiledLine($expression->var),
-            $expression instanceof Concat && $this->conditionFolding()->isLiteral($expression) => $this->valueLine($expression),
+            $this->conditionFolding()->isLiteral($expression) => $this->valueLine($expression),
             $expression instanceof BinaryOp => $this->operationLine($expression),
             $expression instanceof Ternary => $this->compiledLine($expression->cond),
             $expression instanceof Assign, $expression instanceof AssignOp => $this->assignmentLine($expression),

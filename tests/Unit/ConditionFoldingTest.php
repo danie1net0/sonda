@@ -523,7 +523,8 @@ it('folds a constant of a class or an interface of PHP itself by the name it res
         ->and(comparedConditions('-1, ArrayObject::STD_PROP_LIST, -2', true, 'namespace App;'))->toBe([1 => 'ArrayObject::STD_PROP_LIST', 2 => '-2'])
         ->and(comparedConditions('-1, AO::STD_PROP_LIST, -2', true, 'namespace App; use ArrayObject as AO;'))->toBe([])
         ->and(comparedConditions('RoundingMode::HalfAwayFromZero, -1', false))->toBe([0 => 'RoundingMode::HalfAwayFromZero', 1 => '-1'])
-        ->and(comparedConditions('DateTime::RFC7231, -1', false))->toBe(PHP_VERSION_ID >= 80500 ? [0 => 'DateTime::RFC7231', 1 => '-1'] : []);
+        ->and(comparedConditions('DateTime::RFC7231, -1', false))->toBe(PHP_VERSION_ID >= 80500 ? [0 => 'DateTime::RFC7231', 1 => '-1'] : [])
+        ->and(comparedConditions('DateTime::W3C, -1', false))->toBe([]);
 });
 
 it('leaves to the run a constant of a class of the user loaded already, and autoloads no class to tell', function (): void {

@@ -659,6 +659,7 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, the value echoed' => ["echo json_encode(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
     'a function of PHP, the value added' => ["\$a = \$y + array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value added to a compound assignment' => ["\$y += array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value added to a compound assignment to an element' => ["\$y[0] += array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value put in an element' => ["\$y[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value read by a key on that line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)[0];", [4]],
     'a function of PHP, the value read by a key on another line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)\n        [0];", []],
