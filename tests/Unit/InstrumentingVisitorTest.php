@@ -632,7 +632,8 @@ it('counts the line where a function a statement calls in place ends as a line o
 
 it('counts the line where an arrow function passed to a call ends as a line of the statement, where PHP compiles more of the call there', function (string $statement, array $lines): void {
     // PCOV, the arrow function never called: `SEND_VAL_EX`, a later `SEND_VAR`, `COUNT`, `TYPE_CHECK`, `ADD`, `INIT_ARRAY`, `ECHO` count on
-    // the line of the token after the function; `SEND_VAL` to a function of PHP, `DO_ICALL`, `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not.
+    // the line of the token after the function; `SEND_VAL` to a function of PHP, of the function or of a later literal, `DO_ICALL`,
+    // `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not. Past a later literal, PHP compiles the code that takes the value on its line.
     [, $probes] = instrumentCode("<?php\nfunction f(array \$l, \$o, \$g, \$y) {\n    {$statement}\n}\n");
 
     expect($probes[0]->extraLines)->toBe($lines);
@@ -642,11 +643,27 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a constructor' => ["\$a = new O(fn (\$v) =>\n        \$v);", [4]],
     'a function by a variable' => ["\$a = \$g(fn (\$v) =>\n        \$v);", [4]],
     'a function of the user' => ["\$a = userFunction(fn (\$v) =>\n        \$v);", [4]],
-    'a static method' => ["\$a = O::m(fn (\$v) =>\n        \$v);", []],
+    'a static method of a class PHP does not know while compiling' => ["\$a = O::m(fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value assigned' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP by a named argument' => ["\$a = array_filter(\$l, callback: fn (\$v) =>\n        \$v);", []],
+    'a function of PHP by arguments named out of order, which PHP checks after them' => ["\$a = array_filter(mode: 0, array: [], callback: fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP by an argument named as no parameter' => ["\$a = array_filter([], nothing: fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP by a named argument after arguments unpacked' => ["\$a = array_filter(...[[]], callback: fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value sent to one without a frame by a named argument' => ["\$a = in_array(needle: 1, haystack: array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to one without a frame with a named argument after it' => ["\$a = in_array(1, array_filter(\$l, fn (\$v) =>\n        \$v), strict: true);", [4]],
+    'a function of PHP, the value unpacked into one without a frame' => ["\$a = in_array(1, ...array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
     'a function of PHP, an argument after it on that line' => ["\$a = array_map(fn (\$v) =>\n        \$v, \$l);", [4]],
     'a function of PHP, an argument after it on another line' => ["\$a = array_map(fn (\$v) =>\n        \$v,\n        \$l);", []],
+    'a function of PHP, literals after it, the last on another line, past which PHP returns the value' => ["return array_map(fn (\$v) =>\n        \$v, [1],\n        [2]);", []],
+    'a function of PHP, a literal after it, which PHP sends as a constant' => ["\$a = array_map(fn (\$v) =>\n        \$v, []);", []],
+    'a function of PHP, a constant of PHP after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, PHP_INT_MAX);", []],
+    'a function of PHP, a literal by a name after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, initial: 5);", []],
+    'a function of PHP, a concatenation of literals after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a' . 'b');", []],
+    'a function of PHP, a literal unpacked after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, ...[[]]);", [4]],
+    'a function of PHP, a literal then a variable after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, [], \$l);", [4]],
+    'a function of PHP, a literal after it, the value counted on that line' => ["\$a = count(array_map(fn (\$v) =>\n        \$v, []));", [4]],
+    'a function of PHP, a literal after it on another line, the value counted there' => ["\$a = count(array_reduce(\$l, fn (\$c, \$v) =>\n        \$c,\n        'x'));", []],
+    'a function of PHP, a concatenation of literals after it that ends on another line, the value counted there' => ["\$a = count(array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a'\n        . 'b'));", []],
     'a function of PHP, the value dropped' => ["array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value counted' => ["\$a = count(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
     'a function of PHP, the value sent to a method' => ["\$a = \$o->m(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
@@ -660,13 +677,257 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, the value added' => ["\$a = \$y + array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value added to a compound assignment' => ["\$y += array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value added to a compound assignment to an element' => ["\$y[0] += array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value destructured' => ["[\$a] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured past a skipped item' => ["[, \$a] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured into a list first' => ["[[\$a], \$b] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured by a key first' => ["['k' => \$a] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value destructured by list()' => ["list(\$a) = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured and assigned' => ["\$a = [\$b] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured into an empty list, which PHP does not compile' => ["[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value put in an element' => ["\$y[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value read by a key on that line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)[0];", [4]],
     'a function of PHP, the value read by a key on another line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)\n        [0];", []],
-    'an arrow function that is no argument' => ["\$a = [fn (\$v) =>\n        \$v];", []],
+    'an arrow function an array holds, which PHP adds to it there' => ["\$a = [fn (\$v) =>\n        \$v];", [4]],
+    'an arrow function an array holds by a key, before another item' => ["\$a = ['k' => fn (\$v) =>\n        \$v, 'z' => 2];", [4]],
+    'an arrow function an array in an array holds' => ["\$a = [[fn (\$v) =>\n        \$v]];", [4]],
+    'an arrow function assigned' => ["\$a = fn (\$v) =>\n        \$v;", []],
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
 ]);
+
+it('counts the line where an arrow function an operand evaluated on some paths gives ends when PHP takes the operand, which it does there', function (string $body, string $arguments, array $expected): void {
+    // PCOV: `QM_ASSIGN`, `BOOL`, `INIT_ARRAY` on the line of the token after the arrow function, which never runs, when PHP takes the operand.
+    expect(linesRunByClosure('', $body, $arguments))->toBe($expected);
+})->with([
+    'the right operand of `?:`, taken' => ["\$g = \$a ?: fn () =>\n        1;", '0, null', [3, 4, 5, 7]],
+    'the right operand of `?:`, not taken' => ["\$g = \$a ?: fn () =>\n        1;", '1, null', [3, 4, 7]],
+    'the right operand of `??`, taken' => ["\$g = \$a ?? fn () =>\n        1;", 'null, null', [3, 4, 5, 7]],
+    'the right operand of `??`, not taken' => ["\$g = \$a ?? fn () =>\n        1;", '0, null', [3, 4, 7]],
+    'an array in the right operand of `??`' => ["\$g = \$a ?? [1, fn () =>\n        1];", 'null, null', [3, 4, 5, 7]],
+    'the last operand of a ternary' => ["\$g = \$a ? 1 : fn () =>\n        1;", '0, null', [3, 4, 5, 7]],
+    'the right operand of `&&`' => ["\$g = \$a && fn () =>\n        1;", '1, null', [3, 4, 5, 7]],
+    'the right operand of `&&`, not taken' => ["\$g = \$a && fn () =>\n        1;", '0, null', [3, 4, 7]],
+    'an arm of a match' => ["\$g = match (\$a) {\n        1 => fn () =>\n            1,\n        default => 2,\n    };", '1, null', [3, 4, 5, 6, 10]],
+]);
+
+it('counts the line where an arrow function passed to a call in a static initializer ends the first time the statement runs, where PHP binds the value', function (string $statement, array $probe): void {
+    // php -p: `BIND_STATIC` on the line of the token after the function, past `BIND_INIT_STATIC_OR_JMP`, which jumps over it after the first time.
+    [, $probes] = instrumentCode("<?php\nfunction f(array \$l) {\n    {$statement}\n}\n");
+
+    expect(array_values(array_filter($probes, static fn (Probe $found): bool => ! $found->isBranch && $found->extraLines !== [])))->toEqual($probe);
+})->with([
+    'the initializer of the first variable' => ["static \$m = array_filter(\$l, fn (\$v) =>\n        \$v);", [new Probe(3, false, 'f', 3, 3, [4])]],
+    'the initializer of a later variable' => ["static \$p = 1, \$m = array_filter(\$l, fn (\$v) =>\n        \$v);", [new Probe(3, false, 'f', 3, 3, [4])]],
+    'an initializer whose code starts past the variable' => ["static \$m =\n        array_filter(\$l, fn (\$v) =>\n        \$v);", [new Probe(4, false, 'f', 4, 4, [5])]],
+    'an initializer that ends on the line of the variable' => ["static \$m = array_filter(\$l, fn (\$v) => \$v);", []],
+]);
+
+it('takes a function of PHP called by an unqualified name in a namespace as one without a frame, which PHP calls so when the namespace has no function of that name', function (string $statement, array $lines): void {
+    // php -p: `JMP_FRAMELESS` to `FRAMELESS_ICALL` on the line of the call, past the call by the name in the namespace, whose sends on the
+    // line of the token after the arrow function never run; any other function goes by that name (`INIT_NS_FCALL_BY_NAME`, `SEND_VAL_EX`).
+    [, $probes] = instrumentCode("<?php\nnamespace App;\nfunction f(array \$l) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'the value sent' => ["\$c = in_array(1, \\array_filter(\$l, fn (\$v) =>\n        \$v));", []],
+    'the arrow function passed' => ["\$c = in_array(fn (\$v) =>\n        \$v, []);", []],
+    'a function of PHP PHP calls with a frame' => ["\$c = array_filter(\$l, fn (\$v) =>\n        \$v);", [5]],
+    'more arguments than PHP calls it without a frame with' => ["\$c = in_array(1, \\array_filter(\$l, fn (\$v) =>\n        \$v), true, 4);", [5]],
+    'a function of the user' => ["\$c = userFunction(fn (\$v) =>\n        \$v);", [5]],
+]);
+
+it('counts the line where an arrow function passed to a static method ends where PHP does not know the method while compiling', function (): void {
+    // php -p: `SEND_VAL`, which PCOV skips, to a public method of a class PHP bound before the call, of its own or at the top of the file,
+    // with those it inherits, and to a method declared above in the class PHP compiles, by its name or by `self::` where PHP knows the
+    // class; `SEND_VAL_EX`, which counts, to `static::`, to `self::` in a closure or a trait, and to any other method or class: a class of
+    // another file the process has loaded too (PHP without opcache resolves it, a known limit).
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    class Base { public static function s($f) { return $f; } protected static function hidden($f) { return $f; } } interface Shape { public static function make($f); }
+    final class Known extends Base
+    {
+        public static function above($f) { return $f; }
+        private static function secret($f) { return $f; }
+        public function inside()
+        {
+            $a = self::above(fn ($v) =>
+                $v);
+            $b = self::secret(fn ($v) =>
+                $v);
+            $c = self::s(fn ($v) =>
+                $v);
+            $d = Known::above(fn ($v) =>
+                $v);
+            $e = static::above(fn ($v) =>
+                $v);
+            $g = function () {
+                $r = self::above(fn ($v) =>
+                    $v);
+            };
+            $h = Known::after(fn ($v) =>
+                $v);
+            $i = $v::above(fn ($v) =>
+                $v);
+            $j = Known::{'ab' . 'ove'}(fn ($v) =>
+                $v);
+            $k = Known::{$v}(fn ($v) =>
+                $v);
+        }
+        public static function after($f) { return $f; }
+    }
+    class Implementing implements Countable { public static function s($f) { return $f; } public function count(): int { return 0; } }
+    class Orphan extends LaterParent { public static function own($f) { return $f; } }
+    class OrphanChild extends Orphan { }
+    trait T
+    {
+        public static function a($f) { return $f; }
+        public function b()
+        {
+            $x = self::a(fn ($v) =>
+                $v);
+            $y = T::a(fn ($v) =>
+                $v);
+        }
+    }
+    function f()
+    {
+        $a = Known::above(fn ($v) =>
+            $v);
+        $b = Known::s(fn ($v) =>
+            $v);
+        $c = Base::hidden(fn ($v) =>
+            $v);
+        $d = \Closure::fromCallable(fn ($v) =>
+            $v);
+        $e = Implementing::s(fn ($v) =>
+            $v);
+        $g = Orphan::s(fn ($v) =>
+            $v);
+        $h = Later::s(fn ($v) =>
+            $v);
+        $i = OrphanChild::s(fn ($v) =>
+            $v);
+        $j = \ArrayObject::STD_PROP_LIST(fn ($v) =>
+            $v);
+        $k = Shape::make(fn ($v) =>
+            $v);
+        $l = \Pest\TestSuite::getInstance(fn ($v) =>
+            $v);
+        $m = Orphan::own(fn ($v) =>
+            $v);
+        $n = Known::{'AB' . 'OVE'}(fn ($v) =>
+            $v);
+        $o = new class {
+            public function m() { $r = Later::s(fn ($v) =>
+                $v); }
+        };
+    }
+    class LaterParent { public static function s($f) { return $f; } }
+    final class Later { public static function s($f) { return $f; } }
+    PHP);
+
+    $endLines = [];
+
+    foreach ($probes as $probe) {
+        if ($probe->extraLines !== [] || ! isset($endLines[$probe->line])) {
+            $endLines[$probe->line] = $probe->extraLines;
+        }
+    }
+
+    $statementLines = array_intersect_key($endLines, array_flip([9, 11, 13, 15, 17, 20, 23, 25, 27, 29, 42, 44, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74, 77]));
+    ksort($statementLines);
+
+    expect($statementLines)->toBe([
+        9 => [],
+        11 => [],
+        13 => [14],
+        15 => [],
+        17 => [18],
+        20 => [21],
+        23 => [24],
+        25 => [26],
+        27 => [],
+        29 => [30],
+        42 => [43],
+        44 => [],
+        50 => [],
+        52 => [],
+        54 => [55],
+        56 => [],
+        58 => [59],
+        60 => [61],
+        62 => [63],
+        64 => [65],
+        66 => [67],
+        68 => [],
+        70 => [71],
+        72 => [73],
+        74 => [],
+        77 => [78],
+    ]);
+});
+
+it('knows by `self::` in an anonymous class only the methods of that class, not those of the class it is declared in', function (): void {
+    // php -p: `SEND_VAL_EX`, which counts, on line 12 for a method of the class around the anonymous one; `SEND_VAL` on line 14 for one of its own,
+    // and on line 18 for one of the class around, past the anonymous one.
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    final class Outer
+    {
+        public static function above($f) { return $f; }
+        public function m()
+        {
+            $o = new class {
+                public static function own($f) { return $f; }
+                public function n()
+                {
+                    $a = self::above(fn ($v) =>
+                        $v);
+                    $b = self::own(fn ($v) =>
+                        $v);
+                }
+            };
+            $c = self::above(fn ($v) =>
+                $v);
+        }
+    }
+    PHP);
+
+    $endLines = [];
+
+    foreach ($probes as $probe) {
+        if (in_array($probe->line, [11, 13, 17], true)) {
+            $endLines[$probe->line] = $probe->extraLines;
+        }
+    }
+
+    ksort($endLines);
+
+    expect($endLines)->toBe([11 => [12], 13 => [], 17 => []]);
+});
+
+it('loads no class while it decides whether PHP knows a static method, which it tells of the classes the file declares and those of PHP alone', function (): void {
+    $requested = [];
+    $autoloader = static function (string $class) use (&$requested): void {
+        $requested[] = $class;
+    };
+    spl_autoload_register($autoloader);
+
+    try {
+        instrumentCode("<?php\nfunction f() {\n    \$a = Never\\Loaded::m(fn (\$v) =>\n        \$v);\n}\n");
+    } finally {
+        spl_autoload_unregister($autoloader);
+    }
+
+    expect($requested)->toBe([]);
+});
+
+it('takes a function a namespace imports by the name of a function of PHP as a function of the user, which PHP calls by that name with a frame', function (): void {
+    // php -p: `INIT_FCALL_BY_NAME string("Other\\in_array")` and `SEND_VAL_EX` on line 6, the line of the token after the arrow function.
+    [, $probes] = instrumentCode("<?php\nnamespace App;\nuse function Other\\in_array;\nfunction f(array \$l) {\n    \$c = in_array(fn (\$v) =>\n        \$v, []);\n}\n");
+
+    expect($probes[0]->extraLines)->toBe([6]);
+});
 
 it('gives a concatenation of literals the line of the token after it, where the parser folds it into a value', function (): void {
     // php -p: `QM_ASSIGN string("ab")` on the line of `)`, `CASE` there, `QM_ASSIGN string("xy")` and `BIND_STATIC` on the line of `:`.
@@ -676,6 +937,25 @@ it('gives a concatenation of literals the line of the token after it, where the 
         ->and($probes[4])->toEqual(new Probe(8, false, 'f', 7, 8))
         ->and($probes[6])->toEqual(new Probe(13, false, 'f', 13, 13))
         ->and($probes[7])->toEqual(new Probe(13, true, 'f', 11, 13));
+});
+
+it('counts none of the lines of a concatenation of literals, a value on the line of the token after it', function (string $body, string $arguments, array $expected): void {
+    // PCOV: no line of `'a'\n. 'b'` counts, the code that takes the value (`RETURN string("ab")`, `QM_ASSIGN`, `ECHO`) is on the line after it.
+    expect(linesRunByClosure('', $body, $arguments))->toBe($expected);
+})->with([
+    'the expression of an arrow function' => ["\$c = fn () => (\n        'a'\n        . 'b'\n    );\n    return \$c();", 'null, null', [3, 4, 7, 8, 10]],
+    'the right operand of `??` echoed' => ["ob_start();\n    echo \$a ?? 'a'\n        . 'b'\n    ;\n    ob_end_clean();", 'null, null', [3, 4, 5, 7, 8, 10]],
+    'the right operand of `??` an arrow function returns' => ["\$g = fn () => \$a ?? 'a'\n        . 'b'\n    ;\n    return \$g();", 'null, null', [3, 4, 6, 7, 9]],
+    'the right operand of `??` not taken' => ["\$g = fn () => \$a ?? 'a'\n        . 'b'\n    ;\n    return \$g();", '1, null', [3, 4, 6, 7, 9]],
+]);
+
+it('counts none of the lines inside each concatenation of literals an arrow function returns, past the first', function (): void {
+    // PCOV: `RETURN array(...)` on line 7, nothing on the lines of `. 'b'` and `. 'e'`, nor on those of 'a' and 'd'.
+    $lines = linesRunByClosure('', "\$c = fn () => [\n        'a'\n        . 'b'\n        . 'c',\n        'd'\n        . 'e'\n        . 'f',\n    ];\n    return \$c();", 'null, null');
+
+    expect($lines)->not->toContain(6)
+        ->and($lines)->not->toContain(9)
+        ->and($lines)->toContain(7);
 });
 
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
@@ -3340,30 +3620,30 @@ it('probes those lines right after the match where the code around it must stay 
     }
     function value(array $map, $a)
     {
-        {p51}static $first = [{a}{o53}match ($a) { {o55}1{c} => {o56}'one'{c}, default => {o57}'other'{c} }{c}{z54}, fn () => {o58}1{c}
-            ];
+        {p51}static $first = {o53}[{a}{o54}match ($a) { {o56}1{c} => {o57}'one'{c}, default => {o58}'other'{c} }{c}{z55}, fn () => {o59}1{c}
+            ]{c};
 
-        {p52}return {a}$map[{o59}match ($a) { {o61}1{c} => {o62}'one'{c}, default => {o63}'other'{c} }{c}][fn () => {o64}1{c}
-            ]{z60};
+        {p52}return {a}$map[{o60}match ($a) { {o62}1{c} => {o63}'one'{c}, default => {o64}'other'{c} }{c}][fn () => {o65}1{c}
+            ]{z61};
     }
-    {p5}$reference = @function &(array &$map) use ($a) { {p65} return  $map[{a}{o66}match ($a) { {o68}1{c} => {o69}'one'{c}, default => {o70}'other'{c} }{c}{z67}][fn () => {o71}1{c}
+    {p5}$reference = @function &(array &$map) use ($a) { {p66} return  $map[{a}{o67}match ($a) { {o69}1{c} => {o70}'one'{c}, default => {o71}'other'{c} }{c}{z68}][fn () => {o72}1{c}
         ]; };
-    {p6}$value = fn (array $map) => {o72}{a}$map[{o73}match ($a) { {o75}1{c} => {o76}'one'{c}, default => {o77}'other'{c} }{c}][fn () => {o78}1{c}
-        ]{z74}{c};
+    {p6}$value = fn (array $map) => {o73}{a}$map[{o74}match ($a) { {o76}1{c} => {o77}'one'{c}, default => {o78}'other'{c} }{c}][fn () => {o79}1{c}
+        ]{z75}{c};
     function generate($a)
     {
-        {p79}yield [{a}{o81}match ($a) { {o83}1{c} => {o84}'one'{c}, default => {o85}'other'{c} }{c}{z82}, fn () => {o86}1{c}
+        {p80}yield [{a}{o82}match ($a) { {o84}1{c} => {o85}'one'{c}, default => {o86}'other'{c} }{c}{z83}, fn () => {o87}1{c}
             ];
-        {p80}yield from [{a}{o87}match ($a) { {o89}1{c} => {o90}'one'{c}, default => {o91}'other'{c} }{c}{z88}, fn () => {o92}1{c}
+        {p81}yield from [{a}{o88}match ($a) { {o90}1{c} => {o91}'one'{c}, default => {o92}'other'{c} }{c}{z89}, fn () => {o93}1{c}
             ];
     }
-    {p7}echo {o93}match ($a) { {o95}1{c} => {o96}'one'{c}, default => {o97}'other'{c} }{c}, {a}implode('', ['x', fn () => {o98}1{c}
-        ]){z94};
-    {p8}echo 'x', {a}implode('', [{o99}match ($a) { {o101}1{c} => {o102}'one'{c}, default => {o103}'other'{c} }{c}, fn () => {o104}1{c}
-        ]){z100};
-    {p9}throw new Exception({a}{o105}match ($a) { {o107}1{c} => {o108}'one'{c}, default => {o109}'other'{c} }{c}{z106}, fn () => {o110}1{c}
+    {p7}echo {o94}match ($a) { {o96}1{c} => {o97}'one'{c}, default => {o98}'other'{c} }{c}, {a}implode('', ['x', fn () => {o99}1{c}
+        ]){z95};
+    {p8}echo 'x', {a}implode('', [{o100}match ($a) { {o102}1{c} => {o103}'one'{c}, default => {o104}'other'{c} }{c}, fn () => {o105}1{c}
+        ]){z101};
+    {p9}throw new Exception({a}{o106}match ($a) { {o108}1{c} => {o109}'one'{c}, default => {o110}'other'{c} }{c}{z107}, fn () => {o111}1{c}
         );
-    {p10}exit([{a}{o111}match ($a) { {o113}1{c} => {o114}'one'{c}, default => {o115}'other'{c} }{c}{z112}, fn () => {o116}1{c}
+    {p10}exit([{a}{o112}match ($a) { {o114}1{c} => {o115}'one'{c}, default => {o116}'other'{c} }{c}{z113}, fn () => {o117}1{c}
         ]);
     PHP . "\n"));
 });
@@ -5689,6 +5969,11 @@ it('counts a statement whose code starts with a match on a variable of the funct
     'a cast' => ['return (int) MATCH;', null],
     'a print' => ['print MATCH;', null],
     'a throw' => ['throw MATCH;', null],
+    'a yield' => ['yield MATCH;', null],
+    'a yield by a key that gives no code' => ["yield 'k' => MATCH;", null],
+    'a yield from' => ['yield from MATCH;', null],
+    'a yield by a key that gives code, which PHP compiles first' => ['yield f($x, $x) => MATCH;', 3],
+    'a yield without a value' => ['yield;', 3],
     'the condition of a ternary' => ["return MATCH ? 'yes' : 'no';", null],
     'the left operand of an operation' => ['return MATCH === true;', null],
     'the right operand of an operation on a variable' => ['return $x . MATCH;', null],
@@ -5898,4 +6183,106 @@ it('gives the null outcome of a `?->` that ends a call before another argument t
     [, $probes] = instrumentCode("<?php\nreturn var_export(\$c\n    ?->m(),\n    true);\n");
 
     expect($probes)->toContainEqual(new Probe(null, false, '{main}', 2, 3, [3]));
+});
+
+it('counts the line of the condition of an if or an elseif that gives no code there when its body runs to its end, where PHP jumps over what follows', function (): void {
+    // PCOV, php-code-coverage 11, pick(0, null): 4:1 5:1 6:-1 7:1 9:1 11:-1 14:1, the `JMP` over the else on line 4 past
+    // `$label = 'yes'`; pick2(0, null): 18:1 20:1 21:1 22:-1 23:1 25:1 27:-1 30:1, the `JMP` on line 20.
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    function sondaJumpOverElsePick(int $n, ?int $max): string
+    {
+        if (match ($n) {
+            0 => true,
+            $max ?? -1 => true,
+            default => false,
+        }) {
+            $label = 'yes';
+        } else {
+            $label = 'no';
+        }
+
+        return $label;
+    }
+    function sondaJumpOverElsePick2(int $n, ?int $max): string
+    {
+        if ($n > 100) {
+            return 'big';
+        } elseif (match ($n) {
+            0 => true,
+            $max ?? -1 => true,
+            default => false,
+        }) {
+            $label = 'yes';
+        } else {
+            $label = 'no';
+        }
+
+        return $label;
+    }
+    PHP . "\n");
+    runInstrumented($code);
+
+    Hits::$current['t'] = [];
+    sondaJumpOverElsePick(0, null);
+    sondaJumpOverElsePick2(0, null);
+
+    expect(hitLinesOf($probes))->toBe([4, 5, 7, 9, 14, 18, 20, 21, 23, 25, 30])
+        ->and($probes)->toContainEqual(new Probe(4, false, 'sondaJumpOverElsePick', 4, 4));
+
+    Hits::$current['t'] = [];
+    sondaJumpOverElsePick(3, null);
+
+    expect(hitLinesOf($probes))->toBe([4, 5, 6, 7, 11, 14]);
+});
+
+it('counts the jump over what follows an if whose condition gives no code on its line on the line PHP gives the condition, in every syntax of the body', function (string $code, array $lines): void {
+    // PCOV: `JMP` at the end of the body on the line of the subject of the match, or of the operand of the operator before it.
+    $matches = [
+        'M0' => "match (\$n) {\n    0 => true,\n    default => false,\n}",
+        'M1' => "match (\$n) {\n    1 => true,\n    default => false,\n}",
+        'MI' => "match (\$n) {\n    1 => 0,\n    default => 1,\n}",
+    ];
+    $source = "<?php\n\$n = 0;\n\$l = [];\n" . strtr($code, $matches) . "\nreturn \$l;\n";
+    [$instrumented, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+    ob_start();
+    $result = runInstrumented($instrumented);
+    $output = ob_get_clean();
+    ob_start();
+
+    expect(hitLinesOf($probes))->toBe($lines)
+        ->and($result)->toBe(eval('?>' . $source))
+        ->and($output)->toBe(ob_get_clean());
+})->with([
+    'braced' => ["if (M0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+    'braced, the body ending with HTML' => ["if (M0) {\n    ?>a<?php\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+    'braced, the body leaving before its end' => ["if (M0) {\n    \$l[] = 1;\n    return \$l;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 8, 9]],
+    'braced and empty' => ["if (M0) {\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 11]],
+    'alternative' => ["if (M0):\n    \$l[] = 1;\nelse:\n    \$l[] = 2;\nendif;", [2, 3, 4, 5, 6, 8, 12]],
+    'alternative and empty' => ["if (M0):\nelse:\n    \$l[] = 2;\nendif;", [2, 3, 4, 5, 6, 11]],
+    'alternative, the body ending with HTML' => ["if (M0): ?>\na\n<?php else: ?>\nb\n<?php endif;", [2, 3, 4, 5, 6, 8, 12]],
+    'unbraced' => ["if (M0) \$l[] = 1;\nelse \$l[] = 2;", [2, 3, 4, 5, 6, 7, 9]],
+    'unbraced, a loop with braces' => ["if (M0) while (\$n < 2) { \$n++; }\nelse \$l[] = 2;", [2, 3, 4, 5, 6, 7, 9]],
+    'an elseif' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (M0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 10, 14]],
+    'an elseif after it, without an else' => ["if (M0) {\n    \$l[] = 1;\n} elseif (\$n < 0) {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+    'an elseif followed by another' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (M0) {\n    \$l[] = 1;\n} elseif (\$n < 0) {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 10, 14]],
+    'the subject on a line of its own' => ["if (match (\n    \$n\n) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 10, 14]],
+    'a negation on a line of its own' => ["if (!\n    M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a bitwise negation on a line of its own' => ["if (~\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a minus on a line of its own' => ["if (-\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a plus on a line of its own' => ["if (+\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a cast on a line of its own' => ["if ((bool)\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'an operation' => ["if (match (\n    \$n\n) {\n    0 => true,\n    default => false,\n} && \$l === []) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 9, 10, 14]],
+    'a ternary' => ["if (match (\n    \$n\n) {\n    0 => true,\n    default => false,\n} ? 1 : 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 9, 10, 14]],
+    'the else taken' => ["if (M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10, 12]],
+    'no else' => ["if (M0) {\n    \$l[] = 1;\n}", [2, 3, 5, 6, 8, 10]],
+    'a condition with code on its line' => ["if (match (\$n + 0) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+]);
+
+it('puts no probe at the end of an empty body without braces, which has no room for one', function (): void {
+    [$code, $probes] = instrumentCode("<?php\nif (match (\$n) {\n    0 => true,\n    default => false,\n}) ; else \$l[] = 2;\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->not->toContain(2)
+        ->and($code)->toContain('}))) ; else {');
 });

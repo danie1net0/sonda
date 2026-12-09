@@ -93,6 +93,19 @@ The limits found so far; an issue is welcome for any other.
   to a class declared further down the file (`function find(): Order` over `function find(): Model`):
   the conditions that name its constants are compared on their own lines, and Sonda, which takes
   the class as bound, shows them uncovered.
+- **An arrow function passed to a static method of a class of another file.** Where an arrow
+  function passed to a call ends on a line of its own, PHP sends it on that line, and whether that
+  line counts depends on what PHP knows while compiling the call: a method it knows takes the
+  function by an opcode PCOV skips, any other by one it counts. Sonda reads the file alone: it
+  knows the public static methods of PHP's own classes, of a class declared above at the top of
+  the file that PHP binds while compiling it (no interface, no trait, a parent it knows), and the
+  methods declared above in the class the call is in. A class of another file that the run has
+  already loaded when PHP compiles the file is known to PHP and not to Sonda, which counts that
+  line where PCOV finds nothing to count (`Helper::each($items, fn ($item) =>` with `Helper` in
+  another file). The same goes for a function of the user from another file. And in a namespace,
+  a function of PHP that PHP calls without a frame (`in_array`, `implode`...) by its unqualified
+  name runs as the function of the namespace when the namespace declares one of that name: Sonda
+  takes the call as the one of PHP.
 - **The line of a warning in the condition that ends a run of folded cases.** PHP folds the
   conditions of a `switch` or a `match` from the first one on while it looks for a jump table, and
   of the first one it cannot fold whole, the parts it can (a constant, a read of a literal array).
