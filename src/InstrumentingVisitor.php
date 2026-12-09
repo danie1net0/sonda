@@ -3593,6 +3593,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof Cast, $expression instanceof Print_, $expression instanceof Throw_ => $this->leadingMatch($expression->expr),
             $expression instanceof Ternary => $this->leadingMatch($expression->cond),
             $expression instanceof BinaryOp => $this->leadingMatch($this->compilesToCode($expression->left) || $this->isShortCircuit($expression) ? $expression->left : $expression->right),
+            $expression instanceof Yield_ && $expression->value instanceof Expr && ! $this->givesKeyCode($expression) => $this->leadingMatch($expression->value),
+            $expression instanceof YieldFrom => $this->leadingMatch($expression->expr),
             default => null,
         };
     }
