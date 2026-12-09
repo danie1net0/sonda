@@ -2373,14 +2373,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Code that goes right after a statement. A `?>` that ends the statement in place of a `;` leaves
-     * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one.
+     * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one. But
+     * where a `<?php` follows right away, the code goes after it, the `?>` still ending the statement:
+     * the `?>` would otherwise end one more, empty, before an `else`, an `elseif` or the `while` of a
+     * `do` the code closes the body for (`if ($a) echo 1 ?><?php else`), which PHP then refuses.
      */
     private function closeAfter(Node $statement, string $text, string $semicolon): void
     {
-        $last = $this->tokens[$statement->getEndTokenPos()];
+        $end = $statement->getEndTokenPos();
+        $last = $this->tokens[$end];
 
         if ($last->id !== T_CLOSE_TAG) {
             $this->close($statement->getEndFilePos() + 1, $text);
+
+            return;
+        }
+
+        $next = $this->tokens[$end + 1];
+
+        if ($next->id === T_OPEN_TAG) {
+            $this->close($next->pos + strlen($next->text), $text);
 
             return;
         }

@@ -4651,12 +4651,30 @@ it('gives a braced if that ends after the endif of its last statement an else of
     ],
 ]);
 
-it('writes the ; that a closing tag stood for before the braces and the else it closes', function (): void {
+it('writes the ; that a closing tag stood for before the braces and the else it closes, or the braces after the <?php that follows it', function (): void {
     [$code, $probes] = instrumentCode("<?php if (\$a) echo 1 ?>\n<?php if (\$b) ?>\n", strict: true);
 
-    expect($code)->toBe(expected("<?php {p0}if (\$a) { {p2}echo 1 ; } else { {p3} }?>\n<?php {p1}if (\$b) ; else { {p4} }?>\n"))
+    expect($code)->toBe(expected("<?php {p0}if (\$a) { {p2}echo 1 ?>\n<?php  } else { {p3} }{p1}if (\$b) ; else { {p4} }?>\n"))
         ->and(branchLinesOf($probes))->toBe([1, 2]);
 });
+
+it('closes an unbraced body a closing tag ends after the <?php that follows it, before the else, elseif or while it is closed for', function (string $source, string $output): void {
+    foreach ([[false, false], [true, false], [false, true], [true, true]] as [$strict, $fast]) {
+        [$code] = instrumentCode($source, $strict, $fast);
+
+        expect(outputOfInstrumented($code))->toBe($output, $code);
+    }
+})->with([
+    'an else' => ["<?php \$a = 0; if (\$a) echo 1 ?><?php else echo 2 ?><?php\necho 'e';", '2e'],
+    'an elseif' => ["<?php \$a = 0; if (\$a) echo 1 ?>\n<?php elseif (! \$a) echo 2 ?>\n<?php else echo 3 ?>\n<?php echo 'e';", '2e'],
+    'a nested if' => ["<?php \$a = 0; if (\$a) if (\$a) echo 1 ?><?php else echo 2 ?><?php else echo 3 ?><?php echo 'e';", '3e'],
+    'a loop' => ["<?php \$a = 1; if (\$a) foreach ([1, 2] as \$item) echo \$item ?><?php else echo 3 ?><?php echo 'e';", '12e'],
+    'a declare' => ["<?php \$a = 1; if (\$a) declare(ticks=1) echo 1 ?><?php else echo 2 ?><?php echo 'e';", '1e'],
+    'a do' => ["<?php \$a = 2; do echo \$a ?><?php while (--\$a); echo 'e';", '21e'],
+    'a match condition' => ["<?php \$a = 0; if (match (\$a) {\n    0 => true,\n    default => false,\n}) echo 1 ?><?php else echo 2 ?><?php echo 'e';", '1e'],
+    'HTML after it' => ["<?php \$a = 0; if (\$a) echo 1 ?>\n<p>x</p>\n<?php echo 'e';", "<p>x</p>\ne"],
+    'the end of the file after it' => ["<?php \$a = 1; if (\$a) echo 1 ?><?php", '1'],
+]);
 
 it('closes an unbraced body before the probe of the next statement', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
