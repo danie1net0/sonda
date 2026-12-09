@@ -667,6 +667,16 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
 ]);
 
+it('gives a concatenation of literals the line of the token after it, where the parser folds it into a value', function (): void {
+    // php -p: `QM_ASSIGN string("ab")` on the line of `)`, `CASE` there, `QM_ASSIGN string("xy")` and `BIND_STATIC` on the line of `:`.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x) {\n    \$d = \$x ?: ('a'\n        . 'b'\n    );\n    switch (\$x) {\n        case ('a'\n            . 'b'):\n            break;\n    }\n    static \$e = g() ?? (true\n        ? 'x' . 'y'\n        : 'z');\n}\n");
+
+    expect($probes[3])->toEqual(new Probe(5, true, 'f', 3, 4))
+        ->and($probes[4])->toEqual(new Probe(8, false, 'f', 7, 8))
+        ->and($probes[6])->toEqual(new Probe(13, false, 'f', 13, 13))
+        ->and($probes[7])->toEqual(new Probe(13, true, 'f', 11, 13));
+});
+
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php

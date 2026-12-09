@@ -2728,9 +2728,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $node instanceof String_ && in_array($node->getAttribute('kind'), [String_::KIND_HEREDOC, String_::KIND_NOWDOC], true);
     }
 
-    /** The line PHP gives the value of a node that starts with it: past the label of a heredoc or a nowdoc. */
+    /**
+     * The line PHP gives the value of a node that starts with it: past the label of a heredoc or a
+     * nowdoc; for a concatenation of literals, which the parser folds into a value as it reads the
+     * token after it, the line of that token (`QM_ASSIGN string("ab")` on the line of `)` for `$x ?:
+     * ('a'\n. 'b'\n)`, `CASE` there for `case ('a'\n. 'b'\n):`).
+     */
     private function valueLine(Node $node): int
     {
+        if ($node instanceof Concat && $this->conditionFolding()->isLiteral($node)) {
+            return $this->tokens[$this->nextSignificantToken($node->getEndTokenPos())]->line;
+        }
+
         return $node->getStartLine() + ($this->isDocString($node) ? 1 : 0);
     }
 
@@ -2912,6 +2921,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
             $expression instanceof PreInc, $expression instanceof PreDec, $expression instanceof PostInc, $expression instanceof PostDec,
             $expression instanceof NullsafePropertyFetch, $expression instanceof NullsafeMethodCall => $this->compiledLine($expression->var),
+            $expression instanceof Concat && $this->conditionFolding()->isLiteral($expression) => $this->valueLine($expression),
             $expression instanceof BinaryOp => $this->operationLine($expression),
             $expression instanceof Ternary => $this->compiledLine($expression->cond),
             $expression instanceof Assign, $expression instanceof AssignOp => $this->assignmentLine($expression),

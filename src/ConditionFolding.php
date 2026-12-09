@@ -31,8 +31,8 @@ use function class_exists, is_numeric, preg_match, str_starts_with;
  *
  * A folded condition is compared on the line of the switch or the match, and its own lines have no
  * code, unless it comes down to a literal, a number, a string or a concatenation of them, which the
- * parser of PHP gives with its own line: a literal condition, or the operand a constant ternary or
- * `??` picks, when that is a literal.
+ * parser of PHP gives a line of its own, that of the token after it for a concatenation: a literal
+ * condition, or the operand a constant ternary or `??` picks, when that is a literal.
  *
  * PHP folds what the evaluator of php-parser does, but a read of an element it does not know (see
  * checkElements), with the casts from PHP 8.5 on but to an object (not of a float or an array to a
@@ -242,7 +242,8 @@ final readonly class ConditionFolding
      * PHP_INT_MAX`). Only through what PHP folds the parts of (FOLDED_THROUGH): the last operand of
      * an operation, the last operand of a ternary or the one a constant condition picks, the key of
      * a read, the name of a property or, by its name, what it is read from, the operand of the
-     * others. A literal keeps its own line (see isLiteral).
+     * others. A literal keeps its own line (see isLiteral), and so does a constant ternary or `??`
+     * that comes down to one (see foldedLiteral).
      */
     public function endsWithFoldedPart(Expr $condition): bool
     {
@@ -252,7 +253,7 @@ final readonly class ConditionFolding
             return false;
         }
 
-        return $this->foldsToNewValue($part) || $this->endsWithFoldedPart($part);
+        return ($this->foldsToNewValue($part) && ! $this->foldedLiteral($part) instanceof Expr) || $this->endsWithFoldedPart($part);
     }
 
     /**
@@ -282,7 +283,11 @@ final readonly class ConditionFolding
         return $offsets;
     }
 
-    /** A number or a string as written, or a concatenation of them: the parser gives PHP its value, on its own line. */
+    /**
+     * A number or a string as written, or a concatenation of them: the parser gives PHP its value, on
+     * a line of its own, that of the token after it for a concatenation, which it folds as it reads
+     * that token.
+     */
     public function isLiteral(Expr $expression): bool
     {
         if ($expression instanceof Concat) {
