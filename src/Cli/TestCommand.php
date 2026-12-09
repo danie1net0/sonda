@@ -278,7 +278,9 @@ final readonly class TestCommand
      * anything (see TestMap::learnsFrom()). A run that passed with no arguments for the runner but the
      * configuration may still have run only some of the tests, which is said: it starts no map. Nor
      * does one that passed with other arguments for the runner, which may have narrowed it: when
-     * nothing else kept it from starting the map, that is said too. A map that cannot be read or saved
+     * nothing else kept it from starting the map, that is said too. Only a run of the whole suite
+     * that passed gives the map the fingerprint of the configuration as it is now (see
+     * TestMap::withFingerprint()), which a later `--affected` holds it to. A map that cannot be read or saved
      * costs only the speed of the next `--affected`, which then runs the whole suite: the coverage of
      * this run still holds, so it is a warning and the command goes on.
      *
@@ -297,11 +299,15 @@ final readonly class TestCommand
                 return;
             }
 
-            if (! $testMap->learnsFrom($passed && $this->runsWholeSuite($options, $projectRoot))) {
+            $wholeSuite = $passed && $this->runsWholeSuite($options, $projectRoot);
+
+            if (! $testMap->learnsFrom($wholeSuite)) {
                 return;
             }
 
-            $testMap->updatedWith($run, $testFiles)->save($mapPath, $projectRoot, $configuration->path);
+            $updated = $testMap->updatedWith($run, $testFiles);
+            // Only a run of the whole suite that passed taught the map under the configuration as it is now.
+            ($wholeSuite ? $updated->withFingerprint(TestMap::fingerprint($configuration->path)) : $updated)->save($mapPath, $projectRoot, $configuration->path);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
@@ -758,7 +764,7 @@ final readonly class TestCommand
         $architecture = array_filter(TestFiles::in($configuration->archTestPaths), TestFiles::declaresTests(...));
         $testMap = TestMap::load($mapPath, $projectRoot, $configuration->path)->withUnseen($architecture);
         $changes = $this->changedPaths($options, $selection, $mapPath, $projectRoot);
-        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), TestFiles::in($configuration->defaultTestPaths), $projectRoot);
+        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), TestFiles::in($configuration->defaultTestPaths), $projectRoot, $configuration->path);
 
         if ($affected->tests === null) {
             // A filter or a group still narrows the run: only the whole project is measured.

@@ -14,7 +14,8 @@ use Sonda\Filesystem;
  * (an abstract class, a trait), and never one the whole suite does not run. The test files the whole
  * suite runs, as PHPUnit's own file iterator lists them (see TestFiles::in()), are those the map
  * knows and the only ones handed to the runner. Whatever the map cannot answer for runs the whole
- * suite: a test file the whole suite runs that declares tests and did not change, which no run that
+ * suite: a configuration changed since the last run of its whole suite that passed taught the map,
+ * git-ignored perhaps, so that no change lists it, a test file the whole suite runs that declares tests and did not change, which no run that
  * taught the map ran (added since by a commit, or under a phpVersion the PHP of those runs did not
  * meet), whose tests a change may affect unknown to it, a source file whose code ran outside the tests, one no test is known to run (new, or never
  * run), one a known test of which is gone or no longer among those the whole suite runs (its new
@@ -42,11 +43,16 @@ final readonly class AffectedTests
      * @param list<string> $changed     every changed path, deleted ones included, as real paths
      * @param list<string> $sourceFiles every source file of the project
      * @param list<string> $testFiles   the test files the whole suite runs (see TestFiles::in())
+     * @param string       $configuration the path of the configuration whose map it is
      */
-    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testFiles, string $projectRoot): self
+    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testFiles, string $projectRoot, string $configuration): self
     {
         if ($map->sources === []) {
             return new self(null, 'this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it');
+        }
+
+        if ($map->fingerprint !== TestMap::fingerprint($configuration)) {
+            return new self(null, Filesystem::relative($configuration, $projectRoot) . ' changed since a run of its whole suite that passed last taught the test map');
         }
 
         $isSource = array_flip($sourceFiles);

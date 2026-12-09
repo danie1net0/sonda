@@ -13,7 +13,8 @@ use function dirname, in_array;
 /**
  * Which source files the tests of each test file ran, and which they only loaded, kept between
  * runs, with the source files whose code ran outside any test and the test files each test file
- * depends on: what tells the tests a change affects. A run of the whole suite that passes starts
+ * depends on, and the fingerprint of the configuration whose whole suite last taught it: what tells
+ * the tests a change affects. A run of the whole suite that passes starts
  * it, and each run that instruments the whole project adds what the test files it ran ran, loaded
  * and depend on, and what ran outside them, and the test files whose dependencies it cannot see. It
  * knows only the test files the whole suite runs (see TestFiles::in()), the same ones `--affected`
@@ -33,9 +34,9 @@ final readonly class TestMap
      * does not run, and left out a test file that another extends when it is reached through a
      * symbolic link or a pattern of the suite; those of format 5, no test file whose dependencies the
      * map cannot see; those of format 6 kept a single map that the runs of every configuration taught
-     * and pruned.
+     * and pruned; those of format 7, no fingerprint of the configuration.
      */
-    private const int FORMAT = 7;
+    private const int FORMAT = 8;
 
     /**
      * @param array<string, list<string>> $sources test file => source files its tests ran code of, sorted
@@ -43,9 +44,20 @@ final readonly class TestMap
      * @param list<string>                $ranOutside source files whose code ran outside any test (see Hits::ranOutsideTests()), sorted
      * @param array<string, list<string>> $dependencies test file => the other test files of the whole suite it depends on (see TestRecords::$dependencies), sorted
      * @param list<string>                $unseen       test files the map cannot see what they depend on, which `--affected` always runs: one of their tests inspects the code instead of running it (see TestRecords::$inspecting), or hit no probe at all, sorted
+     * @param string                      $fingerprint  that of the configuration as it was when the last run of its whole suite that passed taught the map (see fingerprint()), empty before any: a configuration changed since, git-ignored perhaps and so no change `--changed` lists, may run other tests or run them otherwise
      */
-    public function __construct(public array $sources = [], public array $loaded = [], public array $ranOutside = [], public array $dependencies = [], public array $unseen = [])
+    public function __construct(public array $sources = [], public array $loaded = [], public array $ranOutside = [], public array $dependencies = [], public array $unseen = [], public string $fingerprint = '')
     {
+    }
+
+    /**
+     * What tells a configuration from the same one changed: a hash of its contents.
+     *
+     * @throws RuntimeException when it cannot be read
+     */
+    public static function fingerprint(string $configuration): string
+    {
+        return sha1(Filesystem::read($configuration));
     }
 
     /**
@@ -79,6 +91,7 @@ final readonly class TestMap
         $map['ranOutside'] = $relative->ranOutside;
         $map['dependencies'] = $relative->dependencies;
         $map['unseen'] = $relative->unseen;
+        $map['fingerprint'] = $this->fingerprint;
         $configurations = self::configurations($path);
         $configurations[self::key($configuration, $projectRoot)] = $map;
         $saved = [];
@@ -168,7 +181,17 @@ final readonly class TestMap
         $unseen = array_keys(array_intersect_key(array_flip([...$this->unseen, ...$unseen]), $inWholeSuite));
         sort($unseen);
 
-        return new self($this->kept($this->merged($this->sources, $ran), $inWholeSuite), $this->kept($this->merged($this->loaded, $loaded), $inWholeSuite), $ranOutside, $this->kept($dependencies, $inWholeSuite), $unseen);
+        return new self($this->kept($this->merged($this->sources, $ran), $inWholeSuite), $this->kept($this->merged($this->loaded, $loaded), $inWholeSuite), $ranOutside, $this->kept($dependencies, $inWholeSuite), $unseen, $this->fingerprint);
+    }
+
+    /**
+     * The map as a run of the whole suite of the configuration that passed leaves it: taught under
+     * the configuration with this fingerprint (see fingerprint()). Any other run keeps the
+     * fingerprint of before: it may have run only some of the tests.
+     */
+    public function withFingerprint(string $fingerprint): self
+    {
+        return new self($this->sources, $this->loaded, $this->ranOutside, $this->dependencies, $this->unseen, $fingerprint);
     }
 
     /**
@@ -182,7 +205,7 @@ final readonly class TestMap
         $unseen = array_unique([...$this->unseen, ...$testFiles]);
         sort($unseen);
 
-        return new self($this->sources, $this->loaded, $this->ranOutside, $this->dependencies, $unseen);
+        return new self($this->sources, $this->loaded, $this->ranOutside, $this->dependencies, $unseen, $this->fingerprint);
     }
 
     /**
@@ -278,12 +301,13 @@ final readonly class TestMap
         $ranOutside = self::validatedPaths($read['ranOutside'] ?? null);
         $dependencies = self::validatedSources($read['dependencies'] ?? null);
         $unseen = self::validatedPaths($read['unseen'] ?? null);
+        $fingerprint = $read['fingerprint'] ?? null;
 
-        if ($sources === null || $loaded === null || $ranOutside === null || $dependencies === null || $unseen === null) {
+        if ($sources === null || $loaded === null || $ranOutside === null || $dependencies === null || $unseen === null || ! is_string($fingerprint)) {
             return new self();
         }
 
-        return new self($sources, $loaded, $ranOutside, $dependencies, $unseen);
+        return new self($sources, $loaded, $ranOutside, $dependencies, $unseen, $fingerprint);
     }
 
     /**
@@ -395,7 +419,7 @@ final readonly class TestMap
     /** @param Closure(string): string $move what becomes of each path */
     private function mapped(Closure $move): self
     {
-        return new self($this->moved($this->sources, $move), $this->moved($this->loaded, $move), array_map($move, $this->ranOutside), $this->moved($this->dependencies, $move), array_map($move, $this->unseen));
+        return new self($this->moved($this->sources, $move), $this->moved($this->loaded, $move), array_map($move, $this->ranOutside), $this->moved($this->dependencies, $move), array_map($move, $this->unseen), $this->fingerprint);
     }
 
     /**
