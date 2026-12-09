@@ -199,6 +199,21 @@ it('keeps an abbreviation whose value is inline, which goes with it whatever the
     expect(TestSelection::of(['--filt=Short', 'tests/Unit']))->toEqual(new TestSelection(['--filt=Short'], ['tests/Unit']));
 });
 
+it('refuses an abbreviation of an option whose value Sonda reads, inline too, which the runner expands and Sonda would miss', function (string $abbreviation, string $expansions): void {
+    expect(fn (): TestSelection => TestSelection::of(['--no-progress', $abbreviation . '=Unit', 'tests/Unit']))
+        ->toThrow(InvalidArgumentException::class, "The option {$abbreviation} may stand for {$expansions}, whose value Sonda reads before the runner does: write the option in full.");
+})->with([
+    ['--testsu', '--testsuite'],
+    ['--exclude-t', '--exclude-testsuite'],
+    ['--test-suf', '--test-suffix'],
+    ['--test', '--testsuite or --test-suffix'],
+    ['--exclude-', '--exclude-testsuite'],
+]);
+
+it('keeps an inline option that is no abbreviation of one whose value Sonda reads', function (string $argument): void {
+    expect(TestSelection::of([$argument, 'tests/Unit']))->toEqual(new TestSelection([$argument], ['tests/Unit']));
+})->with(['--test-suffix=Spec.php', '--testsuites=Unit', '--exclude-group=slow', '--=Unit', '-=Unit']);
+
 /** @return Generator<string, array{string}> */
 function runnerFlags(): Generator
 {

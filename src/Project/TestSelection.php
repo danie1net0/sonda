@@ -6,7 +6,7 @@ namespace Sonda\Project;
 
 use InvalidArgumentException;
 
-use function implode, in_array, str_contains, str_starts_with, substr;
+use function implode, in_array, preg_match, str_contains, str_starts_with, substr;
 
 /** The test paths among the arguments handed to the runner, apart from its options and its configuration file. */
 final readonly class TestSelection
@@ -53,6 +53,15 @@ final readonly class TestSelection
      * @var list<string>
      */
     private const array FLAGS_LIKE_ABBREVIATIONS = ['--coverage', '--list-tests', '--random-order', '--testdox'];
+
+    /**
+     * Options whose value Sonda reads itself: the suite filters, which make `--affected` stand aside,
+     * and `--test-suffix`, which the configuration generated for several paths takes. PHPUnit and
+     * Pest expand an abbreviation of them inline too (`--testsu=Unit`), which Sonda would miss.
+     *
+     * @var list<string>
+     */
+    private const array READ_BY_SONDA = [...self::SUITE_FILTERS, '--test-suffix'];
 
     /**
      * The suffixes of the test files PHPUnit looks for in a directory of its command line when
@@ -119,6 +128,7 @@ final readonly class TestSelection
                 continue;
             }
 
+            self::refuseInlineAbbreviation($argument);
             self::refuseAbbreviation($argument);
             $options[] = $argument;
 
@@ -187,7 +197,7 @@ final readonly class TestSelection
      * An abbreviation of a long option whose value comes apart, as `--filt Short`, stops the command:
      * PHPUnit and Pest expand it, and would read the next argument as its value, which Sonda would
      * take for a test path. ParaTest expands none. Inline, as `--filt=Short`, the value goes with
-     * the option whatever it stands for.
+     * the option whatever it stands for (see refuseInlineAbbreviation()).
      */
     private static function refuseAbbreviation(string $argument): void
     {
@@ -202,6 +212,27 @@ final readonly class TestSelection
         }
 
         throw new InvalidArgumentException("The option {$argument} may stand for " . implode(' or ', $expansions) . ', whose value Sonda must tell apart from the test paths: write the option in full.');
+    }
+
+    /**
+     * An abbreviation of an option whose value Sonda reads, with its value inline, as `--testsu=Unit`,
+     * stops the command: PHPUnit and Pest expand it, and Sonda would miss the option, running other
+     * tests than those it asks for. An empty name, as in `--=Unit`, abbreviates nothing.
+     */
+    private static function refuseInlineAbbreviation(string $argument): void
+    {
+        if (preg_match('/^(--[^=]+)=/', $argument, $parts) !== 1) {
+            return;
+        }
+
+        $option = $parts[1];
+        $expansions = array_filter(self::READ_BY_SONDA, static fn (string $full): bool => $full !== $option && str_starts_with($full, $option));
+
+        if ($expansions === []) {
+            return;
+        }
+
+        throw new InvalidArgumentException("The option {$option} may stand for " . implode(' or ', $expansions) . ', whose value Sonda reads before the runner does: write the option in full.');
     }
 
     /** @return array{non-empty-string, int} */

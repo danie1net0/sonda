@@ -266,6 +266,14 @@ it('refuses before running anything an abbreviation the runner would expand, tak
         ->and($runner->calls)->toBe(0);
 });
 
+it('refuses before running anything an inline abbreviation of a suite filter, which --affected would miss and run tests of another suite', function (): void {
+    $runner = new FakeRunner();
+
+    expect(fn (): array => runTestCommand($runner, fakeProject(), TestOptions::parse(['--files=app/Providers/AppServiceProvider.php', '--affected', '--testsu=Integration']), TemporaryDirectory::create()))
+        ->toThrow(InvalidArgumentException::class, 'The option --testsu may stand for --testsuite, whose value Sonda reads before the runner does: write the option in full.')
+        ->and($runner->calls)->toBe(0);
+});
+
 it('reads the configuration as the runner does when -c is the value of another option', function (): void {
     $root = fakeProject();
     file_put_contents($root . '/phpunit.ci.xml', '<phpunit><source><include><directory>app/Providers</directory></include></source></phpunit>');

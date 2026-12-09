@@ -61,7 +61,9 @@ Everything after `--` goes to the runner too, even what looks like an option of 
 PHPUnit takes an abbreviation of its options (`--boot=x` for `--bootstrap=x`), which Sonda would not
 see: write `--bootstrap` and `--configuration` in full, or Sonda refuses the abbreviation. So it does
 with the abbreviation of an option whose value comes apart (`--filt Order` for `--filter Order`),
-whose value Sonda would take for a test path; inline (`--filt=Order`), it goes. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
+whose value Sonda would take for a test path; inline (`--filt=Order`), it goes, unless it stands
+for an option whose value Sonda reads itself, `--testsuite`, `--exclude-testsuite` or
+`--test-suffix` (`--testsu=Unit`), which Sonda refuses inline too. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
 parallel just the same: ParaTest only takes one on the command line, so Sonda puts them in a
 `phpunit.xml` generated next to the project's (`.sonda-<8 hex digits>.phpunit.xml`), deleted at the
 end.
