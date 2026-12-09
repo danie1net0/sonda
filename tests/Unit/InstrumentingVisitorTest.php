@@ -654,6 +654,7 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, the value unpacked into one without a frame' => ["\$a = in_array(1, ...array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
     'a function of PHP, an argument after it on that line' => ["\$a = array_map(fn (\$v) =>\n        \$v, \$l);", [4]],
     'a function of PHP, an argument after it on another line' => ["\$a = array_map(fn (\$v) =>\n        \$v,\n        \$l);", []],
+    'a function of PHP, literals after it, the last on another line, past which PHP returns the value' => ["return array_map(fn (\$v) =>\n        \$v, [1],\n        [2]);", []],
     'a function of PHP, a literal after it, which PHP sends as a constant' => ["\$a = array_map(fn (\$v) =>\n        \$v, []);", []],
     'a function of PHP, a constant of PHP after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, PHP_INT_MAX);", []],
     'a function of PHP, a literal by a name after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, initial: 5);", []],
@@ -775,7 +776,7 @@ it('counts the line where an arrow function passed to a static method ends where
         public static function after($f) { return $f; }
     }
     class Implementing implements Countable { public static function s($f) { return $f; } public function count(): int { return 0; } }
-    class Orphan extends LaterParent { }
+    class Orphan extends LaterParent { public static function own($f) { return $f; } }
     class OrphanChild extends Orphan { }
     trait T
     {
@@ -812,6 +813,14 @@ it('counts the line where an arrow function passed to a static method ends where
             $v);
         $l = \Pest\TestSuite::getInstance(fn ($v) =>
             $v);
+        $m = Orphan::own(fn ($v) =>
+            $v);
+        $n = Known::{'AB' . 'OVE'}(fn ($v) =>
+            $v);
+        $o = new class {
+            public function m() { $r = Later::s(fn ($v) =>
+                $v); }
+        };
     }
     class LaterParent { public static function s($f) { return $f; } }
     final class Later { public static function s($f) { return $f; } }
@@ -825,7 +834,7 @@ it('counts the line where an arrow function passed to a static method ends where
         }
     }
 
-    $statementLines = array_intersect_key($endLines, array_flip([9, 11, 13, 15, 17, 20, 23, 25, 27, 29, 42, 44, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70]));
+    $statementLines = array_intersect_key($endLines, array_flip([9, 11, 13, 15, 17, 20, 23, 25, 27, 29, 42, 44, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74, 77]));
     ksort($statementLines);
 
     expect($statementLines)->toBe([
@@ -852,7 +861,72 @@ it('counts the line where an arrow function passed to a static method ends where
         66 => [67],
         68 => [],
         70 => [71],
+        72 => [73],
+        74 => [],
+        77 => [78],
     ]);
+});
+
+it('knows by `self::` in an anonymous class only the methods of that class, not those of the class it is declared in', function (): void {
+    // php -p: `SEND_VAL_EX`, which counts, on line 12 for a method of the class around the anonymous one; `SEND_VAL` on line 14 for one of its own,
+    // and on line 18 for one of the class around, past the anonymous one.
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    final class Outer
+    {
+        public static function above($f) { return $f; }
+        public function m()
+        {
+            $o = new class {
+                public static function own($f) { return $f; }
+                public function n()
+                {
+                    $a = self::above(fn ($v) =>
+                        $v);
+                    $b = self::own(fn ($v) =>
+                        $v);
+                }
+            };
+            $c = self::above(fn ($v) =>
+                $v);
+        }
+    }
+    PHP);
+
+    $endLines = [];
+
+    foreach ($probes as $probe) {
+        if (in_array($probe->line, [11, 13, 17], true)) {
+            $endLines[$probe->line] = $probe->extraLines;
+        }
+    }
+
+    ksort($endLines);
+
+    expect($endLines)->toBe([11 => [12], 13 => [], 17 => []]);
+});
+
+it('loads no class while it decides whether PHP knows a static method, which it tells of the classes the file declares and those of PHP alone', function (): void {
+    $requested = [];
+    $autoloader = static function (string $class) use (&$requested): void {
+        $requested[] = $class;
+    };
+    spl_autoload_register($autoloader);
+
+    try {
+        instrumentCode("<?php\nfunction f() {\n    \$a = Never\\Loaded::m(fn (\$v) =>\n        \$v);\n}\n");
+    } finally {
+        spl_autoload_unregister($autoloader);
+    }
+
+    expect($requested)->toBe([]);
+});
+
+it('takes a function a namespace imports by the name of a function of PHP as a function of the user, which PHP calls by that name with a frame', function (): void {
+    // php -p: `INIT_FCALL_BY_NAME string("Other\\in_array")` and `SEND_VAL_EX` on line 6, the line of the token after the arrow function.
+    [, $probes] = instrumentCode("<?php\nnamespace App;\nuse function Other\\in_array;\nfunction f(array \$l) {\n    \$c = in_array(fn (\$v) =>\n        \$v, []);\n}\n");
+
+    expect($probes[0]->extraLines)->toBe([6]);
 });
 
 it('gives a concatenation of literals the line of the token after it, where the parser folds it into a value', function (): void {
@@ -874,6 +948,15 @@ it('counts none of the lines of a concatenation of literals, a value on the line
     'the right operand of `??` an arrow function returns' => ["\$g = fn () => \$a ?? 'a'\n        . 'b'\n    ;\n    return \$g();", 'null, null', [3, 4, 6, 7, 9]],
     'the right operand of `??` not taken' => ["\$g = fn () => \$a ?? 'a'\n        . 'b'\n    ;\n    return \$g();", '1, null', [3, 4, 6, 7, 9]],
 ]);
+
+it('counts none of the lines inside each concatenation of literals an arrow function returns, past the first', function (): void {
+    // PCOV: `RETURN array(...)` on line 7, nothing on the lines of `. 'b'` and `. 'e'`, nor on those of 'a' and 'd'.
+    $lines = linesRunByClosure('', "\$c = fn () => [\n        'a'\n        . 'b'\n        . 'c',\n        'd'\n        . 'e'\n        . 'f',\n    ];\n    return \$c();", 'null, null');
+
+    expect($lines)->not->toContain(6)
+        ->and($lines)->not->toContain(9)
+        ->and($lines)->toContain(7);
+});
 
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
@@ -6144,7 +6227,8 @@ it('counts the line of the condition of an if or an elseif that gives no code th
     sondaJumpOverElsePick(0, null);
     sondaJumpOverElsePick2(0, null);
 
-    expect(hitLinesOf($probes))->toBe([4, 5, 7, 9, 14, 18, 20, 21, 23, 25, 30]);
+    expect(hitLinesOf($probes))->toBe([4, 5, 7, 9, 14, 18, 20, 21, 23, 25, 30])
+        ->and($probes)->toContainEqual(new Probe(4, false, 'sondaJumpOverElsePick', 4, 4));
 
     Hits::$current['t'] = [];
     sondaJumpOverElsePick(3, null);
@@ -6181,6 +6265,7 @@ it('counts the jump over what follows an if whose condition gives no code on its
     'unbraced' => ["if (M0) \$l[] = 1;\nelse \$l[] = 2;", [2, 3, 4, 5, 6, 7, 9]],
     'unbraced, a loop with braces' => ["if (M0) while (\$n < 2) { \$n++; }\nelse \$l[] = 2;", [2, 3, 4, 5, 6, 7, 9]],
     'an elseif' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (M0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 10, 14]],
+    'an elseif after it, without an else' => ["if (M0) {\n    \$l[] = 1;\n} elseif (\$n < 0) {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
     'an elseif followed by another' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (M0) {\n    \$l[] = 1;\n} elseif (\$n < 0) {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 10, 14]],
     'the subject on a line of its own' => ["if (match (\n    \$n\n) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 10, 14]],
     'a negation on a line of its own' => ["if (!\n    M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],

@@ -97,6 +97,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<string, mixed> the constants of that class declared so far, by name, with the value PHP folds them to: one it cannot fold is left out */
     private array $classConstants = [];
 
+    /** @var list<string> the methods of that class the traversal has entered so far, lowercase: PHP adds each to the class as it starts to compile it */
+    private array $classMethods = [];
+
+    /** @var array<string, ?list<string>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
+    private array $boundClasses = [];
+
     /** @var array<string, array<string, mixed>> the classes declared so far that PHP binds while compiling the file, by lowercase name, with their constants so */
     private array $fileClasses = [];
 
@@ -117,7 +123,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, array<int, int>> the probed lines in force before each function-like node */
     private SplObjectStorage $enclosingFunctionProbedLines;
 
-    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>}> the class in force before each class node, and each named function */
+    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>, methods: list<string>}> the class in force before each class node, and each named function */
     private SplObjectStorage $enclosingClasses;
 
     /** @var SplObjectStorage<Node, array{name: string, local: bool, node: ?Node, function: string, method: string}> the scope in force before each function-like node */
@@ -249,7 +255,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Declare_ => $this->statementList($node->stmts ?? [], false),
             $node instanceof ClassLike => $this->enterClass($node),
             $node instanceof ClassConst => $this->declareClassConstants($node),
-            $node instanceof ClassMethod => $this->enterFunction($node, $this->className() . '->' . $node->name->toString(), $node->stmts),
+            $node instanceof ClassMethod => $this->enterMethod($node),
             $node instanceof Function_ => $this->enterNamedFunction($node),
             $node instanceof ArrowFunction => $this->enterArrowFunction($node),
             $node instanceof PropertyHook => $this->enterPropertyHook($node),
@@ -307,6 +313,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         if (isset($this->enclosingClasses[$node])) {
             $this->class = $this->enclosingClasses[$node]['class'];
             $this->classConstants = $this->enclosingClasses[$node]['constants'];
+            $this->classMethods = $this->enclosingClasses[$node]['methods'];
             unset($this->enclosingClasses[$node]);
         }
 
@@ -376,10 +383,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $enclosing = [];
         $enclosing['class'] = $this->class;
         $enclosing['constants'] = $this->classConstants;
+        $enclosing['methods'] = $this->classMethods;
 
         $this->enclosingClasses[$node] = $enclosing;
         $this->class = $class;
         $this->classConstants = [];
+        $this->classMethods = [];
+    }
+
+    private function enterMethod(ClassMethod $node): void
+    {
+        $this->classMethods[] = $node->name->toLowerString();
+        $this->enterFunction($node, $this->className() . '->' . $node->name->toString(), $node->stmts);
     }
 
     private function enterNamedFunction(Function_ $node): void
@@ -404,9 +419,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
     }
 
-    /** A class PHP may bind while compiling the file, whose constants are all declared now. */
+    /**
+     * A class PHP may bind while compiling the file, whose constants are all declared now, and whose
+     * public methods the code after it can call by a name PHP resolves (see isResolvedStaticCall).
+     */
     private function bindClass(Class_|Interface_ $node): void
     {
+        /** @var Name $name NameResolver names every class at the top of the file */
+        $name = $node->namespacedName;
+        $this->boundClasses[$name->toLowerString()] = $this->publicMethodsOf($node);
+
         $this->fileClasses = $this->conditionFolding()->withClass($node, $this->classConstants);
     }
 
@@ -963,8 +985,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $this->body($node, $node->stmts);
         $this->jumpOverFollowerProbe($node, $node, $node->elseifs[0] ?? $node->else);
+        $this->body($node, $node->stmts);
 
         if (! $this->strict || $node->else instanceof Else_) {
             return;
@@ -975,14 +997,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterElseIf(ElseIf_ $node): void
     {
-        $this->enterConditionalBody($node, $node->cond, $node->stmts);
-
         /** @var If_ $if an elseif is one of an if */
         $if = $node->getAttribute('parent');
         /** @var int $position the elseif is one of its if */
         $position = array_search($node, $if->elseifs, true);
 
         $this->jumpOverFollowerProbe($if, $node, $if->elseifs[$position + 1] ?? $if->else);
+        $this->enterConditionalBody($node, $node->cond, $node->stmts);
     }
 
     /**
@@ -991,7 +1012,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * compiles it on (see givesCodeOnCompiledLine): PHP jumps over what follows there (`JMP`), only
      * when the body runs to its end. The line is no line probed for the code around it. The probe
      * goes right before what follows in the alternative syntax, before the `}` that closes a body in
-     * braces, or after the statement of one without, inside the braces it gets (see body); an empty
+     * braces, or after the statement of one without, inside the braces it gets (see body): the code
+     * of the owner closing at one place goes in the order it comes, and the body comes after; an empty
      * body without braces, a lone `;`, has no room for it.
      */
     private function jumpOverFollowerProbe(If_ $if, If_|ElseIf_ $owner, ?Node $follower): void
@@ -1016,8 +1038,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         match (true) {
             $isAlternative => $this->edits[] = Edit::opening($follower->getStartFilePos(), $code),
-            $isBraced => $this->close($closing->pos, $code, -1),
-            default => $this->closeAfter($owner->stmts[0], $code, ';', -1),
+            $isBraced => $this->close($closing->pos, $code),
+            default => $this->closeAfter($owner->stmts[0], $code, ';'),
         };
     }
 
@@ -2352,19 +2374,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Code that goes right after a statement. A `?>` that ends the statement in place of a `;` leaves
      * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one.
-     * The shift orders it among the closings there (see close).
      */
-    private function closeAfter(Node $statement, string $text, string $semicolon, int $shift = 0): void
+    private function closeAfter(Node $statement, string $text, string $semicolon): void
     {
         $last = $this->tokens[$statement->getEndTokenPos()];
 
         if ($last->id !== T_CLOSE_TAG) {
-            $this->close($statement->getEndFilePos() + 1, $text, $shift);
+            $this->close($statement->getEndFilePos() + 1, $text);
 
             return;
         }
 
-        $this->close($last->pos, $semicolon . $text, $shift);
+        $this->close($last->pos, $semicolon . $text);
     }
 
     /**
@@ -2659,10 +2680,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * the line it stays on (`FETCH_LIST_R`): one without a key, a skipped item aside. Not one with a
      * key, which PHP compiles first, on the line of the key, nor a plain assignment, which PHP writes
      * on the line of its variable, nor an empty list, which php-parser takes and PHP does not compile.
+     * php-parser reads `[...]` that an assignment destructures as a list too.
      */
     private function isDestructuredRightAfter(Assign $assignment): bool
     {
-        if (! $assignment->var instanceof List_ && ! $assignment->var instanceof Array_) {
+        if (! $assignment->var instanceof List_) {
             return false;
         }
 
@@ -2758,9 +2780,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP knows the static method a call calls while compiling it, as it compiles the file
      * alone (without opcache, but for the classes other files declared, which the copy cannot hang
      * on): one of a class it has bound by then, a class of its own or one declared at the top of the
-     * file before the call (see boundClassMethods), public; or one declared above the call in the class
-     * PHP compiles it in, by the name of that class, or by `self::` where PHP knows the class (see
-     * isClassKnown). The method by a name PHP knows while compiling, in braces too (see compiledName).
+     * file before the call (see bindClass), public; or one declared above the call in the class PHP
+     * compiles it in, the method it is in included (see classMethods), by the name of that class, or
+     * by `self::` where PHP knows the class (see isClassKnown): not those the class inherits, which
+     * PHP adds only when it links the class. The method by a name PHP knows while compiling, in braces too (see compiledName).
      * Not by `static::` nor `parent::`, which PHP resolves only as it runs, nor a method
      * `__callStatic()` takes.
      */
@@ -2775,17 +2798,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $method = strtolower($method);
 
         if ($call->class->toLowerString() === 'self') {
-            return $this->isClassKnown() && in_array($method, $this->methodsDeclaredBefore($call), true);
+            return $this->isClassKnown() && in_array($method, $this->classMethods, true);
         }
 
-        if ($call->class->isSpecialClassName()) {
-            return false;
-        }
-
-        /** @var Name $class NameResolver resolves every class but `self`, `static` and `parent` */
+        /** @var Name $class NameResolver resolves every class, `static` and `parent` to themselves, which name no class */
         $class = $call->class->getAttribute('resolvedName');
-        $methods = $this->boundClassMethods($class, $call->getStartFilePos()) ?? match (true) {
-            $this->isCompiledClass($class) => $this->methodsDeclaredBefore($call),
+        $methods = $this->boundClasses[$class->toLowerString()] ?? match (true) {
+            $this->isCompiledClass($class) => $this->classMethods,
             default => $this->internalPublicMethods($class->toString()),
         };
 
@@ -2796,50 +2815,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function isCompiledClass(Name $class): bool
     {
         return $this->class?->namespacedName?->toLowerString() === $class->toLowerString();
-    }
-
-    /**
-     * The methods of the class PHP compiles the code in declared above a call, the method it is in
-     * included: PHP adds each to the class as it compiles it, and sees them all, whatever their
-     * visibility. Not those the class inherits, which PHP adds only when it links the class.
-     *
-     * @return list<string> lowercase
-     */
-    private function methodsDeclaredBefore(StaticCall $call): array
-    {
-        $methods = [];
-
-        /** @var ClassLike $class a method is called by the name of the class or by `self::` only in one */
-        $class = $this->class;
-
-        foreach ($class->getMethods() as $method) {
-            if ($method->getStartFilePos() < $call->getStartFilePos()) {
-                $methods[] = $method->name->toLowerString();
-            }
-        }
-
-        return $methods;
-    }
-
-    /**
-     * The public methods of a class declared at the top of the file that PHP has bound when it compiles
-     * the code at a position (see registerTopLevelClasses): one whose declaration ends before, that
-     * extends no class or one PHP had bound by then, of its own or of the file. None for any other.
-     *
-     * @return ?list<string> lowercase
-     */
-    private function boundClassMethods(Name $class, int $position): ?array
-    {
-        foreach ($this->topLevelClasses as $declaration) {
-            /** @var Name $name NameResolver names every class at the top of the file */
-            $name = $declaration->namespacedName;
-
-            if ($declaration->getEndFilePos() < $position && $name->toLowerString() === $class->toLowerString()) {
-                return $this->publicMethodsOf($declaration);
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -2875,14 +2850,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $methods = [];
 
-        if (! $declaration instanceof Class_ || ! $declaration->extends instanceof Name) {
+        if (! $declaration->extends instanceof Name) {
             return $methods;
         }
 
         /** @var Name $parent NameResolver resolves every class it extends */
         $parent = $declaration->extends->getAttribute('resolvedName');
 
-        return $this->boundClassMethods($parent, $declaration->getStartFilePos()) ?? $this->internalPublicMethods($parent->toString());
+        return $this->boundClasses[$parent->toLowerString()] ?? $this->internalPublicMethods($parent->toString());
     }
 
     /**
@@ -3971,13 +3946,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $this->scope['name'];
     }
 
-    /**
-     * Closing edits of nodes visited later (inner ones) go first. A shift of -1 puts the edit before
-     * the other closings of the node visited now at that position, still after those of inner nodes.
-     */
-    private function close(int $position, string $text, int $shift = 0): void
+    /** Closing edits of nodes visited later (inner ones) go first; those of one node in the order they come. */
+    private function close(int $position, string $text): void
     {
-        $this->edits[] = Edit::closing($position, $shift - 2 * $this->visitIndex, $text);
+        $this->edits[] = Edit::closing($position, -2 * $this->visitIndex, $text);
     }
 
     private function previousSignificantToken(int $position): Token
