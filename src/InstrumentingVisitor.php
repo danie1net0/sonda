@@ -1019,7 +1019,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * goes right before what follows in the alternative syntax, before the `}` that closes a body in
      * braces, or after the statement of one without, inside the braces it gets (see body): the code
      * of the owner closing at one place goes in the order it comes, and the body comes after; an empty
-     * body without braces, a lone `;`, has no room for it.
+     * body without braces, a lone `;`, gets braces to hold it (see braceEmptyBody).
      */
     private function jumpOverFollowerProbe(If_ $if, If_|ElseIf_ $owner, ?Node $follower): void
     {
@@ -1032,18 +1032,40 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $isEmpty = $this->isEmpty($owner->stmts);
         $isBraced = $closing->text === '}' && ($isEmpty || $this->previousSignificantToken($owner->stmts[0]->getStartTokenPos())->text === '{');
 
-        if (! $isAlternative && ! $isBraced && $isEmpty) {
-            return;
-        }
-
         $line = $this->syntaxLine($owner->cond);
         $code = $this->probeCode($this->unlistedProbe(new Probe($line, false, $this->currentFunction(), $line, $line))) . ';';
 
         match (true) {
             $isAlternative => $this->edits[] = Edit::opening($follower->getStartFilePos(), $code),
             $isBraced => $this->close($closing->pos, $code),
+            $isEmpty => $this->braceEmptyBody($follower, $code),
             default => $this->closeAfter($owner->stmts[0], $code, ';'),
         };
+    }
+
+    /**
+     * Braces around the lone `;` an empty body without braces is, which hold code before it, or
+     * around the `?>` in place of that `;` and the `<?php` an elseif or an else then comes after.
+     */
+    private function braceEmptyBody(Node $follower, string $code): void
+    {
+        $position = $follower->getStartTokenPos();
+
+        do {
+            $position--;
+        } while ($this->tokens[$position]->isIgnorable());
+
+        $terminator = $this->tokens[$position];
+        $this->edits[] = Edit::opening($terminator->pos, '{ ' . $code);
+
+        if ($terminator->id === T_CLOSE_TAG) {
+            $opening = $this->tokens[$position + 1];
+            $this->close($opening->pos + strlen($opening->text), ' }');
+
+            return;
+        }
+
+        $this->close($terminator->pos + 1, ' }');
     }
 
     /**

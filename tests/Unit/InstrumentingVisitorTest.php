@@ -6371,9 +6371,17 @@ it('takes the label of the file-level code a goto of that code jumps to for one 
     'a goto to another label' => ["goto forth;\n        forth:", false],
 ]);
 
-it('puts no probe at the end of an empty body without braces, which has no room for one', function (): void {
-    [$code, $probes] = instrumentCode("<?php\nif (match (\$n) {\n    0 => true,\n    default => false,\n}) ; else \$l[] = 2;\n");
+it('braces an empty body without braces, a lone ; or a closing tag in its place, to hold the probe of the jump over what follows', function (string $body, string $braced): void {
+    // PCOV: the `JMP` over the else on line 3, the line of the subject, when the lone `;` runs.
+    $source = "<?php\n\$l = [];\nforeach ([0, 1] as \$n) {\n    if ((match (\$n) {\n        0 => true,\n        default => false,\n    })) {$body} else \$l[] = 2;\n}\nreturn \$l;\n";
+    [$code, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
 
-    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->not->toContain(2)
-        ->and($code)->toContain('}))) ; else {');
-});
+    expect(runInstrumented($code))->toBe(eval('?>' . $source))
+        ->and($code)->toContain(expected($braced))
+        ->and($probes)->toContainEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and(hitLinesOf($probes))->toContain(4);
+})->with([
+    'a lone ;' => ['/* nothing */ ;', '})))) /* nothing */ { {p4}; } else {'],
+    'a closing tag' => ["?>\n<?php", "})))) { {p4}?>\n<?php  }else {"],
+]);
