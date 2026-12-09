@@ -139,8 +139,8 @@ function runnerValueOptions(): Generator
     // Check the contract against every installed PHPUnit version in CI, so new options cannot
     // silently become paths. Production code does not depend on PHPUnit's internal constants.
     foreach (new ReflectionClass(Builder::class)->getConstant('LONG_OPTIONS') as $option) {
-        // TestOptions takes --bootstrap off the arguments of the runner before they come here.
-        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || in_array($option, ['bootstrap=', 'configuration=', 'testsuite=', 'exclude-testsuite='], true)) {
+        // TestOptions takes --bootstrap off the arguments of the runner before they come here; a file of test files has its own test.
+        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || in_array($option, ['bootstrap=', 'configuration=', 'testsuite=', 'exclude-testsuite=', 'test-files-file='], true)) {
             continue;
         }
 
@@ -166,7 +166,7 @@ it('keeps separate values for runner selection, output and execution options', f
 it('recognizes PHPUnit 13 value options even when the instrumenter uses an older PHPUnit', function (string $option): void {
     expect(TestSelection::of([$option, 'value', 'tests/Unit']))
         ->toEqual(new TestSelection([$option, 'value'], ['tests/Unit']));
-})->with(['--coverage-jsonl', '--diff-context', '--repeat', '--retry', '--run-test-id', '--test-files-file', '--test-id-filter-file', '--timeout']);
+})->with(['--coverage-jsonl', '--diff-context', '--repeat', '--retry', '--run-test-id', '--test-id-filter-file', '--timeout']);
 
 it('takes the suffixes of the test files from every --test-suffix, the runner its own without one', function (array $arguments, array $suffixes): void {
     expect(TestSelection::of($arguments)->testSuffixes())->toBe($suffixes);
@@ -206,8 +206,20 @@ it('refuses an abbreviation of an option whose value Sonda reads, inline too, wh
     ['--testsu', '--testsuite'],
     ['--exclude-t', '--exclude-testsuite'],
     ['--test-suf', '--test-suffix'],
-    ['--test', '--testsuite or --test-suffix'],
+    ['--test-files', '--test-files-file'],
+    ['--test', '--testsuite or --test-suffix or --test-files-file'],
     ['--exclude-', '--exclude-testsuite'],
+]);
+
+it('tells whether the runner gets a file of the test files to run, which choose the tests as paths do', function (array $arguments, bool $listsTestFiles): void {
+    expect(TestSelection::of([...$arguments, 'tests/Unit']))->toEqual(new TestSelection($arguments, ['tests/Unit'], listsTestFiles: $listsTestFiles));
+})->with([
+    'apart' => [['--test-files-file', 'tests.txt'], true],
+    'inline' => [['--no-progress', '--test-files-file=tests.txt'], true],
+    'before other options' => [['--test-files-file=tests.txt', '--no-progress', '--test-suffix=Spec.php'], true],
+    'none' => [['--test-suffix=Spec.php'], false],
+    'as the value of another option' => [['--filter', '--test-files-file'], false],
+    'another option that begins like it' => [['--test-files-files=tests.txt'], false],
 ]);
 
 it('keeps an inline option that is no abbreviation of one whose value Sonda reads', function (string $argument): void {

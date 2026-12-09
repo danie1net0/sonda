@@ -684,6 +684,19 @@ it('runs every path given in parallel despite the default suite and the suite fi
         ->toContain('<testsuite name="sonda">');
 });
 
+it('hands several paths in parallel to the runner as given beside a file of test files, which would take the place of a generated suite', function (): void {
+    $root = fakeProject();
+    mkdir($root . '/tests/Unit', 0777, true);
+    mkdir($root . '/tests/Feature');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--test-files-file=tests.txt', 'tests/Unit', 'tests/Feature']), TemporaryDirectory::create());
+
+    expect($runner->command[1])->toBe('vendor/bin/phpunit')
+        ->and(array_slice($runner->command, -3))->toBe(['--test-files-file=tests.txt', 'tests/Unit', 'tests/Feature'])
+        ->and($runner->generatedConfiguration)->toBe('');
+});
+
 it('recognizes Pest flags while building a suite for several paths', function (): void {
     $root = fakeProject();
     touch($root . '/vendor/bin/pest');
@@ -1087,6 +1100,21 @@ it('leaves the choice of the tests to the suites given to the runner, which test
 })->with([
     'a suite, its name apart' => ['--testsuite', 'integration'],
     'a suite left out, its name inline' => ['--exclude-testsuite=unit'],
+]);
+
+it('leaves the choice of the tests to a file of test files given to the runner, which would run beside the affected ones', function (string ...$testFilesFile): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    $runner = new FakeRunner();
+
+    [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$testFilesFile]), $temporaryRoot);
+
+    expect($output)->toStartWith("--affected ignored: the tests to run were given in a file (--test-files-file).\n")
+        ->and(array_slice($runner->command, -count($testFilesFile)))->toBe($testFilesFile);
+})->with([
+    'the file apart' => ['--test-files-file', 'tests.txt'],
+    'the file inline' => ['--test-files-file=tests.txt'],
 ]);
 
 it('uses the selected runner syntax for optional values when deciding whether tests were specified', function (bool $parallel, bool $hasParaTest, string $value, string $expectedOutput): void {

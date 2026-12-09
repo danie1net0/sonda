@@ -668,7 +668,9 @@ final readonly class TestCommand
 
     /**
      * The arguments for the runner. ParaTest takes a single test path on its command line: with
-     * several, in parallel, they go into a configuration generated beside the project's one.
+     * several, in parallel, they go into a configuration generated beside the project's one. Not
+     * beside `--test-files-file`, whose files would take the place of the suite generated, paths and
+     * all: ParaTest refuses the option, and PHPUnit takes the paths as given.
      *
      * @param list<string> $affectedTests the test files `--affected` chose, after the runner's own arguments
      *
@@ -678,7 +680,7 @@ final readonly class TestCommand
         $arguments = [...$options->runnerArguments, ...$affectedTests];
         $selection = $this->testSelection($arguments, $options, $projectRoot);
 
-        if (! $options->parallel || count($selection->paths) <= 1) {
+        if (! $options->parallel || count($selection->paths) <= 1 || $selection->listsTestFiles) {
             return new RunnerInvocation($arguments);
         }
 
@@ -721,8 +723,8 @@ final readonly class TestCommand
 
     /**
      * The test files `--affected` runs, or null when the map sends the whole suite, or the tests the
-     * runner runs with its arguments. With a coverage floor, or test paths or suites given to the
-     * runner, `--affected` stands aside (none).
+     * runner runs with its arguments. With a coverage floor, or test paths, suites or a file of test
+     * files given to the runner, `--affected` stands aside (none).
      *
      * @param resource $output
      *
@@ -756,9 +758,10 @@ final readonly class TestCommand
     /**
      * Whether `--affected` leaves the choice of the tests alone, saying why: a floor runs the
      * whole suite, and tests given to the runner are the ones to run, by their paths or by their
-     * suites. Beside the test files `--affected` would hand it, the runner would pass over the suites
-     * asked for (`--testsuite`, `--exclude-testsuite`), and run tests of the whole suite in place of
-     * theirs.
+     * suites, or by a file that lists them. Beside the test files `--affected` would hand it, the
+     * runner would pass over the suites asked for (`--testsuite`, `--exclude-testsuite`), and run
+     * tests of the whole suite in place of theirs; it would run them beside those of the file
+     * (`--test-files-file`).
      *
      * @param resource $output
      */
@@ -780,6 +783,12 @@ final readonly class TestCommand
 
         if ($selection->suites !== []) {
             fwrite($output, "--affected ignored: the test suites to run were given.\n");
+
+            return true;
+        }
+
+        if ($selection->listsTestFiles) {
+            fwrite($output, "--affected ignored: the tests to run were given in a file (--test-files-file).\n");
 
             return true;
         }

@@ -113,7 +113,7 @@ The reasons:
 | `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it, or a test file the map does not know, run or depended on |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | a test file that holds only an abstract class, a trait, an interface or an enum changed, and the map knows no test file that extends it, uses it or takes data from it: a new base class, say, which the map has not seen yet |
 
-Three other cases set `--affected` aside without a map lookup:
+Four other cases set `--affected` aside without a map lookup:
 
 - With a coverage floor (`--min-lines`, `--min-branches`), the whole suite runs anyway:
   `--affected ignored: with a coverage floor, the whole suite runs.`
@@ -122,6 +122,9 @@ Three other cases set `--affected` aside without a map lookup:
 - With the suites to run given to the runner (`--testsuite`, `--exclude-testsuite`), which PHPUnit
   would pass over beside the test files `--affected` hands it, running tests of the whole suite in
   place of theirs: `--affected ignored: the test suites to run were given.`
+- With a file listing the test files to run given to PHPUnit 13 (`--test-files-file`), which would
+  run them beside those `--affected` hands it:
+  `--affected ignored: the tests to run were given in a file (--test-files-file).`
 
 A stale map never leaves an affected test out: it starts from a run of the whole suite, which ran
 a test of every test file there was to its end, and every run that instruments the whole

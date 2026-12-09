@@ -55,13 +55,20 @@ final readonly class TestSelection
     private const array FLAGS_LIKE_ABBREVIATIONS = ['--coverage', '--list-tests', '--random-order', '--testdox'];
 
     /**
-     * Options whose value Sonda reads itself: the suite filters, which make `--affected` stand aside,
-     * and `--test-suffix`, which the configuration generated for several paths takes. PHPUnit and
-     * Pest expand an abbreviation of them inline too (`--testsu=Unit`), which Sonda would miss.
+     * The option of PHPUnit 13 that names a file listing test files to run, which choose the tests
+     * as paths do: PHPUnit runs them beside the paths given, in place of the suites of the configuration.
+     */
+    private const string TEST_FILES_FILE = '--test-files-file';
+
+    /**
+     * Options whose value Sonda reads itself: the suite filters and `--test-files-file`, which make
+     * `--affected` stand aside, and `--test-suffix`, which the configuration generated for several
+     * paths takes. PHPUnit and Pest expand an abbreviation of them inline too (`--testsu=Unit`),
+     * which Sonda would miss.
      *
      * @var list<string>
      */
-    private const array READ_BY_SONDA = [...self::SUITE_FILTERS, '--test-suffix'];
+    private const array READ_BY_SONDA = [...self::SUITE_FILTERS, '--test-suffix', self::TEST_FILES_FILE];
 
     /**
      * The suffixes of the test files PHPUnit looks for in a directory of its command line when
@@ -75,9 +82,11 @@ final readonly class TestSelection
      * @param list<string> $options the arguments that are not paths, minus `-c`/`--configuration` and its file
      *                              and minus the suite filters, `--testsuite` and `--exclude-testsuite`, with their values
      * @param list<string> $paths   test files and directories, as given
-     * @param list<string> $suites  the suite filters with their values, as given, which choose the tests to run as paths do
+     * @param list<string> $suites         the suite filters with their values, as given, which choose the tests to run as paths do
+     * @param bool         $listsTestFiles whether the options name a file of test files to run (`--test-files-file`), which
+     *                                     choose the tests as paths do
      */
-    public function __construct(public array $options, public array $paths, public ?string $configuration = null, public array $suites = [])
+    public function __construct(public array $options, public array $paths, public ?string $configuration = null, public array $suites = [], public bool $listsTestFiles = false)
     {
     }
 
@@ -88,6 +97,7 @@ final readonly class TestSelection
         $paths = [];
         $configuration = null;
         $suites = [];
+        $listsTestFiles = false;
         $count = count($runnerArguments);
 
         for ($index = 0; $index < $count; $index++) {
@@ -131,6 +141,7 @@ final readonly class TestSelection
             self::refuseInlineAbbreviation($argument);
             self::refuseAbbreviation($argument);
             $options[] = $argument;
+            $listsTestFiles = $listsTestFiles || $argument === self::TEST_FILES_FILE || str_starts_with($argument, self::TEST_FILES_FILE . '=');
 
             if ($next !== null && self::takesValue($argument, $next, $pest, $parallel)) {
                 $options[] = $next;
@@ -138,7 +149,7 @@ final readonly class TestSelection
             }
         }
 
-        return new self($options, $paths, $configuration, $suites);
+        return new self($options, $paths, $configuration, $suites, $listsTestFiles);
     }
 
     /**

@@ -50,8 +50,8 @@ final readonly class Application
 
     The options of Sonda take their value after = (--changed=<ref>). Any other argument goes to
     the runner (php artisan test, pest or phpunit), and so does everything after --, but
-    --bootstrap. Sonda reads --bootstrap, --configuration, --testsuite, --exclude-testsuite and
-    --test-suffix: write them in full, an abbreviation is refused.
+    --bootstrap. Sonda reads --bootstrap, --configuration, --testsuite, --exclude-testsuite,
+    --test-suffix and --test-files-file: write them in full, an abbreviation is refused.
 
     sonda --version prints the version of this sonda.
 
