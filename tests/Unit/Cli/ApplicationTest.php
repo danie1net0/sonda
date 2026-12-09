@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Sonda\Cli\{Application, CompareCommand, Interrupted, ProcessRunner, TestCommand};
+use Sonda\Project\TestSelection;
 
 /** @return array{0: Application, 1: resource, 2: resource, 3: RecordingRunner} */
 function application(): array
@@ -26,6 +27,14 @@ it('prints the usage for help', function (string $argument): void {
         ->and(streamContents($output))->toBe(Application::USAGE . "\n")
         ->and(streamContents($error))->toBe('');
 })->with(['help', '--help', '-h']);
+
+it('names in the usage every option of the runner Sonda reads and refuses abbreviated', function (): void {
+    $readBySonda = new ReflectionClassConstant(TestSelection::class, 'READ_BY_SONDA')->getValue();
+    $sentence = (string) preg_replace('/\s+/', ' ', Application::USAGE);
+
+    expect($readBySonda)->toBeArray()->not->toBeEmpty()
+        ->and($sentence)->toContain('Sonda reads --bootstrap, --configuration, ' . implode(', ', array_slice($readBySonda, 0, -1)) . ' and ' . end($readBySonda) . ': write them in full, an abbreviation is refused.');
+});
 
 it('prints its version', function (string $argument): void {
     [$application, $output, $error] = application();
