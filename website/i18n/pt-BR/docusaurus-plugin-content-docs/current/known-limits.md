@@ -94,6 +94,19 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   por uma classe declarada mais abaixo no arquivo (`function find(): Order` sobre
   `function find(): Model`): as condições que citam as constantes dela são comparadas na própria
   linha, e o Sonda, que toma a classe por ligada, as mostra descobertas.
+- **Uma arrow function passada a um método estático de uma classe de outro arquivo.** Quando uma
+  arrow function passada a uma chamada termina numa linha só dela, o PHP a envia nessa linha, e se
+  essa linha conta depende do que o PHP sabe ao compilar a chamada: um método que ele conhece recebe
+  a função por um opcode que o PCOV pula, qualquer outro por um que ele conta. O Sonda lê o arquivo
+  sozinho: conhece os métodos estáticos públicos das classes do próprio PHP, de uma classe declarada
+  acima, no topo do arquivo, que o PHP liga ao compilá-lo (sem interface, sem trait, com um pai que
+  ele conhece), e os métodos declarados acima na classe em que a chamada está. Uma classe de outro
+  arquivo que a execução já carregou quando o PHP compila o arquivo é conhecida do PHP e não do
+  Sonda, que conta aquela linha onde o PCOV não acha nada a contar (`Helper::each($items, fn ($item) =>`
+  com `Helper` em outro arquivo). O mesmo vale para uma função do usuário de outro arquivo. E, num
+  namespace, uma função do PHP que o PHP chama sem frame (`in_array`, `implode`...) pelo nome não
+  qualificado roda como a função do namespace quando o namespace declara uma com esse nome: o Sonda
+  toma a chamada pela do PHP.
 - **A linha de um aviso na condição que encerra uma sequência de cases dobrados.** O PHP dobra as
   condições de um `switch` ou de um `match` a partir da primeira enquanto procura uma tabela de
   saltos e, da primeira que não consegue dobrar inteira, as partes que consegue (uma constante, a
