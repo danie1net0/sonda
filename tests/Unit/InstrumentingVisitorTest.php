@@ -642,8 +642,8 @@ it('counts the line where a function a statement calls in place ends as a line o
 
 it('counts the line where an arrow function passed to a call ends as a line of the statement, where PHP compiles more of the call there', function (string $statement, array $lines): void {
     // PCOV, the arrow function never called: `SEND_VAL_EX`, a later `SEND_VAR`, `COUNT`, `TYPE_CHECK`, `ADD`, `INIT_ARRAY`, `ECHO` count on
-    // the line of the token after the function; `SEND_VAL` to a function of PHP, of the function or of a later literal, `DO_ICALL`,
-    // `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not. Past a later literal, PHP compiles the code that takes the value on its line.
+    // the line of the token after the function; `SEND_VAL` to a function of PHP, of the function or of a later literal, `SEND_UNPACK`,
+    // `DO_ICALL`, `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not. Past a later literal, PHP compiles the code that takes the value on its line.
     [, $probes] = instrumentCode("<?php\nfunction f(array \$l, \$o, \$g, \$y) {\n    {$statement}\n}\n");
 
     expect($probes[0]->extraLines)->toBe($lines);
@@ -670,6 +670,10 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, a literal by a name after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, initial: 5);", []],
     'a function of PHP, a concatenation of literals after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a' . 'b');", []],
     'a function of PHP, a literal unpacked after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, ...[[]]);", [4]],
+    'a function of PHP, a literal unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...[],\n        initial: 5);", []],
+    'a function of PHP, a variable unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...\$l,\n        initial: 5);", []],
+    'a function of PHP, a call unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...array_slice(\$l, 0),\n        initial: 5);", [4]],
+    'a function of PHP, an array of a variable unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...[\$l],\n        initial: 5);", [4]],
     'a function of PHP, a literal then a variable after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, [], \$l);", [4]],
     'a function of PHP, a literal after it, the value counted on that line' => ["\$a = count(array_map(fn (\$v) =>\n        \$v, []));", [4]],
     'a function of PHP, a literal after it on another line, the value counted there' => ["\$a = count(array_reduce(\$l, fn (\$c, \$v) =>\n        \$c,\n        'x'));", []],

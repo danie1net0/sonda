@@ -2803,14 +2803,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether PHP compiles an argument to code PCOV counts: one it unpacks (`SEND_UNPACK`), or a value
-     * it does not fold while compiling it (see ConditionFolding::foldsInCode), which it sends after
-     * its code. Not a value it folds, a literal included, which it sends as a constant (`SEND_VAL`,
-     * which PCOV skips) on the line PHP gives the value (see valueLine).
+     * Whether PHP compiles an argument to code PCOV counts: a value it does not fold while compiling it
+     * (see ConditionFolding::foldsInCode), which it sends after its code (`SEND_VAR`). Not a value it
+     * folds, a literal included, which it sends as a constant (`SEND_VAL`, which PCOV skips) on the
+     * line PHP gives the value (see valueLine), nor a value it unpacks that gives no code of its own,
+     * a variable (`SEND_UNPACK`, which PCOV skips too).
      */
     private function sendsCode(Arg $argument): bool
     {
-        return $argument->unpack || ! $this->conditionFolding()->foldsInCode($argument->value);
+        if ($argument->unpack) {
+            return $this->compilesToCode($argument->value);
+        }
+
+        return ! $this->conditionFolding()->foldsInCode($argument->value);
     }
 
     /**
