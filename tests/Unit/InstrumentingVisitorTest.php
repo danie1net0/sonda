@@ -832,6 +832,29 @@ it('takes a function of PHP called by an unqualified name in a namespace as one 
     'a function of the user' => ["\$c = userFunction(fn (\$v) =>\n        \$v);", [5]],
 ]);
 
+it('counts no line where an arrow function passed to the method it is in ends, which PHP knows while it compiles the method', function (): void {
+    // php -p: `SEND_VAL`, which PCOV skips, to the method itself by `self::` and by the name of its class (`INIT_STATIC_METHOD_CALL`
+    // with the name resolved); `SEND_VAL_EX` to a method of the class declared after it.
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    final class Recursive
+    {
+        public static function again($f)
+        {
+            $a = self::again(fn ($v) =>
+                $v);
+            $b = Recursive::again(fn ($v) =>
+                $v);
+            $c = self::later(fn ($v) =>
+                $v);
+        }
+        public static function later($f) { return $f; }
+    }
+    PHP);
+
+    expect(statementEndLines($probes, [6, 8, 10]))->toBe([6 => [], 8 => [], 10 => [11]]);
+});
+
 it('takes a class in the braces of a block at the top of the file as one PHP binds while it compiles the file', function (): void {
     // php -p: `SEND_VAL`, which PCOV skips, to a static method of a class declared in braces at the top of the file, nested too, as PHP
     // compiles them as the top; `SEND_VAL_EX` to one of a class declared in a function.
