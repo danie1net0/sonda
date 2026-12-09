@@ -2612,7 +2612,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 [
                     ...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
                     ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
-                    ...$this->linesPastParameterLine($statement),
+                    ...$this->takenOutLines($statement),
                     ...$this->returnedFunctionLines($statement),
                     ...$this->calledFunctionLines($statement),
                     ...$this->laterStaticVariableLines($statement),
@@ -2625,36 +2625,101 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines a return, an echo or an expression runs on past its first, when it starts on a line that holds
-     * a parameter of the function or method it is in: php-code-coverage takes every such line out of
-     * the code of the function, and counts the statement on its other lines alone, where PHP compiles
-     * the rest of it (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line).
-     * Those are the lines where a part evaluated whenever the statement is starts and gives code (see
-     * laterPartLines), and the line where the function returns once the statement is done (see
-     * implicitReturnLines): not a line of closing parentheses or brackets alone, where PHP compiles
-     * nothing.
+     * The lines a return, an echo or an expression runs on past its first that php-code-coverage
+     * takes out of its code (see linesTakenOut), and when it starts on such a line, the line where
+     * the function returns once the statement is done (see implicitReturnLines). None for another
+     * statement.
      *
      * @return list<int>
      */
-    private function linesPastParameterLine(Node $statement): array
+    private function takenOutLines(Node $statement): array
     {
-        $lines = [];
         $line = $statement->getStartLine();
         $expressions = $this->statementExpressions($statement);
+        $lines = $this->linesTakenOut($line, $expressions);
 
-        if ($expressions === [] || ! $this->isParameterLine($line)) {
+        if ($expressions === [] || ! $this->startsTakenOut($line, $expressions)) {
             return $lines;
         }
 
+        return $this->distinctLinesPast($line, [...$lines, ...$this->implicitReturnLines($statement)]);
+    }
+
+    /**
+     * The lines expressions that start on a line run on past it that php-code-coverage takes out of
+     * their code: a line that holds a parameter of the function or method they are in, or a statement
+     * of a function nested in them (see nestedStatementLines), which it counts with that statement.
+     * When they start on such a line, it counts them on their other lines alone, where PHP compiles
+     * the rest of them (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line):
+     * those where a part evaluated whenever they are starts and gives code (see laterPartLines), not
+     * a line of closing parentheses or brackets alone, where PHP compiles nothing. Past the line they
+     * start, such a line is one where they make the function nested in them (see isTakenFunction).
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<int>
+     */
+    private function linesTakenOut(int $line, array $expressions): array
+    {
+        $takenLines = $this->nestedStatementLines($expressions);
+        $startsTakenOut = $this->startsTakenOut($line, $expressions);
         $candidates = [];
 
         foreach ($this->partsOf($expressions) as $part) {
-            if ($this->givesCodeOnItsLine($part)) {
+            if (($startsTakenOut && $this->givesCodeOnItsLine($part)) || $this->isTakenFunction($part, $takenLines)) {
                 $candidates[] = $this->valueLine($part);
             }
         }
 
-        return $this->distinctLinesPast($line, [...$candidates, ...$this->implicitReturnLines($statement)]);
+        return $this->distinctLinesPast($line, $candidates);
+    }
+
+    /**
+     * Whether php-code-coverage takes the line expressions start on out of their code (see
+     * linesTakenOut).
+     *
+     * @param array<Expr> $expressions
+     */
+    private function startsTakenOut(int $line, array $expressions): bool
+    {
+        return $this->isParameterLine($line) || in_array($line, $this->nestedStatementLines($expressions), true);
+    }
+
+    /**
+     * The lines of the statements of the closures nested in expressions, and of the members of the
+     * classes: php-code-coverage counts them with those statements, out of the code around them,
+     * which PHP compiles on those lines too.
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<int>
+     */
+    private function nestedStatementLines(array $expressions): array
+    {
+        $lines = [];
+        /** @var list<Closure|Class_> $functions */
+        $functions = new NodeFinder()->find($expressions, static fn (Node $node): bool => $node instanceof Closure || $node instanceof Class_);
+
+        foreach ($functions as $function) {
+            foreach ($function->stmts as $nested) {
+                $lines = [...$lines, ...range($nested->getStartLine(), $nested->getEndLine())];
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Whether a part is a closure or a class a statement makes on a line php-code-coverage takes out
+     * of it, where one of its statements starts too (see nestedStatementLines): PHP makes it there
+     * whenever the statement gets to it (`DECLARE_LAMBDA_FUNCTION`, `NEW`), which PCOV counts, as on
+     * the line of `function ($v) { return $v; },` past the first of `array_map(`.
+     *
+     * @param list<int> $takenLines
+     */
+    private function isTakenFunction(Node $part, array $takenLines): bool
+    {
+        return ($part instanceof Closure || $part instanceof Class_) && in_array($part->getStartLine(), $takenLines, true);
     }
 
     /**
@@ -2681,16 +2746,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The line of the closing brace of the function, where the last statement of its body ends on it:
      * PHP returns from the function there once that statement is done (`RETURN null`, and
      * `GENERATOR_RETURN` in a generator). Not after a return or a throw, which leave the function
-     * before. The statement is a return, an echo or an expression of a function, a method or a hook
-     * (see linesPastParameterLine).
+     * before, nor out of every function, where the file returns past its last line. The statement
+     * is a return, an echo or an expression (see takenOutLines).
      *
      * @return list<int>
      */
     private function implicitReturnLines(Node $statement): array
     {
         $lines = [];
-        /** @var FunctionLike $function */
         $function = $this->scope['node'];
+
+        if (! $function instanceof FunctionLike) {
+            return $lines;
+        }
+
         /** @var list<Stmt> $body the statement is one of it */
         $body = $function->getStmts();
 
@@ -3768,7 +3837,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * code of the operand does, not whenever the code around it does: their lines count as probed
      * inside the operand only, and are left to probe for the code after it. Its probe holds the lines
      * where a function the operand makes for a call ends, past the line it starts (see
-     * calledFunction), which run with it.
+     * calledFunction), and those php-code-coverage takes out of its code (see linesTakenOut), which
+     * run with it.
      *
      * @param list<int> $extraLines
      */
@@ -3776,9 +3846,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $probedLines = $this->probedLines;
         $this->conditionalOperands[$operand] = $operand;
-        $calledLines = $this->distinctLinesPast($operand->getStartLine(), $this->calledFunctionEnds([$operand]));
+        $line = $operand->getStartLine();
+        $ownLines = $this->distinctLinesPast($line, [...$this->calledFunctionEnds([$operand]), ...$this->linesTakenOut($line, [$operand])]);
 
-        $this->wrapExpression($operand, $isBranch, [...$extraLines, ...$calledLines]);
+        $this->wrapExpression($operand, $isBranch, [...$extraLines, ...$ownLines]);
 
         $this->probedLines = $probedLines;
     }

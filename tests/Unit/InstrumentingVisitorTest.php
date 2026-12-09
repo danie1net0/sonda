@@ -6084,7 +6084,48 @@ it('counts the closing brace of a function on the line where its last statement,
     'a return, which leaves before' => ["return [\$a\n    ];", []],
     'a throw, which leaves before' => ["throw new Exception(\$a\n    );", []],
     'a statement before another' => ["g(\$a\n    ); \$b = 1;", []],
+    'an if, which is no return, echo or expression' => ["if (\$a) {\n    echo 1; }", []],
 ]);
+
+it('counts a statement on its other lines where a closure or a class it makes holds a statement on its first: php-code-coverage counts that line with the function', function (string $statement, array $lines): void {
+    // PCOV: `SEND_VAR` of `$items` on line 3 for `$a = array_map(function ($v) { return $v; },\n    $items);`.
+    [, $probes] = instrumentCode("<?php\n{$statement}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a closure' => ["\$a = array_map(function (\$v) { return \$v * 2; },\n    \$items);", [3]],
+    'a class with a property' => ["\$a = array_merge([new class { public \$p = 1; }],\n    \$items);", [3]],
+    'a class with a method' => ["\$a = count([new class { public function m() { return 1; } }],\n    count(\$items));", [3]],
+    'a closure whose statements start on its next line' => ["\$a = array_map(function (\$v) {\n    return \$v; },\n    \$items);", []],
+    'a closure without statements' => ["\$a = array_map(function (\$v) {},\n    \$items);", []],
+    'an arrow function' => ["\$a = array_map(fn (\$v) => \$v,\n    \$items);", []],
+]);
+
+it('counts the line past the first where a statement makes a closure or a class that holds a statement there, which PHP makes whenever the statement gets to it', function (string $statement, array $lines): void {
+    // PCOV: `DECLARE_LAMBDA_FUNCTION` on line 3 for `array_map(\n    function ($v) { return $v; },\n    $items\n)`, which runs if the closure never does.
+    [, $probes] = instrumentCode("<?php\n{$statement}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a closure' => ["\$a = array_map(\n    function (\$v) { return \$v * 2; },\n    \$items\n);", [3]],
+    'a class with a method' => ["\$a = array_merge(\n    [new class { public function m() { return 1; } }],\n    \$items\n);", [3]],
+    'a closure whose statements start on its next line' => ["\$a = array_map(\n    function (\$v) {\n        return \$v;\n    },\n    \$items\n);", []],
+    'a closure an operand evaluated on some paths makes' => ["\$a = \$b\n    ?: array_map(function (\$v) { return \$v; }, \$items);", []],
+]);
+
+it('counts an operand evaluated on some paths on its other lines where a closure it makes holds a statement on its first', function (): void {
+    [, $probes] = instrumentCode("<?php\n\$c = \$a ?: f(function (\$v) { return \$v; },\n    \$items);\n");
+    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineEnd === 3))[0];
+
+    expect($operand->extraLines)->toBe([3]);
+});
+
+it('counts the closing brace of a function where its last statement starts on a line a closure it makes holds a statement on, and ends on it', function (): void {
+    // PCOV: `RETURN null` on line 4.
+    [, $probes] = instrumentCode("<?php\nfunction g(\$items) {\n    array_map(function (\$v) { return \$v; }, \$items\n    ); }\n");
+
+    expect($probes[0]->extraLines)->toBe([4]);
+});
 
 it('counts no closing brace for a statement on the line of a parameter that ends before it', function (): void {
     [, $probes] = instrumentCode("<?php\nfunction g(\$a) { g(\$a\n    );\n}\n");
