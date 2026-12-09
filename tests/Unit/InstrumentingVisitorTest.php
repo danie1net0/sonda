@@ -747,8 +747,6 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'an arrow function on the right of an operator' => ["\$a = \$y xor fn (\$v) =>\n        \$v;", [4]],
     'an arrow function on the left of an operator whose right operand ends on that line' => ["\$a = (fn (\$v) =>\n        \$v) === \$y;", [4]],
     'an arrow function on the left of an operator whose right operand ends on another line' => ["\$a = (fn (\$v) =>\n        \$v) === \$y\n        . 'a';", []],
-    'an arrow function piped to a function' => ["\$a = (fn (\$v) =>\n        \$v) |> is_callable(...);", [4]],
-    'an arrow function a pipe calls' => ["\$a = \$y |> (fn (\$v) =>\n        \$v);", [4]],
     'an arrow function checked against a class by name' => ["\$a = (fn (\$v) =>\n        \$v) instanceof Closure;", [4]],
     'an arrow function checked against a class on that line' => ["\$a = (fn (\$v) =>\n        \$v) instanceof \$y;", [4]],
     'an arrow function checked against a class on another line' => ["\$a = (fn (\$v) =>\n        \$v)\n        instanceof \$y;", []],
@@ -769,6 +767,17 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
 ]);
+
+it('counts the line where an arrow function a pipe takes ends as a line of the statement, where PHP sends or calls it there', function (string $statement): void {
+    // php -p, the arrow function never called: the call of the pipe, `INIT_FCALL` and `DO_ICALL` to a function, `INIT_DYNAMIC_CALL` and
+    // `DO_FCALL` to the arrow function itself, on the line of the token after the function.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$y) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe([4]);
+})->with([
+    'an arrow function piped to a function' => ["\$a = (fn (\$v) =>\n        \$v) |> is_callable(...);"],
+    'an arrow function a pipe calls' => ["\$a = \$y |> (fn (\$v) =>\n        \$v);"],
+])->skip(PHP_VERSION_ID < 80500, 'PHP has the pipe operator from 8.5 on');
 
 it('gives no line to the operands of a short-circuit PHP folds to a value, which gives no code on the line where an arrow function ends', function (string $expression, bool $folds): void {
     // PCOV, the arrow function never called: `SEND_VAL` of the folded value to a function of PHP, which PCOV skips; a short-circuit PHP
