@@ -6469,6 +6469,10 @@ it('puts no probe on the jump over what follows a body that cannot run to its en
     'a switch with a default whose cases return' => ['switch ($n) { case 1: echo 1; default: return 2; }', false],
     'a switch whose break ends a loop inside it' => ['switch ($n) { case 1: foreach ([1] as $x) { break; } return 1; default: return 2; }', false],
     'a switch whose break ends the loop around it' => ['switch ($n) { case 1: break 2; default: return 2; }', false],
+    'a switch whose break ends a while inside it' => ['switch ($n) { case 1: while ($n) { break; } return 1; default: return 2; }', false],
+    'a switch whose break ends a do inside it' => ['switch ($n) { case 1: do { break; } while ($n); return 1; default: return 2; }', false],
+    'a switch whose break ends a for inside it' => ['switch ($n) { case 1: for (;;) { break; } return 1; default: return 2; }', false],
+    'a switch whose break ends a switch inside it' => ['switch ($n) { case 1: switch ($n) { default: break; } return 1; default: return 2; }', false],
     'a switch with a function that breaks' => ['switch ($n) { case 1: function sondaJumpInner() { foreach ([1] as $x) { break; } } return 1; default: return 2; }', false],
     'a try whose catch returns' => ['try { return 1; } catch (Exception) { return 2; }', false],
     'a try that returns, with a finally' => ['try { return 1; } finally { echo 2; }', false],
@@ -6489,6 +6493,7 @@ it('puts no probe on the jump over what follows a body that cannot run to its en
     'a try whose finally returns' => ['try { echo 1; } finally { return 2; }', true],
     'a do a continue goes on in' => ['do { if ($n) { continue; } return 1; } while ($n);', true],
     'a do a break ends' => ['do { if ($n) { break; } return 1; } while ($n);', true],
+    'a do that runs to its end' => ['do { echo 1; } while ($n);', true],
     'a loop that never ends' => ['while (true) { return 1; }', true],
 ]);
 
