@@ -738,10 +738,11 @@ it('takes a function of PHP called by an unqualified name in a namespace as one 
 it('counts the line where an arrow function passed to a static method ends where PHP does not know the method while compiling', function (): void {
     // php -p: `SEND_VAL`, which PCOV skips, to a public method of a class PHP bound before the call, of its own or at the top of the file,
     // with those it inherits, and to a method declared above in the class PHP compiles, by its name or by `self::` where PHP knows the
-    // class; `SEND_VAL_EX`, which counts, to `static::`, to `self::` in a closure or a trait, and to any other method or class.
+    // class; `SEND_VAL_EX`, which counts, to `static::`, to `self::` in a closure or a trait, and to any other method or class: a class of
+    // another file the process has loaded too (PHP without opcache resolves it, a known limit).
     [, $probes] = instrumentCode(<<<'PHP'
     <?php
-    class Base { public static function s($f) { return $f; } protected static function hidden($f) { return $f; } }
+    class Base { public static function s($f) { return $f; } protected static function hidden($f) { return $f; } } interface Shape { public static function make($f); }
     final class Known extends Base
     {
         public static function above($f) { return $f; }
@@ -807,6 +808,10 @@ it('counts the line where an arrow function passed to a static method ends where
             $v);
         $j = \ArrayObject::STD_PROP_LIST(fn ($v) =>
             $v);
+        $k = Shape::make(fn ($v) =>
+            $v);
+        $l = \PHPUnit\Framework\Assert::assertTrue(fn ($v) =>
+            $v);
     }
     class LaterParent { public static function s($f) { return $f; } }
     final class Later { public static function s($f) { return $f; } }
@@ -820,7 +825,7 @@ it('counts the line where an arrow function passed to a static method ends where
         }
     }
 
-    $statementLines = array_intersect_key($endLines, array_flip([9, 11, 13, 15, 17, 20, 23, 25, 27, 29, 42, 44, 50, 52, 54, 56, 58, 60, 62, 64, 66]));
+    $statementLines = array_intersect_key($endLines, array_flip([9, 11, 13, 15, 17, 20, 23, 25, 27, 29, 42, 44, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70]));
     ksort($statementLines);
 
     expect($statementLines)->toBe([
@@ -845,6 +850,8 @@ it('counts the line where an arrow function passed to a static method ends where
         62 => [63],
         64 => [65],
         66 => [67],
+        68 => [],
+        70 => [71],
     ]);
 });
 

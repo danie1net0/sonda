@@ -20,7 +20,7 @@ use PhpParser\Node\Expr\Cast\Void_;
 use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
-use function dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
+use function class_exists, dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
 
 /**
  * Walks the AST and records the edits (probe insertions) and the probe metadata of a file.
@@ -2725,9 +2725,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP checks, after the arguments of a call it resolves while compiling, that none it left
      * out lacks a default (`CHECK_UNDEF_ARGS`, on the line it stays on after the last one): when an
-     * argument is named out of the order of the parameters, by a name none has, as the function of
-     * PHP declares them, or after arguments unpacked, whose count only the run tells. Not where the
-     * named arguments come in order, which PHP takes as positional.
+     * argument is named out of the order of the parameters, or by a name none has, as the function of
+     * PHP declares them, and where arguments are unpacked, whose count only the run tells. Not where
+     * the named arguments come in order, which PHP takes as positional.
      */
     private function checksUndefinedArguments(CallLike $call): bool
     {
@@ -2738,14 +2738,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $parameters = array_map(static fn (ReflectionParameter $parameter): string => $parameter->name, new ReflectionFunction($name->toString())->getParameters());
-        $isUnpacked = false;
 
         foreach ($call->getArgs() as $position => $argument) {
-            if ($argument->name instanceof Identifier && ($isUnpacked || ($parameters[$position] ?? null) !== $argument->name->toString())) {
+            if ($argument->unpack || ($argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position)) {
                 return true;
             }
-
-            $isUnpacked = $isUnpacked || $argument->unpack;
         }
 
         return false;
@@ -2840,7 +2837,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function boundClassMethods(Name $class, int $position): ?array
     {
         foreach ($this->topLevelClasses as $declaration) {
-            if ($declaration->getEndFilePos() < $position && $declaration->namespacedName?->toLowerString() === $class->toLowerString()) {
+            /** @var Name $name NameResolver names every class at the top of the file */
+            $name = $declaration->namespacedName;
+
+            if ($declaration->getEndFilePos() < $position && $name->toLowerString() === $class->toLowerString()) {
                 return $this->publicMethodsOf($declaration);
             }
         }
