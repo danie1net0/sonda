@@ -110,6 +110,14 @@ it('runs git in the tests without the global and system configuration of the mac
         ->and(getenv('GIT_CONFIG_NOSYSTEM'))->toBe('1');
 });
 
+it('runs git in the tests on the repository of the suite, though another user owns its checkout', function (): void {
+    $repository = (string) realpath(dirname(__DIR__, 3));
+
+    // Root on a mounted tree, or a user on a tree of root: git refuses the checkout as of dubious
+    // ownership, and no safe.directory of the machine reaches the git of the suite.
+    expect(Git::run($repository, ['config', '--show-scope', '--get-all', 'safe.directory']))->toBe("command\t" . $repository . "\n");
+});
+
 it('runs git in the tests without the ignore and attributes files of the machine', function (): void {
     // A configuration home stands for the one of the machine, whose git/ignore and git/attributes git reads by default.
     $home = TemporaryDirectory::create();
