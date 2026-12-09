@@ -9,6 +9,7 @@ use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
+use ReflectionParameter;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
@@ -2569,7 +2570,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $call = $argument->getAttribute('parent');
         $line = $this->functionEndLine($function);
 
-        if (! $this->phpFunctionCalled($call) instanceof Name && ! ($call instanceof StaticCall && $this->isResolvedStaticCall($call))) {
+        if (! $this->phpFunctionCalled($call) instanceof Name && ! $this->isFrameless($call) && ! ($call instanceof StaticCall && $this->isResolvedStaticCall($call))) {
             return true;
         }
 
@@ -2585,7 +2586,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $last = $later === [] ? null : $later[array_key_last($later)];
 
-        return ($last === null || $this->valueLine($last->value) === $line) && $this->takesValueOn($call, $line);
+        return ($last === null || $this->valueLine($last->value) === $line) && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
     }
 
     /**
@@ -2640,8 +2641,45 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $arguments[array_key_last($arguments)] === $argument && $this->takesValueOn($call, $line);
     }
 
-    /** Whether PHP calls a function of its own without a frame, by its count of arguments (see FRAMELESS_FUNCTIONS). */
+    /**
+     * Whether PHP calls a function of its own without a frame, by its count of arguments (see
+     * FRAMELESS_FUNCTIONS), none named nor unpacked (zend_args_contain_unpack_or_named): by a name it
+     * resolves while compiling, or in a namespace by an unqualified name it falls back from to that
+     * function, which it calls so when the namespace declares none of that name (`JMP_FRAMELESS`
+     * jumps there). A function the namespace declares in another file is one the run alone tells.
+     */
     private function isFrameless(CallLike $call): bool
+    {
+        $name = $this->phpFunctionCalled($call) ?? $this->fallbackFunctionCalled($call);
+
+        if (! $name instanceof Name || array_any($call->getArgs(), static fn (Arg $argument): bool => $argument->unpack || $argument->name instanceof Identifier)) {
+            return false;
+        }
+
+        return in_array(count($call->getArgs()), self::FRAMELESS_FUNCTIONS[$name->toLowerString()] ?? [], true);
+    }
+
+    /**
+     * The function of PHP a call in a namespace falls back to, by an unqualified name NameResolver
+     * leaves to the run, none for any other call.
+     */
+    private function fallbackFunctionCalled(CallLike $call): ?Name
+    {
+        if (! $call instanceof FuncCall || ! $call->name instanceof Name || $call->name->getAttribute('resolvedName') instanceof Name || ! $this->isFunctionOfPhp($call->name)) {
+            return null;
+        }
+
+        return $call->name;
+    }
+
+    /**
+     * Whether PHP checks, after the arguments of a call it resolves while compiling, that none it left
+     * out lacks a default (`CHECK_UNDEF_ARGS`, on the line it stays on after the last one): when an
+     * argument is named out of the order of the parameters, by a name none has, as the function of
+     * PHP declares them, or after arguments unpacked, whose count only the run tells. Not where the
+     * named arguments come in order, which PHP takes as positional.
+     */
+    private function checksUndefinedArguments(CallLike $call): bool
     {
         $name = $this->phpFunctionCalled($call);
 
@@ -2649,7 +2687,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return false;
         }
 
-        return in_array(count($call->getRawArgs()), self::FRAMELESS_FUNCTIONS[$name->toLowerString()] ?? [], true);
+        $parameters = array_map(static fn (ReflectionParameter $parameter): string => $parameter->name, new ReflectionFunction($name->toString())->getParameters());
+        $isUnpacked = false;
+
+        foreach ($call->getArgs() as $position => $argument) {
+            if ($argument->name instanceof Identifier && ($isUnpacked || ($parameters[$position] ?? null) !== $argument->name->toString())) {
+                return true;
+            }
+
+            $isUnpacked = $isUnpacked || $argument->unpack;
+        }
+
+        return false;
     }
 
     /** The name of the function of PHP a call calls by a name PHP resolves while compiling (see isFunctionOfPhp), if any. */

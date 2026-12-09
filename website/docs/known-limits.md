@@ -102,7 +102,10 @@ The limits found so far; an issue is welcome for any other.
   methods declared above in the class the call is in. A class of another file that the run has
   already loaded when PHP compiles the file is known to PHP and not to Sonda, which counts that
   line where PCOV finds nothing to count (`Helper::each($items, fn ($item) =>` with `Helper` in
-  another file). The same goes for a function of the user from another file.
+  another file). The same goes for a function of the user from another file. And in a namespace,
+  a function of PHP that PHP calls without a frame (`in_array`, `implode`...) by its unqualified
+  name runs as the function of the namespace when the namespace declares one of that name: Sonda
+  takes the call as the one of PHP.
 - **The line of a warning in the condition that ends a run of folded cases.** PHP folds the
   conditions of a `switch` or a `match` from the first one on while it looks for a jump table, and
   of the first one it cannot fold whole, the parts it can (a constant, a read of a literal array).

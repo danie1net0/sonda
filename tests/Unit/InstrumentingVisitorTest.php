@@ -646,6 +646,12 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a static method of a class PHP does not know while compiling' => ["\$a = O::m(fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value assigned' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP by a named argument' => ["\$a = array_filter(\$l, callback: fn (\$v) =>\n        \$v);", []],
+    'a function of PHP by arguments named out of order, which PHP checks after them' => ["\$a = array_filter(mode: 0, array: [], callback: fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP by an argument named as no parameter' => ["\$a = array_filter([], nothing: fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP by a named argument after arguments unpacked' => ["\$a = array_filter(...[[]], callback: fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value sent to one without a frame by a named argument' => ["\$a = in_array(needle: 1, haystack: array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to one without a frame with a named argument after it' => ["\$a = in_array(1, array_filter(\$l, fn (\$v) =>\n        \$v), strict: true);", [4]],
+    'a function of PHP, the value unpacked into one without a frame' => ["\$a = in_array(1, ...array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
     'a function of PHP, an argument after it on that line' => ["\$a = array_map(fn (\$v) =>\n        \$v, \$l);", [4]],
     'a function of PHP, an argument after it on another line' => ["\$a = array_map(fn (\$v) =>\n        \$v,\n        \$l);", []],
     'a function of PHP, a literal after it, which PHP sends as a constant' => ["\$a = array_map(fn (\$v) =>\n        \$v, []);", []],
@@ -676,6 +682,20 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'an arrow function that is no argument' => ["\$a = [fn (\$v) =>\n        \$v];", []],
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
+]);
+
+it('takes a function of PHP called by an unqualified name in a namespace as one without a frame, which PHP calls so when the namespace has no function of that name', function (string $statement, array $lines): void {
+    // php -p: `JMP_FRAMELESS` to `FRAMELESS_ICALL` on the line of the call, past the call by the name in the namespace, whose sends on the
+    // line of the token after the arrow function never run; any other function goes by that name (`INIT_NS_FCALL_BY_NAME`, `SEND_VAL_EX`).
+    [, $probes] = instrumentCode("<?php\nnamespace App;\nfunction f(array \$l) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'the value sent' => ["\$c = in_array(1, \\array_filter(\$l, fn (\$v) =>\n        \$v));", []],
+    'the arrow function passed' => ["\$c = in_array(fn (\$v) =>\n        \$v, []);", []],
+    'a function of PHP PHP calls with a frame' => ["\$c = array_filter(\$l, fn (\$v) =>\n        \$v);", [5]],
+    'more arguments than PHP calls it without a frame with' => ["\$c = in_array(1, \\array_filter(\$l, fn (\$v) =>\n        \$v), true, 4);", [5]],
+    'a function of the user' => ["\$c = userFunction(fn (\$v) =>\n        \$v);", [5]],
 ]);
 
 it('counts the line where an arrow function passed to a static method ends where PHP does not know the method while compiling', function (): void {
