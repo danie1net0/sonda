@@ -3450,8 +3450,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
-     * cast, an increment and the like take the line of their operand, `@` that of the start of its
-     * operand, where it begins to silence it (`BEGIN_SILENCE`), a ternary or an instanceof that
+     * cast, an increment and the like take the line of their operand, `@` the line PHP gives its
+     * operand (see syntaxLine), where it begins to silence it (`BEGIN_SILENCE` on the line of the
+     * path of `@include\n'f.php'`, of the operand of a cast), a ternary or an instanceof that
      * of its first operand, `isset()` and `empty()` that of their first one too, a `?->` that of what
      * it reads first, an assignment by reference that of what it refers to, which it reads before it
      * writes (`ASSIGN_REF` there). A plain variable gives no code of its own: the code that reads it does, on the
@@ -3495,7 +3496,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function firstCodeLine(Expr $expression): int
     {
         return match (true) {
-            $expression instanceof ErrorSuppress => $expression->expr->getStartLine(),
+            $expression instanceof ErrorSuppress => $this->syntaxLine($expression->expr),
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof Clone_, $expression instanceof Print_,
             $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),

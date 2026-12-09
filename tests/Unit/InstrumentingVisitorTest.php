@@ -6457,6 +6457,11 @@ it('counts the jump over what follows an if whose condition gives no code on its
     'an elseif whose variable is compared on the next line' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (\$n\n    === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 12]],
     'isset() on the next line, which PHP gives the line of its variable' => ["if (isset(\n    \$l)) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
     '@ on the next line, which PHP gives the line of its operand' => ["if (@\n    \$n === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'a cast on the next line, which PHP gives the line of its operand' => ["if ((bool)\n    \$n === false) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'print on the next line, which PHP gives the line of its operand' => ["if (print\n    \$n) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'clone on the next line, which PHP gives the line of its operand' => ["\$o = new stdClass();\nif (clone\n    \$o) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 11]],
+    'include under @ on the next line, which PHP gives the line of its operand' => ["if (@include\n    " . var_export(dirname(__DIR__) . '/Fixtures/Project/chained.php', true) . ") {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'empty() on the next line, which PHP gives the line of its operand' => ["if (empty(\n    \$l)) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
 ]);
 
 it('puts no probe on the jump over what follows a body that cannot run to its end, which PHP leaves out of its paths', function (string $body, bool $isProbed): void {
