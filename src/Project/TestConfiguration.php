@@ -334,9 +334,17 @@ final readonly class TestConfiguration
      */
     private static function suites(SimpleXMLElement $xml, array $suiteNames): array
     {
-        $suites = $xml->xpath('/phpunit/testsuites/testsuite') ?: [];
+        $suites = [];
 
-        return array_values(array_filter($suites, static fn (SimpleXMLElement $suite): bool => $suiteNames === [] || in_array((string) $suite['name'], $suiteNames, true)));
+        foreach ($xml->xpath('/phpunit/testsuites/testsuite') ?: [] as $suite) {
+            if ($suiteNames !== [] && ! in_array((string) $suite['name'], $suiteNames, true)) {
+                continue;
+            }
+
+            $suites[] = $suite;
+        }
+
+        return $suites;
     }
 
     /**
@@ -423,9 +431,19 @@ final readonly class TestConfiguration
      */
     private static function groupNames(SimpleXMLElement $element): array
     {
-        $names = array_map(trim(...), explode(',', (string) $element['groups']));
+        $names = [];
 
-        return array_values(array_filter($names, static fn (string $name): bool => $name !== ''));
+        foreach (explode(',', (string) $element['groups']) as $name) {
+            $name = trim($name);
+
+            if ($name === '') {
+                continue;
+            }
+
+            $names[] = $name;
+        }
+
+        return $names;
     }
 
     /**
