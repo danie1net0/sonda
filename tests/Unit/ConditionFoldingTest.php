@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
+use PhpParser\{Modifiers, Node};
 use PhpParser\Node\Expr;
 use PhpParser\{NodeFinder, NodeTraverser, ParserFactory};
 use PhpParser\ErrorHandler\Collecting;
-use PhpParser\Node;
 use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Stmt\{ClassConst, Class_, Expression, Interface_};
 use PhpParser\NodeVisitor\NameResolver;
@@ -539,7 +539,8 @@ it('leaves to the run a constant of a class of the user loaded already, and auto
         spl_autoload_unregister($autoloader);
     }
 
-    expect(comparedConditions('-1, Modifiers::PUBLIC, -2', true, 'use PhpParser\\Modifiers;'))->toBe([1 => 'Modifiers::PUBLIC', 2 => '-2'])
+    expect(class_exists(Modifiers::class))->toBeTrue()
+        ->and(comparedConditions('-1, Modifiers::PUBLIC, -2', true, 'use PhpParser\\Modifiers;'))->toBe([1 => 'Modifiers::PUBLIC', 2 => '-2'])
         ->and($unknown)->toBe([1 => '\\Nowhere\\Rates::LOW', 2 => '-2'])
         ->and($requested)->toBe([]);
 });
