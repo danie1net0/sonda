@@ -2602,7 +2602,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $call = $argument->getAttribute('parent');
         $line = $this->functionEndLine($function);
 
-        if (! $this->phpFunctionCalled($call) instanceof Name && ! $this->isFrameless($call) && ! ($call instanceof StaticCall && $this->isResolvedStaticCall($call))) {
+        if (! $this->phpFunctionCalled($call) instanceof Name && ! $this->isFrameless($call) && (! $call instanceof StaticCall || ! $this->isResolvedStaticCall($call))) {
             return true;
         }
 
@@ -2739,13 +2739,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $parameters = array_map(static fn (ReflectionParameter $parameter): string => $parameter->name, new ReflectionFunction($name->toString())->getParameters());
 
-        foreach ($call->getArgs() as $position => $argument) {
-            if ($argument->unpack || ($argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($call->getArgs(), fn (Arg $argument, int $position): bool => $argument->unpack || ($argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
     }
 
     /** The name of the function of PHP a call calls by a name PHP resolves while compiling (see isFunctionOfPhp), if any. */

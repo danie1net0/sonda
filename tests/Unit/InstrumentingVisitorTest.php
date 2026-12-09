@@ -810,7 +810,7 @@ it('counts the line where an arrow function passed to a static method ends where
             $v);
         $k = Shape::make(fn ($v) =>
             $v);
-        $l = \PHPUnit\Framework\Assert::assertTrue(fn ($v) =>
+        $l = \Pest\TestSuite::getInstance(fn ($v) =>
             $v);
     }
     class LaterParent { public static function s($f) { return $f; } }
