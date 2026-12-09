@@ -372,7 +372,8 @@ final readonly class TestConfiguration
 
     /**
      * The directories and files of one test suite, those of a group or all, those PHPUnit reads on
-     * this version of PHP. What it excludes applies to its directories, not to the files it lists, as in PHPUnit.
+     * this version of PHP. What it excludes applies to its directories, not to the files it lists,
+     * as in PHPUnit.
      *
      * @return list<TestPath>
      */

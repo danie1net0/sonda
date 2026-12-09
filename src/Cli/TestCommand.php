@@ -768,12 +768,12 @@ final readonly class TestCommand
      * `<groups>` among the rest, `--all` runs those the configuration leaves out, and groups given
      * (`--group`, `--exclude-group`) take the place of those of `<groups>`, so the runner would run,
      * among the files `--affected` hands it, tests the map has never seen, and leave out those of
-     * the changes. Without `<groups>`,
-     * groups given only narrow the tests the map knows, as a filter does, but when the configuration
-     * puts the tests of a directory or a file of its suites in groups: the runner gives those groups
-     * only to the tests it finds in its suites, not to those of a test file given by its path, nor of
-     * the configuration generated for ParaTest, so groups given, or those of `<groups>`, would keep
-     * or leave out other tests than in the run without `--affected`.
+     * the changes. Without `<groups>`, groups given only narrow the tests the map knows, as a filter
+     * does, but when the configuration puts the tests of a directory or a file of its suites in
+     * groups: the runner gives those groups only to the tests it finds in its suites, not to those
+     * of a test file given by its path, nor of the configuration generated for ParaTest, so groups
+     * given, or those of `<groups>`, would keep or leave out other tests than in the run without
+     * `--affected`.
      *
      * @param resource $output
      */
