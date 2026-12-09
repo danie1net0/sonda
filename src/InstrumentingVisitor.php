@@ -153,6 +153,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
     private ?Node $leftAlone = null;
 
+    /** @var SplObjectStorage<Node, Node> the statements PHP can reach no path to (see markUnreachable); each holds itself */
+    private SplObjectStorage $unreachableStatements;
+
+    /** The outermost such statement the traversal is in, if any. */
+    private ?Node $unreachableCode = null;
+
     /** @var SplObjectStorage<Node, Node> the nodes given as other text, whose parts go with them; each holds itself */
     private SplObjectStorage $replacedNodes;
 
@@ -202,6 +208,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingLeftAlone = new SplObjectStorage();
         $this->hookProperties = new SplObjectStorage();
         $this->rootEntries = new SplObjectStorage();
+        $this->unreachableStatements = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -233,6 +240,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->visitIndex++;
         $this->enterEvaluationRoot($node);
         $this->replaceFileConstant($node);
+        $this->enterUnreachable($node);
 
         if (isset($this->conditionalOperands[$node])) {
             $this->enterConditionalOperand($this->conditionalOperands[$node]);
@@ -333,7 +341,61 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             unset($this->enclosingProbedLines[$node]);
         }
 
+        if ($node === $this->unreachableCode) {
+            $this->unreachableCode = null;
+        }
+
         return null;
+    }
+
+    /** The traversal enters a statement PHP can reach no path to, unless it is in one already. */
+    private function enterUnreachable(Node $node): void
+    {
+        if ($this->unreachableCode instanceof Node || ! isset($this->unreachableStatements[$node])) {
+            return;
+        }
+
+        $this->unreachableCode = $node;
+    }
+
+    /**
+     * Marks the statements of a list PHP can reach no path to: those past one PHP cannot go on past
+     * (see goesOn), up to one that is or holds a label a `goto` jumps to (see isGotoTarget). PHP
+     * leaves their code out of the paths it can take, and PCOV gives their lines no data, as for
+     * `echo 2;` in `return 1; unused: echo 2;`. Not one that holds a function, which PHP compiles to
+     * code of its own, the line a closure ends on too, which PCOV counts with the statement around it.
+     *
+     * @param array<Node> $statements
+     */
+    private function markUnreachable(array $statements): void
+    {
+        $isReached = true;
+
+        foreach ($statements as $statement) {
+            $isReached = $isReached || $this->holds($statement, fn (Node $node): bool => $node instanceof Label && $this->isGotoTarget($node));
+
+            if (! $isReached && ! $this->holds($statement, static fn (Node $node): bool => $node instanceof FunctionLike)) {
+                $this->unreachableStatements[$statement] = $statement;
+            }
+
+            $isReached = $isReached && $this->goesOn($statement);
+        }
+    }
+
+    /**
+     * Whether a statement is or holds a node that passes a test.
+     *
+     * @param callable(Node): bool $test
+     */
+    private function holds(Node $statement, callable $test): bool
+    {
+        return new NodeFinder()->findFirst([$statement], $test) instanceof Node;
+    }
+
+    /** A probe without lines, for code PHP can reach no path to (see markUnreachable). */
+    private function withoutLines(Probe $probe): Probe
+    {
+        return new Probe(null, $probe->isBranch, $probe->functionName, $probe->lineStart, $probe->lineEnd);
     }
 
     /**
@@ -2597,6 +2659,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         // The newline that ends inline HTML belongs to its line, not to the next one php-parser points at.
         $lastLine = $last->getEndLine() - ($last instanceof InlineHTML && str_ends_with($last->value, "\n") ? 1 : 0);
         $instrumentable = $this->instrumentable($statements);
+        $this->markUnreachable($statements);
 
         if ($instrumentable === []) {
             return;
@@ -2604,7 +2667,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($instrumentable as $index => $statement) {
             $isFirst = $index === 0;
-            $id = $this->probe(new Probe(
+            $probe = new Probe(
                 $this->lineOf($statement, $instrumentable[$index + 1] ?? null),
                 $isOutcome && $isFirst,
                 $this->currentFunction(),
@@ -2619,7 +2682,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                     ...$this->laterStaticVariableLines($statement),
                     ...$this->interpolatedMemberLines($statement),
                 ],
-            ));
+            );
+            $id = $this->probe($probe);
+
+            if (isset($this->unreachableStatements[$statement])) {
+                $this->probes[$id] = $this->withoutLines($probe);
+            }
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
         }
@@ -4297,11 +4365,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $this->unlistedProbe($probe);
     }
 
-    /** A probe whose line is left out of those probed for the code around it (see probedLines). */
+    /**
+     * A probe whose line is left out of those probed for the code around it (see probedLines). In
+     * code PHP can reach no path to, it has no lines (see markUnreachable), though its line counts
+     * as probed there, so the code there gets the same probes as elsewhere.
+     */
     private function unlistedProbe(Probe $probe): int
     {
         $id = $this->nextProbeId++;
-        $this->probes[$id] = $probe;
+        $this->probes[$id] = $this->unreachableCode instanceof Node ? $this->withoutLines($probe) : $probe;
 
         return $id;
     }
