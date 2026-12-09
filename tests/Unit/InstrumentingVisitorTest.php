@@ -686,9 +686,27 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, the value put in an element' => ["\$y[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value read by a key on that line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)[0];", [4]],
     'a function of PHP, the value read by a key on another line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)\n        [0];", []],
-    'an arrow function that is no argument' => ["\$a = [fn (\$v) =>\n        \$v];", []],
+    'an arrow function an array holds, which PHP adds to it there' => ["\$a = [fn (\$v) =>\n        \$v];", [4]],
+    'an arrow function an array holds by a key, before another item' => ["\$a = ['k' => fn (\$v) =>\n        \$v, 'z' => 2];", [4]],
+    'an arrow function an array in an array holds' => ["\$a = [[fn (\$v) =>\n        \$v]];", [4]],
+    'an arrow function assigned' => ["\$a = fn (\$v) =>\n        \$v;", []],
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
+]);
+
+it('counts the line where an arrow function an operand evaluated on some paths gives ends when PHP takes the operand, which it does there', function (string $body, string $arguments, array $expected): void {
+    // PCOV: `QM_ASSIGN`, `BOOL`, `INIT_ARRAY` on the line of the token after the arrow function, which never runs, when PHP takes the operand.
+    expect(linesRunByClosure('', $body, $arguments))->toBe($expected);
+})->with([
+    'the right operand of `?:`, taken' => ["\$g = \$a ?: fn () =>\n        1;", '0, null', [3, 4, 5, 7]],
+    'the right operand of `?:`, not taken' => ["\$g = \$a ?: fn () =>\n        1;", '1, null', [3, 4, 7]],
+    'the right operand of `??`, taken' => ["\$g = \$a ?? fn () =>\n        1;", 'null, null', [3, 4, 5, 7]],
+    'the right operand of `??`, not taken' => ["\$g = \$a ?? fn () =>\n        1;", '0, null', [3, 4, 7]],
+    'an array in the right operand of `??`' => ["\$g = \$a ?? [1, fn () =>\n        1];", 'null, null', [3, 4, 5, 7]],
+    'the last operand of a ternary' => ["\$g = \$a ? 1 : fn () =>\n        1;", '0, null', [3, 4, 5, 7]],
+    'the right operand of `&&`' => ["\$g = \$a && fn () =>\n        1;", '1, null', [3, 4, 5, 7]],
+    'the right operand of `&&`, not taken' => ["\$g = \$a && fn () =>\n        1;", '0, null', [3, 4, 7]],
+    'an arm of a match' => ["\$g = match (\$a) {\n        1 => fn () =>\n            1,\n        default => 2,\n    };", '1, null', [3, 4, 5, 6, 10]],
 ]);
 
 it('counts the line where an arrow function passed to a call in a static initializer ends the first time the statement runs, where PHP binds the value', function (string $statement, array $probe): void {

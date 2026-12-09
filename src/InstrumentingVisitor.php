@@ -2552,16 +2552,31 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The function a part of an expression makes for a call, which PHP goes on with where the function
      * ends: a closure or an arrow function called in place (`INIT_DYNAMIC_CALL` on the line of
-     * `})();`), and an arrow function passed to a call where PHP compiles more of the call on the line
-     * of the token after it (see continuesCall). None for any other part.
+     * `})();`), an arrow function passed to a call where PHP compiles more of the call on the line
+     * of the token after it (see continuesCall), and one whose value PHP takes there (see
+     * isTakenRightAfter). None for any other part.
      */
     private function calledFunction(Node $part): Closure|ArrowFunction|null
     {
         return match (true) {
             $part instanceof FuncCall && ($part->name instanceof Closure || $part->name instanceof ArrowFunction) => $part->name,
-            $part instanceof ArrowFunction && $this->continuesCall($part) => $part,
+            $part instanceof ArrowFunction && ($this->continuesCall($part) || $this->isTakenRightAfter($part)) => $part,
             default => null,
         };
+    }
+
+    /**
+     * Whether PHP compiles the code that takes an arrow function, which it makes without calling it,
+     * right after it, on the line of the token after it (see functionEndLine): an item of an array
+     * (`INIT_ARRAY`, `ADD_ARRAY_ELEMENT`), an operand of a ternary, of a short-circuit or an arm of a
+     * match (`QM_ASSIGN`, `JMPZ`, `BOOL`).
+     */
+    private function isTakenRightAfter(ArrowFunction $function): bool
+    {
+        /** @var Node $parent an arrow function is an expression of another node */
+        $parent = $function->getAttribute('parent');
+
+        return $parent instanceof ArrayItem || $parent instanceof Ternary || $parent instanceof MatchArm || $this->isShortCircuit($parent);
     }
 
     /**
@@ -3486,7 +3501,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * An operand PHP evaluates only on some paths. Its probe, and those inside it, run whenever the
      * code of the operand does, not whenever the code around it does: their lines count as probed
-     * inside the operand only, and are left to probe for the code after it.
+     * inside the operand only, and are left to probe for the code after it. Its probe holds the lines
+     * where a function the operand makes for a call ends, past the line it starts (see
+     * calledFunction), which run with it.
      *
      * @param list<int> $extraLines
      */
@@ -3494,8 +3511,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $probedLines = $this->probedLines;
         $this->conditionalOperands[$operand] = $operand;
+        $calledLines = $this->distinctLinesPast($operand->getStartLine(), $this->calledFunctionEnds([$operand]));
 
-        $this->wrapExpression($operand, $isBranch, $extraLines);
+        $this->wrapExpression($operand, $isBranch, [...$extraLines, ...$calledLines]);
 
         $this->probedLines = $probedLines;
     }
