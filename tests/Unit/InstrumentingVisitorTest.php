@@ -42,6 +42,29 @@ function probeFields(Probe $probe): array
     return $fields;
 }
 
+/**
+ * The lines past its own each statement of the lines given runs, from the probes on its line, by line.
+ *
+ * @param array<int, Probe> $probes
+ * @param list<int>         $lines
+ *
+ * @return array<int, list<int>>
+ */
+function statementEndLines(array $probes, array $lines): array
+{
+    $endLines = [];
+
+    foreach ($probes as $probe) {
+        if (in_array($probe->line, $lines, true) && ($probe->extraLines !== [] || ! isset($endLines[$probe->line]))) {
+            $endLines[$probe->line] = $probe->extraLines;
+        }
+    }
+
+    ksort($endLines);
+
+    return $endLines;
+}
+
 /** A switch on `$x` whose first case is a condition, and its second a literal. */
 function switchOn(string $condition): string
 {
@@ -808,6 +831,32 @@ it('takes a function of PHP called by an unqualified name in a namespace as one 
     'more arguments than PHP calls it without a frame with' => ["\$c = in_array(1, \\array_filter(\$l, fn (\$v) =>\n        \$v), true, 4);", [5]],
     'a function of the user' => ["\$c = userFunction(fn (\$v) =>\n        \$v);", [5]],
 ]);
+
+it('takes a class in the braces of a block at the top of the file as one PHP binds while it compiles the file', function (): void {
+    // php -p: `SEND_VAL`, which PCOV skips, to a static method of a class declared in braces at the top of the file, nested too, as PHP
+    // compiles them as the top; `SEND_VAL_EX` to one of a class declared in a function.
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    {
+        class InBlock { public static function s($f) { return $f; } }
+        {
+            class Deeper { public static function s($f) { return $f; } }
+        }
+    }
+    function f()
+    {
+        $a = InBlock::s(fn ($v) =>
+            $v);
+        $b = Deeper::s(fn ($v) =>
+            $v);
+        $c = InFunction::s(fn ($v) =>
+            $v);
+    }
+    function g() { class InFunction { public static function s($f) { return $f; } } }
+    PHP);
+
+    expect(statementEndLines($probes, [10, 12, 14]))->toBe([10 => [], 12 => [], 14 => [15]]);
+});
 
 it('counts the line where an arrow function passed to a static method ends where PHP does not know the method while compiling', function (): void {
     // php -p: `SEND_VAL`, which PCOV skips, to a public method of a class PHP bound before the call, of its own or at the top of the file,

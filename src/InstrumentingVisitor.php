@@ -409,14 +409,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * PHP binds while compiling the file a class declared at its top, or at the top of a namespace,
-     * that implements no interface and uses no trait, and an interface that extends none: their
-     * constants fold in the code after them. Not an enum, nor a trait.
+     * through the braces of a block there, which it compiles as the top too, that implements no
+     * interface and uses no trait, and an interface that extends none: their constants fold in the
+     * code after them. Not an enum, nor a trait.
      *
      * @param array<Node> $statements
      */
     private function registerTopLevelClasses(array $statements): void
     {
         foreach ($statements as $statement) {
+            if ($statement instanceof Block) {
+                $this->registerTopLevelClasses($statement->stmts);
+            }
+
             if (($statement instanceof Class_ && $statement->implements === [] && $statement->getTraitUses() === []) || ($statement instanceof Interface_ && $statement->extends === [])) {
                 $this->topLevelClasses[$statement] = $statement;
             }
