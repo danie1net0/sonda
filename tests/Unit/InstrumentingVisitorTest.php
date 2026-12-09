@@ -3530,30 +3530,30 @@ it('probes those lines right after the match where the code around it must stay 
     }
     function value(array $map, $a)
     {
-        {p51}static $first = [{a}{o53}match ($a) { {o55}1{c} => {o56}'one'{c}, default => {o57}'other'{c} }{c}{z54}, fn () => {o58}1{c}
-            ];
+        {p51}static $first = {o53}[{a}{o54}match ($a) { {o56}1{c} => {o57}'one'{c}, default => {o58}'other'{c} }{c}{z55}, fn () => {o59}1{c}
+            ]{c};
 
-        {p52}return {a}$map[{o59}match ($a) { {o61}1{c} => {o62}'one'{c}, default => {o63}'other'{c} }{c}][fn () => {o64}1{c}
-            ]{z60};
+        {p52}return {a}$map[{o60}match ($a) { {o62}1{c} => {o63}'one'{c}, default => {o64}'other'{c} }{c}][fn () => {o65}1{c}
+            ]{z61};
     }
-    {p5}$reference = @function &(array &$map) use ($a) { {p65} return  $map[{a}{o66}match ($a) { {o68}1{c} => {o69}'one'{c}, default => {o70}'other'{c} }{c}{z67}][fn () => {o71}1{c}
+    {p5}$reference = @function &(array &$map) use ($a) { {p66} return  $map[{a}{o67}match ($a) { {o69}1{c} => {o70}'one'{c}, default => {o71}'other'{c} }{c}{z68}][fn () => {o72}1{c}
         ]; };
-    {p6}$value = fn (array $map) => {o72}{a}$map[{o73}match ($a) { {o75}1{c} => {o76}'one'{c}, default => {o77}'other'{c} }{c}][fn () => {o78}1{c}
-        ]{z74}{c};
+    {p6}$value = fn (array $map) => {o73}{a}$map[{o74}match ($a) { {o76}1{c} => {o77}'one'{c}, default => {o78}'other'{c} }{c}][fn () => {o79}1{c}
+        ]{z75}{c};
     function generate($a)
     {
-        {p79}yield [{a}{o81}match ($a) { {o83}1{c} => {o84}'one'{c}, default => {o85}'other'{c} }{c}{z82}, fn () => {o86}1{c}
+        {p80}yield [{a}{o82}match ($a) { {o84}1{c} => {o85}'one'{c}, default => {o86}'other'{c} }{c}{z83}, fn () => {o87}1{c}
             ];
-        {p80}yield from [{a}{o87}match ($a) { {o89}1{c} => {o90}'one'{c}, default => {o91}'other'{c} }{c}{z88}, fn () => {o92}1{c}
+        {p81}yield from [{a}{o88}match ($a) { {o90}1{c} => {o91}'one'{c}, default => {o92}'other'{c} }{c}{z89}, fn () => {o93}1{c}
             ];
     }
-    {p7}echo {o93}match ($a) { {o95}1{c} => {o96}'one'{c}, default => {o97}'other'{c} }{c}, {a}implode('', ['x', fn () => {o98}1{c}
-        ]){z94};
-    {p8}echo 'x', {a}implode('', [{o99}match ($a) { {o101}1{c} => {o102}'one'{c}, default => {o103}'other'{c} }{c}, fn () => {o104}1{c}
-        ]){z100};
-    {p9}throw new Exception({a}{o105}match ($a) { {o107}1{c} => {o108}'one'{c}, default => {o109}'other'{c} }{c}{z106}, fn () => {o110}1{c}
+    {p7}echo {o94}match ($a) { {o96}1{c} => {o97}'one'{c}, default => {o98}'other'{c} }{c}, {a}implode('', ['x', fn () => {o99}1{c}
+        ]){z95};
+    {p8}echo 'x', {a}implode('', [{o100}match ($a) { {o102}1{c} => {o103}'one'{c}, default => {o104}'other'{c} }{c}, fn () => {o105}1{c}
+        ]){z101};
+    {p9}throw new Exception({a}{o106}match ($a) { {o108}1{c} => {o109}'one'{c}, default => {o110}'other'{c} }{c}{z107}, fn () => {o111}1{c}
         );
-    {p10}exit([{a}{o111}match ($a) { {o113}1{c} => {o114}'one'{c}, default => {o115}'other'{c} }{c}{z112}, fn () => {o116}1{c}
+    {p10}exit([{a}{o112}match ($a) { {o114}1{c} => {o115}'one'{c}, default => {o116}'other'{c} }{c}{z113}, fn () => {o117}1{c}
         ]);
     PHP . "\n"));
 });
