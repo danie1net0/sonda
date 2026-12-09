@@ -13,7 +13,7 @@ use ReflectionParameter;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Stmt\{Block, Break_, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Continue_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, Goto_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Label, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Expr\Cast\Void_;
@@ -162,6 +162,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, ?Node> the node left alone in force before each closure, if any */
     private SplObjectStorage $enclosingLeftAlone;
 
+    /** @var array<Node> the file-level statements, where the `goto` of the file-level code is */
+    private array $fileStatements = [];
+
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
 
@@ -220,6 +223,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->haltOffset = strlen($this->code) - strlen($halt->remaining);
         }
 
+        $this->fileStatements = $statements;
         $this->registerTopLevelClasses($statements);
         $this->statementList($statements, false);
     }
@@ -405,14 +409,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * PHP binds while compiling the file a class declared at its top, or at the top of a namespace,
-     * that implements no interface and uses no trait, and an interface that extends none: their
-     * constants fold in the code after them. Not an enum, nor a trait.
+     * through the braces of a block there, which it compiles as the top too, that implements no
+     * interface and uses no trait, and an interface that extends none: their constants fold in the
+     * code after them. Not an enum, nor a trait.
      *
      * @param array<Node> $statements
      */
     private function registerTopLevelClasses(array $statements): void
     {
         foreach ($statements as $statement) {
+            if ($statement instanceof Block) {
+                $this->registerTopLevelClasses($statement->stmts);
+            }
+
             if (($statement instanceof Class_ && $statement->implements === [] && $statement->getTraitUses() === []) || ($statement instanceof Interface_ && $statement->extends === [])) {
                 $this->topLevelClasses[$statement] = $statement;
             }
@@ -1008,17 +1017,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A probe at the end of the body of an if or an elseif an elseif or an else follows, on the line
-     * PHP gives its condition (see syntaxLine), where the condition gives no code on the line PHP
-     * compiles it on (see givesCodeOnCompiledLine): PHP jumps over what follows there (`JMP`), only
-     * when the body runs to its end. The line is no line probed for the code around it. The probe
-     * goes right before what follows in the alternative syntax, before the `}` that closes a body in
-     * braces, or after the statement of one without, inside the braces it gets (see body): the code
-     * of the owner closing at one place goes in the order it comes, and the body comes after; an empty
-     * body without braces, a lone `;`, has no room for it.
+     * PHP gives its condition (see syntaxLine), where the condition gives no code on that line (see
+     * givesCodeOnSyntaxLine): PHP jumps over what follows there (`JMP`), only when the body runs to
+     * its end, and has no such path where it cannot (see fallsThrough). The line is no line probed
+     * for the code around it. The probe goes right before what follows in the alternative syntax,
+     * before the `}` that closes a body in braces, or after the statement of one without, inside the
+     * braces it gets (see body): the code of the owner closing at one place goes in the order it
+     * comes, and the body comes after; an empty body without braces, a lone `;`, gets braces to hold
+     * it (see braceEmptyBody).
      */
     private function jumpOverFollowerProbe(If_ $if, If_|ElseIf_ $owner, ?Node $follower): void
     {
-        if (! $follower instanceof Node || $this->givesCodeOnCompiledLine($owner->cond)) {
+        if (! $follower instanceof Node || $this->givesCodeOnSyntaxLine($owner->cond) || ! $this->fallsThrough($owner->stmts)) {
             return;
         }
 
@@ -1027,35 +1037,198 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $isEmpty = $this->isEmpty($owner->stmts);
         $isBraced = $closing->text === '}' && ($isEmpty || $this->previousSignificantToken($owner->stmts[0]->getStartTokenPos())->text === '{');
 
-        if (! $isAlternative && ! $isBraced && $isEmpty) {
-            return;
-        }
-
         $line = $this->syntaxLine($owner->cond);
-        $probedLines = $this->probedLines;
-        $code = $this->probeCode($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line))) . ';';
-        $this->probedLines = $probedLines;
+        $code = $this->probeCode($this->unlistedProbe(new Probe($line, false, $this->currentFunction(), $line, $line))) . ';';
 
         match (true) {
             $isAlternative => $this->edits[] = Edit::opening($follower->getStartFilePos(), $code),
             $isBraced => $this->close($closing->pos, $code),
+            $isEmpty => $this->braceEmptyBody($follower, $code),
             default => $this->closeAfter($owner->stmts[0], $code, ';'),
         };
     }
 
     /**
+     * Braces around the lone `;` an empty body without braces is, which hold code before it, or
+     * around the `?>` in place of that `;` and the `<?php` an elseif or an else then comes after.
+     */
+    private function braceEmptyBody(Node $follower, string $code): void
+    {
+        $position = $follower->getStartTokenPos();
+
+        do {
+            $position--;
+        } while ($this->tokens[$position]->isIgnorable());
+
+        $terminator = $this->tokens[$position];
+        $this->edits[] = Edit::opening($terminator->pos, '{ ' . $code);
+
+        if ($terminator->id === T_CLOSE_TAG) {
+            $opening = $this->tokens[$position + 1];
+            $this->close($opening->pos + strlen($opening->text), ' }');
+
+            return;
+        }
+
+        $this->close($terminator->pos + 1, ' }');
+    }
+
+    /**
+     * Whether PHP compiles code of a condition on the line it gives it (see syntaxLine), where it
+     * compiles its first code (see compiledLine): not where that code waits for a value past that
+     * line, a concatenation of literals the parser folds there or a variable read on a later line
+     * (`IS_IDENTICAL` on the second line of `$s === 'a'\n . 'b'` and of `$s\n === $t`), nor for a
+     * leading match that gives no code of its own (see givesCodeOnCompiledLine).
+     */
+    private function givesCodeOnSyntaxLine(Expr $condition): bool
+    {
+        return $this->givesCodeOnCompiledLine($condition) && $this->compiledLine($condition) === $this->syntaxLine($condition);
+    }
+
+    /**
+     * Whether a list of statements can run to its end: not when a statement the code after it can
+     * only be reached through a label from ends it, a `return`, a `throw`, a `break`, a `continue`, a
+     * `goto`, a block or an if whose every branch ends so. PHP then leaves the code past the list out
+     * of the paths it can take (`JMP` after `RETURN`), which PCOV does not count. `exit` is a call
+     * of PHP, which PHP goes on after.
+     *
+     * @param array<Node> $statements
+     */
+    private function fallsThrough(array $statements): bool
+    {
+        foreach (array_reverse($statements) as $statement) {
+            if ($statement instanceof Label && $this->isGotoTarget($statement)) {
+                return true;
+            }
+
+            if (! $this->goesOn($statement)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Whether a `goto` of the function the label is in, or of the file-level code, jumps to it. */
+    private function isGotoTarget(Label $label): bool
+    {
+        $gotos = new NodeFinder()->findInstanceOf($this->scope['node'] ?? $this->fileStatements, Goto_::class);
+
+        return array_any($gotos, static fn (Goto_ $goto): bool => $goto->name->name === $label->name->name);
+    }
+
+    /** Whether PHP can go on past a statement (see fallsThrough). */
+    private function goesOn(Node $statement): bool
+    {
+        return match (true) {
+            $statement instanceof Return_, $statement instanceof Break_, $statement instanceof Continue_, $statement instanceof Goto_ => false,
+            $statement instanceof Expression => ! $statement->expr instanceof Throw_,
+            $statement instanceof Block => $this->fallsThrough($statement->stmts),
+            $statement instanceof If_ => $this->goesOnPastIf($statement),
+            $statement instanceof Switch_ => $this->goesOnPastSwitch($statement),
+            $statement instanceof TryCatch => $this->goesOnPastTry($statement),
+            $statement instanceof Do_ => $this->fallsThrough($statement->stmts) || array_any($statement->stmts, fn (Node $nested): bool => $this->leavesLoop($nested, 1)),
+            default => true,
+        };
+    }
+
+    /**
+     * Whether PHP leaves a switch past its end: without a default, where no case matches, from a last
+     * case that runs to its end, the others going on into the next, or by a `break` or a `continue`
+     * that ends the switch itself.
+     */
+    private function goesOnPastSwitch(Switch_ $switch): bool
+    {
+        $cases = $switch->cases;
+
+        if (! array_any($cases, static fn (Case_ $case): bool => ! $case->cond instanceof Expr)) {
+            return true;
+        }
+
+        /** @var Case_ $last a switch with a default has a case */
+        $last = end($cases);
+
+        return $this->fallsThrough($last->stmts) || array_any($cases, fn (Case_ $case): bool => $this->leavesLoop($case, 1));
+    }
+
+    /**
+     * Whether a `break` or a `continue` in a statement ends the loop or the switch it is the depth
+     * deep in: by its level, that of the loops and switches around it inside that one, plus the depth.
+     */
+    private function leavesLoop(Node $statement, int $depth): bool
+    {
+        if ($statement instanceof Break_ || $statement instanceof Continue_) {
+            return ($statement->num instanceof Int_ ? $statement->num->value : 1) === $depth;
+        }
+
+        $innerDepth = $statement instanceof While_ || $statement instanceof Do_ || $statement instanceof For_ || $statement instanceof Foreach_ || $statement instanceof Switch_ ? $depth + 1 : $depth;
+
+        return array_any($this->nestedStatements($statement), fn (Node $nested): bool => $this->leavesLoop($nested, $innerDepth));
+    }
+
+    /**
+     * The statements right inside a statement, those of its bodies, cases, elseifs, else, catches
+     * and finally. A `break` of a function declared there ends one of its loops, as deep at least.
+     *
+     * @return list<Node>
+     */
+    private function nestedStatements(Node $statement): array
+    {
+        $nested = [];
+
+        foreach ($statement->getSubNodeNames() as $name) {
+            foreach (is_array($statement->{$name}) ? $statement->{$name} : [$statement->{$name}] as $child) {
+                if ($child instanceof Stmt) {
+                    $nested[] = $child;
+                }
+            }
+        }
+
+        return $nested;
+    }
+
+    /**
+     * Whether PHP leaves a try past its end: from its body or a catch that runs to its end. A finally
+     * runs on the way out in code of its own (`FAST_CALL`), whose end PHP takes for one it goes on past.
+     */
+    private function goesOnPastTry(TryCatch $try): bool
+    {
+        if ($this->fallsThrough($try->stmts)) {
+            return true;
+        }
+
+        return array_any($try->catches, fn (Catch_ $catch): bool => $this->fallsThrough($catch->stmts));
+    }
+
+    /** Whether one of the branches of an if runs to its end, or no else leaves the if as no branch runs. */
+    private function goesOnPastIf(If_ $if): bool
+    {
+        if (! $if->else instanceof Else_ || $this->fallsThrough($if->stmts) || $this->fallsThrough($if->else->stmts)) {
+            return true;
+        }
+
+        return array_any($if->elseifs, fn (ElseIf_ $elseif): bool => $this->fallsThrough($elseif->stmts));
+    }
+
+    /**
      * The line PHP gives an expression, that of its first operand for an operation, a ternary, a
-     * unary operator, a cast, and of its subject for a match, which PHP gives the elements of an if
-     * (`JMP` over what follows on the line of the subject of `if (!\n match ($n) {...})`).
+     * unary operator, a cast, `@`, `print`, `clone`, `include`, `empty()` and `isset()`, and of its
+     * subject for a match, which PHP gives the elements of an if (`JMP` over what follows on the line
+     * of the subject of `if (!\n match ($n) {...})`). A value the parser folds has the line it gives
+     * it (see valueLine): the text of a heredoc, the token after a concatenation of literals (`JMP`
+     * on the line of `. 'b' ===` for `if ('a'\n . 'b' === ...)`).
      */
     private function syntaxLine(Expr $expression): int
     {
         return match (true) {
+            $this->isLiteralConcatenation($expression) => $this->valueLine($expression),
             $expression instanceof Match_, $expression instanceof Ternary => $this->syntaxLine($expression->cond),
             $expression instanceof BinaryOp => $this->syntaxLine($expression->left),
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
-            $expression instanceof Cast => $this->syntaxLine($expression->expr),
-            default => $expression->getStartLine(),
+            $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Print_, $expression instanceof Clone_,
+            $expression instanceof Include_, $expression instanceof Empty_ => $this->syntaxLine($expression->expr),
+            $expression instanceof Isset_ => $this->syntaxLine($expression->vars[0]),
+            default => $this->valueLine($expression),
         };
     }
 
@@ -1304,7 +1477,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterShortCircuit(BinaryOp $node): void
     {
         $isCoalesce = $node instanceof Coalesce;
-        $leftNeedsLineProbe = ! $this->isFoldedLeftOperand($node) && ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left);
+        $leftNeedsLineProbe = ! $this->isFoldedLeftOperand($node) && ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left)
+            && ! $this->conditionFolding()->foldsInCode($node);
         $probesShortCircuit = $this->strict && ! $isCoalesce;
 
         $this->wrapConditional($node->right, true);
@@ -1745,16 +1919,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line PHP is on once it has compiled a value, which the code it compiles right after takes:
      * where a match, a ternary or a short-circuit the value is ends (see operandEndLine), the line of
-     * the text of a heredoc or a nowdoc, the line where a closure or an arrow function ends as PHP sees
-     * it (see functionEndLine), the line of the last argument of a call, which PHP compiles last, and
-     * of the right operand of an operation; for any other value the line it starts.
+     * the text of a heredoc or a nowdoc, the line of the token after a concatenation of literals (see
+     * valueLine), the line where a closure or an arrow function ends as PHP sees it (see
+     * functionEndLine), the line of the last argument of a call, which PHP compiles last, of the right
+     * operand of an operation and of the operand of a unary operator, folded or not (`MUL` by -1 or
+     * `int(-1)` on the line of `1` for `-\n1`), and the line of the `]` of an empty array,
+     * which the parser makes there; for any other value the line it starts.
      */
     private function compiledEndLine(Expr $value): int
     {
         return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? match (true) {
+            $this->isLiteralConcatenation($value) => $this->valueLine($value),
             $value instanceof Closure, $value instanceof ArrowFunction => $this->functionEndLine($value),
             $value instanceof CallLike && ! $value->isFirstClassCallable() && $value->getArgs() !== [] => $this->compiledEndLine($value->getArgs()[array_key_last($value->getArgs())]->value),
             $value instanceof BinaryOp => $this->compiledEndLine($value->right),
+            $value instanceof UnaryMinus, $value instanceof UnaryPlus, $value instanceof BitwiseNot, $value instanceof BooleanNot => $this->compiledEndLine($value->expr),
+            $value instanceof Array_ && $value->items === [] => $value->getEndLine(),
             default => $value->getStartLine(),
         };
     }
@@ -2373,14 +2553,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Code that goes right after a statement. A `?>` that ends the statement in place of a `;` leaves
-     * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one.
+     * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one. But
+     * where a `<?php` follows right away, the code goes after it, the `?>` still ending the statement:
+     * the `?>` would otherwise end one more, empty, before an `else`, an `elseif` or the `while` of a
+     * `do` the code closes the body for (`if ($a) echo 1 ?><?php else`), which PHP then refuses.
      */
     private function closeAfter(Node $statement, string $text, string $semicolon): void
     {
-        $last = $this->tokens[$statement->getEndTokenPos()];
+        $end = $statement->getEndTokenPos();
+        $last = $this->tokens[$end];
 
         if ($last->id !== T_CLOSE_TAG) {
             $this->close($statement->getEndFilePos() + 1, $text);
+
+            return;
+        }
+
+        $next = $this->tokens[$end + 1];
+
+        if ($next->id === T_OPEN_TAG) {
+            $this->close($next->pos + strlen($next->text), $text);
 
             return;
         }
@@ -2574,30 +2766,73 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The function a part of an expression makes for a call, which PHP goes on with where the function
      * ends: a closure or an arrow function called in place (`INIT_DYNAMIC_CALL` on the line of
      * `})();`), an arrow function passed to a call where PHP compiles more of the call on the line
-     * of the token after it (see continuesCall), and one whose value PHP takes there (see
-     * isTakenRightAfter). None for any other part.
+     * of the token after it (see continuesCall), and a closure or an arrow function whose value PHP
+     * takes there (see isTakenRightAfter). None for any other part.
      */
     private function calledFunction(Node $part): Closure|ArrowFunction|null
     {
         return match (true) {
             $part instanceof FuncCall && ($part->name instanceof Closure || $part->name instanceof ArrowFunction) => $part->name,
-            $part instanceof ArrowFunction && ($this->continuesCall($part) || $this->isTakenRightAfter($part)) => $part,
+            $part instanceof ArrowFunction && $this->continuesCall($part) => $part,
+            ($part instanceof Closure || $part instanceof ArrowFunction) && $this->isTakenRightAfter($part) => $part,
             default => null,
         };
     }
 
     /**
-     * Whether PHP compiles the code that takes an arrow function, which it makes without calling it,
-     * right after it, on the line of the token after it (see functionEndLine): an item of an array
+     * Whether PHP compiles the code that takes a closure or an arrow function, which it makes without
+     * calling it, right after it, where the function ends (see functionEndLine): an item of an array
      * (`INIT_ARRAY`, `ADD_ARRAY_ELEMENT`), an operand of a ternary, of a short-circuit or an arm of a
-     * match (`QM_ASSIGN`, `JMPZ`, `BOOL`).
+     * match (`QM_ASSIGN`, `JMPZ`, `BOOL`), and an operand of an operator (see takesOperand) or a
+     * yielded key or value, when nothing PHP compiles after it in that operator or `yield` ends past
+     * that line (see laterOperand): `IS_IDENTICAL`, `INSTANCEOF`, `CAST`, `BOOL_NOT`, `YIELD` then go
+     * on the line where what comes after ends.
      */
-    private function isTakenRightAfter(ArrowFunction $function): bool
+    private function isTakenRightAfter(Closure|ArrowFunction $function): bool
     {
-        /** @var Node $parent an arrow function is an expression of another node */
+        /** @var Node $parent a function is an expression of another node */
         $parent = $function->getAttribute('parent');
 
-        return $parent instanceof ArrayItem || $parent instanceof Ternary || $parent instanceof MatchArm || $this->isShortCircuit($parent);
+        if ($parent instanceof ArrayItem || $parent instanceof Ternary || $parent instanceof MatchArm || $this->isShortCircuit($parent)) {
+            return true;
+        }
+
+        if (! $this->takesOperand($parent)) {
+            return false;
+        }
+
+        $later = $this->laterOperand($function);
+
+        return ! $later instanceof Expr || $this->valueEndLine($later) === $this->functionEndLine($function);
+    }
+
+    /**
+     * Whether a node is an operator or a `yield` that PHP compiles to code of its own after its
+     * operands, a pipe the call of the function on its right (`INIT_DYNAMIC_CALL`).
+     */
+    private function takesOperand(Node $node): bool
+    {
+        return $node instanceof BinaryOp || $node instanceof Yield_ || $node instanceof Instanceof_
+            || $node instanceof Cast || $node instanceof BooleanNot || $node instanceof BitwiseNot || $node instanceof UnaryMinus
+            || $node instanceof UnaryPlus || $node instanceof ErrorSuppress || $node instanceof Clone_ || $node instanceof Print_;
+    }
+
+    /**
+     * The operand PHP compiles after an expression in the operator or the `yield` it is part of: the
+     * right operand after the left one, the value after the key, the class after the object, unless
+     * a name, which gives no code. None after the last operand.
+     */
+    private function laterOperand(Expr $operand): ?Expr
+    {
+        /** @var Node $parent an operand is part of another node */
+        $parent = $operand->getAttribute('parent');
+
+        return match (true) {
+            $parent instanceof BinaryOp && $operand === $parent->left => $parent->right,
+            $parent instanceof Yield_ && $operand === $parent->key => $parent->value,
+            $parent instanceof Instanceof_ && $operand === $parent->expr && $parent->class instanceof Expr => $parent->class,
+            default => null,
+        };
     }
 
     /**
@@ -2605,11 +2840,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * where the function ends (see functionEndLine): the send of the function to a call it resolves
      * only as it runs, a method, a constructor, a function by a name it falls back from or of the user
      * (`SEND_VAL_EX`, as isSentByValue takes it), a static method it does not know while compiling
-     * (see isResolvedStaticCall); else an argument after it that starts there and gives code (see
-     * sendsCode), or, past the arguments, the code that takes the value of the call (see
-     * takesValueOn), which PHP compiles on the line of the last one. Not the send to a function of PHP
-     * it knows while compiling, by name too, nor to a static method it knows then (`SEND_VAL`, which
-     * PCOV skips).
+     * (see isResolvedStaticCall); else an argument that starts there and gives code (see sendsCode),
+     * the function itself when it starts there (`DECLARE_LAMBDA_FUNCTION`), or, past the arguments,
+     * the code that takes the value of the call (see takesValueOn), which PHP compiles on the line of
+     * the last one, the function when it is the last. Not the send to a function of PHP it knows
+     * while compiling, by name too, nor to a static method it knows then (`SEND_VAL`, which PCOV
+     * skips).
      */
     private function continuesCall(ArrowFunction $function): bool
     {
@@ -2627,30 +2863,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return true;
         }
 
-        $arguments = $call->getRawArgs();
-        /** @var int $position the argument is one of its call */
-        $position = array_search($argument, $arguments, true);
-        /** @var list<Arg> $later no placeholder follows an argument */
-        $later = array_slice($arguments, $position + 1);
+        $arguments = $call->getArgs();
 
-        if (array_any($later, fn (Arg $next): bool => $next->getStartLine() === $line && $this->sendsCode($next))) {
+        if (array_any($arguments, fn (Arg $next): bool => $next->getStartLine() === $line && $this->sendsCode($next))) {
             return true;
         }
 
-        $last = $later === [] ? null : $later[array_key_last($later)];
-
-        return ($last === null || $this->valueLine($last->value) === $line) && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
+        return $this->compiledEndLine($arguments[array_key_last($arguments)]->value) === $line && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
     }
 
     /**
-     * Whether PHP compiles an argument to code PCOV counts: one it unpacks (`SEND_UNPACK`), or a value
-     * it does not fold while compiling it (see ConditionFolding::foldsInCode), which it sends after
-     * its code. Not a value it folds, a literal included, which it sends as a constant (`SEND_VAL`,
-     * which PCOV skips) on the line PHP gives the value (see valueLine).
+     * Whether PHP compiles an argument to code PCOV counts: a value it does not fold while compiling it
+     * (see ConditionFolding::foldsInCode), which it sends after its code (`SEND_VAR`). Not a value it
+     * folds, a literal included, which it sends as a constant (`SEND_VAL`, which PCOV skips) on the
+     * line PHP gives the value (see valueLine), nor a value it unpacks that gives no code of its own,
+     * a variable (`SEND_UNPACK`, which PCOV skips too).
      */
     private function sendsCode(Arg $argument): bool
     {
-        return $argument->unpack || ! $this->conditionFolding()->foldsInCode($argument->value);
+        if ($argument->unpack) {
+            return $this->compilesToCode($argument->value);
+        }
+
+        return ! $this->conditionFolding()->foldsInCode($argument->value);
     }
 
     /**
@@ -3208,8 +3443,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line PHP compiles an expression on, that of the first code it gives: a unary operator, a
-     * cast, an increment and the like take the line of their operand, `@` that of the start of its
-     * operand, where it begins to silence it (`BEGIN_SILENCE`), a ternary or an instanceof that
+     * cast, an increment and the like take the line of their operand, `@` the line PHP gives its
+     * operand (see syntaxLine), where it begins to silence it (`BEGIN_SILENCE` on the line of the
+     * path of `@include\n'f.php'`, of the operand of a cast), a ternary or an instanceof that
      * of its first operand, `isset()` and `empty()` that of their first one too, a `?->` that of what
      * it reads first, an assignment by reference that of what it refers to, which it reads before it
      * writes (`ASSIGN_REF` there). A plain variable gives no code of its own: the code that reads it does, on the
@@ -3253,7 +3489,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function firstCodeLine(Expr $expression): int
     {
         return match (true) {
-            $expression instanceof ErrorSuppress => $expression->expr->getStartLine(),
+            $expression instanceof ErrorSuppress => $this->syntaxLine($expression->expr),
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof Clone_, $expression instanceof Print_,
             $expression instanceof Include_, $expression instanceof Instanceof_, $expression instanceof Empty_ => $this->compiledLine($expression->expr),
@@ -3496,14 +3732,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A probe that runs right before an expression is evaluated, on the lines of the expression: the
-     * line PHP compiles it on first.
+     * line PHP compiles it on first. None for an operand of a short-circuit PHP folds to a value
+     * (see ConditionFolding::foldsInCode), which gives no code.
      *
      * @param list<int> $extraLines
      */
     private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
     {
         $this->foldingLine = $this->foldingLines[$expression] ?? null;
-        $line = $this->givesCodeOnCompiledLine($expression) ? $this->compiledLine($expression) : null;
+        $line = ! $this->isFoldedOperand($expression) && $this->givesCodeOnCompiledLine($expression) ? $this->compiledLine($expression) : null;
         $this->foldingLine = null;
 
         return $this->probe(new Probe(
@@ -3921,12 +4158,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function probe(Probe $probe): int
     {
-        $id = $this->nextProbeId++;
-
         if ($probe->line !== null) {
             $this->probedLines[$probe->line] = $probe->line;
         }
 
+        return $this->unlistedProbe($probe);
+    }
+
+    /** A probe whose line is left out of those probed for the code around it (see probedLines). */
+    private function unlistedProbe(Probe $probe): int
+    {
+        $id = $this->nextProbeId++;
         $this->probes[$id] = $probe;
 
         return $id;
@@ -4144,6 +4386,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function isConstantContext(Node $node): bool
     {
         return $node instanceof PropertyItem || $node instanceof NodeConstant || $node instanceof AttributeGroup || $node instanceof EnumCase;
+    }
+
+    /**
+     * Whether an expression is an operand of a short-circuit PHP folds to a value while it compiles
+     * it (`true || $x`, `PHP_INT_SIZE === 8 && 1`): it compiles neither operand to code of its own.
+     */
+    private function isFoldedOperand(Expr $expression): bool
+    {
+        /** @var Node $parent a probed expression is part of another node */
+        $parent = $expression->getAttribute('parent');
+
+        return $this->isShortCircuit($parent) && $this->conditionFolding()->foldsInCode($parent);
     }
 
     /** @phpstan-assert-if-true BooleanAnd|BooleanOr|LogicalAnd|LogicalOr|Coalesce $node */

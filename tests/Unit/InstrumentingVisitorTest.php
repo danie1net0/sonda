@@ -25,6 +25,46 @@ function outputOfInstrumented(string $code): string
     return (string) ob_get_clean();
 }
 
+/**
+ * The line, outcome, function and lines of a probe, which a strict comparison can find in a list.
+ *
+ * @return array{?int, bool, string, int, int}
+ */
+function probeFields(Probe $probe): array
+{
+    $fields = [];
+    $fields[] = $probe->line;
+    $fields[] = $probe->isBranch;
+    $fields[] = $probe->functionName;
+    $fields[] = $probe->lineStart;
+    $fields[] = $probe->lineEnd;
+
+    return $fields;
+}
+
+/**
+ * The lines past its own each statement of the lines given runs, from the probes on its line, by line.
+ *
+ * @param array<int, Probe> $probes
+ * @param list<int>         $lines
+ *
+ * @return array<int, list<int>>
+ */
+function statementEndLines(array $probes, array $lines): array
+{
+    $endLines = [];
+
+    foreach ($probes as $probe) {
+        if (in_array($probe->line, $lines, true) && ($probe->extraLines !== [] || ! isset($endLines[$probe->line]))) {
+            $endLines[$probe->line] = $probe->extraLines;
+        }
+    }
+
+    ksort($endLines);
+
+    return $endLines;
+}
+
 /** A switch on `$x` whose first case is a condition, and its second a literal. */
 function switchOn(string $condition): string
 {
@@ -632,8 +672,9 @@ it('counts the line where a function a statement calls in place ends as a line o
 
 it('counts the line where an arrow function passed to a call ends as a line of the statement, where PHP compiles more of the call there', function (string $statement, array $lines): void {
     // PCOV, the arrow function never called: `SEND_VAL_EX`, a later `SEND_VAR`, `COUNT`, `TYPE_CHECK`, `ADD`, `INIT_ARRAY`, `ECHO` count on
-    // the line of the token after the function; `SEND_VAL` to a function of PHP, of the function or of a later literal, `DO_ICALL`,
-    // `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not. Past a later literal, PHP compiles the code that takes the value on its line.
+    // the line of the token after the function; `SEND_VAL` to a function of PHP, of the function or of a later literal, `SEND_UNPACK`,
+    // `DO_ICALL`, `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not. Past a later literal, PHP compiles the code that takes the value on its line.
+    // `DECLARE_LAMBDA_FUNCTION` counts on the line where the function starts, the line it ends on when it takes one.
     [, $probes] = instrumentCode("<?php\nfunction f(array \$l, \$o, \$g, \$y) {\n    {$statement}\n}\n");
 
     expect($probes[0]->extraLines)->toBe($lines);
@@ -660,6 +701,21 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, a literal by a name after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, initial: 5);", []],
     'a function of PHP, a concatenation of literals after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a' . 'b');", []],
     'a function of PHP, a literal unpacked after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, ...[[]]);", [4]],
+    'a function of PHP, a literal unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...[],\n        initial: 5);", []],
+    'a function of PHP, a variable unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...\$l,\n        initial: 5);", []],
+    'a function of PHP, a call unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...array_slice(\$l, 0),\n        initial: 5);", [4]],
+    'a function of PHP, an array of a variable unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...[\$l],\n        initial: 5);", [4]],
+    'a function of PHP, an operation it folds after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 1\n        + 1);", []],
+    'a function of PHP, a negative literal after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, -\n        1);", []],
+    'a function of PHP, a positive literal after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, +\n        1);", []],
+    'a function of PHP, a literal negated after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, !\n        1);", []],
+    'a function of PHP, a literal inverted after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ~\n        1);", []],
+    'a function of PHP, a negative literal after it, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, -1);", [4]],
+    'a function of PHP, an arrow function on one line, the last argument, which PHP declares there' => ["\$a = array_filter(\$l,\n        fn (\$v) => \$v);", [4]],
+    'a function of PHP, an arrow function on one line, a literal after it, which PHP declares there' => ["\$a = array_map(\n        fn (\$v) => \$v, []);", [4]],
+    'a function of PHP, an empty array after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, [\n        ]);", []],
+    'a function of PHP, an empty array unpacked after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 1, ...[\n        ]);", []],
+    'a function of PHP, a concatenation of literals after it, the token after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a' . 'b'\n    );", []],
     'a function of PHP, a literal then a variable after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, [], \$l);", [4]],
     'a function of PHP, a literal after it, the value counted on that line' => ["\$a = count(array_map(fn (\$v) =>\n        \$v, []));", [4]],
     'a function of PHP, a literal after it on another line, the value counted there' => ["\$a = count(array_reduce(\$l, fn (\$c, \$v) =>\n        \$c,\n        'x'));", []],
@@ -691,8 +747,58 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'an arrow function an array holds by a key, before another item' => ["\$a = ['k' => fn (\$v) =>\n        \$v, 'z' => 2];", [4]],
     'an arrow function an array in an array holds' => ["\$a = [[fn (\$v) =>\n        \$v]];", [4]],
     'an arrow function assigned' => ["\$a = fn (\$v) =>\n        \$v;", []],
+    'an arrow function on the right of an operator' => ["\$a = \$y xor fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function on the left of an operator whose right operand ends on that line' => ["\$a = (fn (\$v) =>\n        \$v) === \$y;", [4]],
+    'an arrow function on the left of an operator whose right operand ends on another line' => ["\$a = (fn (\$v) =>\n        \$v) === \$y\n        . 'a';", []],
+    'an arrow function checked against a class by name' => ["\$a = (fn (\$v) =>\n        \$v) instanceof Closure;", [4]],
+    'an arrow function checked against a class on that line' => ["\$a = (fn (\$v) =>\n        \$v) instanceof \$y;", [4]],
+    'an arrow function checked against a class on another line' => ["\$a = (fn (\$v) =>\n        \$v)\n        instanceof \$y;", []],
+    'an arrow function cast' => ["\$a = (bool) fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function negated' => ["\$a = !fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function under ~' => ["\$a = ~fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function under -' => ["\$a = -fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function under +' => ["\$a = +fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function under @' => ["\$a = @fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function cloned' => ["\$a = clone fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function printed' => ["print fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function yielded' => ["yield fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function yielded by a key' => ["yield 'k' => fn (\$v) =>\n        \$v;", [4]],
+    'an arrow function yielded as the key of a value on that line' => ["yield fn (\$v) =>\n        \$v => \$y;", [4]],
+    'an arrow function yielded as the key of a value on another line' => ["yield (fn (\$v) =>\n        \$v)\n        => \$y;", []],
+    'a closure on the right of an operator' => ["\$a = \$y xor function (\$v) {\n        return \$v;\n    };", [5]],
+    'a closure on the left of an operator whose right operand starts on another line' => ["\$a = (function (\$v) {\n        return \$v;\n    })\n        === \$y;", []],
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
+]);
+
+it('counts the line where an arrow function a pipe takes ends as a line of the statement, where PHP sends or calls it there', function (string $statement): void {
+    // php -p, the arrow function never called: the call of the pipe, `INIT_FCALL` and `DO_ICALL` to a function, `INIT_DYNAMIC_CALL` and
+    // `DO_FCALL` to the arrow function itself, on the line of the token after the function.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$y) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe([4]);
+})->with([
+    'an arrow function piped to a function' => ["\$a = (fn (\$v) =>\n        \$v) |> is_callable(...);"],
+    'an arrow function a pipe calls' => ["\$a = \$y |> (fn (\$v) =>\n        \$v);"],
+])->skip(PHP_VERSION_ID < 80500, 'PHP has the pipe operator from 8.5 on');
+
+it('gives no line to the operands of a short-circuit PHP folds to a value, which gives no code on the line where an arrow function ends', function (string $expression, bool $folds): void {
+    // PCOV, the arrow function never called: `SEND_VAL` of the folded value to a function of PHP, which PCOV skips; a short-circuit PHP
+    // does not fold gives `JMPNZ_EX`, `BOOL` there.
+    foreach ([false, true] as $strict) {
+        [$code, $probes] = instrumentCode("<?php\nfunction f(\$y) {\n    \$a = array_reduce([], fn (\$c, \$v) =>\n        \$c, {$expression});\n}\n", $strict);
+        $lines = array_map(static fn (Probe $probe): ?int => $probe->line, array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === 'f'));
+
+        expect(in_array(4, $lines, true))->toBe(! $folds)
+            ->and(str_contains($code, expected($strict ? '{o4}' : '{o3}')))->toBe(! $folds);
+    }
+})->with([
+    'true or anything' => ['true || $y', true],
+    'false and anything' => ['false && $y', true],
+    'a value and a value' => ['1 and 0', true],
+    'a value or a value' => ['false or 1', true],
+    'constants of PHP compared' => ["PHP_OS_FAMILY === 'Windows' || PHP_INT_SIZE === 4", true],
+    'a variable first' => ['$y || true', false],
 ]);
 
 it('counts the line where an arrow function an operand evaluated on some paths gives ends when PHP takes the operand, which it does there', function (string $body, string $arguments, array $expected): void {
@@ -708,6 +814,8 @@ it('counts the line where an arrow function an operand evaluated on some paths g
     'the right operand of `&&`' => ["\$g = \$a && fn () =>\n        1;", '1, null', [3, 4, 5, 7]],
     'the right operand of `&&`, not taken' => ["\$g = \$a && fn () =>\n        1;", '0, null', [3, 4, 7]],
     'an arm of a match' => ["\$g = match (\$a) {\n        1 => fn () =>\n            1,\n        default => 2,\n    };", '1, null', [3, 4, 5, 6, 10]],
+    'a closure, the right operand of `??`, taken' => ["\$g = \$a ?? function () {\n        return 1;\n    };", 'null, null', [3, 4, 6, 8]],
+    'a closure, the right operand of `??`, not taken' => ["\$g = \$a ?? function () {\n        return 1;\n    };", '0, null', [3, 4, 8]],
 ]);
 
 it('counts the line where an arrow function passed to a call in a static initializer ends the first time the statement runs, where PHP binds the value', function (string $statement, array $probe): void {
@@ -735,6 +843,55 @@ it('takes a function of PHP called by an unqualified name in a namespace as one 
     'more arguments than PHP calls it without a frame with' => ["\$c = in_array(1, \\array_filter(\$l, fn (\$v) =>\n        \$v), true, 4);", [5]],
     'a function of the user' => ["\$c = userFunction(fn (\$v) =>\n        \$v);", [5]],
 ]);
+
+it('counts no line where an arrow function passed to the method it is in ends, which PHP knows while it compiles the method', function (): void {
+    // php -p: `SEND_VAL`, which PCOV skips, to the method itself by `self::` and by the name of its class (`INIT_STATIC_METHOD_CALL`
+    // with the name resolved); `SEND_VAL_EX` to a method of the class declared after it.
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    final class Recursive
+    {
+        public static function again($f)
+        {
+            $a = self::again(fn ($v) =>
+                $v);
+            $b = Recursive::again(fn ($v) =>
+                $v);
+            $c = self::later(fn ($v) =>
+                $v);
+        }
+        public static function later($f) { return $f; }
+    }
+    PHP);
+
+    expect(statementEndLines($probes, [6, 8, 10]))->toBe([6 => [], 8 => [], 10 => [11]]);
+});
+
+it('takes a class in the braces of a block at the top of the file as one PHP binds while it compiles the file', function (): void {
+    // php -p: `SEND_VAL`, which PCOV skips, to a static method of a class declared in braces at the top of the file, nested too, as PHP
+    // compiles them as the top; `SEND_VAL_EX` to one of a class declared in a function.
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    {
+        class InBlock { public static function s($f) { return $f; } }
+        {
+            class Deeper { public static function s($f) { return $f; } }
+        }
+    }
+    function f()
+    {
+        $a = InBlock::s(fn ($v) =>
+            $v);
+        $b = Deeper::s(fn ($v) =>
+            $v);
+        $c = InFunction::s(fn ($v) =>
+            $v);
+    }
+    function g() { class InFunction { public static function s($f) { return $f; } } }
+    PHP);
+
+    expect(statementEndLines($probes, [10, 12, 14]))->toBe([10 => [], 12 => [], 14 => [15]]);
+});
 
 it('counts the line where an arrow function passed to a static method ends where PHP does not know the method while compiling', function (): void {
     // php -p: `SEND_VAL`, which PCOV skips, to a public method of a class PHP bound before the call, of its own or at the top of the file,
@@ -4651,12 +4808,30 @@ it('gives a braced if that ends after the endif of its last statement an else of
     ],
 ]);
 
-it('writes the ; that a closing tag stood for before the braces and the else it closes', function (): void {
+it('writes the ; that a closing tag stood for before the braces and the else it closes, or the braces after the <?php that follows it', function (): void {
     [$code, $probes] = instrumentCode("<?php if (\$a) echo 1 ?>\n<?php if (\$b) ?>\n", strict: true);
 
-    expect($code)->toBe(expected("<?php {p0}if (\$a) { {p2}echo 1 ; } else { {p3} }?>\n<?php {p1}if (\$b) ; else { {p4} }?>\n"))
+    expect($code)->toBe(expected("<?php {p0}if (\$a) { {p2}echo 1 ?>\n<?php  } else { {p3} }{p1}if (\$b) ; else { {p4} }?>\n"))
         ->and(branchLinesOf($probes))->toBe([1, 2]);
 });
+
+it('closes an unbraced body a closing tag ends after the <?php that follows it, before the else, elseif or while it is closed for', function (string $source, string $output): void {
+    foreach ([[false, false], [true, false], [false, true], [true, true]] as [$strict, $fast]) {
+        [$code] = instrumentCode($source, $strict, $fast);
+
+        expect(outputOfInstrumented($code))->toBe($output, $code);
+    }
+})->with([
+    'an else' => ["<?php \$a = 0; if (\$a) echo 1 ?><?php else echo 2 ?><?php\necho 'e';", '2e'],
+    'an elseif' => ["<?php \$a = 0; if (\$a) echo 1 ?>\n<?php elseif (! \$a) echo 2 ?>\n<?php else echo 3 ?>\n<?php echo 'e';", '2e'],
+    'a nested if' => ["<?php \$a = 0; if (\$a) if (\$a) echo 1 ?><?php else echo 2 ?><?php else echo 3 ?><?php echo 'e';", '3e'],
+    'a loop' => ["<?php \$a = 1; if (\$a) foreach ([1, 2] as \$item) echo \$item ?><?php else echo 3 ?><?php echo 'e';", '12e'],
+    'a declare' => ["<?php \$a = 1; if (\$a) declare(ticks=1) echo 1 ?><?php else echo 2 ?><?php echo 'e';", '1e'],
+    'a do' => ["<?php \$a = 2; do echo \$a ?><?php while (--\$a); echo 'e';", '21e'],
+    'a match condition' => ["<?php \$a = 0; if (match (\$a) {\n    0 => true,\n    default => false,\n}) echo 1 ?><?php else echo 2 ?><?php echo 'e';", '1e'],
+    'HTML after it' => ["<?php \$a = 0; if (\$a) echo 1 ?>\n<p>x</p>\n<?php echo 'e';", "<p>x</p>\ne"],
+    'the end of the file after it' => ["<?php \$a = 1; if (\$a) echo 1 ?><?php", '1'],
+]);
 
 it('closes an unbraced body before the probe of the next statement', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
@@ -6237,7 +6412,7 @@ it('counts the line of the condition of an if or an elseif that gives no code th
 });
 
 it('counts the jump over what follows an if whose condition gives no code on its line on the line PHP gives the condition, in every syntax of the body', function (string $code, array $lines): void {
-    // PCOV: `JMP` at the end of the body on the line of the subject of the match, or of the operand of the operator before it.
+    // PCOV: `JMP` at the end of the body on the line of the subject of the match, or of the operand of the operator before it, raw.
     $matches = [
         'M0' => "match (\$n) {\n    0 => true,\n    default => false,\n}",
         'M1' => "match (\$n) {\n    1 => true,\n    default => false,\n}",
@@ -6278,11 +6453,99 @@ it('counts the jump over what follows an if whose condition gives no code on its
     'the else taken' => ["if (M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10, 12]],
     'no else' => ["if (M0) {\n    \$l[] = 1;\n}", [2, 3, 5, 6, 8, 10]],
     'a condition with code on its line' => ["if (match (\$n + 0) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+    'a concatenation of literals first, which PHP gives the line of the token after it' => ["if ('a'\n    . 'b' === match (\$n) {\n    0 => 'ab',\n    default => '',\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a heredoc first, which PHP gives the line of its text' => ["if (<<<EOT\n    ab\n    EOT === match (\$n) {\n    0 => 'ab',\n    default => '',\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 10, 14]],
+    'a variable compared with a concatenation of literals, whose code PHP compiles past it' => ["if (\$l !== 'a'\n    . 'b') {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 10]],
+    'a variable compared on the next line' => ["if (\$n\n    === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 10]],
+    'an elseif whose variable is compared on the next line' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (\$n\n    === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 12]],
+    'isset() on the next line, which PHP gives the line of its variable' => ["if (isset(\n    \$l)) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    '@ on the next line, which PHP gives the line of its operand' => ["if (@\n    \$n === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'a cast on the next line, which PHP gives the line of its operand' => ["if ((bool)\n    \$n === false) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'print on the next line, which PHP gives the line of its operand' => ["if (print\n    \$n) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'clone on the next line, which PHP gives the line of its operand' => ["\$o = new stdClass();\nif (clone\n    \$o) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 11]],
+    'include under @ on the next line, which PHP gives the line of its operand' => ["if (@include\n    " . var_export(__DIR__ . '/../Fixtures/Project/chained.php', true) . ") {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    'empty() on the next line, which PHP gives the line of its operand' => ["if (empty(\n    \$l)) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
 ]);
 
-it('puts no probe at the end of an empty body without braces, which has no room for one', function (): void {
-    [$code, $probes] = instrumentCode("<?php\nif (match (\$n) {\n    0 => true,\n    default => false,\n}) ; else \$l[] = 2;\n");
+it('puts no probe on the jump over what follows a body that cannot run to its end, which PHP leaves out of its paths', function (string $body, bool $isProbed): void {
+    // PCOV, php-code-coverage 11 and 12: no line 4 where the body cannot run to its end, `JMP` after `RETURN`; `exit` is a call of PHP.
+    $source = "<?php\nfunction sondaJumpBody(int \$n) {\n    foreach ([1] as \$once) {\n        if (match (\$n) {\n            0 => true,\n            default => false,\n        }) {\n            {$body}\n        } else {\n            echo 'else';\n        }\n    }\n    out:\n    return 0;\n}\n";
+    [, $probes] = instrumentCode($source);
 
-    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->not->toContain(2)
-        ->and($code)->toContain('}))) ; else {');
-});
+    expect(in_array([4, false, 'sondaJumpBody', 4, 4], array_map(probeFields(...), $probes), true))->toBe($isProbed);
+})->with([
+    'a return' => ['return 1;', false],
+    'a throw' => ['throw new Exception();', false],
+    'a break' => ['break;', false],
+    'a continue' => ['continue;', false],
+    'a goto' => ['goto out;', false],
+    'statements after a return' => ["return 1;\necho 2;", false],
+    'a label no goto jumps to' => ["return 1;\nunused:\necho 2;", false],
+    'a block that returns' => ['{ return 1; }', false],
+    'an if whose branches all return' => ['if ($n) { return 1; } elseif ($n > 1) { return 2; } else { return 3; }', false],
+    'a switch with a default whose cases return' => ['switch ($n) { case 1: echo 1; default: return 2; }', false],
+    'a switch whose break ends a loop inside it' => ['switch ($n) { case 1: foreach ([1] as $x) { break; } return 1; default: return 2; }', false],
+    'a switch whose break ends the loop around it' => ['switch ($n) { case 1: break 2; default: return 2; }', false],
+    'a switch whose break ends a while inside it' => ['switch ($n) { case 1: while ($n) { break; } return 1; default: return 2; }', false],
+    'a switch whose break ends a do inside it' => ['switch ($n) { case 1: do { break; } while ($n); return 1; default: return 2; }', false],
+    'a switch whose break ends a for inside it' => ['switch ($n) { case 1: for (;;) { break; } return 1; default: return 2; }', false],
+    'a switch whose break ends a switch inside it' => ['switch ($n) { case 1: switch ($n) { default: break; } return 1; default: return 2; }', false],
+    'a switch with a function that breaks' => ['switch ($n) { case 1: function sondaJumpInner() { foreach ([1] as $x) { break; } } return 1; default: return 2; }', false],
+    'a try whose catch returns' => ['try { return 1; } catch (Exception) { return 2; }', false],
+    'a try that returns, with a finally' => ['try { return 1; } finally { echo 2; }', false],
+    'a do that returns' => ['do { return 1; } while ($n);', false],
+    'a statement that goes on' => ['echo 1;', true],
+    'an exit, a call of PHP' => ['exit(1);', true],
+    'a label a goto jumps to' => ["goto back;\nreturn 1;\nback:\necho 2;", true],
+    'a block that runs to its end' => ['{ echo 1; }', true],
+    'an if without else' => ['if ($n) { return 1; }', true],
+    'an if whose body runs to its end' => ['if ($n) { echo 1; } else { return 3; }', true],
+    'an if whose elseif runs to its end' => ['if ($n) { return 1; } elseif ($n > 1) { echo 2; } else { return 3; }', true],
+    'an if whose else runs to its end' => ['if ($n) { return 1; } else { echo 3; }', true],
+    'a switch without default' => ['switch ($n) { case 1: return 1; }', true],
+    'a switch whose last case runs to its end' => ['switch ($n) { default: return 1; case 2: echo 2; }', true],
+    'a switch a break ends' => ['switch ($n) { case 1: if ($n) { break; } return 1; default: return 2; }', true],
+    'a switch a break in an else ends' => ['switch ($n) { case 1: if ($n) { return 1; } else { break; } default: return 2; }', true],
+    'a switch a break of a loop inside it ends' => ['switch ($n) { case 1: foreach ([1] as $x) { break 2; } return 1; default: return 2; }', true],
+    'a try whose catch runs to its end' => ['try { return 1; } catch (Exception) { echo 2; }', true],
+    'a try whose finally returns' => ['try { echo 1; } finally { return 2; }', true],
+    'a do a continue goes on in' => ['do { if ($n) { continue; } return 1; } while ($n);', true],
+    'a do a break ends' => ['do { if ($n) { break; } return 1; } while ($n);', true],
+    'a do that runs to its end' => ['do { echo 1; } while ($n);', true],
+    'a loop that never ends' => ['while (true) { return 1; }', true],
+]);
+
+it('takes the label of the file-level code a goto of that code jumps to for one PHP goes on from', function (string $jump, bool $isProbed): void {
+    $source = "<?php\n\$n = 0;\nforeach ([1] as \$once) {\n    if (match (\$n) {\n        0 => true,\n        default => false,\n    }) {\n        {$jump}\n        return 1;\n        back:\n        echo 2;\n    } else {\n        echo 'else';\n    }\n}\n";
+    [, $probes] = instrumentCode($source);
+
+    expect(in_array([4, false, '{main}', 4, 4], array_map(probeFields(...), $probes), true))->toBe($isProbed);
+})->with([
+    'a goto to it' => ['goto back;', true],
+    'a goto to another label' => ["goto forth;\n        forth:", false],
+]);
+
+it('takes the label of a function for one PHP goes on from only where a goto of that function names it', function (string $jump, bool $isProbed): void {
+    $source = "<?php\nfunction sondaJumpOther() {\n    goto back;\n    back:\n    return 0;\n}\nfunction sondaJumpLabel(int \$n) {\n    foreach ([1] as \$once) {\n        if (match (\$n) {\n            0 => true,\n            default => false,\n        }) {\n            {$jump}return 1;\n            back:\n            echo 2;\n        } else {\n            echo 'else';\n        }\n    }\n}\n";
+    [, $probes] = instrumentCode($source);
+
+    expect(in_array([9, false, 'sondaJumpLabel', 9, 9], array_map(probeFields(...), $probes), true))->toBe($isProbed);
+})->with([
+    'a goto of another function' => ['', false],
+    'a goto of the function' => ['goto back; ', true],
+]);
+
+it('braces an empty body without braces, a lone ; or a closing tag in its place, to hold the probe of the jump over what follows', function (string $body, string $braced): void {
+    // PCOV: the `JMP` over the else on line 3, the line of the subject, when the lone `;` runs.
+    $source = "<?php\n\$l = [];\nforeach ([0, 1] as \$n) {\n    if ((match (\$n) {\n        0 => true,\n        default => false,\n    })) {$body} else \$l[] = 2;\n}\nreturn \$l;\n";
+    [$code, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+
+    expect(runInstrumented($code))->toBe(eval('?>' . $source))
+        ->and($code)->toContain(expected($braced))
+        ->and($probes)->toContainEqual(new Probe(4, false, '{main}', 4, 4))
+        ->and(hitLinesOf($probes))->toContain(4);
+})->with([
+    'a lone ;' => ['/* nothing */ ;', '})))) /* nothing */ { {p4}; } else {'],
+    'a closing tag' => ["?>\n<?php", "})))) { {p4}?>\n<?php  }else {"],
+]);
