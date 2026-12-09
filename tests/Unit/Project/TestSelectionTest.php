@@ -166,7 +166,7 @@ it('keeps separate values for runner selection, output and execution options', f
 it('recognizes PHPUnit 13 value options even when the instrumenter uses an older PHPUnit', function (string $option): void {
     expect(TestSelection::of([$option, 'value', 'tests/Unit']))
         ->toEqual(new TestSelection([$option, 'value'], ['tests/Unit']));
-})->with(['--coverage-jsonl', '--diff-context', '--repeat', '--retry', '--run-test-id', '--test-id-filter-file', '--timeout']);
+})->with(['--coverage-jsonl', '--diff-context', '--repeat', '--retry', '--run-test-id', '--test-id-filter-file', '--timeout', '--random-seed', '--log-json', '--details-limit', '--triggering-tests-limit']);
 
 it('takes the suffixes of the test files from every --test-suffix, the runner its own without one', function (array $arguments, array $suffixes): void {
     expect(TestSelection::of($arguments)->testSuffixes())->toBe($suffixes);
@@ -189,7 +189,11 @@ it('refuses an abbreviation of an option whose value comes apart, which the runn
     ['--testsu', '--testsuite'],
     ['--exclude-g', '--exclude-group'],
     ['--exclude-test', '--exclude-testsuite'],
-    ['--log-j', '--log-junit'],
+    ['--log-j', '--log-junit or --log-json'],
+    ['--random', '--random-order-seed or --random-seed'],
+    ['--random-s', '--random-seed'],
+    ['--details', '--details-limit'],
+    ['--triggering', '--triggering-tests-limit'],
     ['--shard-test-distribution-s', '--shard-test-distribution-seed'],
     ['--test-s', '--test-suffix'],
     ['--exclude-', '--exclude-group or --exclude-filter or --exclude-testsuite'],
