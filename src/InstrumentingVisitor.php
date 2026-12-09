@@ -254,7 +254,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Param => $this->enterParameter($node),
             $node instanceof StaticVar => $this->enterStaticVariable($node),
             $node instanceof If_ => $this->enterIf($node),
-            $node instanceof ElseIf_,
+            $node instanceof ElseIf_ => $this->enterElseIf($node),
             $node instanceof Do_ => $this->enterConditionalBody($node, $node->cond, $node->stmts),
             $node instanceof Else_ => $this->body($node, $node->stmts, ! isset($this->plainBodies[$node])),
             $node instanceof Foreach_ => $this->body($node, $node->stmts, ! $this->isBladeLoop($node)),
@@ -957,12 +957,77 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->body($node, $node->stmts);
+        $this->jumpOverFollowerProbe($node, $node, $node->elseifs[0] ?? $node->else);
 
         if (! $this->strict || $node->else instanceof Else_) {
             return;
         }
 
         $this->syntheticElse($node);
+    }
+
+    private function enterElseIf(ElseIf_ $node): void
+    {
+        $this->enterConditionalBody($node, $node->cond, $node->stmts);
+
+        /** @var If_ $if an elseif is one of an if */
+        $if = $node->getAttribute('parent');
+        /** @var int $position the elseif is one of its if */
+        $position = array_search($node, $if->elseifs, true);
+
+        $this->jumpOverFollowerProbe($if, $node, $if->elseifs[$position + 1] ?? $if->else);
+    }
+
+    /**
+     * A probe at the end of the body of an if or an elseif an elseif or an else follows, on the line
+     * PHP gives its condition (see syntaxLine), where the condition gives no code on the line PHP
+     * compiles it on (see givesCodeOnCompiledLine): PHP jumps over what follows there (`JMP`), only
+     * when the body runs to its end. The line is no line probed for the code around it. The probe
+     * goes right before what follows in the alternative syntax, before the `}` that closes a body in
+     * braces, or after the statement of one without, inside the braces it gets (see body); an empty
+     * body without braces, a lone `;`, has no room for it.
+     */
+    private function jumpOverFollowerProbe(If_ $if, If_|ElseIf_ $owner, ?Node $follower): void
+    {
+        if (! $follower instanceof Node || $this->givesCodeOnCompiledLine($owner->cond)) {
+            return;
+        }
+
+        $isAlternative = $this->endifToken($if) instanceof Token;
+        $closing = $this->tokens[$this->previousSignificantPosition($follower->getStartTokenPos())];
+        $isEmpty = $this->isEmpty($owner->stmts);
+        $isBraced = $closing->text === '}' && ($isEmpty || $this->previousSignificantToken($owner->stmts[0]->getStartTokenPos())->text === '{');
+
+        if (! $isAlternative && ! $isBraced && $isEmpty) {
+            return;
+        }
+
+        $line = $this->syntaxLine($owner->cond);
+        $probedLines = $this->probedLines;
+        $code = $this->probeCode($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line))) . ';';
+        $this->probedLines = $probedLines;
+
+        match (true) {
+            $isAlternative => $this->edits[] = Edit::opening($follower->getStartFilePos(), $code),
+            $isBraced => $this->close($closing->pos, $code, -1),
+            default => $this->closeAfter($owner->stmts[0], $code, ';', -1),
+        };
+    }
+
+    /**
+     * The line PHP gives an expression, that of its first operand for an operation, a ternary, a
+     * unary operator, a cast, and of its subject for a match, which PHP gives the elements of an if
+     * (`JMP` over what follows on the line of the subject of `if (!\n match ($n) {...})`).
+     */
+    private function syntaxLine(Expr $expression): int
+    {
+        return match (true) {
+            $expression instanceof Match_, $expression instanceof Ternary => $this->syntaxLine($expression->cond),
+            $expression instanceof BinaryOp => $this->syntaxLine($expression->left),
+            $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
+            $expression instanceof Cast => $this->syntaxLine($expression->expr),
+            default => $expression->getStartLine(),
+        };
     }
 
     /** Strict mode: an if without else gets one, holding the probe of the outcome where no body runs. */
@@ -2249,18 +2314,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Code that goes right after a statement. A `?>` that ends the statement in place of a `;` leaves
      * PHP mode: the code goes before it, after the `;` the statement then needs, if it needs one.
+     * The shift orders it among the closings there (see close).
      */
-    private function closeAfter(Node $statement, string $text, string $semicolon): void
+    private function closeAfter(Node $statement, string $text, string $semicolon, int $shift = 0): void
     {
         $last = $this->tokens[$statement->getEndTokenPos()];
 
         if ($last->id !== T_CLOSE_TAG) {
-            $this->close($statement->getEndFilePos() + 1, $text);
+            $this->close($statement->getEndFilePos() + 1, $text, $shift);
 
             return;
         }
 
-        $this->close($last->pos, $semicolon . $text);
+        $this->close($last->pos, $semicolon . $text, $shift);
     }
 
     /**
@@ -3593,10 +3659,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $this->scope['name'];
     }
 
-    /** Closing edits of nodes visited later (inner ones) go first. */
-    private function close(int $position, string $text): void
+    /**
+     * Closing edits of nodes visited later (inner ones) go first. A shift of -1 puts the edit before
+     * the other closings of the node visited now at that position, still after those of inner nodes.
+     */
+    private function close(int $position, string $text, int $shift = 0): void
     {
-        $this->edits[] = Edit::closing($position, -2 * $this->visitIndex, $text);
+        $this->edits[] = Edit::closing($position, $shift - 2 * $this->visitIndex, $text);
     }
 
     private function previousSignificantToken(int $position): Token

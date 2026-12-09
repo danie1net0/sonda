@@ -5899,3 +5899,103 @@ it('gives the null outcome of a `?->` that ends a call before another argument t
 
     expect($probes)->toContainEqual(new Probe(null, false, '{main}', 2, 3, [3]));
 });
+
+it('counts the line of the condition of an if or an elseif that gives no code there when its body runs to its end, where PHP jumps over what follows', function (): void {
+    // PCOV, php-code-coverage 11, pick(0, null): 4:1 5:1 6:-1 7:1 9:1 11:-1 14:1, the `JMP` over the else on line 4 past
+    // `$label = 'yes'`; pick2(0, null): 18:1 20:1 21:1 22:-1 23:1 25:1 27:-1 30:1, the `JMP` on line 20.
+    [$code, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    function sondaJumpOverElsePick(int $n, ?int $max): string
+    {
+        if (match ($n) {
+            0 => true,
+            $max ?? -1 => true,
+            default => false,
+        }) {
+            $label = 'yes';
+        } else {
+            $label = 'no';
+        }
+
+        return $label;
+    }
+    function sondaJumpOverElsePick2(int $n, ?int $max): string
+    {
+        if ($n > 100) {
+            return 'big';
+        } elseif (match ($n) {
+            0 => true,
+            $max ?? -1 => true,
+            default => false,
+        }) {
+            $label = 'yes';
+        } else {
+            $label = 'no';
+        }
+
+        return $label;
+    }
+    PHP . "\n");
+    runInstrumented($code);
+
+    Hits::$current['t'] = [];
+    sondaJumpOverElsePick(0, null);
+    sondaJumpOverElsePick2(0, null);
+
+    expect(hitLinesOf($probes))->toBe([4, 5, 7, 9, 14, 18, 20, 21, 23, 25, 30]);
+
+    Hits::$current['t'] = [];
+    sondaJumpOverElsePick(3, null);
+
+    expect(hitLinesOf($probes))->toBe([4, 5, 6, 7, 11, 14]);
+});
+
+it('counts the jump over what follows an if whose condition gives no code on its line on the line PHP gives the condition, in every syntax of the body', function (string $code, array $lines): void {
+    // PCOV: `JMP` at the end of the body on the line of the subject of the match, or of the operand of the operator before it.
+    $matches = [
+        'M0' => "match (\$n) {\n    0 => true,\n    default => false,\n}",
+        'M1' => "match (\$n) {\n    1 => true,\n    default => false,\n}",
+        'MI' => "match (\$n) {\n    1 => 0,\n    default => 1,\n}",
+    ];
+    $source = "<?php\n\$n = 0;\n\$l = [];\n" . strtr($code, $matches) . "\nreturn \$l;\n";
+    [$instrumented, $probes] = instrumentCode($source);
+    Hits::$current['t'] = [];
+    ob_start();
+    $result = runInstrumented($instrumented);
+    $output = ob_get_clean();
+    ob_start();
+
+    expect(hitLinesOf($probes))->toBe($lines)
+        ->and($result)->toBe(eval('?>' . $source))
+        ->and($output)->toBe(ob_get_clean());
+})->with([
+    'braced' => ["if (M0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+    'braced, the body ending with HTML' => ["if (M0) {\n    ?>a<?php\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+    'braced, the body leaving before its end' => ["if (M0) {\n    \$l[] = 1;\n    return \$l;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 8, 9]],
+    'braced and empty' => ["if (M0) {\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 11]],
+    'alternative' => ["if (M0):\n    \$l[] = 1;\nelse:\n    \$l[] = 2;\nendif;", [2, 3, 4, 5, 6, 8, 12]],
+    'alternative and empty' => ["if (M0):\nelse:\n    \$l[] = 2;\nendif;", [2, 3, 4, 5, 6, 11]],
+    'alternative, the body ending with HTML' => ["if (M0): ?>\na\n<?php else: ?>\nb\n<?php endif;", [2, 3, 4, 5, 6, 8, 12]],
+    'unbraced' => ["if (M0) \$l[] = 1;\nelse \$l[] = 2;", [2, 3, 4, 5, 6, 7, 9]],
+    'unbraced, a loop with braces' => ["if (M0) while (\$n < 2) { \$n++; }\nelse \$l[] = 2;", [2, 3, 4, 5, 6, 7, 9]],
+    'an elseif' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (M0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 10, 14]],
+    'an elseif followed by another' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (M0) {\n    \$l[] = 1;\n} elseif (\$n < 0) {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 10, 14]],
+    'the subject on a line of its own' => ["if (match (\n    \$n\n) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 10, 14]],
+    'a negation on a line of its own' => ["if (!\n    M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a bitwise negation on a line of its own' => ["if (~\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a minus on a line of its own' => ["if (-\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a plus on a line of its own' => ["if (+\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a cast on a line of its own' => ["if ((bool)\n    MI) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'an operation' => ["if (match (\n    \$n\n) {\n    0 => true,\n    default => false,\n} && \$l === []) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 9, 10, 14]],
+    'a ternary' => ["if (match (\n    \$n\n) {\n    0 => true,\n    default => false,\n} ? 1 : 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 9, 10, 14]],
+    'the else taken' => ["if (M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10, 12]],
+    'no else' => ["if (M0) {\n    \$l[] = 1;\n}", [2, 3, 5, 6, 8, 10]],
+    'a condition with code on its line' => ["if (match (\$n + 0) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+]);
+
+it('puts no probe at the end of an empty body without braces, which has no room for one', function (): void {
+    [$code, $probes] = instrumentCode("<?php\nif (match (\$n) {\n    0 => true,\n    default => false,\n}) ; else \$l[] = 2;\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->not->toContain(2)
+        ->and($code)->toContain('}))) ; else {');
+});
