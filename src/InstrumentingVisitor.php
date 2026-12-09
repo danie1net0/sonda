@@ -1474,7 +1474,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterShortCircuit(BinaryOp $node): void
     {
         $isCoalesce = $node instanceof Coalesce;
-        $leftNeedsLineProbe = ! $this->isFoldedLeftOperand($node) && ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left);
+        $leftNeedsLineProbe = ! $this->isFoldedLeftOperand($node) && ! isset($this->probedLines[$this->compiledLine($node->left)]) && ! $this->isShortCircuit($node->left)
+            && ! $this->conditionFolding()->foldsInCode($node);
         $probesShortCircuit = $this->strict && ! $isCoalesce;
 
         $this->wrapConditional($node->right, true);
@@ -1915,16 +1916,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line PHP is on once it has compiled a value, which the code it compiles right after takes:
      * where a match, a ternary or a short-circuit the value is ends (see operandEndLine), the line of
-     * the text of a heredoc or a nowdoc, the line where a closure or an arrow function ends as PHP sees
-     * it (see functionEndLine), the line of the last argument of a call, which PHP compiles last, and
-     * of the right operand of an operation; for any other value the line it starts.
+     * the text of a heredoc or a nowdoc, the line of the token after a concatenation of literals (see
+     * valueLine), the line where a closure or an arrow function ends as PHP sees it (see
+     * functionEndLine), the line of the last argument of a call, which PHP compiles last, of the right
+     * operand of an operation and of the operand of a unary operator, folded or not (`MUL` by -1 or
+     * `int(-1)` on the line of `1` for `-\n1`), and the line of the `]` of an empty array,
+     * which the parser makes there; for any other value the line it starts.
      */
     private function compiledEndLine(Expr $value): int
     {
         return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? match (true) {
+            $this->isLiteralConcatenation($value) => $this->valueLine($value),
             $value instanceof Closure, $value instanceof ArrowFunction => $this->functionEndLine($value),
             $value instanceof CallLike && ! $value->isFirstClassCallable() && $value->getArgs() !== [] => $this->compiledEndLine($value->getArgs()[array_key_last($value->getArgs())]->value),
             $value instanceof BinaryOp => $this->compiledEndLine($value->right),
+            $value instanceof UnaryMinus, $value instanceof UnaryPlus, $value instanceof BitwiseNot, $value instanceof BooleanNot => $this->compiledEndLine($value->expr),
+            $value instanceof Array_ && $value->items === [] => $value->getEndLine(),
             default => $value->getStartLine(),
         };
     }
@@ -2864,7 +2871,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $last = $later === [] ? null : $later[array_key_last($later)];
 
-        return ($last === null || $this->valueLine($last->value) === $line) && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
+        return ($last === null || $this->compiledEndLine($last->value) === $line) && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
     }
 
     /**
@@ -3726,14 +3733,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A probe that runs right before an expression is evaluated, on the lines of the expression: the
-     * line PHP compiles it on first.
+     * line PHP compiles it on first. None for an operand of a short-circuit PHP folds to a value
+     * (see ConditionFolding::foldsInCode), which gives no code.
      *
      * @param list<int> $extraLines
      */
     private function expressionProbe(Expr $expression, bool $isBranch, array $extraLines = []): int
     {
         $this->foldingLine = $this->foldingLines[$expression] ?? null;
-        $line = $this->givesCodeOnCompiledLine($expression) ? $this->compiledLine($expression) : null;
+        $line = ! $this->isFoldedOperand($expression) && $this->givesCodeOnCompiledLine($expression) ? $this->compiledLine($expression) : null;
         $this->foldingLine = null;
 
         return $this->probe(new Probe(
@@ -4379,6 +4387,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function isConstantContext(Node $node): bool
     {
         return $node instanceof PropertyItem || $node instanceof NodeConstant || $node instanceof AttributeGroup || $node instanceof EnumCase;
+    }
+
+    /**
+     * Whether an expression is an operand of a short-circuit PHP folds to a value while it compiles
+     * it (`true || $x`, `PHP_INT_SIZE === 8 && 1`): it compiles neither operand to code of its own.
+     */
+    private function isFoldedOperand(Expr $expression): bool
+    {
+        /** @var Node $parent a probed expression is part of another node */
+        $parent = $expression->getAttribute('parent');
+
+        return $this->isShortCircuit($parent) && $this->conditionFolding()->foldsInCode($parent);
     }
 
     /** @phpstan-assert-if-true BooleanAnd|BooleanOr|LogicalAnd|LogicalOr|Coalesce $node */

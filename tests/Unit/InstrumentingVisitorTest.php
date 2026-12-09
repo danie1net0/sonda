@@ -681,6 +681,15 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, a variable unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...\$l,\n        initial: 5);", []],
     'a function of PHP, a call unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...array_slice(\$l, 0),\n        initial: 5);", [4]],
     'a function of PHP, an array of a variable unpacked after it, a named argument on another line' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ...[\$l],\n        initial: 5);", [4]],
+    'a function of PHP, an operation it folds after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 1\n        + 1);", []],
+    'a function of PHP, a negative literal after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, -\n        1);", []],
+    'a function of PHP, a positive literal after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, +\n        1);", []],
+    'a function of PHP, a literal negated after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, !\n        1);", []],
+    'a function of PHP, a literal inverted after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ~\n        1);", []],
+    'a function of PHP, a negative literal after it, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, -1);", [4]],
+    'a function of PHP, an empty array after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, [\n        ]);", []],
+    'a function of PHP, an empty array unpacked after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 1, ...[\n        ]);", []],
+    'a function of PHP, a concatenation of literals after it, the token after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a' . 'b'\n    );", []],
     'a function of PHP, a literal then a variable after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, [], \$l);", [4]],
     'a function of PHP, a literal after it, the value counted on that line' => ["\$a = count(array_map(fn (\$v) =>\n        \$v, []));", [4]],
     'a function of PHP, a literal after it on another line, the value counted there' => ["\$a = count(array_reduce(\$l, fn (\$c, \$v) =>\n        \$c,\n        'x'));", []],
@@ -736,6 +745,25 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a closure on the left of an operator whose right operand starts on another line' => ["\$a = (function (\$v) {\n        return \$v;\n    })\n        === \$y;", []],
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
+]);
+
+it('gives no line to the operands of a short-circuit PHP folds to a value, which gives no code on the line where an arrow function ends', function (string $expression, bool $folds): void {
+    // PCOV, the arrow function never called: `SEND_VAL` of the folded value to a function of PHP, which PCOV skips; a short-circuit PHP
+    // does not fold gives `JMPNZ_EX`, `BOOL` there.
+    foreach ([false, true] as $strict) {
+        [$code, $probes] = instrumentCode("<?php\nfunction f(\$y) {\n    \$a = array_reduce([], fn (\$c, \$v) =>\n        \$c, {$expression});\n}\n", $strict);
+        $lines = array_map(static fn (Probe $probe): ?int => $probe->line, array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === 'f'));
+
+        expect(in_array(4, $lines, true))->toBe(! $folds)
+            ->and(str_contains($code, expected($strict ? '{o4}' : '{o3}')))->toBe(! $folds);
+    }
+})->with([
+    'true or anything' => ['true || $y', true],
+    'false and anything' => ['false && $y', true],
+    'a value and a value' => ['1 and 0', true],
+    'a value or a value' => ['false or 1', true],
+    'constants of PHP compared' => ["PHP_OS_FAMILY === 'Windows' || PHP_INT_SIZE === 4", true],
+    'a variable first' => ['$y || true', false],
 ]);
 
 it('counts the line where an arrow function an operand evaluated on some paths gives ends when PHP takes the operand, which it does there', function (string $body, string $arguments, array $expected): void {
