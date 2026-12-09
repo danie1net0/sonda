@@ -2432,6 +2432,17 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'an empty' => ["empty(\n    \$a)", 3],
     'an operation on a variable, on the line of its right operand' => ["\$a\n    + 1", 3],
     'an operation on a call, on the line of the call' => ["count(\$a)\n    + 1", 2],
+    'an interpolation of a literal and a variable, on the line of the variable' => ["\"c\n    \$a\" === 'z'", 3],
+    'an interpolation of a newline and a variable, on the line of the variable' => ["\"\n    {\$a}\" === 'z'", 3],
+    'an interpolation of a variable and a literal, on the line of the literal' => ["\"\$a\n    c\" === 'z'", 2],
+    'an interpolation of a variable and a literal on the next line, on the line of the literal' => ["\"{\$a\n    }c\" === 'z'", 3],
+    'an interpolation of a property and a literal on the next line, on the line of the property' => ["\"{\$a->b\n    }c\" === 'z'", 2],
+    'an interpolation of three parts, on the line of the first' => ["\"c\n    \$a d\" === 'z'", 2],
+    'an operation on a literal, on the line of its right operand' => ["'b'\n    . \$a", 3],
+    'an operation on a number, on the line of its right operand' => ["2\n    * \$a", 3],
+    'an operation on a constant PHP folds, on the line of its right operand' => ["PHP_EOL\n    . \$a", 3],
+    'an operation on a constant PHP does not fold, on the line of the constant' => ["A\n    . \$a", 2],
+    'an operation on a concatenation with a literal on its left, on the line of the variable' => ["'d'\n    . \$a\n    . 'e'", 3],
     'a ?? on a variable, on the line of the variable' => ["\$a\n    ?? 1", 2],
     'an element of a variable variable, on the line of the variable' => ["\$\$a\n    [0]", 2],
     'an element of a superglobal, on the line of the superglobal' => ["\$_SERVER\n    ['argc']", 2],
@@ -2461,6 +2472,12 @@ it('counts an if on the line PHP compiles its condition on, which a unary operat
     'an element of a literal array, on the line of its key' => ["[1, 2]\n    [\$a]", 3],
     'a property of an element, on the line of its key' => ["\$a\n    [0]->b", 3],
 ]);
+
+it('counts an assignment of an operation PHP folds whole on the line of its variable, where PHP writes the value it folded', function (): void {
+    [, $probes] = instrumentCode("<?php\n\$value = 1\n    + 2;\n");
+
+    expect($probes[0])->toEqual(new Probe(2, false, '{main}', 0, 0));
+});
 
 it('counts an if whose condition assigns what code gives on the line of that code, and on the line where it writes, when that is another', function (): void {
     $probeOf = static fn (string $statement): Probe => instrumentCode("<?php\n{$statement} {\n    echo 1;\n}\n")[1][0];
@@ -2945,23 +2962,23 @@ it('wraps both arms of ternaries', function (): void {
 it('probes the line where a ternary or ?? ends over several, on which PHP uses its value whichever operand it takes', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    return $a
+    echo $a
         ? 'a'
         : 'b';
     echo g($c
         ?: 'c');
-    return $d
+    echo $d
         ?? 'd';
     PHP . "\n");
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}$a
+    {p0}echo {a}$a
         ? {o4}'a'{c}
         : {o5}'b'{c}{z3};
     {p1}echo g({a}$c
         ?: {o7}'c'{c}{z6});
-    {p2}return {a}$d
+    {p2}echo {a}$d
         ?? {o9}'d'{c}{z8};
     PHP . "\n"))
         ->and($probes[3])->toEqual(new Probe(4, false, '{main}', 4, 4))
@@ -3611,7 +3628,7 @@ it('leaves out of the lines past a match those inside nested functions, and of o
 it('probes the line a match ends on where a part of the expression around it starts after the match, not another part', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    return match ($a) {
+    echo match ($a) {
         1 => 'one',
         default => 'other',
     } . 'x';
@@ -3628,7 +3645,7 @@ it('probes the line a match ends on where a part of the expression around it sta
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}match ($a) {
+    {p0}echo {a}match ($a) {
         {o4}1{c} => {o5}'one'{c},
         default => {o6}'other'{c},
     }{z3} . 'x';
@@ -3869,7 +3886,7 @@ it('probes the line past a match where a compound assignment to a variable takes
 
 it('probes the line past a match where an assignment computes its value, where an operation takes a literal, and where instanceof reads a class from a value', function (): void {
     // php -p: `INIT_FCALL_BY_NAME` and `DO_FCALL` on the line of `g()`, `CONCAT` on the line of `'x'`, `FETCH_CLASS` and `INSTANCEOF` on the line of `$class`.
-    [, $probes] = instrumentCode("<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = g();\nreturn match (\$a) { 1 => 'one', default => 'other' }\n    . 'x';\nreturn match (\$a) { 1 => 'one', default => 'other' }\n    instanceof\n    \$class;\n");
+    [, $probes] = instrumentCode("<?php\n\$list[match (\$a) { 1 => 'one', default => 'other' }\n    ] = g();\necho match (\$a) { 1 => 'one', default => 'other' }\n    . 'x';\necho match (\$a) { 1 => 'one', default => 'other' }\n    instanceof\n    \$class;\n");
     $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
 
     expect($lines)->toContain(3)->toContain(5)->toContain(8);
@@ -3899,22 +3916,22 @@ it('probes no line past a match that holds only closing parentheses or brackets,
 it('probes the line past a match where a nested closure ends, and the one of the token after an arrow function, where PHP compiles the code after it', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    return g(match ($a) { 1 => 'one', default => 'other' }, function () {
+    echo g(match ($a) { 1 => 'one', default => 'other' }, function () {
         return 'f';
     }
     );
-    return g(match ($a) { 1 => 'one', default => 'other' }, fn () =>
+    echo g(match ($a) { 1 => 'one', default => 'other' }, fn () =>
         'f'
     );
     PHP . "\n");
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}g({o2}match ($a) { {o4}1{c} => {o5}'one'{c}, default => {o6}'other'{c} }{c}, function () {
+    {p0}echo {a}g({o2}match ($a) { {o4}1{c} => {o5}'one'{c}, default => {o6}'other'{c} }{c}, function () {
         {p7}return 'f';
     }
     ){z3};
-    {p1}return {a}g({o8}match ($a) { {o10}1{c} => {o11}'one'{c}, default => {o12}'other'{c} }{c}, fn () =>
+    {p1}echo {a}g({o8}match ($a) { {o10}1{c} => {o11}'one'{c}, default => {o12}'other'{c} }{c}, fn () =>
         {o13}'f'{c}
     ){z9};
     PHP . "\n"))
@@ -3925,28 +3942,28 @@ it('probes the line past a match where a nested closure ends, and the one of the
 it('probes a line where a nested function ends past a match once, with the part that starts there, and leaves out one the match ends on and the body of a nested class', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    return g(match ($a) { 1 => 'one', default => 'other' }, function () {
+    echo g(match ($a) { 1 => 'one', default => 'other' }, function () {
     }, $b, function () {
     }
     );
-    return g(function () {
+    echo g(function () {
     }, match ($a) { 1 => 'one', default => 'other' }, $b
     );
-    return g(match ($a) { 1 => 'one', default => 'other' }, new class {
+    echo g(match ($a) { 1 => 'one', default => 'other' }, new class {
         public function v() { return 1; }
     }, $b);
     PHP . "\n");
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}g({a}{o3}match ($a) { {o6}1{c} => {o7}'one'{c}, default => {o8}'other'{c} }{c}{z4}, function () {
+    {p0}echo {a}g({a}{o3}match ($a) { {o6}1{c} => {o7}'one'{c}, default => {o8}'other'{c} }{c}{z4}, function () {
     {p9}}, $b, function () {
     {p10}}
     ){z5};
-    {p1}return g(function () {
+    {p1}echo g(function () {
     {p11}}, {o12}match ($a) { {o13}1{c} => {o14}'one'{c}, default => {o15}'other'{c} }{c}, $b
     );
-    {p2}return g({a}{o16}match ($a) { {o18}1{c} => {o19}'one'{c}, default => {o20}'other'{c} }{c}{z17}, new class {
+    {p2}echo g({a}{o16}match ($a) { {o18}1{c} => {o19}'one'{c}, default => {o20}'other'{c} }{c}{z17}, new class {
         public function v() { {p21}return 1; }
     }, $b);
     PHP . "\n"))
@@ -4034,15 +4051,15 @@ it('compares the arms of a match with the variable it is on as it stands then, w
 });
 
 it('keeps the line of the last arm, and the line a ternary ends on, where a pipe takes the value on its left: PHP sends it as an argument on that line', function (): void {
-    // php -p: `L0005 SEND_VAL T1 1` and `L0005 RETURN V2` on the line of `: 'y'`, the call on the line of `|>`.
+    // php -p: `L0005 SEND_VAL T1 1` and `L0005 ECHO V2` on the line of `: 'y'`, the call on the line of `|>`.
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
-    return match ($a) {
+    echo match ($a) {
         1 => 'one',
         default => 'other',
     }
         |> strtoupper(...);
-    return ($a
+    echo ($a
         ? 'x'
         : 'y')
         |> strtoupper(...);
@@ -4050,12 +4067,12 @@ it('keeps the line of the last arm, and the line a ternary ends on, where a pipe
 
     expect($code)->toBe(expected(<<<'PHP'
     <?php
-    {p0}return {a}{o2}match ($a) {
+    {p0}echo {a}{o2}match ($a) {
         {o4}1{c} => {o5}'one'{c},
         default => {o6}'other'{c},
     }{c}{z3}
         |> strtoupper(...);
-    {p1}return ({a}$a
+    {p1}echo ({a}$a
         ? {o8}'x'{c}
         : {o9}'y'{c}{z7})
         |> strtoupper(...);
@@ -5226,17 +5243,31 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
         ]);
 });
 
-it('gives no line in a view to inline HTML of blanks alone, which its analysis copy leaves out', function (string $mainScope, ?int $afterBreak, ?int $bodyStart): void {
-    $source = "<?php switch (\$type):\n    case A::class: ?>\n        a\n        <?php break; ?>\n    <?php case B::class: ?>\n        b\n<?php endswitch; ?>\n<?php if (\$c): ?>    <?php echo 1; ?>\n<?php endif; ?>\n";
+it('gives no line in a view to inline HTML of blanks alone, which its analysis copy leaves out', function (string $mainScope, ?int $afterEcho, ?int $bodyStart): void {
+    $source = "<?php switch (\$type):\n    case A::class: ?>\n        a\n        <?php echo 2; ?>\n    <?php case B::class: ?>\n        b\n<?php endswitch; ?>\n<?php if (\$c): ?>    <?php echo 1; ?>\n<?php endif; ?>\n";
     [, $probes] = instrumentCode($source, mainScope: $mainScope);
 
-    // The blanks after the break, then those that start the body of the if, its outcome.
-    expect($probes[4])->toEqual(new Probe($afterBreak, false, $mainScope, 0, 0))
+    // The blanks after the echo, then those that start the body of the if, its outcome.
+    expect($probes[4])->toEqual(new Probe($afterEcho, false, $mainScope, 0, 0))
         ->and($probes[6])->toEqual(new Probe($bodyStart, true, $mainScope, 8, 8))
         ->and($probes[7]->line)->toBe(8);
 })->with([
     'in a view' => ['view', null, null],
     'in a file' => ['{main}', 5, 8],
+]);
+
+it('counts in a view inline HTML of blanks alone on its line where the statement after it starts there and gives no code there, which PHP prints on that line', function (string $source, ?int $line): void {
+    [, $probes] = instrumentCode($source, mainScope: 'view');
+    // The blanks start the body of the first if: its outcome is the first branch probe.
+    $blank = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))[0];
+
+    expect($blank->lineStart)->toBeLessThan(3)
+        ->and($blank->line)->toBe($line);
+})->with([
+    'an if whose comparison is on the next line' => ["<?php if (\$user): ?>\n    <?php if (\$status\n        === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", 2],
+    'an if whose leading match gives no code' => ["<?php if (\$user): ?>\n    <?php if (match (\$n) {\n        0 => true,\n        default => false,\n    }): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", 2],
+    'an if whose condition gives code on its line' => ["<?php if (\$user): ?>\n    <?php if (\$status === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", null],
+    'an if that starts on the next line' => ["<?php if (\$user): ?>  \n<?php if (\$status\n        === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", null],
 ]);
 
 it('prints the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
@@ -6053,7 +6084,49 @@ it('counts the closing brace of a function on the line where its last statement,
     'a return, which leaves before' => ["return [\$a\n    ];", []],
     'a throw, which leaves before' => ["throw new Exception(\$a\n    );", []],
     'a statement before another' => ["g(\$a\n    ); \$b = 1;", []],
+    'an if, which is no return, echo or expression' => ["if (\$a) {\n    echo 1; }", []],
 ]);
+
+it('counts a statement on its other lines where a closure or a class it makes holds a statement on its first: php-code-coverage counts that line with the function', function (string $statement, array $lines): void {
+    // PCOV: `SEND_VAR` of `$items` on line 3 for `$a = array_map(function ($v) { return $v; },\n    $items);`.
+    [, $probes] = instrumentCode("<?php\n{$statement}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a closure' => ["\$a = array_map(function (\$v) { return \$v * 2; },\n    \$items);", [3]],
+    'a class with a property' => ["\$a = array_merge([new class { public \$p = 1; }],\n    \$items);", [3]],
+    'a class with a method' => ["\$a = count([new class { public function m() { return 1; } }],\n    count(\$items));", [3]],
+    'a closure whose statements start on its next line' => ["\$a = array_map(function (\$v) {\n    return \$v; },\n    \$items);", []],
+    'a closure whose first statement only is on its first line' => ["\$a = array_map(function (\$v) { \$w = \$v;\n    return \$w; },\n    \$items);", [4]],
+    'a closure without statements' => ["\$a = array_map(function (\$v) {},\n    \$items);", []],
+    'an arrow function' => ["\$a = array_map(fn (\$v) => \$v,\n    \$items);", []],
+]);
+
+it('counts the line past the first where a statement makes a closure or a class that holds a statement there, which PHP makes whenever the statement gets to it', function (string $statement, array $lines): void {
+    // PCOV: `DECLARE_LAMBDA_FUNCTION` on line 3 for `array_map(\n    function ($v) { return $v; },\n    $items\n)`, which runs if the closure never does.
+    [, $probes] = instrumentCode("<?php\n{$statement}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a closure' => ["\$a = array_map(\n    function (\$v) { return \$v * 2; },\n    \$items\n);", [3]],
+    'a class with a method' => ["\$a = array_merge(\n    [new class { public function m() { return 1; } }],\n    \$items\n);", [3]],
+    'a closure whose statements start on its next line' => ["\$a = array_map(\n    function (\$v) {\n        return \$v;\n    },\n    \$items\n);", []],
+    'a closure an operand evaluated on some paths makes' => ["\$a = \$b\n    ?: array_map(function (\$v) { return \$v; }, \$items);", []],
+]);
+
+it('counts an operand evaluated on some paths on its other lines where a closure it makes holds a statement on its first', function (): void {
+    [, $probes] = instrumentCode("<?php\n\$c = \$a ?: f(function (\$v) { return \$v; },\n    \$items);\n");
+    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineEnd === 3))[0];
+
+    expect($operand->extraLines)->toBe([3]);
+});
+
+it('counts the closing brace of a function where its last statement starts on a line a closure it makes holds a statement on, and ends on it', function (): void {
+    // PCOV: `RETURN null` on line 4.
+    [, $probes] = instrumentCode("<?php\nfunction g(\$items) {\n    array_map(function (\$v) { return \$v; }, \$items\n    ); }\n");
+
+    expect($probes[0]->extraLines)->toBe([4]);
+});
 
 it('counts no closing brace for a statement on the line of a parameter that ends before it', function (): void {
     [, $probes] = instrumentCode("<?php\nfunction g(\$a) { g(\$a\n    );\n}\n");
@@ -6494,6 +6567,7 @@ it('puts no probe on the jump over what follows a body that cannot run to its en
     'a try whose catch returns' => ['try { return 1; } catch (Exception) { return 2; }', false],
     'a try that returns, with a finally' => ['try { return 1; } finally { echo 2; }', false],
     'a do that returns' => ['do { return 1; } while ($n);', false],
+    'a declare whose body returns' => ['declare(ticks=1) { return 1; }', false],
     'a statement that goes on' => ['echo 1;', true],
     'an exit, a call of PHP' => ['exit(1);', true],
     'a label a goto jumps to' => ["goto back;\nreturn 1;\nback:\necho 2;", true],
@@ -6512,8 +6586,38 @@ it('puts no probe on the jump over what follows a body that cannot run to its en
     'a do a continue goes on in' => ['do { if ($n) { continue; } return 1; } while ($n);', true],
     'a do a break ends' => ['do { if ($n) { break; } return 1; } while ($n);', true],
     'a do that runs to its end' => ['do { echo 1; } while ($n);', true],
+    'a declare whose body runs to its end' => ['declare(ticks=1) { echo 1; }', true],
+    'a declare without a body' => ['declare(ticks=1);', true],
     'a loop that never ends' => ['while (true) { return 1; }', true],
 ]);
+
+it('gives no line to a statement PHP can reach no path to, past one it cannot go on past and before a label a goto jumps to, nor to the code inside it: PCOV gives it no data', function (string $body, array $probed, array $unprobed): void {
+    // PCOV: no line 5 for `return 1;\necho 2;`, which PHP leaves out of its paths.
+    [, $probes] = instrumentCode("<?php\nfunction sondaUnreachable(\$a) {\n    foreach ([1] as \$once) {\n{$body}\n    }\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect(array_values(array_intersect($probed, $lines)))->toBe($probed)
+        ->and(array_values(array_intersect($unprobed, $lines)))->toBe([]);
+})->with([
+    'a statement past a return' => ["return 1;\necho 2;", [4], [5]],
+    'a statement past a label no goto jumps to' => ["continue;\nunused:\necho 2;", [4], [6]],
+    'the statements from a label a goto jumps to on' => ["goto back;\necho 1;\nback:\necho 2;", [4, 7], [5]],
+    'a statement that holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\ninside:\necho 2;\n}", [4, 5, 7], []],
+    'the code inside it' => ["return 1;\nif (\$a) {\necho 2;\n}", [4], [5, 6]],
+    'a statement past one that cannot go on, inside it' => ["return 1;\nif (\$a) {\nreturn 2;\necho 3;\n} else {\necho 4;\n}", [4], [5, 6, 7, 9]],
+    'a statement that makes a closure, whose code PHP compiles on its own' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 5, 6], []],
+    'a statement that makes a class with a method' => ["return 1;\n\$o = new class {\npublic function m() {\necho 2;\n}\n};", [4, 5, 7], []],
+    'a statement that makes a class without one, which holds no code of its own' => ["return 1;\n\$o = new class {\npublic \$p = 1;\n};", [4], [5, 6, 7]],
+    'a statement past a declare whose body returns' => ["declare(ticks=1) { return 1; }\necho 2;", [4], [5]],
+    'a statement past an if whose every branch returns' => ["if (\$a) { return 1; } else { return 2; }\necho 3;", [4], [5]],
+    'a statement past an if one of whose branches goes on' => ["if (\$a) { return 1; }\necho 2;", [4, 5], []],
+]);
+
+it('gives no line to the file-level code past a return, and leaves the functions it declares their lines', function (): void {
+    [, $probes] = instrumentCode("<?php\necho 1;\nreturn;\nfunction sondaLate() {\n    echo 2;\n}\necho 3;\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([0 => 2, 1 => 3, 2 => null, 3 => 5]);
+});
 
 it('takes the label of the file-level code a goto of that code jumps to for one PHP goes on from', function (string $jump, bool $isProbed): void {
     $source = "<?php\n\$n = 0;\nforeach ([1] as \$once) {\n    if (match (\$n) {\n        0 => true,\n        default => false,\n    }) {\n        {$jump}\n        return 1;\n        back:\n        echo 2;\n    } else {\n        echo 'else';\n    }\n}\n";

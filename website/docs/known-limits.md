@@ -149,9 +149,13 @@ The limits found so far; an issue is welcome for any other.
 - **Dead code under PHPUnit 13.** php-code-coverage 14 marks dead code not executable (after a
   `return`, `throw` or `exit`, the body of an `if (false)`), but a branch in it still counts, never
   covered: the file stays below 100% of its branches with no uncovered line to show for it. It does
-  the same with Xdebug for the branches PHP compiles, such as the body of an `if (false)`; Sonda also
-  counts the branches of a decision after a `return`, which Xdebug does not see. Under PHPUnit 11 and
-  12 the lines of dead code show as uncovered too. Either way, the way out is to remove the dead code.
+  the same with Xdebug for the branches PHP compiles, such as the body of an `if (false)`; Sonda
+  also counts the branches of a decision after a `return`, which Xdebug does not see. Under PHPUnit
+  11 and 12, Sonda gives no line, as PCOV does, to the code past a `return`, `throw`, `break`,
+  `continue` or `goto` that no label a `goto` jumps to reaches; the rest of the dead code shows as
+  uncovered: the body of an `if (false)`, a statement there that makes a closure or a class with a
+  method, and the condition of an `if` that a `goto` from before it jumps into. Either way, the way
+  out is to remove the dead code.
 - **Coverage targets.** PHPUnit counts for a test with coverage targets (`#[CoversClass]`,
   `#[CoversMethod]`, `#[CoversFunction]`, `#[CoversTrait]`, or `@covers` under PHPUnit 11) only the
   lines of its targets; Sonda counts every line the test ran, as PHPUnit does for a test without

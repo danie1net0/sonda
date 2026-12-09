@@ -153,6 +153,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The node left alone (no probe, no edit but the constants of the file) the traversal is in, if any. */
     private ?Node $leftAlone = null;
 
+    /** @var SplObjectStorage<Node, Node> the statements PHP can reach no path to (see markUnreachable); each holds itself */
+    private SplObjectStorage $unreachableStatements;
+
+    /** The outermost such statement the traversal is in, if any. */
+    private ?Node $unreachableCode = null;
+
     /** @var SplObjectStorage<Node, Node> the nodes given as other text, whose parts go with them; each holds itself */
     private SplObjectStorage $replacedNodes;
 
@@ -202,6 +208,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingLeftAlone = new SplObjectStorage();
         $this->hookProperties = new SplObjectStorage();
         $this->rootEntries = new SplObjectStorage();
+        $this->unreachableStatements = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -233,6 +240,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->visitIndex++;
         $this->enterEvaluationRoot($node);
         $this->replaceFileConstant($node);
+        $this->enterUnreachable($node);
 
         if (isset($this->conditionalOperands[$node])) {
             $this->enterConditionalOperand($this->conditionalOperands[$node]);
@@ -333,7 +341,61 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             unset($this->enclosingProbedLines[$node]);
         }
 
+        if ($node === $this->unreachableCode) {
+            $this->unreachableCode = null;
+        }
+
         return null;
+    }
+
+    /** The traversal enters a statement PHP can reach no path to, unless it is in one already. */
+    private function enterUnreachable(Node $node): void
+    {
+        if ($this->unreachableCode instanceof Node || ! isset($this->unreachableStatements[$node])) {
+            return;
+        }
+
+        $this->unreachableCode = $node;
+    }
+
+    /**
+     * Marks the statements of a list PHP can reach no path to: those past one PHP cannot go on past
+     * (see goesOn), up to one that is or holds a label a `goto` jumps to (see isGotoTarget). PHP
+     * leaves their code out of the paths it can take, and PCOV gives their lines no data, as for
+     * `echo 2;` in `return 1; unused: echo 2;`. Not one that holds a function, which PHP compiles to
+     * code of its own, the line a closure ends on too, which PCOV counts with the statement around it.
+     *
+     * @param array<Node> $statements
+     */
+    private function markUnreachable(array $statements): void
+    {
+        $isReached = true;
+
+        foreach ($statements as $statement) {
+            $isReached = $isReached || $this->holds($statement, fn (Node $node): bool => $node instanceof Label && $this->isGotoTarget($node));
+
+            if (! $isReached && ! $this->holds($statement, static fn (Node $node): bool => $node instanceof FunctionLike)) {
+                $this->unreachableStatements[$statement] = $statement;
+            }
+
+            $isReached = $isReached && $this->goesOn($statement);
+        }
+    }
+
+    /**
+     * Whether a statement is or holds a node that passes a test.
+     *
+     * @param callable(Node): bool $test
+     */
+    private function holds(Node $statement, callable $test): bool
+    {
+        return new NodeFinder()->findFirst([$statement], $test) instanceof Node;
+    }
+
+    /** A probe without lines, for code PHP can reach no path to (see markUnreachable). */
+    private function withoutLines(Probe $probe): Probe
+    {
+        return new Probe(null, $probe->isBranch, $probe->functionName, $probe->lineStart, $probe->lineEnd);
     }
 
     /**
@@ -1088,9 +1150,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether a list of statements can run to its end: not when a statement the code after it can
      * only be reached through a label from ends it, a `return`, a `throw`, a `break`, a `continue`, a
-     * `goto`, a block or an if whose every branch ends so. PHP then leaves the code past the list out
-     * of the paths it can take (`JMP` after `RETURN`), which PCOV does not count. `exit` is a call
-     * of PHP, which PHP goes on after.
+     * `goto`, a block, a declare or an if whose every branch ends so. PHP then leaves the code past
+     * the list out of the paths it can take (`JMP` after `RETURN`), which PCOV does not count.
+     * `exit` is a call of PHP, which PHP goes on after.
      *
      * @param array<Node> $statements
      */
@@ -1128,6 +1190,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $statement instanceof Switch_ => $this->goesOnPastSwitch($statement),
             $statement instanceof TryCatch => $this->goesOnPastTry($statement),
             $statement instanceof Do_ => $this->fallsThrough($statement->stmts) || array_any($statement->stmts, fn (Node $nested): bool => $this->leavesLoop($nested, 1)),
+            $statement instanceof Declare_ => $this->fallsThrough($statement->stmts ?? []),
             default => true,
         };
     }
@@ -2596,6 +2659,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         // The newline that ends inline HTML belongs to its line, not to the next one php-parser points at.
         $lastLine = $last->getEndLine() - ($last instanceof InlineHTML && str_ends_with($last->value, "\n") ? 1 : 0);
         $instrumentable = $this->instrumentable($statements);
+        $this->markUnreachable($statements);
 
         if ($instrumentable === []) {
             return;
@@ -2603,8 +2667,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($instrumentable as $index => $statement) {
             $isFirst = $index === 0;
-            $id = $this->probe(new Probe(
-                $this->lineOf($statement),
+            $probe = new Probe(
+                $this->lineOf($statement, $instrumentable[$index + 1] ?? null),
                 $isOutcome && $isFirst,
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
@@ -2612,49 +2676,119 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 [
                     ...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
                     ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
-                    ...$this->linesPastParameterLine($statement),
+                    ...$this->takenOutLines($statement),
                     ...$this->returnedFunctionLines($statement),
                     ...$this->calledFunctionLines($statement),
                     ...$this->laterStaticVariableLines($statement),
                     ...$this->interpolatedMemberLines($statement),
                 ],
-            ));
+            );
+            $id = $this->probe($probe);
+
+            if (isset($this->unreachableStatements[$statement])) {
+                $this->probes[$id] = $this->withoutLines($probe);
+            }
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
         }
     }
 
     /**
-     * The lines a return, an echo or an expression runs on past its first, when it starts on a line that holds
-     * a parameter of the function or method it is in: php-code-coverage takes every such line out of
-     * the code of the function, and counts the statement on its other lines alone, where PHP compiles
-     * the rest of it (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line).
-     * Those are the lines where a part evaluated whenever the statement is starts and gives code (see
-     * laterPartLines), and the line where the function returns once the statement is done (see
-     * implicitReturnLines): not a line of closing parentheses or brackets alone, where PHP compiles
-     * nothing.
+     * The lines a return, an echo or an expression runs on past its first that php-code-coverage
+     * takes out of its code (see linesTakenOut), and when it starts on such a line, the line where
+     * the function returns once the statement is done (see implicitReturnLines). None for another
+     * statement.
      *
      * @return list<int>
      */
-    private function linesPastParameterLine(Node $statement): array
+    private function takenOutLines(Node $statement): array
     {
-        $lines = [];
         $line = $statement->getStartLine();
         $expressions = $this->statementExpressions($statement);
+        $lines = $this->linesTakenOut($line, $expressions);
 
-        if ($expressions === [] || ! $this->isParameterLine($line)) {
+        if ($expressions === [] || ! $this->startsTakenOut($line, $expressions)) {
             return $lines;
         }
 
+        return $this->distinctLinesPast($line, [...$lines, ...$this->implicitReturnLines($statement)]);
+    }
+
+    /**
+     * The lines expressions that start on a line run on past it that php-code-coverage takes out of
+     * their code: a line that holds a parameter of the function or method they are in, or a statement
+     * of a function nested in them (see nestedStatementLines), which it counts with that statement.
+     * When they start on such a line, it counts them on their other lines alone, where PHP compiles
+     * the rest of them (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line):
+     * those where a part evaluated whenever they are starts and gives code (see laterPartLines), not
+     * a line of closing parentheses or brackets alone, where PHP compiles nothing. Past the line they
+     * start, such a line is one where they make the function nested in them (see isTakenFunction).
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<int>
+     */
+    private function linesTakenOut(int $line, array $expressions): array
+    {
+        $takenLines = $this->nestedStatementLines($expressions);
+        $startsTakenOut = $this->startsTakenOut($line, $expressions);
         $candidates = [];
 
         foreach ($this->partsOf($expressions) as $part) {
-            if ($this->givesCodeOnItsLine($part)) {
+            if (($startsTakenOut && $this->givesCodeOnItsLine($part)) || $this->isTakenFunction($part, $takenLines)) {
                 $candidates[] = $this->valueLine($part);
             }
         }
 
-        return $this->distinctLinesPast($line, [...$candidates, ...$this->implicitReturnLines($statement)]);
+        return $this->distinctLinesPast($line, $candidates);
+    }
+
+    /**
+     * Whether php-code-coverage takes the line expressions start on out of their code (see
+     * linesTakenOut).
+     *
+     * @param array<Expr> $expressions
+     */
+    private function startsTakenOut(int $line, array $expressions): bool
+    {
+        return $this->isParameterLine($line) || in_array($line, $this->nestedStatementLines($expressions), true);
+    }
+
+    /**
+     * The lines of the statements of the closures nested in expressions, and of the members of the
+     * classes: php-code-coverage counts them with those statements, out of the code around them,
+     * which PHP compiles on those lines too.
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<int>
+     */
+    private function nestedStatementLines(array $expressions): array
+    {
+        $lines = [];
+        /** @var list<Closure|Class_> $functions */
+        $functions = new NodeFinder()->find($expressions, static fn (Node $node): bool => $node instanceof Closure || $node instanceof Class_);
+
+        foreach ($functions as $function) {
+            foreach ($function->stmts as $nested) {
+                $lines = [...$lines, ...range($nested->getStartLine(), $nested->getEndLine())];
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Whether a part is a closure or a class a statement makes on a line php-code-coverage takes out
+     * of it, where one of its statements starts too (see nestedStatementLines): PHP makes it there
+     * whenever the statement gets to it (`DECLARE_LAMBDA_FUNCTION`, `NEW`), which PCOV counts, as on
+     * the line of `function ($v) { return $v; },` past the first of `array_map(`.
+     *
+     * @param list<int> $takenLines
+     */
+    private function isTakenFunction(Node $part, array $takenLines): bool
+    {
+        return ($part instanceof Closure || $part instanceof Class_) && in_array($part->getStartLine(), $takenLines, true);
     }
 
     /**
@@ -2681,16 +2815,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The line of the closing brace of the function, where the last statement of its body ends on it:
      * PHP returns from the function there once that statement is done (`RETURN null`, and
      * `GENERATOR_RETURN` in a generator). Not after a return or a throw, which leave the function
-     * before. The statement is a return, an echo or an expression of a function, a method or a hook
-     * (see linesPastParameterLine).
+     * before, nor out of every function, where the file returns past its last line. The statement
+     * is a return, an echo or an expression (see takenOutLines).
      *
      * @return list<int>
      */
     private function implicitReturnLines(Node $statement): array
     {
         $lines = [];
-        /** @var FunctionLike $function */
         $function = $this->scope['node'];
+
+        if (! $function instanceof FunctionLike) {
+            return $lines;
+        }
+
         /** @var list<Stmt> $body the statement is one of it */
         $body = $function->getStmts();
 
@@ -3414,11 +3552,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * condition: the line of the keyword has no code when the condition is compiled past it, as a
      * unary operator or a cast is, on the line of its operand. Inline HTML spans lines that hold
      * only whitespace before its text, which it leaves out: the HTML counts on the line its text
-     * starts. In a view, HTML of blanks alone counts on none: the analysis copy leaves those blanks
-     * out, which print nothing a test could miss, such as the indent of a directive after `@break`.
-     * A statement PHP compiles to no code counts on none (see givesNoCode).
+     * starts, and HTML of blanks alone on its own line, but in a view (see blankLine). A statement
+     * PHP compiles to no code counts on none (see givesNoCode). The statement that follows, if any,
+     * is the next one of the same list.
      */
-    private function lineOf(Node $statement): ?int
+    private function lineOf(Node $statement, ?Node $next): ?int
     {
         if ($this->givesNoCode($statement)) {
             return null;
@@ -3433,12 +3571,37 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         if (trim($statement->value) === '') {
-            return $this->view ? null : $statement->getStartLine();
+            return $this->blankLine($statement, $next);
         }
 
         $blank = substr($statement->value, 0, strlen($statement->value) - strlen(ltrim($statement->value)));
 
         return $statement->getStartLine() + preg_match_all('/\r\n|\r|\n/', $blank);
+    }
+
+    /**
+     * The line of inline HTML of blanks alone. In a view it counts on none: the analysis copy leaves
+     * those blanks out, which print nothing a test could miss, such as the indent of a directive
+     * after `@break`. But where the statement after them starts on their line and gives no code
+     * there, PHP prints the blanks on that line (`ECHO` of the indent of `@if ($status\n=== 'a')`,
+     * its comparison on the next line): the line is that of the statement in the analysis copy,
+     * which nothing else runs.
+     */
+    private function blankLine(InlineHTML $blank, ?Node $next): ?int
+    {
+        $line = $blank->getStartLine();
+
+        if (! $this->view || $this->startsWithoutCodeOn($line, $next)) {
+            return $line;
+        }
+
+        return null;
+    }
+
+    /** Whether a statement starts on a line and gives no code there, its first past it or none. */
+    private function startsWithoutCodeOn(int $line, ?Node $statement): bool
+    {
+        return $statement instanceof Node && $statement->getStartLine() === $line && $this->lineOf($statement, null) !== $line;
     }
 
     /**
@@ -3504,8 +3667,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof PropertyFetch => $this->propertyLine($expression),
             $expression instanceof StaticPropertyFetch => $this->staticPropertyLine($expression),
             $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
+            $expression instanceof InterpolatedString => $this->interpolationLine($expression),
             default => $this->valueLine($expression),
         };
+    }
+
+    /**
+     * The line PHP compiles an interpolated string on first. Of two parts, it joins them after the
+     * second (`FAST_CONCAT`), on the line that part starts, where the first gives no code of its own,
+     * a literal or a plain variable (on the line of `$n` for `"WHERE\n id = $n"`). Otherwise, on the
+     * line it starts, where it compiles the first part, or starts to build the string of more than
+     * two (`ROPE_INIT`).
+     */
+    private function interpolationLine(InterpolatedString $string): int
+    {
+        $first = $string->parts[0];
+
+        if (count($string->parts) !== 2 || ($first instanceof Expr && ! $this->isCompiledVariable($first))) {
+            return $this->valueLine($string);
+        }
+
+        return $string->parts[1]->getStartLine();
     }
 
     /**
@@ -3559,18 +3741,34 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * An operation is compiled after its operands, on the line of the right one when the left one is
-     * a plain variable. A short-circuit decides on the left one first, but where PHP folded it, in a
-     * condition it compares with parts it folded: there the left operand is a value, which gives no
-     * code, and a short-circuit it does not decide comes down to its right one (`BOOL` there).
+     * An operation is compiled after its operands, on the line of the right one when the left one
+     * gives no code (see givesNoOperandCode). A short-circuit decides on the left one first, but where
+     * PHP folded it, in a condition it compares with parts it folded: there the left operand is a
+     * value, which gives no code, and a short-circuit it does not decide comes down to its right one
+     * (`BOOL` there).
      */
     private function operationLine(BinaryOp $operation): int
     {
-        if ($this->isFoldedValue($operation->left) || ($this->isCompiledVariable($operation->left) && ! $this->isShortCircuit($operation))) {
+        if ($this->isFoldedValue($operation->left) || ($this->givesNoOperandCode($operation) && ! $this->isShortCircuit($operation))) {
             return $this->compiledLine($operation->right);
         }
 
         return $this->compiledLine($operation->left);
+    }
+
+    /**
+     * Whether the left operand of an operation gives no code of its own: a plain variable, or a value
+     * PHP folds it to while compiling, a literal or a constant of PHP (`CONCAT string("b") CV($n)` on
+     * the line of `$n` for `'b'\n. $n`), but in an operation PHP folds whole, which gives no code at
+     * all, and leaves its line to the code that takes its value.
+     */
+    private function givesNoOperandCode(BinaryOp $operation): bool
+    {
+        if ($this->isCompiledVariable($operation->left)) {
+            return true;
+        }
+
+        return $this->conditionFolding()->foldsInCode($operation->left) && ! $this->conditionFolding()->foldsInCode($operation);
     }
 
     /**
@@ -3708,7 +3906,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * code of the operand does, not whenever the code around it does: their lines count as probed
      * inside the operand only, and are left to probe for the code after it. Its probe holds the lines
      * where a function the operand makes for a call ends, past the line it starts (see
-     * calledFunction), which run with it.
+     * calledFunction), and those php-code-coverage takes out of its code (see linesTakenOut), which
+     * run with it.
      *
      * @param list<int> $extraLines
      */
@@ -3716,9 +3915,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $probedLines = $this->probedLines;
         $this->conditionalOperands[$operand] = $operand;
-        $calledLines = $this->distinctLinesPast($operand->getStartLine(), $this->calledFunctionEnds([$operand]));
+        $line = $operand->getStartLine();
+        $ownLines = $this->distinctLinesPast($line, [...$this->calledFunctionEnds([$operand]), ...$this->linesTakenOut($line, [$operand])]);
 
-        $this->wrapExpression($operand, $isBranch, [...$extraLines, ...$calledLines]);
+        $this->wrapExpression($operand, $isBranch, [...$extraLines, ...$ownLines]);
 
         $this->probedLines = $probedLines;
     }
@@ -4165,11 +4365,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $this->unlistedProbe($probe);
     }
 
-    /** A probe whose line is left out of those probed for the code around it (see probedLines). */
+    /**
+     * A probe whose line is left out of those probed for the code around it (see probedLines). In
+     * code PHP can reach no path to, it has no lines (see markUnreachable), though its line counts
+     * as probed there, so the code there gets the same probes as elsewhere.
+     */
     private function unlistedProbe(Probe $probe): int
     {
         $id = $this->nextProbeId++;
-        $this->probes[$id] = $probe;
+        $this->probes[$id] = $this->unreachableCode instanceof Node ? $this->withoutLines($probe) : $probe;
 
         return $id;
     }

@@ -152,8 +152,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   ainda conta, nunca coberto: o arquivo fica abaixo de 100% dos branches sem linha descoberta que o
   mostre. Com o Xdebug ele faz o mesmo para os branches que o PHP compila, como o corpo de um
   `if (false)`; o Sonda conta também os branches de uma decisão depois de um `return`, que o Xdebug
-  não vê. No PHPUnit 11 e no 12 as linhas do código morto também aparecem descobertas. Nos dois
-  casos, a saída é remover o código morto.
+  não vê. No PHPUnit 11 e no 12, o Sonda não dá linha, como o PCOV, ao código depois de um `return`,
+  `throw`, `break`, `continue` ou `goto` que nenhum rótulo para onde um `goto` salta alcança; o
+  resto do código morto aparece descoberto: o corpo de um `if (false)`, uma instrução ali que cria
+  uma closure ou uma classe com método, e a condição de um `if` para dentro do qual salta um `goto`
+  de antes dele. Nos dois casos, a saída é remover o código morto.
 - **Alvos de cobertura.** O PHPUnit conta para um teste com alvos de cobertura (`#[CoversClass]`,
   `#[CoversMethod]`, `#[CoversFunction]`, `#[CoversTrait]`, ou `@covers` no PHPUnit 11) só as linhas
   dos alvos; o Sonda conta toda linha que o teste rodou, como o PHPUnit faz para um teste sem alvos.
