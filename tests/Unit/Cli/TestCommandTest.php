@@ -197,6 +197,23 @@ it('chains the bootstrap given to the runner in place of the configuration one, 
     'after the separator' => [['--', '--filter=Order', '--bootstrap', 'tests/ci.php']],
 ]);
 
+it('chains no bootstrap of the configuration the runner leaves aside with --no-configuration, but the one given to it, or that of a configuration named', function (array $arguments, string $chained): void {
+    $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
+    mkdir($root . '/tests');
+    file_put_contents($root . '/tests/bootstrap.php', '<?php');
+    file_put_contents($root . '/tests/ci.php', '<?php');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--no-parallel', '--', '--no-configuration', ...$arguments]), TemporaryDirectory::create());
+
+    expect($runner->environment)->toHaveKey('SONDA_CHAIN', $chained === '' ? '' : $root . '/' . $chained);
+})->with([
+    'none given' => [[], ''],
+    'one given' => [['--bootstrap=tests/ci.php'], 'tests/ci.php'],
+    // The runner reads a configuration named, --no-configuration or not.
+    'a configuration named' => [['-c', 'phpunit.xml'], 'tests/bootstrap.php'],
+]);
+
 it('refuses a bootstrap to chain that does not exist, given or from the configuration, before running anything', function (array $arguments, string $bootstrap): void {
     $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
     mkdir($root . '/tests/bootstrap.php', 0777, true);
@@ -571,6 +588,20 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and($series->command[1])->toBe('vendor/bin/phpunit')
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
 });
+
+it('generates for several paths in parallel, when the runner leaves the configuration aside with --no-configuration, one with their suite alone, unless a configuration is named', function (array $arguments, bool $copied): void {
+    $root = projectWithGeneratedConfiguration();
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, TestOptions::parse(['--', '--no-configuration', ...$arguments, 'tests/Unit', 'tests/Feature']), TemporaryDirectory::create());
+
+    expect(str_contains($runner->generatedConfiguration, '<source>'))->toBe($copied)
+        ->and($runner->generatedConfiguration)->toContain('<testsuites><testsuite name="sonda"><directory suffix="Test.php">' . $root . '/tests/Unit</directory>')
+        ->and(array_slice($runner->command, -2, 1))->toBe(['--no-configuration']);
+})->with([
+    'none named' => [[], false],
+    'one named' => [['-c', 'phpunit.xml'], true],
+]);
 
 it('names the configuration it generates in the lock of the run, for a later run to remove it should a signal end this one first', function (): void {
     $root = projectWithGeneratedConfiguration();
@@ -1004,7 +1035,7 @@ function testMapPath(string $temporaryRoot, string $root): string
 it('runs only the test files the map says run what changed', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
@@ -1033,7 +1064,7 @@ it('runs the test files the configuration puts in the group arch whatever change
     commitAll($root);
     file_put_contents($root . '/app/Order.php', str_replace('return $quantity;', 'return $quantity; // changed', (string) file_get_contents($root . '/app/Order.php')));
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/Unit/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/Arch/LayersTest.php' => [$root . '/app/Rules.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/Unit/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/Arch/LayersTest.php' => [$root . '/app/Rules.php']])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
@@ -1051,7 +1082,7 @@ it('instruments the whole project for the affected tests, for the map to learn a
     touch($root . '/tests/NewTest.php');
     $temporaryRoot = TemporaryDirectory::create();
     $mapPath = testMapPath($temporaryRoot, $root);
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save($mapPath, $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save($mapPath, $root, $root . '/phpunit.xml');
     $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'NewTest::test' => [$root . '/tests/NewTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
 
     [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--text']), $temporaryRoot);
@@ -1090,7 +1121,7 @@ it('recognizes explicit test paths after Pest flags when deciding whether to use
 it('leaves the choice of the tests to the suites given to the runner, which test files beside them would override', function (string ...$suites): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--', ...$suites]), $temporaryRoot);
@@ -1105,7 +1136,7 @@ it('leaves the choice of the tests to the suites given to the runner, which test
 it('leaves the choice of the tests to a file of test files given to the runner, which would run beside the affected ones', function (string ...$testFilesFile): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$testFilesFile]), $temporaryRoot);
@@ -1120,7 +1151,7 @@ it('leaves the choice of the tests to a file of test files given to the runner, 
 it('leaves the choice of the tests to the groups given to the runner when the configuration chooses groups, whose other tests the map has not seen', function (string ...$groups): void {
     $root = affectedFakeProject(groups: '<groups><exclude><group>slow</group></exclude></groups>');
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$groups]), $temporaryRoot);
@@ -1135,7 +1166,7 @@ it('leaves the choice of the tests to the groups given to the runner when the co
 it('leaves the choice of the tests to the groups when the configuration puts the tests of a directory or a file of its suites in groups, which the test files handed by their paths do not get', function (string $suite, string $groups, string ...$arguments): void {
     $root = affectedFakeProject(groups: $groups, suite: $suite);
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$arguments]), $temporaryRoot);
@@ -1151,7 +1182,7 @@ it('leaves the choice of the tests to the groups when the configuration puts the
 it('runs the affected tests when the groups come from one side alone, which narrow the tests the map knows', function (string $groups, string ...$arguments): void {
     $root = affectedFakeProject(groups: $groups);
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$arguments]), $temporaryRoot);
@@ -1166,7 +1197,7 @@ it('runs the affected tests when the groups come from one side alone, which narr
 it('runs the affected tests when the configuration puts the tests of a directory in groups but no groups choose the tests', function (): void {
     $root = affectedFakeProject(suite: '<directory groups="feature">tests</directory>');
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--filter', 'total']), $temporaryRoot);
@@ -1178,7 +1209,7 @@ it('runs the affected tests when the configuration puts the tests of a directory
 it('leaves the choice of the tests to --no-configuration, which sets aside the configuration the map learned the tests from', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--', '--no-configuration']), $temporaryRoot);
@@ -1190,7 +1221,7 @@ it('leaves the choice of the tests to --no-configuration, which sets aside the c
 it('leaves the choice of the tests to --all, which runs the tests the configuration leaves out', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--all']), $temporaryRoot);
@@ -1202,7 +1233,7 @@ it('leaves the choice of the tests to --all, which runs the tests the configurat
 it('uses the selected runner syntax for optional values when deciding whether tests were specified', function (bool $parallel, bool $hasParaTest, string $value, string $expectedOutput): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
 
     if ($hasParaTest) {
         touch($root . '/vendor/bin/paratest');
@@ -1230,7 +1261,33 @@ it('runs the whole suite and measures the whole project when the map cannot tell
         ->and($output)->toStartWith("Running the whole suite and measuring the whole project: this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it.\n\nCoverage: ")
         ->and($runner->command)->not->toContain($root . '/tests/OrderTest.php')
         ->and($runner->lists['SONDA_ONLY'])->toBe('[]')
-        ->and(TestMap::load($mapPath, $root, $root . '/phpunit.xml')->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
+        ->and(TestMap::load($mapPath, $root, $root . '/phpunit.xml'))
+        ->sources->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
+        ->fingerprint->toBe(TestMap::fingerprint($root . '/phpunit.xml'));
+});
+
+it('runs the whole suite when the configuration, git-ignored, changed since a run of its whole suite that passed taught the map, and holds the map to it after one', function (): void {
+    $root = affectedFakeProject();
+    // The project commits phpunit.xml.dist and keeps its own copy, phpunit.xml, out of git.
+    copy($root . '/phpunit.xml', $root . '/phpunit.xml.dist');
+    file_put_contents($root . '/.gitignore', "/phpunit.xml\n");
+    Git::run($root, ['rm', '-q', '--cached', 'phpunit.xml']);
+    Git::run($root, ['add', 'phpunit.xml.dist', '.gitignore']);
+    Git::run($root, ['commit', '-q', '-m', 'ignored configuration']);
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save($mapPath, $root, $root . '/phpunit.xml');
+    file_put_contents($root . '/phpunit.xml', str_replace('<source>', '<php><env name="ORDER_MODE" value="strict"/></php><source>', (string) file_get_contents($root . '/phpunit.xml')));
+    $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]], 'OtherTest::test' => [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []]]);
+
+    [$status, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=HEAD', '--affected', '--no-parallel']), $temporaryRoot);
+    [, $next] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=HEAD', '--affected', '--no-parallel']), $temporaryRoot);
+
+    expect($status)->toBe(0, $output)
+        ->and($output)->toStartWith("Running the whole suite and measuring the whole project: phpunit.xml changed since a run of its whole suite that passed last taught the test map.\n")
+        ->and($runner->command)->not->toContain($root . '/tests/OrderTest.php')
+        // OtherTest.php hit no probe in the run of the whole suite: the map runs it whatever changed.
+        ->and($next)->toStartWith("Running only the affected tests: tests/OrderTest.php, tests/OtherTest.php\n");
 });
 
 it('starts no test map from a run that passed with no arguments but finished no test of some test file, saying so', function (int $orderTests, string $unrecorded): void {
@@ -1350,7 +1407,7 @@ it('keeps the map of each configuration apart: a run of another neither prunes t
     $root = projectWithUnitConfiguration();
     $temporaryRoot = TemporaryDirectory::create();
     $mapPath = testMapPath($temporaryRoot, $root);
-    $projectMap = new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => [$root . '/app/Order.php']]);
+    $projectMap = new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => [$root . '/app/Order.php']], fingerprint: TestMap::fingerprint($root . '/phpunit.xml'));
     $projectMap->save($mapPath, $root, $root . '/phpunit.xml');
 
     $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
@@ -1371,7 +1428,7 @@ it('keeps the map of each configuration apart: a run of another neither prunes t
 it('runs the whole suite of another configuration that has no map yet, whatever the map of the project knows', function (): void {
     $root = projectWithUnitConfiguration();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, new TestOptions(changed: 'master', parallel: false, affected: true, runnerArguments: ['-c', 'phpunit.unit.xml']), $temporaryRoot);
@@ -1384,19 +1441,22 @@ it('adds to a test map there is what a run of some tests ran', function (): void
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
     $mapPath = testMapPath($temporaryRoot, $root);
-    new TestMap([$root . '/tests/OtherTest.php' => []])->save($mapPath, $root, $root . '/phpunit.xml');
+    // Under a configuration that has changed since: a run of some tests does not tell the map its tests.
+    new TestMap([$root . '/tests/OtherTest.php' => []], fingerprint: 'older')->save($mapPath, $root, $root . '/phpunit.xml');
     $runner = new FakeRunner(1, tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]]);
 
     runTestCommand($runner, $root, new TestOptions(parallel: false, runnerArguments: ['--filter', 'OrderTest']), $temporaryRoot);
 
-    expect(TestMap::load($mapPath, $root, $root . '/phpunit.xml')->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []]);
+    expect(TestMap::load($mapPath, $root, $root . '/phpunit.xml'))
+        ->sources->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
+        ->fingerprint->toBe('older');
 });
 
 it('adds to a test map there is what a passing run of only some test files ran, which PHPUnit stopped, saying nothing of it', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
     $mapPath = testMapPath($temporaryRoot, $root);
-    new TestMap([$root . '/tests/OtherTest.php' => []])->save($mapPath, $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save($mapPath, $root, $root . '/phpunit.xml');
     $runner = new FakeRunner(tests: ['OrderTest::test' => [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]]], aborted: true);
 
     [, $output] = runTestCommand($runner, $root, new TestOptions(parallel: false), $temporaryRoot);
@@ -1408,7 +1468,7 @@ it('adds to a test map there is what a passing run of only some test files ran, 
 it('leaves --affected aside with a floor or with the tests to run given', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $floorRunner = new FakeRunner();
     $pathRunner = new FakeRunner();
 
@@ -1427,7 +1487,7 @@ it('takes the files given as changed too when there is a reference', function ()
     Git::run($root, ['add', 'app/Invoice.php']);
     Git::run($root, ['commit', '-q', '-m', 'invoice']);
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => [$root . '/app/Invoice.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => [$root . '/app/Invoice.php']])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=HEAD', '--files=app/Invoice.php', '--affected', '--no-parallel']), $temporaryRoot);
@@ -1439,7 +1499,7 @@ it('takes the files given as changed too when there is a reference', function ()
 it('takes the files given as what changed when there is no reference', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     $runner = new FakeRunner();
 
     [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--files=app/Order.php', '--affected', '--no-parallel']), $temporaryRoot);
@@ -1451,64 +1511,68 @@ it('takes the files given as what changed when there is no reference', function 
 it('counts the affected test files instead of naming them when they are more than ten', function (): void {
     $root = affectedFakeProject(12);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 12) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = $number <= 11 ? [$root . '/app/Order.php'] : [];
     }
 
-    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap($sources)->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
+    expect($output)->toStartWith("Running only the affected tests: 11 of 14 test files\n");
 });
 
 it('counts the affected test files against those of the map that still exist', function (): void {
     $root = affectedFakeProject(12);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 12) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = $number <= 11 ? [$root . '/app/Order.php'] : [];
     }
 
     $sources[$root . '/tests/GoneTest.php'] = [];
-    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap($sources)->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
+    expect($output)->toStartWith("Running only the affected tests: 11 of 14 test files\n");
 });
 
 it('counts the new test files among those the affected ones are counted against', function (): void {
-    $root = affectedFakeProject(11);
+    $root = affectedFakeProject(10);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 10) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = [$root . '/app/Order.php'];
     }
 
-    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap($sources)->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     file_put_contents($root . '/tests/Order12Test.php', '<?php');
     file_put_contents($root . '/tests/Order13Test.php', '<?php');
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running only the affected tests: 12 of 12 test files\n");
+    expect($output)->toStartWith("Running only the affected tests: 12 of 14 test files\n");
 });
 
 it('names the affected test files when they are ten', function (): void {
     $root = affectedFakeProject(10);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 10) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = [$root . '/app/Order.php'];
     }
 
-    new TestMap($sources)->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap($sources)->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
@@ -1579,7 +1643,7 @@ it('leaves the map out of what changed even when --map reaches it through anothe
 it('leaves out of what changed the reports asked for and the configurations generated for ParaTest, which Sonda writes into the project', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     mkdir($root . '/reports/html/js', 0777, true);
 
     foreach (['reports/cobertura.xml', 'reports/html/index.html', 'reports/html/js/file.js', 'clover.xml', 'coverage.cov', 'gl-code-quality.json', '.sonda-0123abcd.phpunit.xml', 'tests/.sonda-89abcdef.phpunit.xml'] as $report) {
@@ -1596,7 +1660,7 @@ it('leaves out of what changed the reports asked for and the configurations gene
 it('leaves out of what changed each report asked for alone', function (string $option, string $report): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     file_put_contents($root . '/' . $report, 'from the run before');
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', $option . '=' . $report]), $temporaryRoot);
@@ -1612,7 +1676,7 @@ it('leaves out of what changed each report asked for alone', function (string $o
 it('still takes as changed a file beside a report, or a configuration of the project named like a generated one', function (string $changed): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->withFingerprint(TestMap::fingerprint($root . '/phpunit.xml'))->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
     file_put_contents($root . '/' . $changed, 'changed');
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--html=reports', '--clover=clover.xml']), $temporaryRoot);

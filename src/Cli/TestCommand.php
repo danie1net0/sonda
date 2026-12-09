@@ -278,7 +278,9 @@ final readonly class TestCommand
      * anything (see TestMap::learnsFrom()). A run that passed with no arguments for the runner but the
      * configuration may still have run only some of the tests, which is said: it starts no map. Nor
      * does one that passed with other arguments for the runner, which may have narrowed it: when
-     * nothing else kept it from starting the map, that is said too. A map that cannot be read or saved
+     * nothing else kept it from starting the map, that is said too. Only a run of the whole suite
+     * that passed gives the map the fingerprint of the configuration as it is now (see
+     * TestMap::withFingerprint()), which a later `--affected` holds it to. A map that cannot be read or saved
      * costs only the speed of the next `--affected`, which then runs the whole suite: the coverage of
      * this run still holds, so it is a warning and the command goes on.
      *
@@ -297,11 +299,15 @@ final readonly class TestCommand
                 return;
             }
 
-            if (! $testMap->learnsFrom($passed && $this->runsWholeSuite($options, $projectRoot))) {
+            $wholeSuite = $passed && $this->runsWholeSuite($options, $projectRoot);
+
+            if (! $testMap->learnsFrom($wholeSuite)) {
                 return;
             }
 
-            $testMap->updatedWith($run, $testFiles)->save($mapPath, $projectRoot, $configuration->path);
+            $updated = $testMap->updatedWith($run, $testFiles);
+            // Only a run of the whole suite that passed taught the map under the configuration as it is now.
+            ($wholeSuite ? $updated->withFingerprint(TestMap::fingerprint($configuration->path)) : $updated)->save($mapPath, $projectRoot, $configuration->path);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
@@ -564,13 +570,13 @@ final readonly class TestCommand
     }
 
     /**
-     * The bootstrap Sonda's own runs after itself: the one given to the runner, which wins over the
-     * configuration's, as in the runner, but for the autoload, which Sonda loads anyway. One that
-     * does not exist stops the command before the runner starts, as a missing file of --files does.
+     * The bootstrap Sonda's own runs after itself: the one the runner would run, but for the
+     * autoload, which Sonda loads anyway. One that does not exist stops the command before the
+     * runner starts, as a missing file of --files does.
      */
     private function chainedBootstrap(TestOptions $options, TestConfiguration $configuration, string $projectRoot, string $autoload): string
     {
-        $bootstrap = $options->bootstrap !== null ? Filesystem::absolute($options->bootstrap, $projectRoot) : $configuration->bootstrap;
+        $bootstrap = $this->runnerBootstrap($options, $configuration, $projectRoot);
 
         if ($bootstrap === null) {
             return '';
@@ -581,6 +587,20 @@ final readonly class TestCommand
         }
 
         return realpath($bootstrap) !== realpath($autoload) ? $bootstrap : '';
+    }
+
+    /**
+     * The bootstrap the runner would run: the one given to it, which wins over the configuration's,
+     * or the configuration's, unless the runner leaves it aside (`--no-configuration`), when it runs
+     * none: Sonda's run must not pass where the runner alone fails.
+     */
+    private function runnerBootstrap(TestOptions $options, TestConfiguration $configuration, string $projectRoot): ?string
+    {
+        if ($options->bootstrap !== null) {
+            return Filesystem::absolute($options->bootstrap, $projectRoot);
+        }
+
+        return $this->testSelection($options->runnerArguments, $options, $projectRoot)->readsConfiguration() ? $configuration->bootstrap : null;
     }
 
     /** @param resource $output */
@@ -668,9 +688,11 @@ final readonly class TestCommand
 
     /**
      * The arguments for the runner. ParaTest takes a single test path on its command line: with
-     * several, in parallel, they go into a configuration generated beside the project's one. Not
-     * beside `--test-files-file`, whose files would take the place of the suite generated, paths and
-     * all: ParaTest refuses the option, and PHPUnit takes the paths as given.
+     * several, in parallel, they go into a configuration generated beside the project's one, a copy
+     * of it with their suite, or their suite alone when the runner reads none (`--no-configuration`),
+     * which the configuration named beside it then stands for. Not beside `--test-files-file`, whose
+     * files would take the place of the suite generated, paths and all: ParaTest refuses the option,
+     * and PHPUnit takes the paths as given.
      *
      * @param list<string> $affectedTests the test files `--affected` chose, after the runner's own arguments
      *
@@ -688,7 +710,7 @@ final readonly class TestCommand
         // Named before it is there: where no pcntl holds a signal off, the run that the signal ends
         // leaves it in the project, and the next run removes it.
         $runs->generates($generated);
-        SuiteConfiguration::write($generated, $configuration->path, $selection->paths, $projectRoot, $selection->testSuffixes());
+        SuiteConfiguration::write($generated, $selection->readsConfiguration() ? $configuration->path : null, $selection->paths, $projectRoot, $selection->testSuffixes());
 
         return new RunnerInvocation([...$selection->options, '--configuration=' . $generated], $generated);
     }
@@ -742,7 +764,7 @@ final readonly class TestCommand
         $architecture = array_filter(TestFiles::in($configuration->archTestPaths), TestFiles::declaresTests(...));
         $testMap = TestMap::load($mapPath, $projectRoot, $configuration->path)->withUnseen($architecture);
         $changes = $this->changedPaths($options, $selection, $mapPath, $projectRoot);
-        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), TestFiles::in($configuration->defaultTestPaths), $projectRoot);
+        $affected = AffectedTests::of($changes, $testMap, $selection->filesOf($selection->wholeProject), TestFiles::in($configuration->defaultTestPaths), $projectRoot, $configuration->path);
 
         if ($affected->tests === null) {
             // A filter or a group still narrows the run: only the whole project is measured.

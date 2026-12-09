@@ -270,6 +270,15 @@ it('tells whether the runner leaves the configuration aside (--no-configuration)
     'an option that begins like it' => [['--no-configurations'], false],
 ]);
 
+it('tells whether the runner reads a configuration: unless --no-configuration leaves it aside, but for the one named, which the runner reads anyway', function (array $arguments, bool $readsConfiguration): void {
+    expect(TestSelection::of([...$arguments, 'tests/Unit'])->readsConfiguration())->toBe($readsConfiguration);
+})->with([
+    'no options' => [[], true],
+    'with --no-configuration' => [['--no-configuration'], false],
+    'with --no-configuration and one named' => [['--no-configuration', '-c', 'phpunit.xml'], true],
+    'with one named' => [['--configuration=phpunit.xml'], true],
+]);
+
 it('refuses an abbreviation of --no-configuration, which the runner expands and Sonda would miss', function (): void {
     expect(fn (): TestSelection => TestSelection::of(['--no-progress', '--no-conf', 'tests/Unit']))
         ->toThrow(InvalidArgumentException::class, 'The option --no-conf may stand for --no-configuration, which Sonda reads before the runner does: write the option in full.');

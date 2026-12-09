@@ -14,7 +14,10 @@ use Sonda\Filesystem;
  * (an abstract class, a trait), and never one the whole suite does not run. The test files the whole
  * suite runs, as PHPUnit's own file iterator lists them (see TestFiles::in()), are those the map
  * knows and the only ones handed to the runner. Whatever the map cannot answer for runs the whole
- * suite: a source file whose code ran outside the tests, one no test is known to run (new, or never
+ * suite: a configuration changed since the last run of its whole suite that passed taught the map,
+ * git-ignored perhaps, so that no change lists it, a test file the whole suite runs that declares tests and did not change, which no run that
+ * taught the map ran (added since by a commit, or under a phpVersion the PHP of those runs did not
+ * meet), whose tests a change may affect unknown to it, a source file whose code ran outside the tests, one no test is known to run (new, or never
  * run), one a known test of which is gone or no longer among those the whole suite runs (its new
  * name runs it, unknown to the map), a test support file, a test file the whole suite does not run
  * (in a hidden directory, in a suite the configuration leaves out of a run with no arguments), whose
@@ -40,11 +43,16 @@ final readonly class AffectedTests
      * @param list<string> $changed     every changed path, deleted ones included, as real paths
      * @param list<string> $sourceFiles every source file of the project
      * @param list<string> $testFiles   the test files the whole suite runs (see TestFiles::in())
+     * @param string       $configuration the path of the configuration whose map it is
      */
-    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testFiles, string $projectRoot): self
+    public static function of(array $changed, TestMap $map, array $sourceFiles, array $testFiles, string $projectRoot, string $configuration): self
     {
         if ($map->sources === []) {
             return new self(null, 'this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it');
+        }
+
+        if ($map->fingerprint !== TestMap::fingerprint($configuration)) {
+            return new self(null, Filesystem::relative($configuration, $projectRoot) . ' changed since a run of its whole suite that passed last taught the test map');
         }
 
         $isSource = array_flip($sourceFiles);
@@ -92,12 +100,44 @@ final readonly class AffectedTests
             }
         }
 
+        $unknownTestFile = self::unknownTestFile($changed, $map, $testFiles, $projectRoot);
+
+        if ($unknownTestFile !== '') {
+            return new self(null, $unknownTestFile);
+        }
+
         // What a test file depends on, when the map cannot see it, any change may touch.
         $unseen = array_filter($map->unseen, static fn (string $testFile): bool => isset($inWholeSuite[$testFile]));
         $tests = [...$tests, ...array_combine($unseen, $unseen)];
         ksort($tests);
 
         return new self(array_values($tests));
+    }
+
+    /**
+     * Why the map cannot answer for the test files the whole suite runs, or empty when it can: one
+     * that declares tests is in none of the runs that taught the map, nor among those it always runs,
+     * and did not change, which would run it anyway. A map starts only from a run in which every test
+     * file of the whole suite recorded a test (see TestMap::unrecorded()), and a later one may be
+     * new to it: committed since without a run that taught the map, or under a phpVersion the PHP of
+     * those runs did not meet, as in a matrix of PHP versions that shares the map.
+     *
+     * @param list<string> $changed   every changed path, deleted ones included, as real paths
+     * @param list<string> $testFiles the test files the whole suite runs (see TestFiles::in())
+     */
+    private static function unknownTestFile(array $changed, TestMap $map, array $testFiles, string $projectRoot): string
+    {
+        $known = array_flip([...array_keys($map->sources), ...$map->unseen, ...$changed]);
+
+        foreach ($testFiles as $testFile) {
+            if (isset($known[$testFile]) || ! TestFiles::declaresTests($testFile)) {
+                continue;
+            }
+
+            return 'no run that taught the test map ran ' . Filesystem::relative($testFile, $projectRoot) . ', a test file the whole suite runs';
+        }
+
+        return '';
     }
 
     /**

@@ -15,7 +15,8 @@ use function dirname, preg_match;
 /**
  * A PHPUnit configuration like the project's, whose only test suite is the paths given: ParaTest
  * takes a single path on its command line, but any number through a configuration. The file is
- * written beside the project's one, so the relative paths in it keep holding.
+ * written beside the project's one, so the relative paths in it keep holding. For a runner that
+ * reads no configuration (`--no-configuration`), it holds that suite alone.
  */
 final class SuiteConfiguration
 {
@@ -29,13 +30,14 @@ final class SuiteConfiguration
     }
 
     /**
-     * @param string                 $file     where it goes, as beside() names it
-     * @param list<string>           $paths    test files and directories, relative to the project or absolute
-     * @param list<non-empty-string> $suffixes those of the test files in the directories, as the runner takes them for the paths of its command line
+     * @param string                 $file              where it goes, as beside() names it
+     * @param string|null            $configurationPath the configuration it copies, or null for none: the runner reads none
+     * @param list<string>           $paths             test files and directories, relative to the project or absolute
+     * @param list<non-empty-string> $suffixes          those of the test files in the directories, as the runner takes them for the paths of its command line
      */
-    public static function write(string $file, string $configurationPath, array $paths, string $projectRoot, array $suffixes): void
+    public static function write(string $file, ?string $configurationPath, array $paths, string $projectRoot, array $suffixes): void
     {
-        $document = self::load(Filesystem::absolute($configurationPath, $projectRoot));
+        $document = $configurationPath !== null ? self::load(Filesystem::absolute($configurationPath, $projectRoot)) : self::bare();
 
         self::replaceSuites($document, self::suite($document, $paths, $projectRoot, $suffixes));
 
@@ -128,6 +130,15 @@ final class SuiteConfiguration
         $testsuites->appendChild($suite);
 
         $root->appendChild($testsuites);
+    }
+
+    /** A configuration of nothing, as PHPUnit reads none: its root alone. */
+    private static function bare(): DOMDocument
+    {
+        $document = new DOMDocument();
+        $document->appendChild($document->createElement('phpunit'));
+
+        return $document;
     }
 
     private static function load(string $path): DOMDocument

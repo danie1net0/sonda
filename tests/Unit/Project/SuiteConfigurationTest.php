@@ -96,6 +96,15 @@ it('adds the suite to a configuration without suites', function (): void {
         ->and($xml->xpath('/phpunit/testsuites/testsuite'))->toHaveCount(1);
 });
 
+it('writes a configuration with the suite of the paths given alone when there is no configuration to copy, for a runner that reads none', function (): void {
+    ['root' => $root] = configuredProject();
+    $file = SuiteConfiguration::beside('phpunit.xml', $root);
+
+    SuiteConfiguration::write($file, null, ['tests/Unit', 'tests/Feature/ATest.php'], $root, ['Test.php']);
+
+    expect(file_get_contents($file))->toBe("<?xml version=\"1.0\"?>\n<phpunit><testsuites><testsuite name=\"sonda\"><directory suffix=\"Test.php\">{$root}/tests/Unit</directory><file>{$root}/tests/Feature/ATest.php</file></testsuite></testsuites></phpunit>\n");
+});
+
 it('refuses a test path that does not exist', function (): void {
     ['root' => $root] = configuredProject();
 
