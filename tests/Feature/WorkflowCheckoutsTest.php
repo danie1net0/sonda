@@ -70,13 +70,25 @@ function indentationOf(string $line): int
     return strlen($line) - strlen(ltrim($line));
 }
 
+/**
+ * The workflows of a directory, as GitHub takes them: every file named `.yml` or `.yaml`.
+ *
+ * @return list<string>
+ */
+function workflowsIn(string $directory): array
+{
+    $files = glob($directory . '/*') ?: [];
+
+    return array_values(array_filter($files, static fn (string $file): bool => in_array(pathinfo($file, PATHINFO_EXTENSION), ['yml', 'yaml'], true)));
+}
+
 it('leaves the token out of the git config of every job that checks the repository out', function (string $workflow): void {
     expect(checkoutSteps($workflow))->not->toBeEmpty()
         ->each->toContain('persist-credentials: false');
 })->with(function (): array {
     $workflows = [];
 
-    foreach (glob(dirname(__DIR__, 2) . '/.github/workflows/*.yml') as $workflow) {
+    foreach (workflowsIn(dirname(__DIR__, 2) . '/.github/workflows') as $workflow) {
         $workflows[basename($workflow)] = [$workflow];
     }
 
@@ -88,4 +100,14 @@ it('reads the lines of a checkout step, whether the action opens it or its name 
     file_put_contents($workflow, "jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n\n      - name: Checkout code\n        uses: actions/checkout@v7\n      - run: composer update\n");
 
     expect(checkoutSteps($workflow))->toBe([['with:', 'fetch-depth: 0'], []]);
+});
+
+it('holds every workflow of the directory, named .yml or .yaml, and no other file', function (): void {
+    $directory = TemporaryDirectory::create();
+
+    foreach (['build.yml', 'extra.yaml', 'notes.txt', 'yml'] as $file) {
+        touch($directory . '/' . $file);
+    }
+
+    expect(workflowsIn($directory))->toBe([$directory . '/build.yml', $directory . '/extra.yaml']);
 });
