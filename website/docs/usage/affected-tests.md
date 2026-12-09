@@ -111,6 +111,7 @@ The reasons:
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |
 | `<test>, which ran <path>, is no longer a test file the whole suite runs` | a test file the map knows executes a changed file of the `<source>` is still there, but the whole suite no longer runs it (`phpunit.xml` changed since the map learned it): the runner must not get it |
 | `<path> changed and is neither a <source> file nor a test file the whole suite runs` | any file outside the `<source>` and the tests changed (configuration, routes, migrations, `composer.lock`, a test helper), because any test may read it, or a test file the whole suite does not run (in a hidden directory, in a suite `defaultTestSuite` leaves out): its own tests do not count, but a test of the whole suite may extend it, which the map does not keep |
+| `no run that taught the test map ran <test>, a test file the whole suite runs` | a test file the whole suite runs, which declares tests and did not change, is one the map has never seen run: committed since with no run that taught the map (a later `--affected` that leaves it out teaches the map nothing of it), or in a directory or a file of a suite whose `phpVersion` the PHP of the runs that taught the map did not meet, as in a CI matrix of PHP versions that shares one map. Any change may affect its tests |
 | `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it, or a test file the map does not know, run or depended on |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | a test file that holds only an abstract class, a trait, an interface or an enum changed, and the map knows no test file that extends it, uses it or takes data from it: a new base class, say, which the map has not seen yet |
 
@@ -154,8 +155,8 @@ a test of every test file there was to its end, and every run that instruments t
 `<source>` adds what the test files that ran execute and the test files they depend on, and takes
 away only the test files the whole suite of its configuration no longer runs, never what a test file executes, since a run with
 `--filter`, `--group` or a stop at the first failure runs only some tests of a file. A file of the `<source>` the map does not know makes the whole suite run, and so
-do one whose code ran outside the tests and one any of whose known tests was renamed or deleted
-since. What it can do is run extra tests.
+do one whose code ran outside the tests, one any of whose known tests was renamed or deleted
+since, and a test file of the whole suite that no run that taught the map ran. What it can do is run extra tests.
 What no run shows is a test that also runs code of the `<source>` and, besides, uses only the
 constants of a class another test already loaded, or inspects a class outside the group `arch` (see
 the [known limits](../known-limits.md)).
@@ -179,6 +180,11 @@ coverage:
   script:
     - vendor/bin/sonda test --changed="$CI_MERGE_REQUEST_DIFF_BASE_SHA" --affected --map=.sonda/tests.map
 ```
+
+In a matrix of PHP versions, give each version a cache of its own (`key: sonda-test-map-$PHP_VERSION`):
+a suite whose directories or files carry a `phpVersion` runs other test files on each version, and a
+job that finds in the map the test files of another version only, or misses some of its own, runs
+the whole suite.
 
 ## `--covered-by`
 

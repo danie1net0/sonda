@@ -1202,7 +1202,7 @@ it('leaves the choice of the tests to --all, which runs the tests the configurat
 it('uses the selected runner syntax for optional values when deciding whether tests were specified', function (bool $parallel, bool $hasParaTest, string $value, string $expectedOutput): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
-    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
 
     if ($hasParaTest) {
         touch($root . '/vendor/bin/paratest');
@@ -1451,7 +1451,8 @@ it('takes the files given as what changed when there is no reference', function 
 it('counts the affected test files instead of naming them when they are more than ten', function (): void {
     $root = affectedFakeProject(12);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 12) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = $number <= 11 ? [$root . '/app/Order.php'] : [];
@@ -1461,13 +1462,14 @@ it('counts the affected test files instead of naming them when they are more tha
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
+    expect($output)->toStartWith("Running only the affected tests: 11 of 14 test files\n");
 });
 
 it('counts the affected test files against those of the map that still exist', function (): void {
     $root = affectedFakeProject(12);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 12) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = $number <= 11 ? [$root . '/app/Order.php'] : [];
@@ -1478,13 +1480,14 @@ it('counts the affected test files against those of the map that still exist', f
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running only the affected tests: 11 of 12 test files\n");
+    expect($output)->toStartWith("Running only the affected tests: 11 of 14 test files\n");
 });
 
 it('counts the new test files among those the affected ones are counted against', function (): void {
-    $root = affectedFakeProject(11);
+    $root = affectedFakeProject(10);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 10) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = [$root . '/app/Order.php'];
@@ -1496,13 +1499,14 @@ it('counts the new test files among those the affected ones are counted against'
 
     [, $output] = runTestCommand(new FakeRunner(), $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel']), $temporaryRoot);
 
-    expect($output)->toStartWith("Running only the affected tests: 12 of 12 test files\n");
+    expect($output)->toStartWith("Running only the affected tests: 12 of 14 test files\n");
 });
 
 it('names the affected test files when they are ten', function (): void {
     $root = affectedFakeProject(10);
     $temporaryRoot = TemporaryDirectory::create();
-    $sources = [];
+    // The test files of the project the counts leave aside, which the map knows too.
+    $sources = [$root . '/tests/OrderTest.php' => [], $root . '/tests/OtherTest.php' => []];
 
     foreach (range(1, 10) as $number) {
         $sources[$root . "/tests/Order{$number}Test.php"] = [$root . '/app/Order.php'];

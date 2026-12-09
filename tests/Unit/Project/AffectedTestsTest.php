@@ -6,7 +6,8 @@ use Sonda\Project\{AffectedTests, TestMap};
 
 /**
  * A project with three test files and a smoke test listed alone, the test files the whole suite
- * runs, beside a test support file, and the map of what two of the test files run.
+ * runs, beside a test support file, and the map of what they run: two of the test files run source
+ * files, the others none.
  *
  * @return array{root: string, map: TestMap, sources: list<string>, testFiles: list<string>}
  */
@@ -18,7 +19,7 @@ function affectedProject(): array
     mkdir($root . '/config');
     mkdir($root . '/resources/views', 0777, true);
 
-    foreach (['tests/Unit/OrderTest.php', 'tests/Unit/CartTest.php', 'tests/Unit/NewTest.php', 'tests/Unit/helpers.php', 'tests/Pest.php', 'tests/smoke.php', 'app/Cart.php', 'app/Money.php', 'app/Order.php', 'app/Fresh.php', 'resources/views/home.blade.php', 'config/app.php'] as $file) {
+    foreach (['tests/Unit/OrderTest.php', 'tests/Unit/CartTest.php', 'tests/Unit/ItemTest.php', 'tests/Unit/helpers.php', 'tests/Pest.php', 'tests/smoke.php', 'app/Cart.php', 'app/Money.php', 'app/Order.php', 'app/Fresh.php', 'resources/views/home.blade.php', 'config/app.php'] as $file) {
         touch($root . '/' . $file);
     }
 
@@ -27,9 +28,11 @@ function affectedProject(): array
     $result['map'] = new TestMap([
         $root . '/tests/Unit/CartTest.php' => [$root . '/app/Cart.php', $root . '/app/Money.php'],
         $root . '/tests/Unit/OrderTest.php' => [$root . '/app/Money.php', $root . '/app/Order.php'],
+        $root . '/tests/Unit/ItemTest.php' => [],
+        $root . '/tests/smoke.php' => [],
     ]);
     $result['sources'] = [$root . '/app/Cart.php', $root . '/app/Money.php', $root . '/app/Order.php', $root . '/app/Fresh.php', $root . '/resources/views/home.blade.php'];
-    $result['testFiles'] = [$root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php', $root . '/tests/smoke.php'];
+    $result['testFiles'] = [$root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/ItemTest.php', $root . '/tests/Unit/OrderTest.php', $root . '/tests/smoke.php'];
 
     return $result;
 }
@@ -49,9 +52,12 @@ it('runs the test files that changed, mapped or new, and skips the deleted ones 
     unlink($root . '/tests/Unit/CartTest.php');
     $testFiles = array_values(array_diff($testFiles, [$root . '/tests/Unit/CartTest.php']));
 
-    $affected = AffectedTests::of([$root . '/tests/Unit/OrderTest.php', $root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/CartTest.php', $root . '/tests/smoke.php'], $map, $sources, $testFiles, $root);
+    touch($root . '/tests/Unit/AddedTest.php');
+    $testFiles[] = $root . '/tests/Unit/AddedTest.php';
 
-    expect($affected->tests)->toBe([$root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php', $root . '/tests/smoke.php']);
+    $affected = AffectedTests::of([$root . '/tests/Unit/OrderTest.php', $root . '/tests/Unit/AddedTest.php', $root . '/tests/Unit/CartTest.php', $root . '/tests/smoke.php'], $map, $sources, $testFiles, $root);
+
+    expect($affected->tests)->toBe([$root . '/tests/Unit/AddedTest.php', $root . '/tests/Unit/OrderTest.php', $root . '/tests/smoke.php']);
 });
 
 it('runs the whole suite when a test file the map does not know was deleted, which a test may have depended on unknown to it', function (): void {
@@ -101,9 +107,11 @@ it('runs the whole suite when a file that is neither source nor test changes', f
 it('runs the whole suite when a test file the map knows runs a changed source and is gone, renamed since', function (): void {
     ['root' => $root, 'map' => $map, 'sources' => $sources] = affectedProject();
     rename($root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/BasketTest.php');
-    $testFiles = [$root . '/tests/Unit/BasketTest.php', $root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php'];
+    $testFiles = [$root . '/tests/Unit/BasketTest.php', $root . '/tests/Unit/ItemTest.php', $root . '/tests/Unit/OrderTest.php'];
 
-    expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, $testFiles, $root)->tests)->toBe([$root . '/tests/Unit/OrderTest.php'])
+    // Under its new name, the map does not know what it runs either.
+    expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, $testFiles, $root))
+        ->toEqual(new AffectedTests(null, 'no run that taught the test map ran tests/Unit/BasketTest.php, a test file the whole suite runs'))
         ->and(AffectedTests::of([$root . '/app/Money.php'], $map, $sources, $testFiles, $root))
         ->toEqual(new AffectedTests(null, 'tests/Unit/CartTest.php, which ran app/Money.php, is gone'))
         ->and(AffectedTests::of([$root . '/app/Cart.php', $root . '/tests/Unit/BasketTest.php'], $map, $sources, $testFiles, $root))
@@ -112,7 +120,7 @@ it('runs the whole suite when a test file the map knows runs a changed source an
 
 it('runs the whole suite when a test file the map knows runs a changed source and the whole suite no longer runs it, never handing it to the runner', function (): void {
     ['root' => $root, 'map' => $map, 'sources' => $sources] = affectedProject();
-    $testFiles = [$root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php'];
+    $testFiles = [$root . '/tests/Unit/ItemTest.php', $root . '/tests/Unit/OrderTest.php'];
 
     expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, $testFiles, $root)->tests)->toBe([$root . '/tests/Unit/OrderTest.php'])
         ->and(AffectedTests::of([$root . '/app/Cart.php'], $map, $sources, $testFiles, $root))
@@ -146,11 +154,11 @@ it('runs the whole suite for a source file whose code ran outside the tests, tho
 it('runs every test file that depends on a changed test file, with the changed one, which declares tests, and none the whole suite no longer runs', function (): void {
     ['root' => $root, 'map' => $map, 'sources' => $sources, 'testFiles' => $testFiles] = affectedProject();
     file_put_contents($root . '/tests/Unit/OrderTest.php', '<?php class OrderTest {}');
-    $map = new TestMap($map->sources, dependencies: [$root . '/tests/Unit/NewTest.php' => [$root . '/tests/Unit/OrderTest.php'], $root . '/tests/Unit/CartTest.php' => [$root . '/tests/Unit/OrderTest.php'], $root . '/tests/Unit/LeftOutTest.php' => [$root . '/tests/Unit/OrderTest.php']]);
+    $map = new TestMap($map->sources, dependencies: [$root . '/tests/Unit/ItemTest.php' => [$root . '/tests/Unit/OrderTest.php'], $root . '/tests/Unit/CartTest.php' => [$root . '/tests/Unit/OrderTest.php'], $root . '/tests/Unit/LeftOutTest.php' => [$root . '/tests/Unit/OrderTest.php']]);
     touch($root . '/tests/Unit/LeftOutTest.php');
 
     expect(AffectedTests::of([$root . '/tests/Unit/OrderTest.php'], $map, $sources, $testFiles, $root))
-        ->toEqual(new AffectedTests([$root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php']));
+        ->toEqual(new AffectedTests([$root . '/tests/Unit/CartTest.php', $root . '/tests/Unit/ItemTest.php', $root . '/tests/Unit/OrderTest.php']));
 });
 
 it('runs the test files that depend on a changed test file that declares no test the runner can run, and not that one', function (string $code): void {
@@ -183,8 +191,8 @@ it('runs the test files that depend on a deleted test file the map knows, those 
     ['root' => $root, 'map' => $map, 'sources' => $sources, 'testFiles' => $testFiles] = affectedProject();
     $map = new TestMap($map->sources, dependencies: [$root . '/tests/Unit/OrderTest.php' => [$root . '/tests/Unit/BaseTest.php'], $root . '/tests/Unit/GoneTest.php' => [$root . '/tests/Unit/BaseTest.php']]);
 
-    expect(AffectedTests::of([$root . '/tests/Unit/BaseTest.php', $root . '/tests/Unit/NewTest.php'], $map, $sources, $testFiles, $root))
-        ->toEqual(new AffectedTests([$root . '/tests/Unit/NewTest.php', $root . '/tests/Unit/OrderTest.php']));
+    expect(AffectedTests::of([$root . '/tests/Unit/BaseTest.php', $root . '/tests/Unit/ItemTest.php'], $map, $sources, $testFiles, $root))
+        ->toEqual(new AffectedTests([$root . '/tests/Unit/ItemTest.php', $root . '/tests/Unit/OrderTest.php']));
 });
 
 it('runs the test files whose dependencies the map cannot see whatever changed, those the whole suite runs', function (): void {
@@ -194,4 +202,33 @@ it('runs the test files whose dependencies the map cannot see whatever changed, 
 
     expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, $testFiles, $root))
         ->toEqual(new AffectedTests([$root . '/tests/Unit/OrderTest.php', $root . '/tests/smoke.php']));
+});
+
+it('runs the whole suite when a test file the whole suite runs declares tests no run that taught the map ran, and did not change', function (string $file): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testFiles' => $testFiles] = affectedProject();
+    mkdir(dirname($root . '/' . $file), 0777, true);
+    // One that declares no test the runner can run, before it, is no test file the map has to know.
+    file_put_contents($root . '/tests/Unit/BaseTest.php', '<?php abstract class BaseTest {}');
+    file_put_contents($root . '/' . $file, '<?php final class OrderExactTest extends BaseTest {}');
+    $testFiles = [...$testFiles, $root . '/tests/Unit/BaseTest.php', $root . '/' . $file];
+    $affected = [$root . '/tests/Unit/OrderTest.php', $root . '/' . $file];
+    sort($affected);
+
+    expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, $testFiles, $root))
+        ->toEqual(new AffectedTests(null, "no run that taught the test map ran {$file}, a test file the whole suite runs"))
+        ->and(AffectedTests::of([$root . '/app/Order.php', $root . '/' . $file], $map, $sources, $testFiles, $root))
+        ->toEqual(new AffectedTests($affected));
+})->with([
+    'committed after the runs that taught the map' => 'tests/Unit/Exact/OrderExactTest.php',
+    'under a phpVersion the PHP of those runs did not meet' => 'tests/Unit/Php85/OrderExactTest.php',
+]);
+
+it('runs the test files the map always runs, without running the whole suite for them though no run ran them', function (): void {
+    ['root' => $root, 'map' => $map, 'sources' => $sources, 'testFiles' => $testFiles] = affectedProject();
+    mkdir($root . '/tests/Arch');
+    touch($root . '/tests/Arch/LayersTest.php');
+    $map = new TestMap($map->sources, unseen: [$root . '/tests/Arch/LayersTest.php']);
+
+    expect(AffectedTests::of([$root . '/app/Order.php'], $map, $sources, [...$testFiles, $root . '/tests/Arch/LayersTest.php'], $root))
+        ->toEqual(new AffectedTests([$root . '/tests/Arch/LayersTest.php', $root . '/tests/Unit/OrderTest.php']));
 });

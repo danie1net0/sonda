@@ -114,6 +114,7 @@ Os motivos:
 | `<test>, which ran <path>, is gone` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` foi renomeado ou apagado desde então: com o nome novo, o mapa não sabe o que ele executa |
 | `<test>, which ran <path>, is no longer a test file the whole suite runs` | um arquivo de teste que o mapa sabe que executa um arquivo alterado do `<source>` continua lá, mas a suíte inteira não o roda mais (o `phpunit.xml` mudou depois que o mapa o aprendeu): o runner não pode recebê-lo |
 | `<path> changed and is neither a <source> file nor a test file the whole suite runs` | mudou qualquer arquivo fora do `<source>` e dos testes (configuração, rotas, migrations, `composer.lock`, um helper de teste), porque qualquer teste pode lê-lo, ou um arquivo de teste que a suíte inteira não roda (num diretório oculto, numa suíte que o `defaultTestSuite` deixa de fora): os testes dele não contam, mas um teste da suíte inteira pode estendê-lo, o que o mapa não guarda |
+| `no run that taught the test map ran <test>, a test file the whole suite runs` | um arquivo de teste que a suíte inteira roda, que declara testes e não mudou, é um que o mapa nunca viu rodar: commitado depois sem rodada que ensinasse o mapa (um `--affected` seguinte que o deixa de fora não ensina nada dele ao mapa), ou num diretório ou arquivo de uma suíte cujo `phpVersion` o PHP das rodadas que ensinaram o mapa não atendia, como numa matriz de versões do PHP no CI que divide um mapa só. Qualquer mudança pode afetar os testes dele |
 | `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido, ou um arquivo de teste que o mapa não conhece, nem rodado nem como dependência |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | mudou um arquivo de teste que só tem uma classe abstrata, um trait, uma interface ou um enum, e o mapa não conhece arquivo de teste que o estenda, o use ou tire dados dele: uma classe base nova, por exemplo, que o mapa ainda não viu |
 
@@ -159,8 +160,9 @@ inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cad
 instrumenta o `<source>` inteiro acrescenta o que os arquivos de teste que rodaram executam e os
 arquivos de teste de que eles dependem, e só tira os arquivos de teste que a suíte inteira da configuração dela não roda mais, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
 `--group` ou parada na primeira falha roda só alguns testes de um arquivo. Um arquivo do `<source>` que o mapa
-não conhece faz a suíte inteira rodar, e também um cujo código rodou fora dos testes e um de cujos
-testes conhecidos algum foi renomeado ou apagado desde então. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
+não conhece faz a suíte inteira rodar, e também um cujo código rodou fora dos testes, um de cujos
+testes conhecidos algum foi renomeado ou apagado desde então, e um arquivo de teste da suíte inteira
+que nenhuma rodada que ensinou o mapa rodou. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
 teste que também roda código do `<source>` e, além disso, usa só as constantes de uma classe que
 outro teste já carregou, ou inspeciona uma classe fora do grupo `arch` (veja as
 [limitações conhecidas](../known-limits.md)).
@@ -184,6 +186,11 @@ coverage:
   script:
     - vendor/bin/sonda test --changed="$CI_MERGE_REQUEST_DIFF_BASE_SHA" --affected --map=.sonda/tests.map
 ```
+
+Numa matriz de versões do PHP, dê a cada versão um cache próprio (`key: sonda-test-map-$PHP_VERSION`):
+uma suíte cujos diretórios ou arquivos têm `phpVersion` roda outros arquivos de teste em cada versão,
+e um job que acha no mapa só os arquivos de teste de outra versão, ou que não acha alguns dos seus,
+roda a suíte inteira.
 
 ## `--covered-by`
 
