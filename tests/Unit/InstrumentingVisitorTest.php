@@ -630,6 +630,54 @@ it('counts the line where a function a statement calls in place ends as a line o
     'a closure' => ["function () use (\$x) {\n        return \$x;\n    }", 5],
 ]);
 
+it('counts the line where an arrow function passed to a call ends as a line of the statement, where PHP compiles more of the call there', function (string $statement, array $lines): void {
+    // PCOV, the arrow function never called: `SEND_VAL_EX`, a later `SEND_VAR`, `COUNT`, `TYPE_CHECK`, `ADD`, `INIT_ARRAY`, `ECHO` count on
+    // the line of the token after the function; `SEND_VAL` to a function of PHP, `DO_ICALL`, `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not.
+    [, $probes] = instrumentCode("<?php\nfunction f(array \$l, \$o, \$g, \$y) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a method' => ["\$a = \$o->m(fn (\$v) =>\n        \$v);", [4]],
+    'a nullsafe method' => ["\$a = \$o?->m(fn (\$v) =>\n        \$v);", [4]],
+    'a constructor' => ["\$a = new O(fn (\$v) =>\n        \$v);", [4]],
+    'a function by a variable' => ["\$a = \$g(fn (\$v) =>\n        \$v);", [4]],
+    'a function of the user' => ["\$a = userFunction(fn (\$v) =>\n        \$v);", [4]],
+    'a static method' => ["\$a = O::m(fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value assigned' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP by a named argument' => ["\$a = array_filter(\$l, callback: fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, an argument after it on that line' => ["\$a = array_map(fn (\$v) =>\n        \$v, \$l);", [4]],
+    'a function of PHP, an argument after it on another line' => ["\$a = array_map(fn (\$v) =>\n        \$v,\n        \$l);", []],
+    'a function of PHP, the value dropped' => ["array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value counted' => ["\$a = count(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to a method' => ["\$a = \$o->m(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent' => ["\$a = json_encode(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to one PHP calls without a frame' => ["\$a = implode(',', array_filter(\$l, fn (\$v) =>\n        \$v));", []],
+    'a function of PHP, the value sent to one PHP calls without a frame but by its count of arguments' => ["\$a = max(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to one PHP calls without a frame, before another argument' => ["\$a = in_array(array_filter(\$l, fn (\$v) =>\n        \$v), [1]);", []],
+    'a function of PHP, the value sent to one PHP calls without a frame, then counted' => ["\$a = strlen(implode(',', array_filter(\$l, fn (\$v) =>\n        \$v)));", [4]],
+    'a function of PHP, the value unpacked' => ["\$a = array_merge(...array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value echoed' => ["echo json_encode(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value added' => ["\$a = \$y + array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value added to a compound assignment' => ["\$y += array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value added to a compound assignment to an element' => ["\$y[0] += array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value put in an element' => ["\$y[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value read by a key on that line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)[0];", [4]],
+    'a function of PHP, the value read by a key on another line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)\n        [0];", []],
+    'an arrow function that is no argument' => ["\$a = [fn (\$v) =>\n        \$v];", []],
+    'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
+    'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
+]);
+
+it('gives a concatenation of literals the line of the token after it, where the parser folds it into a value', function (): void {
+    // php -p: `QM_ASSIGN string("ab")` on the line of `)`, `CASE` there, `QM_ASSIGN string("xy")` and `BIND_STATIC` on the line of `:`.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x) {\n    \$d = \$x ?: ('a'\n        . 'b'\n    );\n    switch (\$x) {\n        case ('a'\n            . 'b'):\n            break;\n    }\n    static \$e = g() ?? (true\n        ? 'x' . 'y'\n        : 'z');\n}\n");
+
+    expect($probes[3])->toEqual(new Probe(5, true, 'f', 3, 4))
+        ->and($probes[4])->toEqual(new Probe(8, false, 'f', 7, 8))
+        ->and($probes[6])->toEqual(new Probe(13, false, 'f', 13, 13))
+        ->and($probes[7])->toEqual(new Probe(13, true, 'f', 11, 13));
+});
+
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
@@ -914,6 +962,47 @@ it('runs the initializer of a static variable once, probes included, and keeps a
         ->and($probes[5])->toEqual(new Probe(4, true, 'sondaStaticCounter', 4, 4))
         ->and(Hits::$current['t'])->toEqual([0 => 1, 1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1]);
 });
+
+it('leaves alone a static variable PHP folds from a constant of one of its own classes, known before the first call as in the original', function (): void {
+    // php -p: BIND_STATIC alone, the value in place; getStaticVariables() gives it before the call.
+    $source = static fn (string $name): string => <<<PHP
+    <?php
+    function {$name}(): array
+    {
+        static \$flag =
+            ArrayObject::STD_PROP_LIST;
+        static \$formats = [
+            'atom' => DateTimeInterface::ATOM,
+        ];
+
+        return [\$flag, \$formats];
+    }
+
+    return [new ReflectionFunction('{$name}')->getStaticVariables(), {$name}()];
+    PHP . "\n";
+    [$code] = instrumentCode($source('sondaInternalConstantCopy'));
+    Hits::$current['t'] = [];
+    $formats = [];
+    $formats['atom'] = DateTimeInterface::ATOM;
+    $before = [];
+    $before['flag'] = 1;
+    $before['formats'] = $formats;
+
+    expect($code)->toContain(expected("    {p1}static \$flag =\n        ArrayObject::STD_PROP_LIST;\n    {p2}static \$formats = [\n        'atom' => DateTimeInterface::ATOM,\n    ];\n"))
+        ->and(runInstrumented($code))->toBe([$before, [1, $formats]])
+        ->and(eval('?>' . $source('sondaInternalConstantOriginal')))->toBe([$before, [1, $formats]]);
+});
+
+it('folds in a switch the constants of the classes and the interfaces of PHP itself, but a deprecated one and an enum case', function (string $code, string $case): void {
+    expect(firstCaseOf($code))->toBe($case);
+})->with([
+    'a constant of a class' => ["<?php\n" . switchOn('ArrayObject::STD_PROP_LIST'), 'ArrayObject::STD_PROP_LIST'],
+    'a constant of an interface' => ["<?php\n" . switchOn('DateTimeInterface::ATOM'), 'DateTimeInterface::ATOM'],
+    'a constant a class inherits from one of PHP' => ["<?php\nclass Bag extends ArrayObject {}\n" . switchOn('Bag::ARRAY_AS_PROPS'), 'Bag::ARRAY_AS_PROPS'],
+    'a class of the namespace by the same name' => ["<?php\nnamespace App;\n" . switchOn('ArrayObject::STD_PROP_LIST'), '«ArrayObject::STD_PROP_LIST»'],
+    'an enum case' => ["<?php\n" . switchOn('RoundingMode::HalfAwayFromZero'), '«RoundingMode::HalfAwayFromZero»'],
+    'a deprecated constant, from 8.5 on' => ["<?php\n" . switchOn('DateTime::RFC7231'), PHP_VERSION_ID >= 80500 ? '«DateTime::RFC7231»' : 'DateTime::RFC7231'],
+]);
 
 it('probes the statements of a declare block', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
@@ -2202,7 +2291,7 @@ it('probes the condition PHP compares with parts it folded on the line it gives 
     }
     PHP . "\n");
 
-    expect($probes[3])->toEqual(new Probe(2, false, '{main}', 3, 4))
+    expect($probes[3])->toEqual(new Probe(2, false, '{main}', 3, 4, [2]))
         ->and($probes[5])->toEqual(new Probe(6, false, '{main}', 5, 6))
         ->and($probes[8])->toEqual(new Probe(10, false, '{main}', 12, 13));
 });
@@ -2225,7 +2314,7 @@ it('takes as the condition PHP compares with parts it folded the one that ends t
     PHP . "\n");
 
     expect($probes[4])->toEqual(new Probe(6, false, '{main}', 5, 6))
-        ->and($probes[9])->toEqual(new Probe(9, false, '{main}', 10, 11));
+        ->and($probes[9])->toEqual(new Probe(9, false, '{main}', 10, 11, [9]));
 });
 
 it('probes an operation whose left operand PHP folded in the condition that ends the run on the line of its right operand, where PHP computes it', function (string $condition, int $line): void {
@@ -5613,36 +5702,64 @@ it('counts a statement whose code starts with a match on a variable of the funct
     'a statement of something else' => ['unset($x);', 3],
 ]);
 
-it('counts a statement that starts with a match on a variable on its first line where the condition that ends the folding ends with a part PHP folded there', function (string $condition, ?int $line): void {
+it('probes the line where PHP compares the condition that ends the folding of a match with a part it folded there with that condition, not with the statement', function (string $condition, array $lines): void {
     // php -p, for `$max ?? PHP_INT_MAX`: `COALESCE` on line 5, then `QM_ASSIGN int(...)`, `IS_IDENTICAL`, `JMPNZ` and the `JMP` to the
-    // default arm on line 3, where PHP evaluated the condition ahead; for `$max ?? 5`, all of them on line 5, `QM_ASSIGN int(5)` included.
+    // default arm on line 3, where PHP evaluated the condition ahead, which an arm before it that takes the subject skips; for
+    // `$max ?? 5`, all of them on line 5, `QM_ASSIGN int(5)` included.
     $statement = "match (\$mode) {\n        'a' => 1,\n        {$condition} => 2,\n        default => 0,\n    }";
 
     foreach (["return {$statement};", "if ({$statement}) { \$x = 1; }", "return ! {$statement};"] as $code) {
         [, $probes] = instrumentCode("<?php\nfunction f(\$mode, \$max, \$x) {\n    {$code}\n    return \$x;\n}\n");
+        $compared = array_find($probes, static fn (Probe $probe): bool => $probe->lineStart === 5);
 
-        expect($probes[0]->line)->toBe($line);
+        expect($probes[0]->line)->toBeNull()
+            ->and($compared?->extraLines)->toBe($lines);
     }
 })->with([
-    'a constant of PHP' => ['$max ?? PHP_INT_MAX', 3],
-    'a negative number' => ['$max ?? -1', 3],
-    'a read of a string' => ["\$max ?? 'abc'[0]", 3],
-    'a literal, which keeps its own line' => ['$max ?? 5', null],
-    'a variable' => ['$max ?? $x', null],
+    'a constant of PHP' => ['$max ?? PHP_INT_MAX', [3]],
+    'a negative number' => ['$max ?? -1', [3]],
+    'a read of a string' => ["\$max ?? 'abc'[0]", [3]],
+    'a literal, which keeps its own line' => ['$max ?? 5', []],
+    'a variable' => ['$max ?? $x', []],
 ]);
 
-it('counts a statement that starts with a match on a variable on its first line where the folding of the match, which takes an int and a string, ends at a condition that ends with a part PHP folded', function (): void {
+it('probes the line where PHP compares the condition that ends the folding of a match, which takes an int and a string, with that condition', function (): void {
     // php -p: a match folds `1` and `'a'` both, unlike a switch; `QM_ASSIGN int(...)`, `IS_IDENTICAL` and `JMPNZ` on line 3.
     [, $probes] = instrumentCode("<?php\nfunction f(\$mode, \$max) {\n    return match (\$mode) {\n        1 => 1,\n        'a' => 2,\n        \$max ?? PHP_INT_MAX => 3,\n        default => 0,\n    };\n}\n");
 
-    expect($probes[0]->line)->toBe(3);
+    expect($probes[0]->line)->toBeNull()
+        ->and(array_find($probes, static fn (Probe $probe): bool => $probe->lineStart === 6)?->extraLines)->toBe([3]);
 });
 
-it('counts a statement that starts with a match on a variable in a method on its first line where the condition that ends the folding ends with a constant of its class', function (): void {
+it('probes the line where PHP compares the condition that ends the folding of a match in a method with that condition, where it ends with a constant of its class', function (): void {
     // php -p: `QM_ASSIGN int(9)`, `IS_IDENTICAL` and `JMPNZ` on line 5, where PHP folded `self::LIMIT`.
     [, $probes] = instrumentCode("<?php\nfinal class K {\n    private const LIMIT = 9;\n    public function f(\$mode, \$max) {\n        return match (\$mode) {\n            'a' => 1,\n            \$max ?? self::LIMIT => 2,\n            default => 0,\n        };\n    }\n}\n");
 
-    expect($probes[0]->line)->toBe(5);
+    expect($probes[0]->line)->toBeNull()
+        ->and(array_find($probes, static fn (Probe $probe): bool => $probe->lineStart === 7)?->extraLines)->toBe([5]);
+});
+
+it('counts the line where PHP compares the condition that ends the folding of a match with a part it folded there only when the match evaluates that condition', function (): void {
+    // PCOV, own(0, null): 4:-1 5:1 6:-1 7:1; own(5, null): 4:1 5:1 6:1 7:1. The end of the match runs on the line of its last arm.
+    [$code, $probes] = instrumentCode("<?php\nfunction sondaFoldedLastCondition(int \$count, ?int \$max): string\n{\n    return match (\$count) {\n        0 => 'none',\n        \$max ?? -1 => 'all',\n        default => 'some',\n    };\n}\n");
+    runInstrumented($code);
+    $executedLines = static function (int $count) use ($probes): array {
+        Hits::$current['t'] = [];
+        sondaFoldedLastCondition($count, null);
+        $lines = [];
+
+        foreach (array_keys(Hits::$current['t']) as $id) {
+            $lines = [...$lines, ...$probes[$id]->lines()];
+        }
+
+        $lines = array_values(array_unique($lines));
+        sort($lines);
+
+        return $lines;
+    };
+
+    expect($executedLines(0))->toBe([5, 7])
+        ->and($executedLines(5))->toBe([4, 5, 6, 7]);
 });
 
 it('counts a statement that starts with a match on a subject PHP compiles to a constant on no line where it compares on the lines of its arms', function (string $subject, ?int $line): void {
