@@ -632,7 +632,8 @@ it('counts the line where a function a statement calls in place ends as a line o
 
 it('counts the line where an arrow function passed to a call ends as a line of the statement, where PHP compiles more of the call there', function (string $statement, array $lines): void {
     // PCOV, the arrow function never called: `SEND_VAL_EX`, a later `SEND_VAR`, `COUNT`, `TYPE_CHECK`, `ADD`, `INIT_ARRAY`, `ECHO` count on
-    // the line of the token after the function; `SEND_VAL` to a function of PHP, `DO_ICALL`, `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not.
+    // the line of the token after the function; `SEND_VAL` to a function of PHP, of the function or of a later literal, `DO_ICALL`,
+    // `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not. Past a later literal, PHP compiles the code that takes the value on its line.
     [, $probes] = instrumentCode("<?php\nfunction f(array \$l, \$o, \$g, \$y) {\n    {$statement}\n}\n");
 
     expect($probes[0]->extraLines)->toBe($lines);
@@ -647,6 +648,15 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP by a named argument' => ["\$a = array_filter(\$l, callback: fn (\$v) =>\n        \$v);", []],
     'a function of PHP, an argument after it on that line' => ["\$a = array_map(fn (\$v) =>\n        \$v, \$l);", [4]],
     'a function of PHP, an argument after it on another line' => ["\$a = array_map(fn (\$v) =>\n        \$v,\n        \$l);", []],
+    'a function of PHP, a literal after it, which PHP sends as a constant' => ["\$a = array_map(fn (\$v) =>\n        \$v, []);", []],
+    'a function of PHP, a constant of PHP after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, PHP_INT_MAX);", []],
+    'a function of PHP, a literal by a name after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, initial: 5);", []],
+    'a function of PHP, a concatenation of literals after it' => ["\$a = array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a' . 'b');", []],
+    'a function of PHP, a literal unpacked after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, ...[[]]);", [4]],
+    'a function of PHP, a literal then a variable after it' => ["\$a = array_map(fn (\$v) =>\n        \$v, [], \$l);", [4]],
+    'a function of PHP, a literal after it, the value counted on that line' => ["\$a = count(array_map(fn (\$v) =>\n        \$v, []));", [4]],
+    'a function of PHP, a literal after it on another line, the value counted there' => ["\$a = count(array_reduce(\$l, fn (\$c, \$v) =>\n        \$c,\n        'x'));", []],
+    'a function of PHP, a concatenation of literals after it that ends on another line, the value counted there' => ["\$a = count(array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a'\n        . 'b'));", []],
     'a function of PHP, the value dropped' => ["array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value counted' => ["\$a = count(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
     'a function of PHP, the value sent to a method' => ["\$a = \$o->m(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],

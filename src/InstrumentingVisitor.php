@@ -2517,10 +2517,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP compiles code PCOV counts of the call an arrow function is passed to on the line
      * where the function ends (see functionEndLine): the send of the function to a call it resolves
      * only as it runs, a method, a constructor, a function by a name it falls back from or of the user
-     * (`SEND_VAL_EX`, as isSentByValue takes it); else an argument after it that starts there, or,
-     * past the last argument, the code that takes the value of the call (see takesValueOn). Not the
-     * send to a function of PHP it knows while compiling, by name too (`SEND_VAL`, which PCOV skips),
-     * nor to a static method, which it knows when it knows the class.
+     * (`SEND_VAL_EX`, as isSentByValue takes it); else an argument after it that starts there and
+     * gives code (see sendsCode), or, past the arguments, the code that takes the value of the call
+     * (see takesValueOn), which PHP compiles on the line of the last one. Not the send to a function
+     * of PHP it knows while compiling, by name too (`SEND_VAL`, which PCOV skips), nor to a static
+     * method, which it knows when it knows the class.
      */
     private function continuesCall(ArrowFunction $function): bool
     {
@@ -2541,13 +2542,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $arguments = $call->getRawArgs();
         /** @var int $position the argument is one of its call */
         $position = array_search($argument, $arguments, true);
+        /** @var list<Arg> $later no placeholder follows an argument */
         $later = array_slice($arguments, $position + 1);
 
-        if ($later === []) {
-            return $this->takesValueOn($call, $line);
+        if (array_any($later, fn (Arg $next): bool => $next->getStartLine() === $line && $this->sendsCode($next))) {
+            return true;
         }
 
-        return array_any($later, static fn (Node $next): bool => $next->getStartLine() === $line);
+        $last = $later === [] ? null : $later[array_key_last($later)];
+
+        return ($last === null || $this->valueLine($last->value) === $line) && $this->takesValueOn($call, $line);
+    }
+
+    /**
+     * Whether PHP compiles an argument to code PCOV counts: one it unpacks (`SEND_UNPACK`), or a value
+     * it does not fold while compiling it (see ConditionFolding::foldsInCode), which it sends after
+     * its code. Not a value it folds, a literal included, which it sends as a constant (`SEND_VAL`,
+     * which PCOV skips) on the line PHP gives the value (see valueLine).
+     */
+    private function sendsCode(Arg $argument): bool
+    {
+        return $argument->unpack || ! $this->conditionFolding()->foldsInCode($argument->value);
     }
 
     /**
