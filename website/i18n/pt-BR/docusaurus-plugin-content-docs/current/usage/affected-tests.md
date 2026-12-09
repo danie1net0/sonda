@@ -117,7 +117,7 @@ Os motivos:
 | `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido, ou um arquivo de teste que o mapa não conhece, nem rodado nem como dependência |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | mudou um arquivo de teste que só tem uma classe abstrata, um trait, uma interface ou um enum, e o mapa não conhece arquivo de teste que o estenda, o use ou tire dados dele: uma classe base nova, por exemplo, que o mapa ainda não viu |
 
-Sete outros casos deixam o `--affected` de lado sem consultar o mapa:
+Oito outros casos deixam o `--affected` de lado sem consultar o mapa:
 
 - Com piso de cobertura (`--min-lines`, `--min-branches`), a suíte inteira roda de qualquer jeito:
   `--affected ignored: with a coverage floor, the whole suite runs.`
@@ -129,6 +129,11 @@ Sete outros casos deixam o `--affected` de lado sem consultar o mapa:
 - Com um arquivo que lista os arquivos de teste a rodar dado ao PHPUnit 13 (`--test-files-file`),
   que os rodaria ao lado dos que o `--affected` lhe passa:
   `--affected ignored: the tests to run were given in a file (--test-files-file).`
+- Com `--no-configuration` dado ao runner, que deixa de lado o `phpunit.xml`, cujas suítes,
+  `<groups>` e grupos de diretórios e arquivos escolheram os testes que o mapa conhece, e rodaria,
+  entre os arquivos de teste que o `--affected` lhe passa, testes que a rodada sem `--affected`
+  deixa de fora:
+  `--affected ignored: --no-configuration sets aside the configuration, by whose suites and groups the map learned the tests to run.`
 - Com `--all` dado ao PHPUnit 12.5 ou mais novo, que deixa de lado os `<groups>` e o
   `defaultTestSuite` da configuração e assim roda testes que o mapa nunca viu:
   `--affected ignored: --all sets aside the groups and the default suite of the configuration, whose tests alone the map knows.`

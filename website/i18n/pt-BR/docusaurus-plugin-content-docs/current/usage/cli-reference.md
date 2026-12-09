@@ -19,7 +19,7 @@ linhas e de branches do `<source>` do `phpunit.xml`. Nada é instalado no projet
 |---|---|
 | `--changed=<ref>` | mede só os arquivos do `<source>` alterados desde o merge-base com a referência (commitados, modificados e novos) e reprova se as linhas alteradas ou os métodos tocados tiverem algo descoberto. Veja [Só o que mudou](only-what-changed.md) |
 | `--files=a,b` | mede só esses arquivos e reprova se sobrar algo descoberto neles, inteiros |
-| `--affected` | com `--changed` ou `--files`, roda só os testes que executam o que mudou, pelo mapa que o Sonda mantém; sem mapa, ou com mudança que ele não explica (config, rotas, arquivo novo), roda a suíte inteira. Fica de lado, dizendo por quê, com piso de cobertura e quando o runner recebe os testes a rodar: caminhos, suítes, um arquivo de arquivos de teste, `--all`, ou grupos no lugar dos de `<groups>`; e com grupos que escolhem os testes quando a configuração põe em grupos os de um diretório ou arquivo das suítes dela (`groups="..."`). Veja [Só os testes afetados](affected-tests.md) |
+| `--affected` | com `--changed` ou `--files`, roda só os testes que executam o que mudou, pelo mapa que o Sonda mantém; sem mapa, ou com mudança que ele não explica (config, rotas, arquivo novo), roda a suíte inteira. Fica de lado, dizendo por quê, com piso de cobertura e quando o runner recebe os testes a rodar: caminhos, suítes, um arquivo de arquivos de teste, `--no-configuration`, `--all`, ou grupos no lugar dos de `<groups>`; e com grupos que escolhem os testes quando a configuração põe em grupos os de um diretório ou arquivo das suítes dela (`groups="..."`). Veja [Só os testes afetados](affected-tests.md) |
 | `--map=<arquivo>` | onde guardar o mapa de testes do `--affected`, para o cache do CI |
 | `--min-lines=<n>` | reprova se a cobertura de linhas do projeto inteiro ficar abaixo de n% (piso global, além dos 100% do que mudou). Com piso, o Sonda instrumenta e mede o `<source>` inteiro mesmo com `--changed` ou `--files`, cujo veredito continua olhando só os arquivos deles; o total impresso é o do projeto |
 | `--min-branches=<n>` | o mesmo para branches |
@@ -64,7 +64,7 @@ também a abreviação de uma opção cujo valor vem à parte (`--filt Order` po
 valor o Sonda tomaria por caminho de teste; com o valor junto (`--filt=Order`), ela passa, a menos
 que abrevie uma opção cujo valor o próprio Sonda lê, `--testsuite`, `--exclude-testsuite`,
 `--test-suffix`, `--test-files-file`, `--group` ou `--exclude-group` (`--testsu=Unit`), que o Sonda
-recusa também com o valor junto, como recusa `--al` por `--all`, que ele também lê. Vários caminhos (`sonda test tests/Unit tests/Feature/Actions`) rodam em
+recusa também com o valor junto, como recusa `--al` por `--all` e `--no-conf` por `--no-configuration`, que ele também lê. Vários caminhos (`sonda test tests/Unit tests/Feature/Actions`) rodam em
 paralelo do mesmo jeito: o ParaTest só aceita um na linha de comando, então o Sonda os põe num
 `phpunit.xml` gerado ao lado do do projeto (`.sonda-<8 dígitos hexadecimais>.phpunit.xml`), apagado
 no fim. Ao lado do `--test-files-file`, cujos arquivos tomariam o lugar dessa suíte, os caminhos vão

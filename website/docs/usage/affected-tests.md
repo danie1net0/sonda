@@ -114,7 +114,7 @@ The reasons:
 | `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it, or a test file the map does not know, run or depended on |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | a test file that holds only an abstract class, a trait, an interface or an enum changed, and the map knows no test file that extends it, uses it or takes data from it: a new base class, say, which the map has not seen yet |
 
-Seven other cases set `--affected` aside without a map lookup:
+Eight other cases set `--affected` aside without a map lookup:
 
 - With a coverage floor (`--min-lines`, `--min-branches`), the whole suite runs anyway:
   `--affected ignored: with a coverage floor, the whole suite runs.`
@@ -126,6 +126,10 @@ Seven other cases set `--affected` aside without a map lookup:
 - With a file listing the test files to run given to PHPUnit 13 (`--test-files-file`), which would
   run them beside those `--affected` hands it:
   `--affected ignored: the tests to run were given in a file (--test-files-file).`
+- With `--no-configuration` given to the runner, which sets aside `phpunit.xml`, whose suites,
+  `<groups>` and groups of directories and files chose the tests the map knows, and would run among
+  the test files `--affected` hands it tests the run without `--affected` leaves out:
+  `--affected ignored: --no-configuration sets aside the configuration, by whose suites and groups the map learned the tests to run.`
 - With `--all` given to PHPUnit 12.5 or later, which sets aside the `<groups>` and the
   `defaultTestSuite` of the configuration and so runs tests the map has never seen:
   `--affected ignored: --all sets aside the groups and the default suite of the configuration, whose tests alone the map knows.`

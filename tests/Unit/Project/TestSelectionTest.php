@@ -260,13 +260,28 @@ it('refuses an abbreviation of --all, which the runner expands and Sonda would m
         ->toThrow(InvalidArgumentException::class, 'The option --al may stand for --all, which Sonda reads before the runner does: write the option in full.');
 });
 
+it('tells whether the runner leaves the configuration aside (--no-configuration)', function (array $arguments, bool $ignoresConfiguration): void {
+    expect(TestSelection::of([...$arguments, 'tests/Unit']))->toEqual(new TestSelection($arguments, ['tests/Unit'], ignoresConfiguration: $ignoresConfiguration));
+})->with([
+    'alone' => [['--no-configuration'], true],
+    'before other options' => [['--no-configuration', '--no-progress'], true],
+    'none' => [['--no-progress'], false],
+    'as the value of another option' => [['--filter', '--no-configuration'], false],
+    'an option that begins like it' => [['--no-configurations'], false],
+]);
+
+it('refuses an abbreviation of --no-configuration, which the runner expands and Sonda would miss', function (): void {
+    expect(fn (): TestSelection => TestSelection::of(['--no-progress', '--no-conf', 'tests/Unit']))
+        ->toThrow(InvalidArgumentException::class, 'The option --no-conf may stand for --no-configuration, which Sonda reads before the runner does: write the option in full.');
+});
+
 /** @return Generator<string, array{string}> */
 function runnerFlags(): Generator
 {
     // Every flag of the installed PHPUnit, some spelled like an abbreviation of an option with a value (--testdox, --list-tests).
     foreach (new ReflectionClass(Builder::class)->getConstant('LONG_OPTIONS') as $option) {
-        // --all has its own test.
-        if (! str_ends_with($option, '=') && $option !== 'all') {
+        // --all and --no-configuration have their own tests.
+        if (! str_ends_with($option, '=') && ! in_array($option, ['all', 'no-configuration'], true)) {
             yield $option => ['--' . $option];
         }
     }

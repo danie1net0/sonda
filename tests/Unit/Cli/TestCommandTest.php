@@ -1175,6 +1175,18 @@ it('runs the affected tests when the configuration puts the tests of a directory
         ->and(array_slice($runner->command, -3))->toBe(['--filter', 'total', $root . '/tests/OrderTest.php']);
 });
 
+it('leaves the choice of the tests to --no-configuration, which sets aside the configuration the map learned the tests from', function (): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php']])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    $runner = new FakeRunner();
+
+    [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--', '--no-configuration']), $temporaryRoot);
+
+    expect($output)->toStartWith("--affected ignored: --no-configuration sets aside the configuration, by whose suites and groups the map learned the tests to run.\n")
+        ->and(array_slice($runner->command, -1))->toBe(['--no-configuration']);
+});
+
 it('leaves the choice of the tests to --all, which runs the tests the configuration leaves out', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();

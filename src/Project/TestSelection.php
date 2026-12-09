@@ -75,14 +75,21 @@ final readonly class TestSelection
     private const string ALL = '--all';
 
     /**
-     * Options Sonda reads itself: the suite filters, `--test-files-file`, the group filters and
-     * `--all`, which make `--affected` stand aside, and `--test-suffix`, which the configuration
-     * generated for several paths takes. PHPUnit and Pest expand an abbreviation of them, the value
-     * inline too (`--testsu=Unit`), which Sonda would miss.
+     * The flag that has the runner leave the configuration aside: its suites, its `<groups>` and
+     * the groups of its directories and files, by which the run with no arguments chose the tests
+     * the map knows.
+     */
+    private const string NO_CONFIGURATION = '--no-configuration';
+
+    /**
+     * Options Sonda reads itself: the suite filters, `--test-files-file`, the group filters, `--all`
+     * and `--no-configuration`, which make `--affected` stand aside, and `--test-suffix`, which the
+     * configuration generated for several paths takes. PHPUnit and Pest expand an abbreviation of
+     * them, the value inline too (`--testsu=Unit`), which Sonda would miss.
      *
      * @var list<string>
      */
-    private const array READ_BY_SONDA = [...self::SUITE_FILTERS, '--test-suffix', self::TEST_FILES_FILE, ...self::GROUP_FILTERS, self::ALL];
+    private const array READ_BY_SONDA = [...self::SUITE_FILTERS, '--test-suffix', self::TEST_FILES_FILE, ...self::GROUP_FILTERS, self::ALL, self::NO_CONFIGURATION];
 
     /**
      * The suffixes of the test files PHPUnit looks for in a directory of its command line when
@@ -101,6 +108,7 @@ final readonly class TestSelection
      *                                     choose the tests as paths do
      * @param bool         $choosesGroups  whether the options name groups to run or to leave out (`--group`, `--exclude-group`)
      * @param bool         $runsAll        whether the options ask for the tests the configuration leaves out (`--all`)
+     * @param bool         $ignoresConfiguration whether the options have the runner leave the configuration aside (`--no-configuration`)
      */
     public function __construct(
         public array $options,
@@ -110,6 +118,7 @@ final readonly class TestSelection
         public bool $listsTestFiles = false,
         public bool $choosesGroups = false,
         public bool $runsAll = false,
+        public bool $ignoresConfiguration = false,
     ) {
     }
 
@@ -123,6 +132,7 @@ final readonly class TestSelection
         $listsTestFiles = false;
         $choosesGroups = false;
         $runsAll = false;
+        $ignoresConfiguration = false;
         $count = count($runnerArguments);
 
         for ($index = 0; $index < $count; $index++) {
@@ -169,6 +179,7 @@ final readonly class TestSelection
             $listsTestFiles = $listsTestFiles || self::names($argument, self::TEST_FILES_FILE);
             $choosesGroups = $choosesGroups || array_any(self::GROUP_FILTERS, static fn (string $filter): bool => self::names($argument, $filter));
             $runsAll = $runsAll || $argument === self::ALL;
+            $ignoresConfiguration = $ignoresConfiguration || $argument === self::NO_CONFIGURATION;
 
             if ($next !== null && self::takesValue($argument, $next, $pest, $parallel)) {
                 $options[] = $next;
@@ -176,7 +187,7 @@ final readonly class TestSelection
             }
         }
 
-        return new self($options, $paths, $configuration, $suites, $listsTestFiles, $choosesGroups, $runsAll);
+        return new self($options, $paths, $configuration, $suites, $listsTestFiles, $choosesGroups, $runsAll, $ignoresConfiguration);
     }
 
     /**

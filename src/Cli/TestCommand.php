@@ -724,9 +724,9 @@ final readonly class TestCommand
     /**
      * The test files `--affected` runs, or null when the map sends the whole suite, or the tests the
      * runner runs with its arguments. With a coverage floor, or test paths, suites, a file of test
-     * files, `--all` or groups in place of those of the configuration given to the runner, or groups
-     * that choose the tests when the configuration puts those of a directory or a file in groups,
-     * `--affected` stands aside (none).
+     * files, `--no-configuration`, `--all` or groups in place of those of the configuration given
+     * to the runner, or groups that choose the tests when the configuration puts those of a
+     * directory or a file in groups, `--affected` stands aside (none).
      *
      * @param resource $output
      *
@@ -763,10 +763,12 @@ final readonly class TestCommand
      * suites, or by a file that lists them. Beside the test files `--affected` would hand it, the
      * runner would pass over the suites asked for (`--testsuite`, `--exclude-testsuite`), and run
      * tests of the whole suite in place of theirs; it would run them beside those of the file
-     * (`--test-files-file`). The map knows only the tests the run with no arguments runs: `--all`
-     * runs those the configuration leaves out, and groups given (`--group`, `--exclude-group`) take
-     * the place of those of `<groups>`, so the runner would run, among the files `--affected` hands
-     * it, tests the map has never seen, and leave out those of the changes. Without `<groups>`,
+     * (`--test-files-file`). The map knows only the tests the run with no arguments runs:
+     * `--no-configuration` has the runner pass over the configuration that chose them, its
+     * `<groups>` among the rest, `--all` runs those the configuration leaves out, and groups given
+     * (`--group`, `--exclude-group`) take the place of those of `<groups>`, so the runner would run,
+     * among the files `--affected` hands it, tests the map has never seen, and leave out those of
+     * the changes. Without `<groups>`,
      * groups given only narrow the tests the map knows, as a filter does, but when the configuration
      * puts the tests of a directory or a file of its suites in groups: the runner gives those groups
      * only to the tests it finds in its suites, not to those of a test file given by its path, nor of
@@ -799,6 +801,12 @@ final readonly class TestCommand
 
         if ($selection->listsTestFiles) {
             fwrite($output, "--affected ignored: the tests to run were given in a file (--test-files-file).\n");
+
+            return true;
+        }
+
+        if ($selection->ignoresConfiguration) {
+            fwrite($output, "--affected ignored: --no-configuration sets aside the configuration, by whose suites and groups the map learned the tests to run.\n");
 
             return true;
         }
