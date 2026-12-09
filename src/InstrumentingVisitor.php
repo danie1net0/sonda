@@ -1088,9 +1088,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether a list of statements can run to its end: not when a statement the code after it can
      * only be reached through a label from ends it, a `return`, a `throw`, a `break`, a `continue`, a
-     * `goto`, a block or an if whose every branch ends so. PHP then leaves the code past the list out
-     * of the paths it can take (`JMP` after `RETURN`), which PCOV does not count. `exit` is a call
-     * of PHP, which PHP goes on after.
+     * `goto`, a block, a declare or an if whose every branch ends so. PHP then leaves the code past
+     * the list out of the paths it can take (`JMP` after `RETURN`), which PCOV does not count.
+     * `exit` is a call of PHP, which PHP goes on after.
      *
      * @param array<Node> $statements
      */
@@ -1128,6 +1128,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $statement instanceof Switch_ => $this->goesOnPastSwitch($statement),
             $statement instanceof TryCatch => $this->goesOnPastTry($statement),
             $statement instanceof Do_ => $this->fallsThrough($statement->stmts) || array_any($statement->stmts, fn (Node $nested): bool => $this->leavesLoop($nested, 1)),
+            $statement instanceof Declare_ => $this->fallsThrough($statement->stmts ?? []),
             default => true,
         };
     }

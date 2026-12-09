@@ -6566,6 +6566,7 @@ it('puts no probe on the jump over what follows a body that cannot run to its en
     'a try whose catch returns' => ['try { return 1; } catch (Exception) { return 2; }', false],
     'a try that returns, with a finally' => ['try { return 1; } finally { echo 2; }', false],
     'a do that returns' => ['do { return 1; } while ($n);', false],
+    'a declare whose body returns' => ['declare(ticks=1) { return 1; }', false],
     'a statement that goes on' => ['echo 1;', true],
     'an exit, a call of PHP' => ['exit(1);', true],
     'a label a goto jumps to' => ["goto back;\nreturn 1;\nback:\necho 2;", true],
@@ -6584,6 +6585,8 @@ it('puts no probe on the jump over what follows a body that cannot run to its en
     'a do a continue goes on in' => ['do { if ($n) { continue; } return 1; } while ($n);', true],
     'a do a break ends' => ['do { if ($n) { break; } return 1; } while ($n);', true],
     'a do that runs to its end' => ['do { echo 1; } while ($n);', true],
+    'a declare whose body runs to its end' => ['declare(ticks=1) { echo 1; }', true],
+    'a declare without a body' => ['declare(ticks=1);', true],
     'a loop that never ends' => ['while (true) { return 1; }', true],
 ]);
 
