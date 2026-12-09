@@ -473,15 +473,36 @@ final class TemporaryDirectory
     /** A new temporary directory, which the end of the test leaves for its caller to remove. */
     public static function unlisted(): string
     {
-        $directory = sys_get_temp_dir() . '/sonda-test-' . bin2hex(random_bytes(8));
-        mkdir($directory, 0o700, true);
+        return self::madeIn(sys_get_temp_dir());
+    }
 
-        return (string) realpath($directory);
+    /**
+     * A new temporary directory none of whose folders is hidden, removed at the end of the test: one
+     * in the temporary directory, or in the nearest folder above it that is not hidden (/tmp for a
+     * TMPDIR of /tmp/.cache). The file iterator of PHPUnit leaves out a file that a symbolic link
+     * leads to when a folder of its real path is hidden, and only one made here lists as PHPUnit
+     * lists it wherever the temporary directory is.
+     */
+    public static function visible(): string
+    {
+        $directory = self::madeIn((string) preg_replace('=/\.[^/]*(/.*)?$=', '', (string) realpath(sys_get_temp_dir())));
+
+        self::$created[] = $directory;
+
+        return $directory;
     }
 
     public static function remove(string $directory): void
     {
         Filesystem::removeDirectory($directory);
+    }
+
+    private static function madeIn(string $parent): string
+    {
+        $directory = $parent . '/sonda-test-' . bin2hex(random_bytes(8));
+        mkdir($directory, 0o700, true);
+
+        return (string) realpath($directory);
     }
 }
 
