@@ -630,6 +630,43 @@ it('counts the line where a function a statement calls in place ends as a line o
     'a closure' => ["function () use (\$x) {\n        return \$x;\n    }", 5],
 ]);
 
+it('counts the line where an arrow function passed to a call ends as a line of the statement, where PHP compiles more of the call there', function (string $statement, array $lines): void {
+    // PCOV, the arrow function never called: `SEND_VAL_EX`, a later `SEND_VAR`, `COUNT`, `TYPE_CHECK`, `ADD`, `INIT_ARRAY`, `ECHO` count on
+    // the line of the token after the function; `SEND_VAL` to a function of PHP, `DO_ICALL`, `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not.
+    [, $probes] = instrumentCode("<?php\nfunction f(array \$l, \$o, \$g, \$y) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a method' => ["\$a = \$o->m(fn (\$v) =>\n        \$v);", [4]],
+    'a nullsafe method' => ["\$a = \$o?->m(fn (\$v) =>\n        \$v);", [4]],
+    'a constructor' => ["\$a = new O(fn (\$v) =>\n        \$v);", [4]],
+    'a function by a variable' => ["\$a = \$g(fn (\$v) =>\n        \$v);", [4]],
+    'a function of the user' => ["\$a = userFunction(fn (\$v) =>\n        \$v);", [4]],
+    'a static method' => ["\$a = O::m(fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value assigned' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP by a named argument' => ["\$a = array_filter(\$l, callback: fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, an argument after it on that line' => ["\$a = array_map(fn (\$v) =>\n        \$v, \$l);", [4]],
+    'a function of PHP, an argument after it on another line' => ["\$a = array_map(fn (\$v) =>\n        \$v,\n        \$l);", []],
+    'a function of PHP, the value dropped' => ["array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value counted' => ["\$a = count(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to a method' => ["\$a = \$o->m(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent' => ["\$a = json_encode(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to one PHP calls without a frame' => ["\$a = implode(',', array_filter(\$l, fn (\$v) =>\n        \$v));", []],
+    'a function of PHP, the value sent to one PHP calls without a frame but by its count of arguments' => ["\$a = max(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value sent to one PHP calls without a frame, before another argument' => ["\$a = in_array(array_filter(\$l, fn (\$v) =>\n        \$v), [1]);", []],
+    'a function of PHP, the value sent to one PHP calls without a frame, then counted' => ["\$a = strlen(implode(',', array_filter(\$l, fn (\$v) =>\n        \$v)));", [4]],
+    'a function of PHP, the value unpacked' => ["\$a = array_merge(...array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value echoed' => ["echo json_encode(array_filter(\$l, fn (\$v) =>\n        \$v));", [4]],
+    'a function of PHP, the value added' => ["\$a = \$y + array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value added to a compound assignment' => ["\$y += array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value put in an element' => ["\$y[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value read by a key on that line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)[0];", [4]],
+    'a function of PHP, the value read by a key on another line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)\n        [0];", []],
+    'an arrow function that is no argument' => ["\$a = [fn (\$v) =>\n        \$v];", []],
+    'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
+    'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
+]);
+
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
