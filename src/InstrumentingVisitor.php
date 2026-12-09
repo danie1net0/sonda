@@ -787,7 +787,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * An initializer PHP evaluates at run time whose code starts past the line of its variable runs
      * that line the first time the statement runs (`INIT_FCALL`, `JMP_SET` on the line of `g($p) ?:`
      * for `static $x =\n g($p) ?: [1, 2];`), where the statement has no probe: a probe right before
-     * the initializer, which runs that once too. Not for one PHP folds, which it never compiles.
+     * the initializer, which runs that once too. And so does the line where a function the initializer
+     * makes for a call ends, past the line of the variable, where PHP goes on with the call (see
+     * calledFunction), and binds the value (`BIND_STATIC` there for `static $x = array_filter($l, fn
+     * ($v) =>\n $v);`). Not for one PHP folds, which it never compiles.
      */
     private function initializerProbe(StaticVar $variable, Expr $initializer): void
     {
@@ -796,12 +799,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $line = $this->initializerLine($initializer);
+        $calledLines = $this->distinctLinesPast($variable->getStartLine(), $this->calledFunctionEnds([$initializer]));
 
-        if ($line <= $variable->getStartLine()) {
+        if ($line <= $variable->getStartLine() && $calledLines === []) {
             return;
         }
 
-        $this->wrap($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line)), $initializer);
+        $this->wrap($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line, $calledLines)), $initializer);
     }
 
     /**
@@ -2519,17 +2523,30 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function calledFunctionLines(Node $statement): array
     {
-        $candidates = [];
+        return $this->distinctLinesPast($statement->getStartLine(), $this->calledFunctionEnds($this->statementExpressions($statement)));
+    }
 
-        foreach ($this->partsOf($this->statementExpressions($statement)) as $part) {
+    /**
+     * The lines where the functions that expressions make for a call end as PHP sees it (see
+     * calledFunction).
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<int>
+     */
+    private function calledFunctionEnds(array $expressions): array
+    {
+        $lines = [];
+
+        foreach ($this->partsOf($expressions) as $part) {
             $function = $this->calledFunction($part);
 
             if ($function instanceof FunctionLike) {
-                $candidates[] = $this->functionEndLine($function);
+                $lines[] = $this->functionEndLine($function);
             }
         }
 
-        return $this->distinctLinesPast($statement->getStartLine(), $candidates);
+        return $lines;
     }
 
     /**
@@ -2604,9 +2621,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP compiles the code that takes the value of a call on a line, the one it stays on
      * after the last argument, past the call itself, which it compiles on the line the call starts
      * (`DO_ICALL` there): the send of the value to another call, the return, the echo, an operation,
-     * an array, a yield, a compound assignment it computes after its value. Not an assignment, which
-     * PHP writes on the line of its variable, nor a statement that drops the value (`FREE`, which PCOV
-     * skips). Where PHP compiles an operand between the value and that code, the line of that operand
+     * an array, a yield, a compound assignment it computes after its value, the first item an
+     * assignment destructures (see isDestructuredRightAfter). Not an assignment, which PHP writes on
+     * the line of its variable, nor a statement that drops the value (`FREE`, which PCOV skips). Where PHP compiles an operand between the value and that code, the line of that operand
      * (see laterOperandLine).
      */
     private function takesValueOn(CallLike $call, int $line): bool
@@ -2614,11 +2631,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $parent = $call->getAttribute('parent');
 
         return match (true) {
-            $parent instanceof Expression, $parent instanceof Assign => false,
+            $parent instanceof Expression => false,
+            $parent instanceof Assign => $this->isDestructuredRightAfter($parent),
             $parent instanceof AssignOp => $this->isComputedAfterValue($parent),
             $parent instanceof Arg => $this->sendsValueOn($parent, $line),
             default => ($this->laterOperandLine($call) ?? $line) === $line,
         };
+    }
+
+    /**
+     * Whether PHP reads the first item of what an assignment destructures right after the value, on
+     * the line it stays on (`FETCH_LIST_R`): one without a key, a skipped item aside. Not one with a
+     * key, which PHP compiles first, on the line of the key, nor a plain assignment, which PHP writes
+     * on the line of its variable, nor an empty list, which php-parser takes and PHP does not compile.
+     */
+    private function isDestructuredRightAfter(Assign $assignment): bool
+    {
+        if (! $assignment->var instanceof List_ && ! $assignment->var instanceof Array_) {
+            return false;
+        }
+
+        $first = array_values(array_filter($assignment->var->items))[0] ?? null;
+
+        return $first instanceof ArrayItem && ! $first->key instanceof Expr;
     }
 
     /**

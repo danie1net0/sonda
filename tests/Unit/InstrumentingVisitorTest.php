@@ -676,12 +676,31 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, the value added' => ["\$a = \$y + array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value added to a compound assignment' => ["\$y += array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value added to a compound assignment to an element' => ["\$y[0] += array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value destructured' => ["[\$a] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured past a skipped item' => ["[, \$a] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured into a list first' => ["[[\$a], \$b] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured by a key first' => ["['k' => \$a] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
+    'a function of PHP, the value destructured by list()' => ["list(\$a) = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured and assigned' => ["\$a = [\$b] = array_filter(\$l, fn (\$v) =>\n        \$v);", [4]],
+    'a function of PHP, the value destructured into an empty list, which PHP does not compile' => ["[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value put in an element' => ["\$y[] = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP, the value read by a key on that line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)[0];", [4]],
     'a function of PHP, the value read by a key on another line' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v)\n        [0];", []],
     'an arrow function that is no argument' => ["\$a = [fn (\$v) =>\n        \$v];", []],
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
+]);
+
+it('counts the line where an arrow function passed to a call in a static initializer ends the first time the statement runs, where PHP binds the value', function (string $statement, array $probe): void {
+    // php -p: `BIND_STATIC` on the line of the token after the function, past `BIND_INIT_STATIC_OR_JMP`, which jumps over it after the first time.
+    [, $probes] = instrumentCode("<?php\nfunction f(array \$l) {\n    {$statement}\n}\n");
+
+    expect(array_values(array_filter($probes, static fn (Probe $found): bool => ! $found->isBranch && $found->extraLines !== [])))->toEqual($probe);
+})->with([
+    'the initializer of the first variable' => ["static \$m = array_filter(\$l, fn (\$v) =>\n        \$v);", [new Probe(3, false, 'f', 3, 3, [4])]],
+    'the initializer of a later variable' => ["static \$p = 1, \$m = array_filter(\$l, fn (\$v) =>\n        \$v);", [new Probe(3, false, 'f', 3, 3, [4])]],
+    'an initializer whose code starts past the variable' => ["static \$m =\n        array_filter(\$l, fn (\$v) =>\n        \$v);", [new Probe(4, false, 'f', 4, 4, [5])]],
+    'an initializer that ends on the line of the variable' => ["static \$m = array_filter(\$l, fn (\$v) => \$v);", []],
 ]);
 
 it('takes a function of PHP called by an unqualified name in a namespace as one without a frame, which PHP calls so when the namespace has no function of that name', function (string $statement, array $lines): void {
