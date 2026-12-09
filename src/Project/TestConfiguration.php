@@ -42,6 +42,8 @@ final readonly class TestConfiguration
      * @param list<TestPath> $defaultTestPaths  the directories and files of the suites PHPUnit runs with no arguments, those `defaultTestSuite` names, or all
      * @param list<TestPath> $archTestPaths     those of them the configuration puts in the group `arch` (`groups="arch"`), whose tests inspect the code instead of running it
      * @param bool           $choosesGroups     whether `<groups>` names groups to run or to leave out, which PHPUnit applies with no arguments
+     * @param bool           $groupsTests       whether a directory or a file of the suites PHPUnit runs with no arguments puts its tests in groups (`groups="slow"`),
+     *                                          which PHPUnit gives them only from its suites, not to a test file given by its path
      */
     public function __construct(
         public string $path,
@@ -54,6 +56,7 @@ final readonly class TestConfiguration
         public array $defaultTestPaths = [],
         public array $archTestPaths = [],
         public bool $choosesGroups = false,
+        public bool $groupsTests = false,
     ) {
     }
 
@@ -109,6 +112,7 @@ final readonly class TestConfiguration
             self::testPaths($xml, $base, self::defaultSuites($xml)),
             self::testPaths($xml, $base, self::defaultSuites($xml), 'arch'),
             isset($xml->groups->include->group) || isset($xml->groups->exclude->group),
+            self::groupsTests($xml, self::defaultSuites($xml)),
         );
     }
 
@@ -314,15 +318,43 @@ final readonly class TestConfiguration
     {
         $testPaths = [];
 
-        foreach ($xml->xpath('/phpunit/testsuites/testsuite') ?: [] as $suite) {
-            if ($suiteNames !== [] && ! in_array((string) $suite['name'], $suiteNames, true)) {
-                continue;
-            }
-
+        foreach (self::suites($xml, $suiteNames) as $suite) {
             $testPaths = [...$testPaths, ...self::suiteTestPaths($suite, $base, $group)];
         }
 
         return $testPaths;
+    }
+
+    /**
+     * The test suites of the configuration, those named or all of them.
+     *
+     * @param array<int, string> $suiteNames the suites to read, by name, or none for all of them
+     *
+     * @return list<SimpleXMLElement>
+     */
+    private static function suites(SimpleXMLElement $xml, array $suiteNames): array
+    {
+        $suites = $xml->xpath('/phpunit/testsuites/testsuite') ?: [];
+
+        return array_values(array_filter($suites, static fn (SimpleXMLElement $suite): bool => $suiteNames === [] || in_array((string) $suite['name'], $suiteNames, true)));
+    }
+
+    /**
+     * Whether a directory or a file of the suites PHPUnit runs with no arguments puts its tests in
+     * groups (`groups="slow"`), those it reads on this version of PHP. PHPUnit gives the tests those
+     * groups only when it finds them in its suites, not when it runs a test file given by its path.
+     *
+     * @param array<int, string> $suiteNames the suites PHPUnit runs with no arguments, by name, or none for all of them
+     */
+    private static function groupsTests(SimpleXMLElement $xml, array $suiteNames): bool
+    {
+        $grouped = [];
+
+        foreach (self::suites($xml, $suiteNames) as $suite) {
+            $grouped = [...$grouped, ...($suite->xpath('directory[@groups] | file[@groups]') ?: [])];
+        }
+
+        return array_any($grouped, static fn (SimpleXMLElement $element): bool => self::groupNames($element) !== [] && self::readOnThisPhp($element));
     }
 
     /**
@@ -374,13 +406,25 @@ final readonly class TestConfiguration
     }
 
     /**
-     * Whether a directory or a file of a suite puts its tests in a group, as PHPUnit reads its
-     * `groups`: names separated by commas, the spaces around each left out. Any is among all of them
-     * (null).
+     * Whether a directory or a file of a suite puts its tests in a group (see groupNames()). Any is
+     * among all of them (null).
      */
     private static function inGroup(SimpleXMLElement $element, ?string $group): bool
     {
-        return $group === null || in_array($group, array_map(trim(...), explode(',', (string) $element['groups'])), true);
+        return $group === null || in_array($group, self::groupNames($element), true);
+    }
+
+    /**
+     * The groups a directory or a file of a suite puts its tests in, as PHPUnit reads its `groups`:
+     * names separated by commas, the spaces around each and the empty ones left out.
+     *
+     * @return list<string>
+     */
+    private static function groupNames(SimpleXMLElement $element): array
+    {
+        $names = array_map(trim(...), explode(',', (string) $element['groups']));
+
+        return array_values(array_filter($names, static fn (string $name): bool => $name !== ''));
     }
 
     /**

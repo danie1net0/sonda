@@ -347,6 +347,22 @@ it('tells whether the configuration chooses the groups PHPUnit runs with no argu
     'groups of a suite directory' => ['<testsuites><testsuite name="Unit"><directory groups="slow">tests</directory></testsuite></testsuites>', false],
 ]);
 
+it('tells whether a directory or a file of the suites PHPUnit runs with no arguments puts its tests in groups, which a test file given by its path does not get', function (string $suites, bool $groupsTests): void {
+    $directory = configurationProject('src/Money.php', 'tests/Unit/MoneyTest.php', 'tests/Smoke.php');
+    $path = writeConfiguration($directory, "<phpunit {$suites}<source><include><directory>src</directory></include></source></phpunit>");
+
+    expect(TestConfiguration::load($path)->groupsTests)->toBe($groupsTests);
+})->with([
+    'a directory' => ['><testsuites><testsuite name="Unit"><directory>tests</directory><directory groups="slow">tests/Unit</directory></testsuite></testsuites>', true],
+    'a file' => ['><testsuites><testsuite name="Unit"><directory>tests/Unit</directory><file groups="smoke">tests/Smoke.php</file></testsuite></testsuites>', true],
+    'a suite defaultTestSuite names' => ['defaultTestSuite="Unit"><testsuites><testsuite name="Unit"><directory groups="slow">tests/Unit</directory></testsuite></testsuites>', true],
+    'no groups' => ['><testsuites><testsuite name="Unit"><directory>tests/Unit</directory><file>tests/Smoke.php</file></testsuite></testsuites>', false],
+    'only empty names' => ['><testsuites><testsuite name="Unit"><directory groups=" , ">tests/Unit</directory><file groups="">tests/Smoke.php</file></testsuite></testsuites>', false],
+    'a suite defaultTestSuite leaves out' => ['defaultTestSuite="Unit"><testsuites><testsuite name="Unit"><directory>tests/Unit</directory></testsuite><testsuite name="Smoke"><file groups="smoke">tests/Smoke.php</file></testsuite></testsuites>', false],
+    'a directory PHPUnit passes over on this version of PHP' => ['><testsuites><testsuite name="Unit"><directory groups="slow" phpVersion="99.0">tests/Unit</directory></testsuite></testsuites>', false],
+    'no suites' => ['>', false],
+]);
+
 it('fails without source directories or existing source files', function (string $include): void {
     $directory = TemporaryDirectory::create();
     $path = writeConfiguration($directory, "<phpunit><source>{$include}</source></phpunit>");

@@ -114,7 +114,7 @@ The reasons:
 | `<path> was deleted` | a file that is not a test was deleted, one of the `<source>` among them, because a test may have read it, or a test file the map does not know, run or depended on |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | a test file that holds only an abstract class, a trait, an interface or an enum changed, and the map knows no test file that extends it, uses it or takes data from it: a new base class, say, which the map has not seen yet |
 
-Six other cases set `--affected` aside without a map lookup:
+Seven other cases set `--affected` aside without a map lookup:
 
 - With a coverage floor (`--min-lines`, `--min-branches`), the whole suite runs anyway:
   `--affected ignored: with a coverage floor, the whole suite runs.`
@@ -135,7 +135,15 @@ Six other cases set `--affected` aside without a map lookup:
   change, passing a run that fails without `--affected`:
   `--affected ignored: the groups to run were given, in place of those of the configuration, whose tests alone the map knows.`
   Without `<groups>`, the run that taught the map ran every group, and a group given only narrows
-  the affected tests, as `--filter` does.
+  the affected tests, as `--filter` does, unless the configuration puts tests in groups (next case).
+- With groups that choose the tests (`--group` or `--exclude-group` given to the runner, or the
+  `<groups>` of the configuration) when the configuration puts the tests of a directory or a file of
+  a suite PHPUnit runs with no arguments in groups (`<directory groups="feature">`,
+  `<file groups="smoke">`): PHPUnit gives those groups only to the tests it finds in its suites, not
+  to those of a test file given by its path, nor of the configuration Sonda generates for ParaTest,
+  so among the test files `--affected` hands it, it would run tests the run without `--affected`
+  leaves out, and leave out tests it runs:
+  `--affected ignored: groups choose the tests to run, and the configuration puts the tests of a directory or a file of its suites in groups (groups="..."), which the runner gives them only from its suites, not from the test files --affected would hand it.`
 
 A stale map never leaves an affected test out: it starts from a run of the whole suite, which ran
 a test of every test file there was to its end, and every run that instruments the whole

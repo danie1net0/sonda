@@ -117,7 +117,7 @@ Os motivos:
 | `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido, ou um arquivo de teste que o mapa não conhece, nem rodado nem como dependência |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | mudou um arquivo de teste que só tem uma classe abstrata, um trait, uma interface ou um enum, e o mapa não conhece arquivo de teste que o estenda, o use ou tire dados dele: uma classe base nova, por exemplo, que o mapa ainda não viu |
 
-Seis outros casos deixam o `--affected` de lado sem consultar o mapa:
+Sete outros casos deixam o `--affected` de lado sem consultar o mapa:
 
 - Com piso de cobertura (`--min-lines`, `--min-branches`), a suíte inteira roda de qualquer jeito:
   `--affected ignored: with a coverage floor, the whole suite runs.`
@@ -138,7 +138,16 @@ Seis outros casos deixam o `--affected` de lado sem consultar o mapa:
   aprovando uma rodada que falha sem o `--affected`:
   `--affected ignored: the groups to run were given, in place of those of the configuration, whose tests alone the map knows.`
   Sem `<groups>`, a rodada que ensinou o mapa rodou todos os grupos, e um grupo dado só estreita os
-  testes afetados, como o `--filter` faz.
+  testes afetados, como o `--filter` faz, a não ser que a configuração ponha testes em grupos (caso
+  seguinte).
+- Com grupos que escolhem os testes (`--group` ou `--exclude-group` dados ao runner, ou os
+  `<groups>` da configuração) quando a configuração põe em grupos os testes de um diretório ou
+  arquivo de uma suíte que o PHPUnit roda sem argumentos (`<directory groups="feature">`,
+  `<file groups="smoke">`): o PHPUnit dá esses grupos só aos testes que acha nas suítes dele, não aos
+  de um arquivo de teste dado pelo caminho, nem aos da configuração que o Sonda gera para o
+  ParaTest, então, entre os arquivos de teste que o `--affected` lhe passa, rodaria testes que a
+  rodada sem `--affected` deixa de fora e deixaria de fora testes que ela roda:
+  `--affected ignored: groups choose the tests to run, and the configuration puts the tests of a directory or a file of its suites in groups (groups="..."), which the runner gives them only from its suites, not from the test files --affected would hand it.`
 
 Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
 inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cada rodada que

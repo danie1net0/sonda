@@ -965,11 +965,11 @@ it('fails the floor on the whole project even when the files given are all cover
  * and Order.php changed since master.
  */
 /** @param int $orderTests how many test files tests/Order{n}Test.php it has, beside OrderTest.php and OtherTest.php */
-function affectedFakeProject(int $orderTests = 0, string $groups = ''): string
+function affectedFakeProject(int $orderTests = 0, string $groups = '', string $suite = '<directory>tests</directory>'): string
 {
     $root = fakeProject(<<<XML
     <phpunit bootstrap="vendor/autoload.php">
-        <testsuites><testsuite name="Unit"><directory>tests</directory></testsuite></testsuites>{$groups}
+        <testsuites><testsuite name="Unit">{$suite}</testsuite></testsuites>{$groups}
         <source>
             <include><directory>app</directory></include>
             <exclude><directory>app/Providers</directory></exclude>
@@ -1132,6 +1132,22 @@ it('leaves the choice of the tests to the groups given to the runner when the co
     'a group left out, its name inline' => ['--exclude-group=none'],
 ]);
 
+it('leaves the choice of the tests to the groups when the configuration puts the tests of a directory or a file of its suites in groups, which the test files handed by their paths do not get', function (string $suite, string $groups, string ...$arguments): void {
+    $root = affectedFakeProject(groups: $groups, suite: $suite);
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    $runner = new FakeRunner();
+
+    [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', ...$arguments]), $temporaryRoot);
+
+    expect($output)->toStartWith("--affected ignored: groups choose the tests to run, and the configuration puts the tests of a directory or a file of its suites in groups (groups=\"...\"), which the runner gives them only from its suites, not from the test files --affected would hand it.\n")
+        ->and($runner->command)->not->toContain($root . '/tests/OrderTest.php');
+})->with([
+    'a group left out by the runner, of a directory' => ['<directory groups="feature">tests</directory>', '', '--exclude-group', 'feature'],
+    'a group given to the runner, of a file' => ['<directory>tests</directory><file groups="smoke">tests/OtherTest.php</file>', '', '--group=default'],
+    'groups chosen by the configuration alone' => ['<directory groups="unit">tests</directory>', '<groups><include><group>unit</group></include></groups>', '--filter', 'total'],
+]);
+
 it('runs the affected tests when the groups come from one side alone, which narrow the tests the map knows', function (string $groups, string ...$arguments): void {
     $root = affectedFakeProject(groups: $groups);
     $temporaryRoot = TemporaryDirectory::create();
@@ -1146,6 +1162,18 @@ it('runs the affected tests when the groups come from one side alone, which narr
     'given to the runner, the configuration choosing none' => ['', '--group', 'slow'],
     'chosen by the configuration alone, as in the run the map learned from' => ['<groups><exclude><group>slow</group></exclude></groups>', '--filter', 'total'],
 ]);
+
+it('runs the affected tests when the configuration puts the tests of a directory in groups but no groups choose the tests', function (): void {
+    $root = affectedFakeProject(suite: '<directory groups="feature">tests</directory>');
+    $temporaryRoot = TemporaryDirectory::create();
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])->save(testMapPath($temporaryRoot, $root), $root, $root . '/phpunit.xml');
+    $runner = new FakeRunner();
+
+    [, $output] = runTestCommand($runner, $root, TestOptions::parse(['--changed=master', '--affected', '--no-parallel', '--filter', 'total']), $temporaryRoot);
+
+    expect($output)->toStartWith("Running only the affected tests: tests/OrderTest.php\n")
+        ->and(array_slice($runner->command, -3))->toBe(['--filter', 'total', $root . '/tests/OrderTest.php']);
+});
 
 it('leaves the choice of the tests to --all, which runs the tests the configuration leaves out', function (): void {
     $root = affectedFakeProject();

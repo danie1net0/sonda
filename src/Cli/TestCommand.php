@@ -724,7 +724,8 @@ final readonly class TestCommand
     /**
      * The test files `--affected` runs, or null when the map sends the whole suite, or the tests the
      * runner runs with its arguments. With a coverage floor, or test paths, suites, a file of test
-     * files, `--all` or groups in place of those of the configuration given to the runner,
+     * files, `--all` or groups in place of those of the configuration given to the runner, or groups
+     * that choose the tests when the configuration puts those of a directory or a file in groups,
      * `--affected` stands aside (none).
      *
      * @param resource $output
@@ -766,7 +767,11 @@ final readonly class TestCommand
      * runs those the configuration leaves out, and groups given (`--group`, `--exclude-group`) take
      * the place of those of `<groups>`, so the runner would run, among the files `--affected` hands
      * it, tests the map has never seen, and leave out those of the changes. Without `<groups>`,
-     * groups given only narrow the tests the map knows, as a filter does.
+     * groups given only narrow the tests the map knows, as a filter does, but when the configuration
+     * puts the tests of a directory or a file of its suites in groups: the runner gives those groups
+     * only to the tests it finds in its suites, not to those of a test file given by its path, nor of
+     * the configuration generated for ParaTest, so groups given, or those of `<groups>`, would keep
+     * or leave out other tests than in the run without `--affected`.
      *
      * @param resource $output
      */
@@ -806,6 +811,12 @@ final readonly class TestCommand
 
         if ($selection->choosesGroups && $configuration->choosesGroups) {
             fwrite($output, "--affected ignored: the groups to run were given, in place of those of the configuration, whose tests alone the map knows.\n");
+
+            return true;
+        }
+
+        if (($selection->choosesGroups || $configuration->choosesGroups) && $configuration->groupsTests) {
+            fwrite($output, "--affected ignored: groups choose the tests to run, and the configuration puts the tests of a directory or a file of its suites in groups (groups=\"...\"), which the runner gives them only from its suites, not from the test files --affected would hand it.\n");
 
             return true;
         }
