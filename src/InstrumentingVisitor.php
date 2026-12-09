@@ -1605,7 +1605,38 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function valueEndLine(Expr $value): int
     {
-        return $this->staticFoldedLine($value) ?? $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $value->getEndLine();
+        return $this->staticFoldedLine($value) ?? $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $this->endLine($value);
+    }
+
+    /** Whether a node is a concatenation of literals, which the parser folds into a value (see valueLine). */
+    private function isLiteralConcatenation(Node $node): bool
+    {
+        return $node instanceof Concat && $this->conditionFolding()->isLiteral($node);
+    }
+
+    /**
+     * The line PHP is on once it has compiled an expression that ends with a concatenation of literals:
+     * the line of the token after it, where the parser folds it into a value (see valueLine), past the
+     * lines of the concatenation, which hold no code of it. The line the expression ends on for one
+     * that ends with anything else.
+     */
+    private function endLine(Node $node): int
+    {
+        if ($this->isLiteralConcatenation($node)) {
+            return $this->valueLine($node);
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            $child = $node->$name;
+
+            foreach (is_array($child) ? $child : [$child] as $item) {
+                if ($item instanceof Node && $item->getEndTokenPos() === $node->getEndTokenPos()) {
+                    return $this->endLine($item);
+                }
+            }
+        }
+
+        return $node->getEndLine();
     }
 
     /**
@@ -3539,11 +3570,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * classes: all but the first, which the function or the class shares with the code around it (a
      * function on a single line takes none away); the methods of an anonymous class run only when
      * called. Nor those only an operand evaluated on some paths holds, an arm of a ternary or of a
-     * match, the right operand of `&&`, `||` or `??`: that operand has probes of its own. The line
-     * where the expression ends stays, whichever operand ends there: the function returns on it. But
-     * an expression that ends with a match has no code past the line PHP compiles the end of the
-     * match on, where its `}` stands (see endingMatchLine): the function returns on that line
-     * (`RETURN` on the line of the last arm for `fn ($v) => match ($v) {...}`).
+     * match, the right operand of `&&`, `||` or `??`: that operand has probes of its own. Nor those
+     * of a concatenation of literals, a value on the line of the token after it (see valueLine). The
+     * line PHP is on once it has compiled the expression stays, whichever operand ends there: the
+     * function returns on it (see endLine). But an expression that ends with a match has no code past
+     * the line PHP compiles the end of the match on, where its `}` stands (see endingMatchLine): the
+     * function returns on that line (`RETURN` on the line of the last arm for `fn ($v) => match ($v)
+     * {...}`).
      *
      * @return list<int>
      */
@@ -3552,7 +3585,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $endLine = $this->endingMatchLine($expression) ?? $expression->getEndLine();
         $lines = [];
 
-        foreach ($this->evaluatedLines($expression, [$expression->getEndLine()]) as $line) {
+        foreach ($this->evaluatedLines($expression, [$this->endLine($expression)]) as $line) {
             if ($line <= $endLine) {
                 $lines[] = $line;
             }
@@ -3578,7 +3611,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The lines a node runs on whenever it is evaluated: not those of nested functions and classes but the first,
-     * nor those only an operand evaluated on some paths holds, unless a part
+     * nor those only an operand evaluated on some paths or a concatenation of literals holds, unless a part
      * evaluated whenever the node is starts there, or the line is one of those given.
      *
      * @param list<int> $unconditionalLines
@@ -3597,30 +3630,38 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $lines = array_diff($lines, array_slice(range($declaration->getStartLine(), $declaration->getEndLine()), 1));
         }
 
-        $conditionalLines = [];
+        $codelessLines = [];
         $parts = [];
-        $this->collectEvaluationLines($node, false, $conditionalLines, $parts);
-        $partLines = array_map(static fn (Node $part): int => $part->getStartLine(), $parts);
+        $this->collectEvaluationLines($node, false, $codelessLines, $parts);
+        $partLines = array_map(fn (Node $part): int => $this->isLiteralConcatenation($part) ? $this->valueLine($part) : $part->getStartLine(), $parts);
 
-        return array_diff($lines, array_diff($conditionalLines, [...$unconditionalLines, ...$partLines]));
+        return array_diff($lines, array_diff($codelessLines, [...$unconditionalLines, ...$partLines]));
     }
 
     /**
-     * The lines of the operands evaluated only on some paths, and the parts evaluated whenever the
-     * expression is: a line may hold both.
+     * The lines of the operands evaluated only on some paths and of the concatenations of literals,
+     * and the parts evaluated whenever the expression is: a line may hold both. A concatenation of
+     * literals is a value on the line of the token after it (see valueLine), where the parser folds
+     * it: none of its own lines holds code of it, and the literals it folds are no parts of their own.
      *
-     * @param list<int>  $conditionalLines
+     * @param list<int>  $codelessLines
      * @param list<Node> $parts
      */
-    private function collectEvaluationLines(Node $node, bool $isConditional, array &$conditionalLines, array &$parts): void
+    private function collectEvaluationLines(Node $node, bool $isConditional, array &$codelessLines, array &$parts): void
     {
         if ($isConditional) {
-            $conditionalLines = [...$conditionalLines, ...range($node->getStartLine(), $node->getEndLine())];
+            $codelessLines = [...$codelessLines, ...range($node->getStartLine(), $node->getEndLine())];
 
             return;
         }
 
         $parts[] = $node;
+
+        if ($this->isLiteralConcatenation($node)) {
+            $codelessLines = [...$codelessLines, ...range($node->getStartLine(), $node->getEndLine())];
+
+            return;
+        }
 
         if ($node instanceof FunctionLike || $node instanceof ClassLike) {
             return;
@@ -3631,7 +3672,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
             foreach (is_array($child) ? $child : [$child] as $item) {
                 if ($item instanceof Node) {
-                    $this->collectEvaluationLines($item, $this->isConditionalOperand($node, $name), $conditionalLines, $parts);
+                    $this->collectEvaluationLines($item, $this->isConditionalOperand($node, $name), $codelessLines, $parts);
                 }
             }
         }

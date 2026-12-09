@@ -688,6 +688,16 @@ it('gives a concatenation of literals the line of the token after it, where the 
         ->and($probes[7])->toEqual(new Probe(13, true, 'f', 11, 13));
 });
 
+it('counts none of the lines of a concatenation of literals, a value on the line of the token after it', function (string $body, string $arguments, array $expected): void {
+    // PCOV: no line of `'a'\n. 'b'` counts, the code that takes the value (`RETURN string("ab")`, `QM_ASSIGN`, `ECHO`) is on the line after it.
+    expect(linesRunByClosure('', $body, $arguments))->toBe($expected);
+})->with([
+    'the expression of an arrow function' => ["\$c = fn () => (\n        'a'\n        . 'b'\n    );\n    return \$c();", 'null, null', [3, 4, 7, 8, 10]],
+    'the right operand of `??` echoed' => ["ob_start();\n    echo \$a ?? 'a'\n        . 'b'\n    ;\n    ob_end_clean();", 'null, null', [3, 4, 5, 7, 8, 10]],
+    'the right operand of `??` an arrow function returns' => ["\$g = fn () => \$a ?? 'a'\n        . 'b'\n    ;\n    return \$g();", 'null, null', [3, 4, 6, 7, 9]],
+    'the right operand of `??` not taken' => ["\$g = fn () => \$a ?? 'a'\n        . 'b'\n    ;\n    return \$g();", '1, null', [3, 4, 6, 7, 9]],
+]);
+
 it('turns a by-reference arrow function with only parameters into a closure without a use clause', function (): void {
     [$code, $probes] = instrumentCode(<<<'PHP'
     <?php
