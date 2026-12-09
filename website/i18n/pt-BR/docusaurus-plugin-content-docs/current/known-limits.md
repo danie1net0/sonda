@@ -220,9 +220,9 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   de uma rodada em que um teste de cada arquivo de teste das suítes que o PHPUnit roda sem
   argumentos terminou, entre os arquivos que declaram testes. Um arquivo de teste em que nenhum teste
   termina numa rodada da suíte inteira (todos num grupo que a configuração exclui, todos pulados por
-  um requisito antes de começar, todos num diretório cujo `phpVersion` o PHP dos testes não atende)
-  impede o mapa de começar, e o `--affected` roda a suíte inteira toda vez; a rodada diz qual é o
-  arquivo. No PHPUnit 11, um teste que encerra a rodada com `exit(0)` no último arquivo de teste a
+  um requisito antes de começar) impede o mapa de começar, e o `--affected` roda a suíte inteira
+  toda vez; a rodada diz qual é o arquivo. Um acrescentado quando já há mapa é um arquivo de teste
+  que o mapa nunca viu rodar, que também roda a suíte inteira toda vez, dizendo qual é. No PHPUnit 11, um teste que encerra a rodada com `exit(0)` no último arquivo de teste a
   rodar, depois que outro teste desse arquivo terminou, deixa o mapa começar sem os testes que não
   rodaram.
 - **Um arquivo de teste que usa outro arquivo de teste de outros jeitos, no `--affected`.** O mapa
