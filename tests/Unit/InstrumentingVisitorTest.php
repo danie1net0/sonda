@@ -674,6 +674,7 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     // PCOV, the arrow function never called: `SEND_VAL_EX`, a later `SEND_VAR`, `COUNT`, `TYPE_CHECK`, `ADD`, `INIT_ARRAY`, `ECHO` count on
     // the line of the token after the function; `SEND_VAL` to a function of PHP, of the function or of a later literal, `SEND_UNPACK`,
     // `DO_ICALL`, `FRAMELESS_ICALL`, `ASSIGN`, `FREE` do not. Past a later literal, PHP compiles the code that takes the value on its line.
+    // `DECLARE_LAMBDA_FUNCTION` counts on the line where the function starts, the line it ends on when it takes one.
     [, $probes] = instrumentCode("<?php\nfunction f(array \$l, \$o, \$g, \$y) {\n    {$statement}\n}\n");
 
     expect($probes[0]->extraLines)->toBe($lines);
@@ -710,6 +711,8 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a function of PHP, a literal negated after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, !\n        1);", []],
     'a function of PHP, a literal inverted after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, ~\n        1);", []],
     'a function of PHP, a negative literal after it, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, -1);", [4]],
+    'a function of PHP, an arrow function on one line, the last argument, which PHP declares there' => ["\$a = array_filter(\$l,\n        fn (\$v) => \$v);", [4]],
+    'a function of PHP, an arrow function on one line, a literal after it, which PHP declares there' => ["\$a = array_map(\n        fn (\$v) => \$v, []);", [4]],
     'a function of PHP, an empty array after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, [\n        ]);", []],
     'a function of PHP, an empty array unpacked after it that ends on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 1, ...[\n        ]);", []],
     'a function of PHP, a concatenation of literals after it, the token after it on another line, the value echoed' => ["echo array_reduce(\$l, fn (\$c, \$v) =>\n        \$c, 'a' . 'b'\n    );", []],

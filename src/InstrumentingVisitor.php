@@ -2840,11 +2840,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * where the function ends (see functionEndLine): the send of the function to a call it resolves
      * only as it runs, a method, a constructor, a function by a name it falls back from or of the user
      * (`SEND_VAL_EX`, as isSentByValue takes it), a static method it does not know while compiling
-     * (see isResolvedStaticCall); else an argument after it that starts there and gives code (see
-     * sendsCode), or, past the arguments, the code that takes the value of the call (see
-     * takesValueOn), which PHP compiles on the line of the last one. Not the send to a function of PHP
-     * it knows while compiling, by name too, nor to a static method it knows then (`SEND_VAL`, which
-     * PCOV skips).
+     * (see isResolvedStaticCall); else an argument that starts there and gives code (see sendsCode),
+     * the function itself when it starts there (`DECLARE_LAMBDA_FUNCTION`), or, past the arguments,
+     * the code that takes the value of the call (see takesValueOn), which PHP compiles on the line of
+     * the last one, the function when it is the last. Not the send to a function of PHP it knows
+     * while compiling, by name too, nor to a static method it knows then (`SEND_VAL`, which PCOV
+     * skips).
      */
     private function continuesCall(ArrowFunction $function): bool
     {
@@ -2862,19 +2863,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return true;
         }
 
-        $arguments = $call->getRawArgs();
-        /** @var int $position the argument is one of its call */
-        $position = array_search($argument, $arguments, true);
-        /** @var list<Arg> $later no placeholder follows an argument */
-        $later = array_slice($arguments, $position + 1);
+        $arguments = $call->getArgs();
 
-        if (array_any($later, fn (Arg $next): bool => $next->getStartLine() === $line && $this->sendsCode($next))) {
+        if (array_any($arguments, fn (Arg $next): bool => $next->getStartLine() === $line && $this->sendsCode($next))) {
             return true;
         }
 
-        $last = $later === [] ? null : $later[array_key_last($later)];
-
-        return ($last === null || $this->compiledEndLine($last->value) === $line) && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
+        return $this->compiledEndLine($arguments[array_key_last($arguments)]->value) === $line && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
     }
 
     /**
