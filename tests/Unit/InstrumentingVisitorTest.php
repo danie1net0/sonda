@@ -25,6 +25,16 @@ function outputOfInstrumented(string $code): string
     return (string) ob_get_clean();
 }
 
+/**
+ * The line, outcome, function and lines of a probe, which a strict comparison can find in a list.
+ *
+ * @return array{?int, bool, string, int, int}
+ */
+function probeFields(Probe $probe): array
+{
+    return [$probe->line, $probe->isBranch, $probe->functionName, $probe->lineStart, $probe->lineEnd];
+}
+
 /** A switch on `$x` whose first case is a condition, and its second a literal. */
 function switchOn(string $condition): string
 {
@@ -6296,6 +6306,58 @@ it('counts the jump over what follows an if whose condition gives no code on its
     'the else taken' => ["if (M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10, 12]],
     'no else' => ["if (M0) {\n    \$l[] = 1;\n}", [2, 3, 5, 6, 8, 10]],
     'a condition with code on its line' => ["if (match (\$n + 0) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+]);
+
+it('puts no probe on the jump over what follows a body that cannot run to its end, which PHP leaves out of its paths', function (string $body, bool $isProbed): void {
+    // PCOV, php-code-coverage 11 and 12: no line 4 where the body cannot run to its end, `JMP` after `RETURN`; `exit` is a call of PHP.
+    $source = "<?php\nfunction sondaJumpBody(int \$n) {\n    foreach ([1] as \$once) {\n        if (match (\$n) {\n            0 => true,\n            default => false,\n        }) {\n            {$body}\n        } else {\n            echo 'else';\n        }\n    }\n    out:\n    return 0;\n}\n";
+    [, $probes] = instrumentCode($source);
+
+    expect(in_array([4, false, 'sondaJumpBody', 4, 4], array_map(probeFields(...), $probes), true))->toBe($isProbed);
+})->with([
+    'a return' => ['return 1;', false],
+    'a throw' => ['throw new Exception();', false],
+    'a break' => ['break;', false],
+    'a continue' => ['continue;', false],
+    'a goto' => ['goto out;', false],
+    'statements after a return' => ["return 1;\necho 2;", false],
+    'a label no goto jumps to' => ["return 1;\nunused:\necho 2;", false],
+    'a block that returns' => ['{ return 1; }', false],
+    'an if whose branches all return' => ['if ($n) { return 1; } elseif ($n > 1) { return 2; } else { return 3; }', false],
+    'a switch with a default whose cases return' => ['switch ($n) { case 1: echo 1; default: return 2; }', false],
+    'a switch whose break ends a loop inside it' => ['switch ($n) { case 1: foreach ([1] as $x) { break; } return 1; default: return 2; }', false],
+    'a switch whose break ends the loop around it' => ['switch ($n) { case 1: break 2; default: return 2; }', false],
+    'a switch with a function that breaks' => ['switch ($n) { case 1: function sondaJumpInner() { foreach ([1] as $x) { break; } } return 1; default: return 2; }', false],
+    'a try whose catch returns' => ['try { return 1; } catch (Exception) { return 2; }', false],
+    'a try that returns, with a finally' => ['try { return 1; } finally { echo 2; }', false],
+    'a do that returns' => ['do { return 1; } while ($n);', false],
+    'a statement that goes on' => ['echo 1;', true],
+    'an exit, a call of PHP' => ['exit(1);', true],
+    'a label a goto jumps to' => ["goto back;\nreturn 1;\nback:\necho 2;", true],
+    'a block that runs to its end' => ['{ echo 1; }', true],
+    'an if without else' => ['if ($n) { return 1; }', true],
+    'an if whose body runs to its end' => ['if ($n) { echo 1; } else { return 3; }', true],
+    'an if whose elseif runs to its end' => ['if ($n) { return 1; } elseif ($n > 1) { echo 2; } else { return 3; }', true],
+    'an if whose else runs to its end' => ['if ($n) { return 1; } else { echo 3; }', true],
+    'a switch without default' => ['switch ($n) { case 1: return 1; }', true],
+    'a switch whose last case runs to its end' => ['switch ($n) { default: return 1; case 2: echo 2; }', true],
+    'a switch a break ends' => ['switch ($n) { case 1: if ($n) { break; } return 1; default: return 2; }', true],
+    'a switch a break of a loop inside it ends' => ['switch ($n) { case 1: foreach ([1] as $x) { break 2; } return 1; default: return 2; }', true],
+    'a try whose catch runs to its end' => ['try { return 1; } catch (Exception) { echo 2; }', true],
+    'a try whose finally returns' => ['try { echo 1; } finally { return 2; }', true],
+    'a do a continue goes on in' => ['do { if ($n) { continue; } return 1; } while ($n);', true],
+    'a do a break ends' => ['do { if ($n) { break; } return 1; } while ($n);', true],
+    'a loop that never ends' => ['while (true) { return 1; }', true],
+]);
+
+it('takes the label of the file-level code a goto of that code jumps to for one PHP goes on from', function (string $jump, bool $isProbed): void {
+    $source = "<?php\n\$n = 0;\nforeach ([1] as \$once) {\n    if (match (\$n) {\n        0 => true,\n        default => false,\n    }) {\n        {$jump}\n        return 1;\n        back:\n        echo 2;\n    } else {\n        echo 'else';\n    }\n}\n";
+    [, $probes] = instrumentCode($source);
+
+    expect(in_array([4, false, '{main}', 4, 4], array_map(probeFields(...), $probes), true))->toBe($isProbed);
+})->with([
+    'a goto to it' => ['goto back;', true],
+    'a goto to another label' => ["goto forth;\n        forth:", false],
 ]);
 
 it('puts no probe at the end of an empty body without braces, which has no room for one', function (): void {

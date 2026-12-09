@@ -13,7 +13,7 @@ use ReflectionParameter;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
-use PhpParser\Node\Stmt\{Block, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Stmt\{Block, Break_, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Continue_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, Goto_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Label, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Expr\Cast\Void_;
@@ -162,6 +162,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, ?Node> the node left alone in force before each closure, if any */
     private SplObjectStorage $enclosingLeftAlone;
 
+    /** @var array<Node> the file-level statements, where the `goto` of the file-level code is */
+    private array $fileStatements = [];
+
     /** @var array<int, int> object ids of nodes where an undefined value gives no warning */
     private array $silentNodes = [];
 
@@ -220,6 +223,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->haltOffset = strlen($this->code) - strlen($halt->remaining);
         }
 
+        $this->fileStatements = $statements;
         $this->registerTopLevelClasses($statements);
         $this->statementList($statements, false);
     }
@@ -1010,7 +1014,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * A probe at the end of the body of an if or an elseif an elseif or an else follows, on the line
      * PHP gives its condition (see syntaxLine), where the condition gives no code on the line PHP
      * compiles it on (see givesCodeOnCompiledLine): PHP jumps over what follows there (`JMP`), only
-     * when the body runs to its end. The line is no line probed for the code around it. The probe
+     * when the body runs to its end, and has no such path where it cannot (see fallsThrough). The line
+     * is no line probed for the code around it. The probe
      * goes right before what follows in the alternative syntax, before the `}` that closes a body in
      * braces, or after the statement of one without, inside the braces it gets (see body): the code
      * of the owner closing at one place goes in the order it comes, and the body comes after; an empty
@@ -1018,7 +1023,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function jumpOverFollowerProbe(If_ $if, If_|ElseIf_ $owner, ?Node $follower): void
     {
-        if (! $follower instanceof Node || $this->givesCodeOnCompiledLine($owner->cond)) {
+        if (! $follower instanceof Node || $this->givesCodeOnCompiledLine($owner->cond) || ! $this->fallsThrough($owner->stmts)) {
             return;
         }
 
@@ -1032,15 +1037,140 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $line = $this->syntaxLine($owner->cond);
-        $probedLines = $this->probedLines;
-        $code = $this->probeCode($this->probe(new Probe($line, false, $this->currentFunction(), $line, $line))) . ';';
-        $this->probedLines = $probedLines;
+        $code = $this->probeCode($this->unlistedProbe(new Probe($line, false, $this->currentFunction(), $line, $line))) . ';';
 
         match (true) {
             $isAlternative => $this->edits[] = Edit::opening($follower->getStartFilePos(), $code),
             $isBraced => $this->close($closing->pos, $code),
             default => $this->closeAfter($owner->stmts[0], $code, ';'),
         };
+    }
+
+    /**
+     * Whether a list of statements can run to its end: not when a statement the code after it can
+     * only be reached through a label from ends it, a `return`, a `throw`, a `break`, a `continue`, a
+     * `goto`, a block or an if whose every branch ends so. PHP then leaves the code past the list out
+     * of the paths it can take (`JMP` after `RETURN`), which PCOV does not count. `exit` is a call
+     * of PHP, which PHP goes on after.
+     *
+     * @param array<Node> $statements
+     */
+    private function fallsThrough(array $statements): bool
+    {
+        foreach (array_reverse($statements) as $statement) {
+            if ($statement instanceof Label && $this->isGotoTarget($statement)) {
+                return true;
+            }
+
+            if (! $this->goesOn($statement)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Whether a `goto` of the function the label is in, or of the file-level code, jumps to it. */
+    private function isGotoTarget(Label $label): bool
+    {
+        $function = $this->scope['node'];
+        $statements = $function instanceof FunctionLike ? (array) $function->getStmts() : $this->fileStatements;
+        $gotos = new NodeFinder()->findInstanceOf($statements, Goto_::class);
+
+        return array_any($gotos, static fn (Goto_ $goto): bool => $goto->name->name === $label->name->name);
+    }
+
+    /** Whether PHP can go on past a statement (see fallsThrough). */
+    private function goesOn(Node $statement): bool
+    {
+        return match (true) {
+            $statement instanceof Return_, $statement instanceof Break_, $statement instanceof Continue_, $statement instanceof Goto_ => false,
+            $statement instanceof Expression => ! $statement->expr instanceof Throw_,
+            $statement instanceof Block => $this->fallsThrough($statement->stmts),
+            $statement instanceof If_ => $this->goesOnPastIf($statement),
+            $statement instanceof Switch_ => $this->goesOnPastSwitch($statement),
+            $statement instanceof TryCatch => $this->goesOnPastTry($statement),
+            $statement instanceof Do_ => $this->fallsThrough($statement->stmts) || array_any($statement->stmts, fn (Node $nested): bool => $this->leavesLoop($nested, 1)),
+            default => true,
+        };
+    }
+
+    /**
+     * Whether PHP leaves a switch past its end: without a default, where no case matches, from a last
+     * case that runs to its end, the others going on into the next, or by a `break` or a `continue`
+     * that ends the switch itself.
+     */
+    private function goesOnPastSwitch(Switch_ $switch): bool
+    {
+        $cases = $switch->cases;
+
+        if (! array_any($cases, static fn (Case_ $case): bool => ! $case->cond instanceof Expr)) {
+            return true;
+        }
+
+        /** @var Case_ $last a switch with a default has a case */
+        $last = end($cases);
+
+        return $this->fallsThrough($last->stmts) || array_any($cases, fn (Case_ $case): bool => $this->leavesLoop($case, 1));
+    }
+
+    /**
+     * Whether a `break` or a `continue` in a statement ends the loop or the switch it is the depth
+     * deep in: by its level, that of the loops and switches around it inside that one, plus the depth.
+     */
+    private function leavesLoop(Node $statement, int $depth): bool
+    {
+        if ($statement instanceof Break_ || $statement instanceof Continue_) {
+            return ($statement->num instanceof Int_ ? $statement->num->value : 1) === $depth;
+        }
+
+        $innerDepth = $statement instanceof While_ || $statement instanceof Do_ || $statement instanceof For_ || $statement instanceof Foreach_ || $statement instanceof Switch_ ? $depth + 1 : $depth;
+
+        return array_any($this->nestedStatements($statement), fn (Node $nested): bool => $this->leavesLoop($nested, $innerDepth));
+    }
+
+    /**
+     * The statements right inside a statement, those of its bodies, cases, elseifs, else, catches
+     * and finally. A `break` of a function declared there ends one of its loops, as deep at least.
+     *
+     * @return list<Node>
+     */
+    private function nestedStatements(Node $statement): array
+    {
+        $nested = [];
+
+        foreach ($statement->getSubNodeNames() as $name) {
+            foreach (is_array($statement->{$name}) ? $statement->{$name} : [$statement->{$name}] as $child) {
+                if ($child instanceof Stmt) {
+                    $nested[] = $child;
+                }
+            }
+        }
+
+        return $nested;
+    }
+
+    /**
+     * Whether PHP leaves a try past its end: from its body or a catch that runs to its end. A finally
+     * runs on the way out in code of its own (`FAST_CALL`), whose end PHP takes for one it goes on past.
+     */
+    private function goesOnPastTry(TryCatch $try): bool
+    {
+        if ($this->fallsThrough($try->stmts)) {
+            return true;
+        }
+
+        return array_any($try->catches, fn (Catch_ $catch): bool => $this->fallsThrough($catch->stmts));
+    }
+
+    /** Whether one of the branches of an if runs to its end, or no else leaves the if as no branch runs. */
+    private function goesOnPastIf(If_ $if): bool
+    {
+        if (! $if->else instanceof Else_ || $this->fallsThrough($if->stmts) || $this->fallsThrough($if->else->stmts)) {
+            return true;
+        }
+
+        return array_any($if->elseifs, fn (ElseIf_ $elseif): bool => $this->fallsThrough($elseif->stmts));
     }
 
     /**
@@ -3933,12 +4063,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function probe(Probe $probe): int
     {
-        $id = $this->nextProbeId++;
-
         if ($probe->line !== null) {
             $this->probedLines[$probe->line] = $probe->line;
         }
 
+        return $this->unlistedProbe($probe);
+    }
+
+    /** A probe whose line is left out of those probed for the code around it (see probedLines). */
+    private function unlistedProbe(Probe $probe): int
+    {
+        $id = $this->nextProbeId++;
         $this->probes[$id] = $probe;
 
         return $id;
