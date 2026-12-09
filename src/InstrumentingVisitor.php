@@ -6,7 +6,9 @@ namespace Sonda;
 
 use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
+use ReflectionClass;
 use ReflectionFunction;
+use ReflectionMethod;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
@@ -2548,11 +2550,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP compiles code PCOV counts of the call an arrow function is passed to on the line
      * where the function ends (see functionEndLine): the send of the function to a call it resolves
      * only as it runs, a method, a constructor, a function by a name it falls back from or of the user
-     * (`SEND_VAL_EX`, as isSentByValue takes it); else an argument after it that starts there and
-     * gives code (see sendsCode), or, past the arguments, the code that takes the value of the call
-     * (see takesValueOn), which PHP compiles on the line of the last one. Not the send to a function
-     * of PHP it knows while compiling, by name too (`SEND_VAL`, which PCOV skips), nor to a static
-     * method, which it knows when it knows the class.
+     * (`SEND_VAL_EX`, as isSentByValue takes it), a static method it does not know while compiling
+     * (see isResolvedStaticCall); else an argument after it that starts there and gives code (see
+     * sendsCode), or, past the arguments, the code that takes the value of the call (see
+     * takesValueOn), which PHP compiles on the line of the last one. Not the send to a function of PHP
+     * it knows while compiling, by name too, nor to a static method it knows then (`SEND_VAL`, which
+     * PCOV skips).
      */
     private function continuesCall(ArrowFunction $function): bool
     {
@@ -2566,7 +2569,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $call = $argument->getAttribute('parent');
         $line = $this->functionEndLine($function);
 
-        if (! $call instanceof StaticCall && ! $this->phpFunctionCalled($call) instanceof Name) {
+        if (! $this->phpFunctionCalled($call) instanceof Name && ! ($call instanceof StaticCall && $this->isResolvedStaticCall($call))) {
             return true;
         }
 
@@ -2659,6 +2662,161 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $name;
+    }
+
+    /**
+     * Whether PHP knows the static method a call calls while compiling it, as it compiles the file
+     * alone (without opcache, but for the classes other files declared, which the copy cannot hang
+     * on): one of a class it has bound by then, a class of its own or one declared at the top of the
+     * file before the call (see boundClassMethods), public; or one declared above the call in the class
+     * PHP compiles it in, by the name of that class, or by `self::` where PHP knows the class (see
+     * isClassKnown). The method by a name PHP knows while compiling, in braces too (see compiledName).
+     * Not by `static::` nor `parent::`, which PHP resolves only as it runs, nor a method
+     * `__callStatic()` takes.
+     */
+    private function isResolvedStaticCall(StaticCall $call): bool
+    {
+        $method = $call->name instanceof Identifier ? $call->name->toLowerString() : $this->compiledName($call->name);
+
+        if (! $call->class instanceof Name || $method === null) {
+            return false;
+        }
+
+        $method = strtolower($method);
+
+        if ($call->class->toLowerString() === 'self') {
+            return $this->isClassKnown() && in_array($method, $this->methodsDeclaredBefore($call), true);
+        }
+
+        if ($call->class->isSpecialClassName()) {
+            return false;
+        }
+
+        /** @var Name $class NameResolver resolves every class but `self`, `static` and `parent` */
+        $class = $call->class->getAttribute('resolvedName');
+        $methods = $this->boundClassMethods($class, $call->getStartFilePos()) ?? match (true) {
+            $this->isCompiledClass($class) => $this->methodsDeclaredBefore($call),
+            default => $this->internalPublicMethods($class->toString()),
+        };
+
+        return in_array($method, $methods ?? [], true);
+    }
+
+    /** Whether a class is the one PHP compiles the code in, by its name. */
+    private function isCompiledClass(Name $class): bool
+    {
+        return $this->class?->namespacedName?->toLowerString() === $class->toLowerString();
+    }
+
+    /**
+     * The methods of the class PHP compiles the code in declared above a call, the method it is in
+     * included: PHP adds each to the class as it compiles it, and sees them all, whatever their
+     * visibility. Not those the class inherits, which PHP adds only when it links the class.
+     *
+     * @return list<string> lowercase
+     */
+    private function methodsDeclaredBefore(StaticCall $call): array
+    {
+        $methods = [];
+
+        /** @var ClassLike $class a method is called by the name of the class or by `self::` only in one */
+        $class = $this->class;
+
+        foreach ($class->getMethods() as $method) {
+            if ($method->getStartFilePos() < $call->getStartFilePos()) {
+                $methods[] = $method->name->toLowerString();
+            }
+        }
+
+        return $methods;
+    }
+
+    /**
+     * The public methods of a class declared at the top of the file that PHP has bound when it compiles
+     * the code at a position (see registerTopLevelClasses): one whose declaration ends before, that
+     * extends no class or one PHP had bound by then, of its own or of the file. None for any other.
+     *
+     * @return ?list<string> lowercase
+     */
+    private function boundClassMethods(Name $class, int $position): ?array
+    {
+        foreach ($this->topLevelClasses as $declaration) {
+            if ($declaration->getEndFilePos() < $position && $declaration->namespacedName?->toLowerString() === $class->toLowerString()) {
+                return $this->publicMethodsOf($declaration);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The public methods of a class at the top of the file, with those it inherits, none where PHP
+     * cannot bind it while compiling, its parent not bound before it.
+     *
+     * @return ?list<string> lowercase
+     */
+    private function publicMethodsOf(Class_|Interface_ $declaration): ?array
+    {
+        $inherited = $this->inheritedPublicMethods($declaration);
+
+        if ($inherited === null) {
+            return null;
+        }
+
+        foreach ($declaration->getMethods() as $method) {
+            if ($method->isPublic()) {
+                $inherited[] = $method->name->toLowerString();
+            }
+        }
+
+        return $inherited;
+    }
+
+    /**
+     * The public methods a class at the top of the file inherits from the class it extends, bound
+     * before it, of PHP or of the file. None where PHP has not bound it.
+     *
+     * @return ?list<string> lowercase
+     */
+    private function inheritedPublicMethods(Class_|Interface_ $declaration): ?array
+    {
+        $methods = [];
+
+        if (! $declaration instanceof Class_ || ! $declaration->extends instanceof Name) {
+            return $methods;
+        }
+
+        /** @var Name $parent NameResolver resolves every class it extends */
+        $parent = $declaration->extends->getAttribute('resolvedName');
+
+        return $this->boundClassMethods($parent, $declaration->getStartFilePos()) ?? $this->internalPublicMethods($parent->toString());
+    }
+
+    /**
+     * The public methods of a class, an interface or an enum of PHP itself, none for any other: one
+     * of the user the process has loaded is no class PHP knows as it compiles the file alone.
+     *
+     * @return ?list<string> lowercase
+     */
+    private function internalPublicMethods(string $class): ?array
+    {
+        if (! class_exists($class, false) && ! interface_exists($class, false)) {
+            return null;
+        }
+
+        $reflection = new ReflectionClass($class);
+
+        if (! $reflection->isInternal()) {
+            return null;
+        }
+
+        $methods = [];
+
+        foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+            $methods[] = strtolower($method->name);
+        }
+
+        return $methods;
     }
 
     /**

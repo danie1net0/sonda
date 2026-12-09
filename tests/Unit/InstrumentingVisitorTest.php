@@ -643,7 +643,7 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'a constructor' => ["\$a = new O(fn (\$v) =>\n        \$v);", [4]],
     'a function by a variable' => ["\$a = \$g(fn (\$v) =>\n        \$v);", [4]],
     'a function of the user' => ["\$a = userFunction(fn (\$v) =>\n        \$v);", [4]],
-    'a static method' => ["\$a = O::m(fn (\$v) =>\n        \$v);", []],
+    'a static method of a class PHP does not know while compiling' => ["\$a = O::m(fn (\$v) =>\n        \$v);", [4]],
     'a function of PHP, the value assigned' => ["\$a = array_filter(\$l, fn (\$v) =>\n        \$v);", []],
     'a function of PHP by a named argument' => ["\$a = array_filter(\$l, callback: fn (\$v) =>\n        \$v);", []],
     'a function of PHP, an argument after it on that line' => ["\$a = array_map(fn (\$v) =>\n        \$v, \$l);", [4]],
@@ -677,6 +677,119 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     'an arrow function that ends with a match, past the line PHP returns on' => ["\$a = array_map(static fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    }, \$l);", [6]],
     'an arrow function that ends with a match, to a method' => ["\$a = \$o->m(fn (\$v) => match (\$v) {\n        1 => 'one',\n        default => 'other',\n    });", [6]],
 ]);
+
+it('counts the line where an arrow function passed to a static method ends where PHP does not know the method while compiling', function (): void {
+    // php -p: `SEND_VAL`, which PCOV skips, to a public method of a class PHP bound before the call, of its own or at the top of the file,
+    // with those it inherits, and to a method declared above in the class PHP compiles, by its name or by `self::` where PHP knows the
+    // class; `SEND_VAL_EX`, which counts, to `static::`, to `self::` in a closure or a trait, and to any other method or class.
+    [, $probes] = instrumentCode(<<<'PHP'
+    <?php
+    class Base { public static function s($f) { return $f; } protected static function hidden($f) { return $f; } }
+    final class Known extends Base
+    {
+        public static function above($f) { return $f; }
+        private static function secret($f) { return $f; }
+        public function inside()
+        {
+            $a = self::above(fn ($v) =>
+                $v);
+            $b = self::secret(fn ($v) =>
+                $v);
+            $c = self::s(fn ($v) =>
+                $v);
+            $d = Known::above(fn ($v) =>
+                $v);
+            $e = static::above(fn ($v) =>
+                $v);
+            $g = function () {
+                $r = self::above(fn ($v) =>
+                    $v);
+            };
+            $h = Known::after(fn ($v) =>
+                $v);
+            $i = $v::above(fn ($v) =>
+                $v);
+            $j = Known::{'ab' . 'ove'}(fn ($v) =>
+                $v);
+            $k = Known::{$v}(fn ($v) =>
+                $v);
+        }
+        public static function after($f) { return $f; }
+    }
+    class Implementing implements Countable { public static function s($f) { return $f; } public function count(): int { return 0; } }
+    class Orphan extends LaterParent { }
+    class OrphanChild extends Orphan { }
+    trait T
+    {
+        public static function a($f) { return $f; }
+        public function b()
+        {
+            $x = self::a(fn ($v) =>
+                $v);
+            $y = T::a(fn ($v) =>
+                $v);
+        }
+    }
+    function f()
+    {
+        $a = Known::above(fn ($v) =>
+            $v);
+        $b = Known::s(fn ($v) =>
+            $v);
+        $c = Base::hidden(fn ($v) =>
+            $v);
+        $d = \Closure::fromCallable(fn ($v) =>
+            $v);
+        $e = Implementing::s(fn ($v) =>
+            $v);
+        $g = Orphan::s(fn ($v) =>
+            $v);
+        $h = Later::s(fn ($v) =>
+            $v);
+        $i = OrphanChild::s(fn ($v) =>
+            $v);
+        $j = \ArrayObject::STD_PROP_LIST(fn ($v) =>
+            $v);
+    }
+    class LaterParent { public static function s($f) { return $f; } }
+    final class Later { public static function s($f) { return $f; } }
+    PHP);
+
+    $endLines = [];
+
+    foreach ($probes as $probe) {
+        if ($probe->extraLines !== [] || ! isset($endLines[$probe->line])) {
+            $endLines[$probe->line] = $probe->extraLines;
+        }
+    }
+
+    $statementLines = array_intersect_key($endLines, array_flip([9, 11, 13, 15, 17, 20, 23, 25, 27, 29, 42, 44, 50, 52, 54, 56, 58, 60, 62, 64, 66]));
+    ksort($statementLines);
+
+    expect($statementLines)->toBe([
+        9 => [],
+        11 => [],
+        13 => [14],
+        15 => [],
+        17 => [18],
+        20 => [21],
+        23 => [24],
+        25 => [26],
+        27 => [],
+        29 => [30],
+        42 => [43],
+        44 => [],
+        50 => [],
+        52 => [],
+        54 => [55],
+        56 => [],
+        58 => [59],
+        60 => [61],
+        62 => [63],
+        64 => [65],
+        66 => [67],
+    ]);
+});
 
 it('gives a concatenation of literals the line of the token after it, where the parser folds it into a value', function (): void {
     // php -p: `QM_ASSIGN string("ab")` on the line of `)`, `CASE` there, `QM_ASSIGN string("xy")` and `BIND_STATIC` on the line of `:`.
