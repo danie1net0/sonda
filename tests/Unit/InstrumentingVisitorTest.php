@@ -32,7 +32,14 @@ function outputOfInstrumented(string $code): string
  */
 function probeFields(Probe $probe): array
 {
-    return [$probe->line, $probe->isBranch, $probe->functionName, $probe->lineStart, $probe->lineEnd];
+    $fields = [];
+    $fields[] = $probe->line;
+    $fields[] = $probe->isBranch;
+    $fields[] = $probe->functionName;
+    $fields[] = $probe->lineStart;
+    $fields[] = $probe->lineEnd;
+
+    return $fields;
 }
 
 /** A switch on `$x` whose first case is a condition, and its second a literal. */
