@@ -2604,7 +2604,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         foreach ($instrumentable as $index => $statement) {
             $isFirst = $index === 0;
             $id = $this->probe(new Probe(
-                $this->lineOf($statement),
+                $this->lineOf($statement, $instrumentable[$index + 1] ?? null),
                 $isOutcome && $isFirst,
                 $this->currentFunction(),
                 $isOutcome && $isFirst ? $statement->getStartLine() : 0,
@@ -3414,11 +3414,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * condition: the line of the keyword has no code when the condition is compiled past it, as a
      * unary operator or a cast is, on the line of its operand. Inline HTML spans lines that hold
      * only whitespace before its text, which it leaves out: the HTML counts on the line its text
-     * starts. In a view, HTML of blanks alone counts on none: the analysis copy leaves those blanks
-     * out, which print nothing a test could miss, such as the indent of a directive after `@break`.
-     * A statement PHP compiles to no code counts on none (see givesNoCode).
+     * starts, and HTML of blanks alone on its own line, but in a view (see blankLine). A statement
+     * PHP compiles to no code counts on none (see givesNoCode). The statement that follows, if any,
+     * is the next one of the same list.
      */
-    private function lineOf(Node $statement): ?int
+    private function lineOf(Node $statement, ?Node $next): ?int
     {
         if ($this->givesNoCode($statement)) {
             return null;
@@ -3433,12 +3433,37 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         if (trim($statement->value) === '') {
-            return $this->view ? null : $statement->getStartLine();
+            return $this->blankLine($statement, $next);
         }
 
         $blank = substr($statement->value, 0, strlen($statement->value) - strlen(ltrim($statement->value)));
 
         return $statement->getStartLine() + preg_match_all('/\r\n|\r|\n/', $blank);
+    }
+
+    /**
+     * The line of inline HTML of blanks alone. In a view it counts on none: the analysis copy leaves
+     * those blanks out, which print nothing a test could miss, such as the indent of a directive
+     * after `@break`. But where the statement after them starts on their line and gives no code
+     * there, PHP prints the blanks on that line (`ECHO` of the indent of `@if ($status\n=== 'a')`,
+     * its comparison on the next line): the line is that of the statement in the analysis copy,
+     * which nothing else runs.
+     */
+    private function blankLine(InlineHTML $blank, ?Node $next): ?int
+    {
+        $line = $blank->getStartLine();
+
+        if (! $this->view || $this->startsWithoutCodeOn($line, $next)) {
+            return $line;
+        }
+
+        return null;
+    }
+
+    /** Whether a statement starts on a line and gives no code there, its first past it or none. */
+    private function startsWithoutCodeOn(int $line, ?Node $statement): bool
+    {
+        return $statement instanceof Node && $statement->getStartLine() === $line && $this->lineOf($statement, null) !== $line;
     }
 
     /**

@@ -5250,6 +5250,20 @@ it('gives no line in a view to inline HTML of blanks alone, which its analysis c
     'in a file' => ['{main}', 5, 8],
 ]);
 
+it('counts in a view inline HTML of blanks alone on its line where the statement after it starts there and gives no code there, which PHP prints on that line', function (string $source, ?int $line): void {
+    [, $probes] = instrumentCode($source, mainScope: 'view');
+    // The blanks start the body of the first if: its outcome is the first branch probe.
+    $blank = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))[0];
+
+    expect($blank->lineStart)->toBeLessThan(3)
+        ->and($blank->line)->toBe($line);
+})->with([
+    'an if whose comparison is on the next line' => ["<?php if (\$user): ?>\n    <?php if (\$status\n        === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", 2],
+    'an if whose leading match gives no code' => ["<?php if (\$user): ?>\n    <?php if (match (\$n) {\n        0 => true,\n        default => false,\n    }): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", 2],
+    'an if whose condition gives code on its line' => ["<?php if (\$user): ?>\n    <?php if (\$status === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", null],
+    'an if that starts on the next line' => ["<?php if (\$user): ?>  \n<?php if (\$status\n        === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", null],
+]);
+
 it('prints the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
     [$code] = instrumentCode("\r\n<p>x</p><?php echo 1;\r\n");
 
