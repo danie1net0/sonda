@@ -3529,8 +3529,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof PropertyFetch => $this->propertyLine($expression),
             $expression instanceof StaticPropertyFetch => $this->staticPropertyLine($expression),
             $expression instanceof Isset_ => $this->compiledLine($expression->vars[0]),
+            $expression instanceof InterpolatedString => $this->interpolationLine($expression),
             default => $this->valueLine($expression),
         };
+    }
+
+    /**
+     * The line PHP compiles an interpolated string on first. Of two parts, it joins them after the
+     * second (`FAST_CONCAT`), on the line that part starts, where the first gives no code of its own,
+     * a literal or a plain variable (on the line of `$n` for `"WHERE\n id = $n"`). Otherwise, on the
+     * line it starts, where it compiles the first part, or starts to build the string of more than
+     * two (`ROPE_INIT`).
+     */
+    private function interpolationLine(InterpolatedString $string): int
+    {
+        $first = $string->parts[0];
+
+        if (count($string->parts) !== 2 || ($first instanceof Expr && ! $this->isCompiledVariable($first))) {
+            return $this->valueLine($string);
+        }
+
+        return $string->parts[1]->getStartLine();
     }
 
     /**
