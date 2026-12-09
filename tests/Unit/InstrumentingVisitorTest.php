@@ -6265,7 +6265,7 @@ it('counts the line of the condition of an if or an elseif that gives no code th
 });
 
 it('counts the jump over what follows an if whose condition gives no code on its line on the line PHP gives the condition, in every syntax of the body', function (string $code, array $lines): void {
-    // PCOV: `JMP` at the end of the body on the line of the subject of the match, or of the operand of the operator before it.
+    // PCOV: `JMP` at the end of the body on the line of the subject of the match, or of the operand of the operator before it, raw.
     $matches = [
         'M0' => "match (\$n) {\n    0 => true,\n    default => false,\n}",
         'M1' => "match (\$n) {\n    1 => true,\n    default => false,\n}",
@@ -6306,6 +6306,13 @@ it('counts the jump over what follows an if whose condition gives no code on its
     'the else taken' => ["if (M1) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10, 12]],
     'no else' => ["if (M0) {\n    \$l[] = 1;\n}", [2, 3, 5, 6, 8, 10]],
     'a condition with code on its line' => ["if (match (\$n + 0) {\n    0 => true,\n    default => false,\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 8, 12]],
+    'a concatenation of literals first, which PHP gives the line of the token after it' => ["if ('a'\n    . 'b' === match (\$n) {\n    0 => 'ab',\n    default => '',\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 7, 9, 13]],
+    'a heredoc first, which PHP gives the line of its text' => ["if (<<<EOT\n    ab\n    EOT === match (\$n) {\n    0 => 'ab',\n    default => '',\n}) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 7, 8, 10, 14]],
+    'a variable compared with a concatenation of literals, whose code PHP compiles past it' => ["if (\$l !== 'a'\n    . 'b') {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 10]],
+    'a variable compared on the next line' => ["if (\$n\n    === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 5, 6, 10]],
+    'an elseif whose variable is compared on the next line' => ["if (\$n > 1) {\n    \$l[] = 0;\n} elseif (\$n\n    === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 4, 6, 7, 8, 12]],
+    'isset() on the next line, which PHP gives the line of its variable' => ["if (isset(\n    \$l)) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
+    '@ on the next line, which PHP gives the line of its operand' => ["if (@\n    \$n === 0) {\n    \$l[] = 1;\n} else {\n    \$l[] = 2;\n}", [2, 3, 5, 6, 10]],
 ]);
 
 it('puts no probe on the jump over what follows a body that cannot run to its end, which PHP leaves out of its paths', function (string $body, bool $isProbed): void {
