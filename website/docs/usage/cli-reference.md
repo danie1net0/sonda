@@ -19,7 +19,7 @@ line and branch coverage of the `<source>` of `phpunit.xml`. Nothing is installe
 |---|---|
 | `--changed=<ref>` | measures only the `<source>` files changed since the merge-base with the reference (committed, modified and new) and fails if the changed lines or the touched methods have anything uncovered. See [Only what changed](only-what-changed.md) |
 | `--files=a,b` | measures only those files and fails if anything is left uncovered in them, whole |
-| `--affected` | with `--changed` or `--files`, runs only the tests that execute what changed, by the map Sonda keeps; without a map, or with a change it does not explain (config, routes, a new file), runs the whole suite. See [Only the affected tests](affected-tests.md) |
+| `--affected` | with `--changed` or `--files`, runs only the tests that execute what changed, by the map Sonda keeps; without a map, or with a change it does not explain (config, routes, a new file), runs the whole suite. It stands aside, saying why, with a coverage floor and when the runner gets the tests to run: paths, suites, a file of test files, `--all`, or groups in place of those of `<groups>`. See [Only the affected tests](affected-tests.md) |
 | `--map=<file>` | where to keep the test map of `--affected`, for the CI cache |
 | `--min-lines=<n>` | fails if the line coverage of the whole project is below n% (global floor, on top of the 100% of what changed). With a floor, Sonda instruments and measures the whole `<source>` even with `--changed` or `--files`, whose verdict keeps looking only at their files; the printed total is the project's |
 | `--min-branches=<n>` | the same for branches |
@@ -62,8 +62,9 @@ PHPUnit takes an abbreviation of its options (`--boot=x` for `--bootstrap=x`), w
 see: write `--bootstrap` and `--configuration` in full, or Sonda refuses the abbreviation. So it does
 with the abbreviation of an option whose value comes apart (`--filt Order` for `--filter Order`),
 whose value Sonda would take for a test path; inline (`--filt=Order`), it goes, unless it stands
-for an option whose value Sonda reads itself, `--testsuite`, `--exclude-testsuite`, `--test-suffix`
-or `--test-files-file` (`--testsu=Unit`), which Sonda refuses inline too. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
+for an option whose value Sonda reads itself, `--testsuite`, `--exclude-testsuite`, `--test-suffix`,
+`--test-files-file`, `--group` or `--exclude-group` (`--testsu=Unit`), which Sonda refuses inline
+too, as it refuses `--al` for `--all`, which it reads as well. Several paths (`sonda test tests/Unit tests/Feature/Actions`) run in
 parallel just the same: ParaTest only takes one on the command line, so Sonda puts them in a
 `phpunit.xml` generated next to the project's (`.sonda-<8 hex digits>.phpunit.xml`), deleted at the
 end. Beside `--test-files-file`, whose files would take the place of that suite, the paths go to the

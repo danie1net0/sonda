@@ -293,6 +293,20 @@ it('reads the memory_limit the tests get, and none without it', function (): voi
         ->and(TestConfiguration::load($unlimited)->memoryLimit)->toBeNull();
 });
 
+it('tells whether the configuration chooses the groups PHPUnit runs with no arguments', function (string $groups, bool $choosesGroups): void {
+    $directory = configurationProject('src/Money.php');
+    $path = writeConfiguration($directory, "<phpunit>{$groups}<source><include><directory>src</directory></include></source></phpunit>");
+
+    expect(TestConfiguration::load($path)->choosesGroups)->toBe($choosesGroups);
+})->with([
+    'groups included' => ['<groups><include><group>fast</group></include></groups>', true],
+    'groups left out' => ['<groups><exclude><group>slow</group></exclude></groups>', true],
+    'both' => ['<groups><include><group>fast</group></include><exclude><group>slow</group></exclude></groups>', true],
+    'no groups' => ['', false],
+    'empty lists of groups' => ['<groups><include/><exclude/></groups>', false],
+    'groups of a suite directory' => ['<testsuites><testsuite name="Unit"><directory groups="slow">tests</directory></testsuite></testsuites>', false],
+]);
+
 it('fails without source directories or existing source files', function (string $include): void {
     $directory = TemporaryDirectory::create();
     $path = writeConfiguration($directory, "<phpunit><source>{$include}</source></phpunit>");

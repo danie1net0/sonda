@@ -139,8 +139,8 @@ function runnerValueOptions(): Generator
     // Check the contract against every installed PHPUnit version in CI, so new options cannot
     // silently become paths. Production code does not depend on PHPUnit's internal constants.
     foreach (new ReflectionClass(Builder::class)->getConstant('LONG_OPTIONS') as $option) {
-        // TestOptions takes --bootstrap off the arguments of the runner before they come here; a file of test files has its own test.
-        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || in_array($option, ['bootstrap=', 'configuration=', 'testsuite=', 'exclude-testsuite=', 'test-files-file='], true)) {
+        // TestOptions takes --bootstrap off the arguments of the runner before they come here; a file of test files and the groups have their own tests.
+        if (! str_ends_with($option, '=') || str_ends_with($option, '==') || in_array($option, ['bootstrap=', 'configuration=', 'testsuite=', 'exclude-testsuite=', 'test-files-file=', 'group=', 'exclude-group='], true)) {
             continue;
         }
 
@@ -205,14 +205,16 @@ it('keeps an abbreviation whose value is inline, which goes with it whatever the
 
 it('refuses an abbreviation of an option whose value Sonda reads, inline too, which the runner expands and Sonda would miss', function (string $abbreviation, string $expansions): void {
     expect(fn (): TestSelection => TestSelection::of(['--no-progress', $abbreviation . '=Unit', 'tests/Unit']))
-        ->toThrow(InvalidArgumentException::class, "The option {$abbreviation} may stand for {$expansions}, whose value Sonda reads before the runner does: write the option in full.");
+        ->toThrow(InvalidArgumentException::class, "The option {$abbreviation} may stand for {$expansions}, which Sonda reads before the runner does: write the option in full.");
 })->with([
     ['--testsu', '--testsuite'],
     ['--exclude-t', '--exclude-testsuite'],
     ['--test-suf', '--test-suffix'],
     ['--test-files', '--test-files-file'],
     ['--test', '--testsuite or --test-suffix or --test-files-file'],
-    ['--exclude-', '--exclude-testsuite'],
+    ['--exclude-', '--exclude-testsuite or --exclude-group'],
+    ['--gro', '--group'],
+    ['--exclude-g', '--exclude-group'],
 ]);
 
 it('tells whether the runner gets a file of the test files to run, which choose the tests as paths do', function (array $arguments, bool $listsTestFiles): void {
@@ -228,14 +230,43 @@ it('tells whether the runner gets a file of the test files to run, which choose 
 
 it('keeps an inline option that is no abbreviation of one whose value Sonda reads', function (string $argument): void {
     expect(TestSelection::of([$argument, 'tests/Unit']))->toEqual(new TestSelection([$argument], ['tests/Unit']));
-})->with(['--test-suffix=Spec.php', '--testsuites=Unit', '--exclude-group=slow', '--=Unit', '-=Unit']);
+})->with(['--test-suffix=Spec.php', '--testsuites=Unit', '--groups=slow', '--=Unit', '-=Unit']);
+
+it('tells whether the runner gets groups to run or to leave out, which take the place of those of the configuration', function (array $arguments, bool $choosesGroups): void {
+    expect(TestSelection::of([...$arguments, 'tests/Unit']))->toEqual(new TestSelection($arguments, ['tests/Unit'], choosesGroups: $choosesGroups));
+})->with([
+    'a group, apart' => [['--group', 'slow'], true],
+    'a group, inline' => [['--group=slow'], true],
+    'a group left out, apart' => [['--exclude-group', 'slow'], true],
+    'a group left out, inline' => [['--exclude-group=slow'], true],
+    'before other options' => [['--group=slow', '--no-progress', '--test-suffix=Spec.php'], true],
+    'none' => [['--filter', 'slow'], false],
+    'as the value of another option' => [['--filter', '--group'], false],
+    'options that begin like them' => [['--groups=slow', '--exclude-groups=slow'], false],
+]);
+
+it('tells whether the runner runs the tests the configuration leaves out (--all)', function (array $arguments, bool $runsAll): void {
+    expect(TestSelection::of([...$arguments, 'tests/Unit']))->toEqual(new TestSelection($arguments, ['tests/Unit'], runsAll: $runsAll));
+})->with([
+    'alone' => [['--all'], true],
+    'before other options' => [['--all', '--no-progress'], true],
+    'none' => [['--no-progress'], false],
+    'as the value of another option' => [['--filter', '--all'], false],
+    'an option that begins like it' => [['--allow'], false],
+]);
+
+it('refuses an abbreviation of --all, which the runner expands and Sonda would miss', function (): void {
+    expect(fn (): TestSelection => TestSelection::of(['--no-progress', '--al', 'tests/Unit']))
+        ->toThrow(InvalidArgumentException::class, 'The option --al may stand for --all, which Sonda reads before the runner does: write the option in full.');
+});
 
 /** @return Generator<string, array{string}> */
 function runnerFlags(): Generator
 {
     // Every flag of the installed PHPUnit, some spelled like an abbreviation of an option with a value (--testdox, --list-tests).
     foreach (new ReflectionClass(Builder::class)->getConstant('LONG_OPTIONS') as $option) {
-        if (! str_ends_with($option, '=')) {
+        // --all has its own test.
+        if (! str_ends_with($option, '=') && $option !== 'all') {
             yield $option => ['--' . $option];
         }
     }

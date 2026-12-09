@@ -116,7 +116,7 @@ Os motivos:
 | `<path> was deleted` | foi apagado um arquivo que não é teste, um do `<source>` entre eles, porque algum teste pode tê-lo lido, ou um arquivo de teste que o mapa não conhece, nem rodado nem como dependência |
 | `<path> changed, declares no test the runner can run, and no known test file depends on it` | mudou um arquivo de teste que só tem uma classe abstrata, um trait, uma interface ou um enum, e o mapa não conhece arquivo de teste que o estenda, o use ou tire dados dele: uma classe base nova, por exemplo, que o mapa ainda não viu |
 
-Quatro outros casos deixam o `--affected` de lado sem consultar o mapa:
+Seis outros casos deixam o `--affected` de lado sem consultar o mapa:
 
 - Com piso de cobertura (`--min-lines`, `--min-branches`), a suíte inteira roda de qualquer jeito:
   `--affected ignored: with a coverage floor, the whole suite runs.`
@@ -128,6 +128,16 @@ Quatro outros casos deixam o `--affected` de lado sem consultar o mapa:
 - Com um arquivo que lista os arquivos de teste a rodar dado ao PHPUnit 13 (`--test-files-file`),
   que os rodaria ao lado dos que o `--affected` lhe passa:
   `--affected ignored: the tests to run were given in a file (--test-files-file).`
+- Com `--all` dado ao PHPUnit 12.5 ou mais novo, que deixa de lado os `<groups>` e o
+  `defaultTestSuite` da configuração e assim roda testes que o mapa nunca viu:
+  `--affected ignored: --all sets aside the groups and the default suite of the configuration, whose tests alone the map knows.`
+- Com grupos dados ao runner (`--group`, `--exclude-group`) quando a configuração escolhe os seus
+  (`<groups>`): o PHPUnit os põe no lugar dos da configuração, então, entre os arquivos de teste que
+  o `--affected` lhe passa, rodaria testes que o mapa nunca viu e deixaria de fora os da mudança,
+  aprovando uma rodada que falha sem o `--affected`:
+  `--affected ignored: the groups to run were given, in place of those of the configuration, whose tests alone the map knows.`
+  Sem `<groups>`, a rodada que ensinou o mapa rodou todos os grupos, e um grupo dado só estreita os
+  testes afetados, como o `--filter` faz.
 
 Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
 inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cada rodada que

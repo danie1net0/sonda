@@ -61,14 +61,28 @@ final readonly class TestSelection
     private const string TEST_FILES_FILE = '--test-files-file';
 
     /**
-     * Options whose value Sonda reads itself: the suite filters and `--test-files-file`, which make
-     * `--affected` stand aside, and `--test-suffix`, which the configuration generated for several
-     * paths takes. PHPUnit and Pest expand an abbreviation of them inline too (`--testsu=Unit`),
-     * which Sonda would miss.
+     * The options that choose the groups to run and to leave out: they take the place of those of
+     * the configuration, whose `<groups>` the run with no arguments applies.
      *
      * @var list<string>
      */
-    private const array READ_BY_SONDA = [...self::SUITE_FILTERS, '--test-suffix', self::TEST_FILES_FILE];
+    private const array GROUP_FILTERS = ['--group', '--exclude-group'];
+
+    /**
+     * The flag of PHPUnit 12.5 that runs the tests the configuration leaves out: it sets aside its
+     * `<groups>` and its `defaultTestSuite`.
+     */
+    private const string ALL = '--all';
+
+    /**
+     * Options Sonda reads itself: the suite filters, `--test-files-file`, the group filters and
+     * `--all`, which make `--affected` stand aside, and `--test-suffix`, which the configuration
+     * generated for several paths takes. PHPUnit and Pest expand an abbreviation of them, the value
+     * inline too (`--testsu=Unit`), which Sonda would miss.
+     *
+     * @var list<string>
+     */
+    private const array READ_BY_SONDA = [...self::SUITE_FILTERS, '--test-suffix', self::TEST_FILES_FILE, ...self::GROUP_FILTERS, self::ALL];
 
     /**
      * The suffixes of the test files PHPUnit looks for in a directory of its command line when
@@ -85,9 +99,18 @@ final readonly class TestSelection
      * @param list<string> $suites         the suite filters with their values, as given, which choose the tests to run as paths do
      * @param bool         $listsTestFiles whether the options name a file of test files to run (`--test-files-file`), which
      *                                     choose the tests as paths do
+     * @param bool         $choosesGroups  whether the options name groups to run or to leave out (`--group`, `--exclude-group`)
+     * @param bool         $runsAll        whether the options ask for the tests the configuration leaves out (`--all`)
      */
-    public function __construct(public array $options, public array $paths, public ?string $configuration = null, public array $suites = [], public bool $listsTestFiles = false)
-    {
+    public function __construct(
+        public array $options,
+        public array $paths,
+        public ?string $configuration = null,
+        public array $suites = [],
+        public bool $listsTestFiles = false,
+        public bool $choosesGroups = false,
+        public bool $runsAll = false,
+    ) {
     }
 
     /** @param list<string> $runnerArguments */
@@ -98,6 +121,8 @@ final readonly class TestSelection
         $configuration = null;
         $suites = [];
         $listsTestFiles = false;
+        $choosesGroups = false;
+        $runsAll = false;
         $count = count($runnerArguments);
 
         for ($index = 0; $index < $count; $index++) {
@@ -138,10 +163,12 @@ final readonly class TestSelection
                 continue;
             }
 
-            self::refuseInlineAbbreviation($argument);
             self::refuseAbbreviation($argument);
+            self::refuseAbbreviationReadBySonda($argument);
             $options[] = $argument;
-            $listsTestFiles = $listsTestFiles || $argument === self::TEST_FILES_FILE || str_starts_with($argument, self::TEST_FILES_FILE . '=');
+            $listsTestFiles = $listsTestFiles || self::names($argument, self::TEST_FILES_FILE);
+            $choosesGroups = $choosesGroups || array_any(self::GROUP_FILTERS, static fn (string $filter): bool => self::names($argument, $filter));
+            $runsAll = $runsAll || $argument === self::ALL;
 
             if ($next !== null && self::takesValue($argument, $next, $pest, $parallel)) {
                 $options[] = $next;
@@ -149,7 +176,7 @@ final readonly class TestSelection
             }
         }
 
-        return new self($options, $paths, $configuration, $suites, $listsTestFiles);
+        return new self($options, $paths, $configuration, $suites, $listsTestFiles, $choosesGroups, $runsAll);
     }
 
     /**
@@ -198,6 +225,12 @@ final readonly class TestSelection
         return null;
     }
 
+    /** Whether the argument is the option given, its value apart or inline, as `--group slow` or `--group=slow`. */
+    private static function names(string $argument, string $option): bool
+    {
+        return $argument === $option || str_starts_with($argument, $option . '=');
+    }
+
     /** Whether the argument is a suite filter with its value inline, as `--testsuite=Unit`. */
     private static function isInlineSuiteFilter(string $argument): bool
     {
@@ -208,7 +241,7 @@ final readonly class TestSelection
      * An abbreviation of a long option whose value comes apart, as `--filt Short`, stops the command:
      * PHPUnit and Pest expand it, and would read the next argument as its value, which Sonda would
      * take for a test path. ParaTest expands none. Inline, as `--filt=Short`, the value goes with
-     * the option whatever it stands for (see refuseInlineAbbreviation()).
+     * the option whatever it stands for (see refuseAbbreviationReadBySonda()).
      */
     private static function refuseAbbreviation(string $argument): void
     {
@@ -226,24 +259,25 @@ final readonly class TestSelection
     }
 
     /**
-     * An abbreviation of an option whose value Sonda reads, with its value inline, as `--testsu=Unit`,
+     * An abbreviation of an option Sonda reads, as `--al` or `--testsu=Unit` with its value inline,
      * stops the command: PHPUnit and Pest expand it, and Sonda would miss the option, running other
-     * tests than those it asks for. An empty name, as in `--=Unit`, abbreviates nothing.
+     * tests than those it asks for. An empty name, as in `--=Unit`, abbreviates nothing. Apart, the
+     * abbreviation of an option with a value has already stopped it (see refuseAbbreviation()).
      */
-    private static function refuseInlineAbbreviation(string $argument): void
+    private static function refuseAbbreviationReadBySonda(string $argument): void
     {
-        if (preg_match('/^(--[^=]+)=/', $argument, $parts) !== 1) {
+        if (preg_match('/^--[^=]+/', $argument, $match) !== 1) {
             return;
         }
 
-        $option = $parts[1];
+        $option = $match[0];
         $expansions = array_filter(self::READ_BY_SONDA, static fn (string $full): bool => $full !== $option && str_starts_with($full, $option));
 
         if ($expansions === []) {
             return;
         }
 
-        throw new InvalidArgumentException("The option {$option} may stand for " . implode(' or ', $expansions) . ', whose value Sonda reads before the runner does: write the option in full.');
+        throw new InvalidArgumentException("The option {$option} may stand for " . implode(' or ', $expansions) . ', which Sonda reads before the runner does: write the option in full.');
     }
 
     /** @return array{non-empty-string, int} */

@@ -33,6 +33,7 @@ final readonly class TestConfiguration
      * @param list<string>   $files             the files the coverage is about, those PHPUnit measures, as sorted real paths
      * @param list<TestPath> $defaultTestPaths  the directories and files of the suites PHPUnit runs with no arguments, those `defaultTestSuite` names, or all
      * @param list<TestPath> $archTestPaths     those of them the configuration puts in the group `arch` (`groups="arch"`), whose tests inspect the code instead of running it
+     * @param bool           $choosesGroups     whether `<groups>` names groups to run or to leave out, which PHPUnit applies with no arguments
      */
     public function __construct(
         public string $path,
@@ -44,6 +45,7 @@ final readonly class TestConfiguration
         public array $files = [],
         public array $defaultTestPaths = [],
         public array $archTestPaths = [],
+        public bool $choosesGroups = false,
     ) {
     }
 
@@ -98,6 +100,7 @@ final readonly class TestConfiguration
             self::coverageFiles($included, $includedFiles, $excluded, $excludedFiles),
             self::testPaths($xml, $base, self::defaultSuites($xml)),
             self::testPaths($xml, $base, self::defaultSuites($xml), 'arch'),
+            isset($xml->groups->include->group) || isset($xml->groups->exclude->group),
         );
     }
 

@@ -723,8 +723,9 @@ final readonly class TestCommand
 
     /**
      * The test files `--affected` runs, or null when the map sends the whole suite, or the tests the
-     * runner runs with its arguments. With a coverage floor, or test paths, suites or a file of test
-     * files given to the runner, `--affected` stands aside (none).
+     * runner runs with its arguments. With a coverage floor, or test paths, suites, a file of test
+     * files, `--all` or groups in place of those of the configuration given to the runner,
+     * `--affected` stands aside (none).
      *
      * @param resource $output
      *
@@ -732,7 +733,7 @@ final readonly class TestCommand
      */
     private function affectedTests(TestOptions $options, TestConfiguration $configuration, SourceSelection $selection, string $mapPath, string $projectRoot, $output): ?array
     {
-        if ($this->affectedStandsAside($options, $projectRoot, $output)) {
+        if ($this->affectedStandsAside($options, $configuration, $projectRoot, $output)) {
             return [];
         }
 
@@ -761,11 +762,15 @@ final readonly class TestCommand
      * suites, or by a file that lists them. Beside the test files `--affected` would hand it, the
      * runner would pass over the suites asked for (`--testsuite`, `--exclude-testsuite`), and run
      * tests of the whole suite in place of theirs; it would run them beside those of the file
-     * (`--test-files-file`).
+     * (`--test-files-file`). The map knows only the tests the run with no arguments runs: `--all`
+     * runs those the configuration leaves out, and groups given (`--group`, `--exclude-group`) take
+     * the place of those of `<groups>`, so the runner would run, among the files `--affected` hands
+     * it, tests the map has never seen, and leave out those of the changes. Without `<groups>`,
+     * groups given only narrow the tests the map knows, as a filter does.
      *
      * @param resource $output
      */
-    private function affectedStandsAside(TestOptions $options, string $projectRoot, $output): bool
+    private function affectedStandsAside(TestOptions $options, TestConfiguration $configuration, string $projectRoot, $output): bool
     {
         if ($options->hasFloor()) {
             fwrite($output, "--affected ignored: with a coverage floor, the whole suite runs.\n");
@@ -789,6 +794,18 @@ final readonly class TestCommand
 
         if ($selection->listsTestFiles) {
             fwrite($output, "--affected ignored: the tests to run were given in a file (--test-files-file).\n");
+
+            return true;
+        }
+
+        if ($selection->runsAll) {
+            fwrite($output, "--affected ignored: --all sets aside the groups and the default suite of the configuration, whose tests alone the map knows.\n");
+
+            return true;
+        }
+
+        if ($selection->choosesGroups && $configuration->choosesGroups) {
+            fwrite($output, "--affected ignored: the groups to run were given, in place of those of the configuration, whose tests alone the map knows.\n");
 
             return true;
         }
