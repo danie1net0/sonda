@@ -80,6 +80,11 @@ The limits found so far; an issue is welcome for any other.
   the arrow function would leave out. Inside the closure that variable is null: reading it gives no
   `Undefined variable` warning when the closure is called, and `get_defined_vars()` and `compact()`
   in the expression list it. No rewrite keeps the returned reference and leaves the variable out.
+- **Ticks.** Under `declare(ticks=1)`, PHP calls the tick functions after each statement it runs,
+  and the probes Sonda writes into the code are statements too: in an instrumented file a tick
+  function runs more often than without Sonda (7 times instead of 3 in a short script). Code whose
+  result depends on how many ticks there are, such as a counter of ticks, gives another result under
+  Sonda.
 - **A case that PHP folds by what only the run knows.** PHP computes, while compiling, a `case`
   or a match condition made of constants and compares it on the line of the `switch` or the
   `match`: the line of the case has no code then. Sonda reads the file alone and folds the same,

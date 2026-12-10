@@ -81,6 +81,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   function deixaria de fora. Dentro da closure essa variável vale null: lê-la não dá o aviso
   `Undefined variable` quando a closure é chamada, e o `get_defined_vars()` e o `compact()` da
   expressão a listam. Nenhuma reescrita mantém a referência devolvida e deixa a variável de fora.
+- **Ticks.** Com `declare(ticks=1)`, o PHP chama as funções de tick depois de cada instrução que
+  roda, e as sondas que o Sonda escreve no código também são instruções: num arquivo instrumentado
+  uma função de tick roda mais vezes do que sem o Sonda (7 vezes em vez de 3 num script curto).
+  Código cujo resultado depende de quantos ticks há, como um contador de ticks, dá outro resultado
+  sob o Sonda.
 - **Um case que o PHP dobra pelo que só a execução sabe.** O PHP calcula, ao compilar, uma
   condição de `case` ou de match feita de constantes e a compara na linha do `switch` ou do
   `match`: a linha do case fica sem código. O Sonda lê o arquivo sozinho e dobra o mesmo, mas não
