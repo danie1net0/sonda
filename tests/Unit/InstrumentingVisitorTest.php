@@ -173,17 +173,67 @@ it('prints the newline the closing tag of the probe eats before inline HTML, so 
         ->and($plain)->toBe(expected("<?php {p0} ?><p>x</p>\n<?php {p1}echo 1;\n"));
 });
 
-it('counts inline HTML on the line its text starts, as php-code-coverage does', function (string $code, array $lines): void {
+it('counts inline HTML on the line its text starts where code follows on its last line, which php-code-coverage shows its lines with', function (string $code, array $lines): void {
     [, $probes] = instrumentCode($code);
 
     expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
 })->with([
     'a newline first' => ["\n<p>x</p>\n<?php echo 1;\n", [2, 3]],
-    'blank lines first' => ["\n\n  \n<p>x</p>\n", [4]],
-    'a Windows newline first' => ["\r\n<p>x</p>\r\n", [2]],
-    'after a closing tag' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n", [1, 3]],
+    'a newline first, at the end of a file that does not end in one' => ["\n<p>x</p>", [2]],
     'whitespace only' => ["\n \n<?php echo 1;\n", [1, 3]],
     'text first' => ["<p>x</p>\n", [1]],
+    'text first, alone on the one line of the file' => ['<p>x</p>', [1]],
+]);
+
+it('counts inline HTML that starts with a newline on the line PHP prints it where no code follows on its last line: php-code-coverage leaves that line out and shows the HTML with no code', function (string $code, array $lines): void {
+    // PCOV: `ECHO` on line 2, which holds no text, and nothing on the `<?php }` of line 4: no line of the HTML.
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'blank lines first' => ["\n\n  \n<p>x</p>\n", [1]],
+    'a Windows newline first' => ["\r\n<p>x</p>\r\n", [1]],
+    'after a closing tag, at the end of the file' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n", [1, 2]],
+    'at the end of a body, before the brace' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }\n", [1, 1, 2]],
+    'before a statement on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php\necho 2;\n", [1, 2, 5]],
+    'at the end of a function that returns on a later line' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php\n}\n", [2]],
+    'before a catch on the line of the finally' => ["<?php try { ?>\n\n<p>x</p>\n<?php } catch (Exception \$e) { echo 2; } finally { echo 1; }\n", [1, 2, 4, 4, 4]],
+    'before a finally on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php }\nfinally { echo 1; }\n", [1, 2, 5]],
+    'at the end of a body, at the end of a file whose last line holds blanks alone' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }\n  ", [1, 1, 2]],
+]);
+
+it('counts inline HTML that starts with a newline on the line its text starts where code follows on its last line, which php-code-coverage shows the HTML with', function (string $code, array $lines): void {
+    // PCOV: `ECHO` on line 2, and the code of line 4, which php-code-coverage shows with line 3.
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'before a statement that gives code there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 2;\n", [1, 3, 4]],
+    'at the end of a function, which returns there' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php }\n", [3]],
+    'before a finally PHP calls there' => ["<?php try { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 3, 4]],
+    'at the end of a file that does not end in a newline, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }", [1, 1, 3]],
+]);
+
+it('counts inline HTML that starts with a newline in a view as in a file: on the line its text starts only where code follows on its last line', function (string $code, array $lines): void {
+    [, $probes] = instrumentCode($code, mainScope: 'view');
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'at the end of the body of an @if' => ["<?php if (\$n === 0): ?>\n\n  a\n<?php elseif (\$n === 1): ?>\n  x\n<?php endif; ?>\n", [1, 2, 4, 5]],
+    'before a statement that gives code there' => ["<?php if (\$n === 0): ?>\n\n  a\n<?php echo 1; endif; ?>\n", [1, 3, 4]],
+]);
+
+it('counts inline HTML right after an echo in a view past the newline Blade writes twice there, which the template has not, as the template written in PHP does', function (string $mainScope, string $code, array $lines): void {
+    [, $probes] = instrumentCode($code, mainScope: $mainScope);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'its text past that newline' => ['view', "<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [1, 2, 4]],
+    'a blank line of the template past that newline' => ['view', "<?php echo e(\$a); ?>\n\n\nx\n", [1, 3]],
+    'a Windows newline' => ['view', "<?php echo e(\$a); ?>\r\n\r\nx\r\n", [1, 3]],
+    'its text on the line of the echo' => ['view', "<?php echo e(\$a); ?> x\n", [1, 1]],
+    'after another statement' => ['view', "<?php \$a = 1; ?>\n\nx\n", [1, 2]],
+    'in a file, where PHP prints the newline as it is' => ['{main}', "<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [1, 2, 3]],
 ]);
 
 it('probes __halt_compiler, which the file returns on, and stops there', function (): void {

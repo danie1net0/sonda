@@ -20,7 +20,7 @@ use PhpParser\Node\Expr\Cast\Void_;
 use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
-use function class_exists, dirname, implode, in_array, preg_match, str_starts_with, substr, trim;
+use function class_exists, dirname, implode, in_array, preg_match, str_replace, str_starts_with, substr, trim;
 
 /**
  * Walks the AST and records the edits (probe insertions) and the probe metadata of a file.
@@ -186,6 +186,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<int, int> file positions where an expression interpolated in a string starts */
     private array $interpolationStarts = [];
 
+    /** @var array<int, int> lines of a `finally` PHP calls from the end of the body before it, each keyed by itself (see enterTry) */
+    private array $finallyCallLines = [];
+
+    /** @var SplObjectStorage<Node, Node> the statements right after an echo in their list (see markEchoed); each holds itself */
+    private SplObjectStorage $echoedStatements;
+
     /** Where the data after `__halt_compiler();` starts in the original file; null without one. */
     private ?int $haltOffset = null;
 
@@ -213,6 +219,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingFunctionProbedLines = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
         $this->hookProperties = new SplObjectStorage();
+        $this->echoedStatements = new SplObjectStorage();
         $this->rootEntries = new SplObjectStorage();
         $this->unreachableStatements = new SplObjectStorage();
         $this->enclosingUnreachableCode = new SplObjectStorage();
@@ -290,7 +297,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof For_ => $this->body($node, $node->stmts),
             $node instanceof Switch_ => $this->enterSwitch($node),
             $node instanceof Case_ => $this->enterCase($node),
-            $node instanceof TryCatch,
+            $node instanceof TryCatch => $this->enterTry($node),
             $node instanceof Block => $this->statementList($node->stmts, false),
             $node instanceof Finally_ => $this->statementList($node->stmts, true),
             $node instanceof Catch_ => $this->enterCatch($node),
@@ -456,6 +463,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             }
 
             $isReached = $isReached && $this->goesOn($statement);
+        }
+    }
+
+    /**
+     * Marks the statements of a list that come right after an echo: in a view, Blade writes the
+     * newline after `{{ }}` twice, one for the closing tag to eat, and inline HTML there starts
+     * with a newline the template has not (see printLine).
+     *
+     * @param array<Node> $statements
+     */
+    private function markEchoed(array $statements): void
+    {
+        $previous = null;
+
+        foreach ($statements as $statement) {
+            if ($previous instanceof Echo_) {
+                $this->echoedStatements[$statement] = $statement;
+            }
+
+            $previous = $statement;
         }
     }
 
@@ -1610,6 +1637,32 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->statementList($node->stmts, true);
+    }
+
+    /**
+     * PHP calls the `finally` of a try from the end of the body before it, on the line of the
+     * keyword (`FAST_CALL`), which php-code-coverage shows with the lines of that body ending there,
+     * unless a catch starts on it, whose line it shows apart (see codeFollowsOn).
+     */
+    private function enterTry(TryCatch $node): void
+    {
+        $this->markFinallyCall($node);
+        $this->statementList($node->stmts, false);
+    }
+
+    private function markFinallyCall(TryCatch $node): void
+    {
+        if (! $node->finally instanceof Finally_) {
+            return;
+        }
+
+        $line = $node->finally->getStartLine();
+
+        if (array_any($node->catches, static fn (Catch_ $catch): bool => $catch->getStartLine() === $line)) {
+            return;
+        }
+
+        $this->finallyCallLines[$line] = $line;
     }
 
     private function enterCatch(Catch_ $node): void
@@ -2978,6 +3031,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lastLine = $last->getEndLine() - ($last instanceof InlineHTML && str_ends_with($last->value, "\n") ? 1 : 0);
         $instrumentable = $this->instrumentable($statements);
         $this->markUnreachable($statements);
+        $this->markEchoed($statements);
 
         if ($instrumentable === []) {
             return;
@@ -3899,9 +3953,75 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $this->blankLine($statement, $next);
         }
 
-        $blank = substr($statement->value, 0, strlen($statement->value) - strlen(ltrim($statement->value)));
+        return $this->htmlLine($statement, $next);
+    }
 
-        return $statement->getStartLine() + preg_match_all('/\r\n|\r|\n/', $blank);
+    /**
+     * The line of inline HTML that holds more than blanks. PHP prints it on the line it starts on,
+     * which php-code-coverage leaves out where it holds blanks alone, before a newline the text
+     * starts past: it shows the lines of the HTML with the code PHP compiles on the line the HTML
+     * ends on, if any (see codeFollowsOn), and none without. There, the HTML counts on the line its
+     * text starts, which keeps the hit of the HTML where the analysis copy of a view ends it before
+     * that line; elsewhere on the line PHP prints it.
+     */
+    private function htmlLine(InlineHTML $html, ?Node $next): int
+    {
+        if (! $this->codeFollowsOn($html->getEndLine(), $next)) {
+            return $this->printLine($html);
+        }
+
+        $blank = substr($html->value, 0, strlen($html->value) - strlen(ltrim($html->value)));
+
+        return $html->getStartLine() + preg_match_all('/\r\n|\r|\n/', $blank);
+    }
+
+    /**
+     * The line PHP prints inline HTML on, the one it starts on. In a view, the newline Blade writes
+     * twice after `{{ }}` (see markEchoed) is no line of the template: past it, the HTML starts on
+     * the next line, as the same template written in PHP does.
+     */
+    private function printLine(InlineHTML $html): int
+    {
+        $line = $html->getStartLine();
+
+        if (! $this->view || ! isset($this->echoedStatements[$html]) || preg_match('/^\r?\n/', $html->value) !== 1) {
+            return $line;
+        }
+
+        return $line + 1;
+    }
+
+    /**
+     * Whether PHP compiles code on the line a statement ends on, past it, that php-code-coverage
+     * shows with it: that of the statement that follows in its list, if it gives code there, or at
+     * the end of the list, where the function or the file returns (see returnsOn), or where PHP
+     * calls a `finally` (see enterTry).
+     */
+    private function codeFollowsOn(int $line, ?Node $next): bool
+    {
+        if ($next instanceof Node) {
+            return $this->lineOf($next, null) === $line;
+        }
+
+        return $this->returnsOn($line) || isset($this->finallyCallLines[$line]);
+    }
+
+    /**
+     * Whether PHP returns on a line from the code it is in: on that of the closing brace of the
+     * function, or on the last line of the file, which php-code-coverage counts only where it holds
+     * more than blanks (`RETURN 1` of a file that does not end in a newline).
+     */
+    private function returnsOn(int $line): bool
+    {
+        $function = $this->scope['node'];
+
+        if ($function instanceof FunctionLike) {
+            return $function->getEndLine() === $line;
+        }
+
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $this->code));
+
+        return count($lines) === $line && trim(end($lines)) !== '';
     }
 
     /**
