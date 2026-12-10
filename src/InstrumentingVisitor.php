@@ -103,6 +103,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<string, ?list<string>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
     private array $boundClasses = [];
 
+    /** @var array<string, Function_> the functions at the top of the file, by lowercase name: PHP binds each as it starts to compile it */
+    private array $topLevelFunctions = [];
+
     /** @var array<string, array<string, mixed>> the classes declared so far that PHP binds while compiling the file, by lowercase name, with their constants so */
     private array $fileClasses = [];
 
@@ -231,7 +234,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->fileStatements = $statements;
-        $this->registerTopLevelClasses($statements);
+        $this->registerTopLevelDeclarations($statements);
         $this->statementList($statements, false);
     }
 
@@ -434,7 +437,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->namespace = $node->name instanceof Name ? $node->name->toString() . '\\' : '';
 
-        $this->registerTopLevelClasses($node->stmts);
+        $this->registerTopLevelDeclarations($node->stmts);
         $this->statementList($node->stmts, false);
     }
 
@@ -473,15 +476,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * PHP binds while compiling the file a class declared at its top, or at the top of a namespace,
      * through the braces of a block there, which it compiles as the top too, that implements no
      * interface and uses no trait, and an interface that extends none: their constants fold in the
-     * code after them. Not an enum, nor a trait.
+     * code after them. Not an enum, nor a trait. And a function declared there, which PHP binds as it
+     * starts to compile it: the code after that knows it (see knownParameters).
      *
      * @param array<Node> $statements
      */
-    private function registerTopLevelClasses(array $statements): void
+    private function registerTopLevelDeclarations(array $statements): void
     {
         foreach ($statements as $statement) {
             if ($statement instanceof Block) {
-                $this->registerTopLevelClasses($statement->stmts);
+                $this->registerTopLevelDeclarations($statement->stmts);
+            }
+
+            if ($statement instanceof Function_) {
+                /** @var Name $name NameResolver names every function */
+                $name = $statement->namespacedName;
+                $this->topLevelFunctions[$name->toLowerString()] = $statement;
             }
 
             if (($statement instanceof Class_ && $statement->implements === [] && $statement->getTraitUses() === []) || ($statement instanceof Interface_ && $statement->extends === [])) {
@@ -2071,6 +2081,126 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $parameter?->canBePassedByValue() !== false;
     }
 
+    /**
+     * Whether PHP compiles code PCOV counts on the line of an argument whose value gives none of its
+     * own, a plain variable or a value it folds (see compilesToCode): the send of it. To a function it
+     * knows while compiling (see passesByReference), it sends a variable by value by `SEND_VAR`, which
+     * PCOV counts, but a variable by reference by `SEND_REF` and a value by `SEND_VAL`, which it
+     * skips; to a call it resolves only as it runs, a variable by `SEND_VAR_EX`, which PCOV skips too,
+     * and a value by `SEND_VAL_EX`. A function of PHP it compiles to code of its own takes the
+     * argument there (`SEND_USER`, `COUNT`), but one it calls without a frame takes it as an operand
+     * of the call (see isFrameless), with no send, and a value unpacked goes by `SEND_UNPACK`, which
+     * PCOV skips.
+     */
+    private function sendsCountedCode(Arg $argument): bool
+    {
+        /** @var CallLike $call an argument is one of a call */
+        $call = $argument->getAttribute('parent');
+
+        if ($argument->unpack || $this->isFrameless($call)) {
+            return false;
+        }
+
+        if ($this->isCompiledCall($call)) {
+            return true;
+        }
+
+        $byReference = $this->passesByReference($argument);
+
+        if (! $this->isCompiledVariable($argument->value)) {
+            return $byReference === null;
+        }
+
+        return $byReference === false;
+    }
+
+    /**
+     * Whether PHP compiles a call to a function of its own to code of its own (see COMPILED_FUNCTIONS):
+     * not one it calls without a frame for some counts of arguments (see FRAMELESS_FUNCTIONS), which
+     * it calls as any other for the other counts.
+     */
+    private function isCompiledCall(CallLike $call): bool
+    {
+        $name = $this->phpFunctionCalled($call)?->toLowerString();
+
+        return in_array($name, self::COMPILED_FUNCTIONS, true) && ! array_key_exists($name, self::FRAMELESS_FUNCTIONS);
+    }
+
+    /**
+     * Whether PHP passes an argument by reference, to a function it knows while compiling the call (see
+     * knownParameters): as its parameter takes it, by its name for a named argument, else by its
+     * position, a position past the parameters by value. A static method PHP knows (see
+     * isResolvedStaticCall) takes it by value. Null where PHP knows neither the function nor the
+     * parameter, a name none has, which it leaves to the run.
+     */
+    private function passesByReference(Arg $argument): ?bool
+    {
+        /** @var CallLike $call an argument is one of a call */
+        $call = $argument->getAttribute('parent');
+
+        if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
+            return false;
+        }
+
+        $parameters = $this->knownParameters($call);
+
+        if ($parameters === null) {
+            return null;
+        }
+
+        if ($argument->name instanceof Identifier) {
+            return $parameters[$argument->name->toString()] ?? null;
+        }
+
+        /** @var int $position the argument is one of its call */
+        $position = array_search($argument, $call->getRawArgs(), true);
+
+        return array_values($parameters)[$position] ?? false;
+    }
+
+    /**
+     * The parameters of the function a call calls, where PHP knows it while compiling the call, by a
+     * name it resolves then: one of PHP (see isFunctionOfPhp), or one the file declares at its top
+     * before the call, which PHP has bound by then (see registerTopLevelDeclarations), the function
+     * the call is in included. Null for any other call.
+     *
+     * @return ?array<string, bool> whether each takes a reference, by name, in order
+     */
+    private function knownParameters(CallLike $call): ?array
+    {
+        $name = $call instanceof FuncCall ? $call->name->getAttribute('resolvedName') : null;
+        $parameters = [];
+
+        if (! $name instanceof Name) {
+            return null;
+        }
+
+        $function = $this->topLevelFunctions[$name->toLowerString()] ?? null;
+
+        // The call comes after the start of the function: the two never start at the same position.
+        if ($function instanceof Function_ && ($call->getStartFilePos() <=> $function->getStartFilePos()) === 1) {
+            foreach ($function->params as $parameter) {
+                /** @var Variable $variable a parameter names its variable */
+                $variable = $parameter->var;
+                /** @var string $parameterName by a name PHP knows while compiling */
+                $parameterName = $variable->name;
+                $parameters[$parameterName] = $parameter->byRef;
+            }
+
+            return $parameters;
+        }
+
+        if (! $this->isFunctionOfPhp($name)) {
+            return null;
+        }
+
+        foreach (new ReflectionFunction($name->toString())->getParameters() as $parameter) {
+            $parameters[$parameter->name] = $parameter->isPassedByReference();
+        }
+
+        return $parameters;
+    }
+
     /** Whether a function is one of PHP, which every run of it has, whatever the files it loads. */
     private function isFunctionOfPhp(Name $name): bool
     {
@@ -2357,6 +2487,87 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return ! $this->isLiteral($part) || $this->isComputedAfterValue($parent);
+    }
+
+    /**
+     * Whether PHP compiles code PCOV counts of a part on the line it starts (see givesCodeOnItsLine).
+     * An argument whose value gives no code of its own (see compilesToCode), and what is in that
+     * value, give none there but the send of the value, where PCOV counts it (see sendsCountedCode).
+     */
+    private function givesCountedCodeOnItsLine(Node $part): bool
+    {
+        $argument = $this->argumentAround($part);
+
+        if ($argument instanceof Arg && ! $this->compilesToCode($argument->value)) {
+            return $part === $argument->value && $this->sendsCountedCode($argument);
+        }
+
+        return $this->givesCodeOnItsLine($part);
+    }
+
+    /**
+     * The lines where PHP takes the value of the calls among parts (see valueTakenLine).
+     *
+     * @param list<Node> $parts
+     *
+     * @return list<int>
+     */
+    private function valueTakenLines(array $parts): array
+    {
+        $lines = [];
+
+        foreach ($parts as $part) {
+            $line = $part instanceof CallLike ? $this->valueTakenLine($part) : null;
+
+            if ($line !== null) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The line where PHP takes the value of a call with arguments, where it compiles the code that
+     * takes it (see takesValueOn): the line it stays on after the last argument (see compiledEndLine),
+     * but the line the arguments start on after a plain variable it sends to a call it resolves only
+     * as it runs (`SEND_VAR_EX`, which PHP compiles on the line of the list of the arguments, and the
+     * `RETURN` after it). Null where nothing takes the value there.
+     */
+    private function valueTakenLine(CallLike $call): ?int
+    {
+        $arguments = $call->getRawArgs();
+        $last = end($arguments);
+
+        if (! $last instanceof Arg) {
+            return null;
+        }
+
+        $line = $this->isSentOnTheLineOfTheArguments($last) ? $arguments[0]->getStartLine() : $this->compiledEndLine($last->value);
+
+        return $this->takesValueOn($call, $line) ? $line : null;
+    }
+
+    /** Whether PHP sends a plain variable to a call it resolves only as it runs (`SEND_VAR_EX`, see valueTakenLine). */
+    private function isSentOnTheLineOfTheArguments(Arg $argument): bool
+    {
+        /** @var CallLike $call an argument is one of a call */
+        $call = $argument->getAttribute('parent');
+
+        return $this->isCompiledVariable($argument->value) && ! $argument->unpack && ! $this->isFrameless($call) && $this->passesByReference($argument) === null;
+    }
+
+    /** The argument a part is, or is in, the nearest one, if any. */
+    private function argumentAround(Node $part): ?Arg
+    {
+        $node = $part;
+
+        while ($node instanceof Node && ! $node instanceof Arg) {
+            /** @var ?Node $node the parent of a node is one too, none for a statement of the file */
+            $node = $node->getAttribute('parent');
+        }
+
+        return $node;
     }
 
     /** A compound assignment to a variable, but `??=`, which reads the variable first: PHP computes it after its value. */
@@ -2720,9 +2931,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * of a function nested in them (see nestedStatementLines), which it counts with that statement.
      * When they start on such a line, it counts them on their other lines alone, where PHP compiles
      * the rest of them (`{ return $user\n->name; }`: `FETCH_OBJ_R` and `RETURN` on the second line):
-     * those where a part evaluated whenever they are starts and gives code (see laterPartLines), not
-     * a line of closing parentheses or brackets alone, where PHP compiles nothing. Past the line they
-     * start, such a line is one where they make the function nested in them (see isTakenFunction).
+     * those where a part evaluated whenever they are starts and gives code PCOV counts (see
+     * givesCountedCodeOnItsLine), and those where PHP takes the value of a call (see valueTakenLine),
+     * not a line of closing parentheses or brackets alone, where PHP compiles nothing. Past the line
+     * they start, such a line is one where they make the function nested in them (see
+     * isTakenFunction).
      *
      * @param array<Expr> $expressions
      *
@@ -2732,12 +2945,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $takenLines = $this->nestedStatementLines($expressions);
         $startsTakenOut = $this->startsTakenOut($line, $expressions);
+        $parts = $this->partsOf($expressions);
         $candidates = [];
 
-        foreach ($this->partsOf($expressions) as $part) {
-            if (($startsTakenOut && $this->givesCodeOnItsLine($part)) || $this->isTakenFunction($part, $takenLines)) {
+        foreach ($parts as $part) {
+            if (($startsTakenOut && $this->givesCountedCodeOnItsLine($part)) || $this->isTakenFunction($part, $takenLines)) {
                 $candidates[] = $this->valueLine($part);
             }
+        }
+
+        if ($startsTakenOut) {
+            $candidates = [...$candidates, ...$this->valueTakenLines($parts)];
         }
 
         return $this->distinctLinesPast($line, $candidates);

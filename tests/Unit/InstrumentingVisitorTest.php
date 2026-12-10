@@ -6109,16 +6109,82 @@ it('counts the line past the first where a statement makes a closure or a class 
     expect($probes[0]->extraLines)->toBe($lines);
 })->with([
     'a closure' => ["\$a = array_map(\n    function (\$v) { return \$v * 2; },\n    \$items\n);", [3]],
+    'a closure, in a return' => ["return array_map(\n    function (\$v) { return \$v * 2; },\n    \$items\n);", [3]],
     'a class with a method' => ["\$a = array_merge(\n    [new class { public function m() { return 1; } }],\n    \$items\n);", [3]],
     'a closure whose statements start on its next line' => ["\$a = array_map(\n    function (\$v) {\n        return \$v;\n    },\n    \$items\n);", []],
     'a closure an operand evaluated on some paths makes' => ["\$a = \$b\n    ?: array_map(function (\$v) { return \$v; }, \$items);", []],
 ]);
 
-it('counts an operand evaluated on some paths on its other lines where a closure it makes holds a statement on its first', function (): void {
-    [, $probes] = instrumentCode("<?php\n\$c = \$a ?: f(function (\$v) { return \$v; },\n    \$items);\n");
-    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineEnd === 3))[0];
+it('counts an operand evaluated on some paths on its other lines where a closure it makes holds a statement on its first', function (string $namespace, array $lines): void {
+    // PCOV: `SEND_VAR` of `$items` on line 4 to `array_map`, but `SEND_VAR_EX`, which it skips, where PHP falls back from the name in a namespace.
+    [, $probes] = instrumentCode("<?php\n{$namespace}\n\$c = \$a ?: array_map(function (\$v) { return \$v; },\n    \$items);\n");
+    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineEnd === 4))[0];
 
-    expect($operand->extraLines)->toBe([3]);
+    expect($operand->extraLines)->toBe($lines);
+})->with([
+    'a function of PHP' => ['', [4]],
+    'a function of PHP by a name PHP falls back from' => ['namespace N;', []],
+]);
+
+it('counts a later line of a statement a closure or a class on its first line takes out only where PHP sends an argument there by an opcode PCOV counts', function (string $before, string $call, array $lines, string $after = ''): void {
+    // PCOV: `SEND_VAR` of `$items` on line 4 to a function PHP knows while compiling, but `SEND_VAR_EX` to one it
+    // resolves only as it runs and `SEND_VAL` of a literal to one it knows, which it skips; `SEND_VAL_EX` of a literal to the others.
+    [, $probes] = instrumentCode("<?php\n{$before}\n\$a = {$call};{$after}\n");
+    $statement = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->line === 3))[0];
+
+    expect($statement->extraLines)->toBe($lines);
+})->with([
+    'a variable to a function of PHP' => ['', "array_map(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a variable to a function the file declares before' => ['function g($f, $x) {}', "g(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a variable by the name of its parameter' => ['', "array_map(callback: function (\$v) { return \$v; },\n    array: \$items)", [4]],
+    'a variable past the parameters' => ['', "strrev(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a variable to a static method PHP resolves' => ['final class K { public static function s($f, $x) {} } function t($items) {', "K::s(function (\$v) { return \$v; },\n    \$items)", [4], "\n}"],
+    'a variable to a function PHP compiles to code of its own' => ['', "call_user_func(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a literal to a function PHP compiles to code of its own' => ['', "call_user_func(function (\$v) { return \$v; },\n    5)", [4]],
+    'a literal to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    5)", [4]],
+    'a value with code of its own' => ['namespace N;', "array_map(function (\$v) { return \$v; },\n    g(\$items))", [4]],
+    'a value with code of its own, to a function of PHP' => ['', "\\array_map(function (\$v) { return \$v; },\n    \\strrev(\$items))", [4]],
+    'a literal over lines to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    [\n        1])", [4]],
+    'a variable to a function of PHP by a name PHP falls back from' => ['namespace N;', "array_map(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a static method PHP resolves only as it runs' => ['', "K::m(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a constructor' => ['', "new K(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a function the file declares later' => ['', "g(function (\$v) { return \$v; },\n    \$items); function g(\$f, \$x) {}", []],
+    'a variable to a function declared in a function' => ['function h() { function g($f, $x) {} }', "g(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable PHP passes by reference' => ['', "preg_match('/a/', function (\$v) { return \$v; },\n    \$matches)", []],
+    'a variable a function the file declares takes by reference' => ['function g($f, &$x) {}', "g(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable by a name no parameter has' => ['', "array_map(function (\$v) { return \$v; },\n    nothing: \$items)", []],
+    'a variable unpacked' => ['', "array_map(function (\$v) { return \$v; },\n    ...\$items)", []],
+    'a variable to a function PHP calls without a frame' => ['', "in_array(function (\$v) { return \$v; },\n    \$items)", []],
+    'a literal to a function of PHP' => ['', "array_map(function (\$v) { return \$v; },\n    [1])", []],
+    'a value PHP folds, to a function the file declares before' => ['function g($f, $x) {}', "g(function (\$v) { return \$v; },\n    PHP_EOL)", []],
+    'a literal to a static method PHP resolves' => ['final class K { public static function s($f, $x) {} } function t() {', "K::s(function (\$v) { return \$v; },\n    5)", [], "\n}"],
+    'a class, a variable to a method' => ['', "\$o->m(new class { public \$p = 1; },\n    \$items)", []],
+]);
+
+it('counts a later line of a statement a closure on its first line takes out where PHP takes the value of a call there, past an argument it sends by an opcode PCOV skips', function (string $before, string $statement, array $lines): void {
+    // PCOV: `RETURN` on line 4 after `SEND_VAL` of `[1]` to `\array_map`, but on line 3 after `SEND_VAR_EX` of `$items` to `array_map`
+    // in a namespace, which PHP compiles on the line of the arguments.
+    [, $probes] = instrumentCode("<?php\n{$before} function k(\$o, \$items) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a literal to a function of PHP' => ['', "return \\array_map(function (\$v) { return \$v; },\n        [1]);", [4]],
+    'a variable PHP passes by reference' => ['', "return preg_match('/a/', function (\$v) { return \$v; },\n        \$matches);", [4]],
+    'a variable to a function PHP calls without a frame' => ['namespace N;', "return in_array(function (\$v) { return \$v; },\n        \$items);", [4]],
+    'a variable unpacked' => ['namespace N;', "return array_map(function (\$v) { return \$v; },\n        ...\$items);", [4]],
+    'a variable to a function of PHP by a name PHP falls back from' => ['namespace N;', "return array_map(function (\$v) { return \$v; },\n        \$items);", []],
+    'a variable to a method' => ['', "return \$o->m(function (\$v) { return \$v; },\n        \$items);", []],
+    'a literal to a function of PHP, assigned' => ['', "\$a = \\array_map(function (\$v) { return \$v; },\n        [1]);", []],
+    'a callable made of a function' => ['', "return array_map(function (\$v) { return \$v; }, strrev(...)\n        );", []],
+    'a call past a value it sends to a method' => ['', "return \$o->m(function (\$v) { return \$v; },\n        \\strrev(\n            'x'));", [4, 5]],
+]);
+
+it('counts no later line of a statement on the line of a parameter where PHP sends an argument there by an opcode PCOV skips', function (): void {
+    // PCOV: `SEND_VAR_EX` of `$items` on line 3 to `later`, a function the file declares after the call.
+    [, $probes] = instrumentCode("<?php\nfunction d(\$items) { return later(1,\n    \$items); }\nfunction later(\$a, \$b) { return \$b; }\n");
+
+    expect($probes[0]->extraLines)->toBe([]);
 });
 
 it('counts the closing brace of a function where its last statement starts on a line a closure it makes holds a statement on, and ends on it', function (): void {
