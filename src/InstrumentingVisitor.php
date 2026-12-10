@@ -3879,18 +3879,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line of inline HTML of blanks alone. In a view it counts on none: the analysis copy leaves
-     * those blanks out, which print nothing a test could miss, such as the indent of a directive
-     * after `@break`. But where the statement after them starts on their line and gives no code
-     * there, PHP prints the blanks on that line (`ECHO` of the indent of `@if ($status\n=== 'a')`,
-     * its comparison on the next line): the line is that of the statement in the analysis copy,
-     * which nothing else runs.
+     * The line of inline HTML of blanks alone. In a view it counts on none where a statement follows
+     * it in its list: the analysis copy leaves those blanks out, which PHP prints on the line of that
+     * statement, whose code counts there. But where that statement starts on their line and gives no
+     * code there, PHP prints the blanks on that line (`ECHO` of the indent of `@if ($status\n===
+     * 'a')`, its comparison on the next line): the line is that of the statement in the analysis
+     * copy, which nothing else runs. So it is where the blanks end their list, the indent of the
+     * directive that ends or follows it (`@endif`, `@elseif`, the next `@case`): the code of that
+     * directive runs on another path, or there is none.
      */
     private function blankLine(InlineHTML $blank, ?Node $next): ?int
     {
         $line = $blank->getStartLine();
 
-        if (! $this->view || $this->startsWithoutCodeOn($line, $next)) {
+        if (! $this->view || ! $next instanceof Node || $this->startsWithoutCodeOn($line, $next)) {
             return $line;
         }
 
@@ -3898,9 +3900,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /** Whether a statement starts on a line and gives no code there, its first past it or none. */
-    private function startsWithoutCodeOn(int $line, ?Node $statement): bool
+    private function startsWithoutCodeOn(int $line, Node $statement): bool
     {
-        return $statement instanceof Node && $statement->getStartLine() === $line && $this->lineOf($statement, null) !== $line;
+        return $statement->getStartLine() === $line && $this->lineOf($statement, null) !== $line;
     }
 
     /**

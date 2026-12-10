@@ -5243,17 +5243,29 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
         ]);
 });
 
-it('gives no line in a view to inline HTML of blanks alone, which its analysis copy leaves out', function (string $mainScope, ?int $afterEcho, ?int $bodyStart): void {
+it('gives no line in a view to inline HTML of blanks alone a statement follows in its list, which its analysis copy leaves out', function (string $mainScope, ?int $bodyStart): void {
     $source = "<?php switch (\$type):\n    case A::class: ?>\n        a\n        <?php echo 2; ?>\n    <?php case B::class: ?>\n        b\n<?php endswitch; ?>\n<?php if (\$c): ?>    <?php echo 1; ?>\n<?php endif; ?>\n";
     [, $probes] = instrumentCode($source, mainScope: $mainScope);
 
-    // The blanks after the echo, then those that start the body of the if, its outcome.
-    expect($probes[4])->toEqual(new Probe($afterEcho, false, $mainScope, 0, 0))
-        ->and($probes[6])->toEqual(new Probe($bodyStart, true, $mainScope, 8, 8))
+    // The blanks that start the body of the if, its outcome.
+    expect($probes[6])->toEqual(new Probe($bodyStart, true, $mainScope, 8, 8))
         ->and($probes[7]->line)->toBe(8);
 })->with([
-    'in a view' => ['view', null, null],
-    'in a file' => ['{main}', 5, 8],
+    'in a view' => ['view', null],
+    'in a file' => ['{main}', 8],
+]);
+
+it('counts in a view inline HTML of blanks alone that ends its list on its line, the indent of the directive after it, which PHP prints there on its way past that directive', function (string $source, int $line, int $probes): void {
+    [, $all] = instrumentCode($source, mainScope: 'view');
+    $onTheLine = array_filter($all, static fn (Probe $probe): bool => $probe->line === $line);
+
+    // The blanks, and the comparison of the case or the elseif, which runs on another path.
+    expect($onTheLine)->toHaveCount($probes);
+})->with([
+    'the next case' => ["<?php switch (\$type):\n    case 'a': ?>\n        a\n        <?php echo 2; ?>\n    <?php case 'b': ?>\n        b\n<?php endswitch; ?>\n", 5, 2],
+    'a case stacked on another' => ["<?php switch (\$type):\n    case 'a': ?>\n    <?php case 'b': ?>\n        b\n<?php endswitch; ?>\n", 3, 2],
+    'an elseif after an endif' => ["<?php if (\$a): ?>\n    <?php if (\$b): ?>\n        b\n    <?php endif; ?>\n    <?php elseif (\$c): ?>\n        c\n<?php endif; ?>\n", 5, 2],
+    'the end of a loop' => ["<?php for (\$i = 0; \$i < \$n; \$i++): ?>\n    <?php endfor; ?>\nz\n", 2, 1],
 ]);
 
 it('counts in a view inline HTML of blanks alone on its line where the statement after it starts there and gives no code there, which PHP prints on that line', function (string $source, ?int $line): void {
