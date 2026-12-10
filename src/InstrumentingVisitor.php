@@ -43,6 +43,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
 
+    /** The key of the variadic parameter among the parameters of a function (see knownParameters): a name no argument can have. */
+    private const string VARIADIC = '...';
+
     /**
      * The functions of PHP it compiles to code of their own (`STRLEN`, `TYPE_CHECK`, `IN_ARRAY`...), or
      * calls without a frame (`FRAMELESS_ICALL`), when it knows them while compiling: it sends them no
@@ -2212,9 +2215,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP passes an argument by reference, to a function it knows while compiling the call (see
      * knownParameters): as its parameter takes it, by its name for a named argument, else by its
-     * position, a position past the parameters by value. A static method PHP knows (see
-     * isResolvedStaticCall) takes it by value. Null where PHP knows neither the function nor the
-     * parameter, a name none has, which it leaves to the run.
+     * position, a position past the parameters as the variadic one takes it, by value where there is
+     * none. A static method PHP knows (see isResolvedStaticCall) takes it by value. Null where PHP
+     * knows neither the function nor the parameter, a name none has but the variadic one, which
+     * collects the arguments of the names it does not know, and which PHP leaves to the run.
      */
     private function passesByReference(Arg $argument): ?bool
     {
@@ -2238,7 +2242,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         /** @var int $position the argument is one of its call */
         $position = array_search($argument, $call->getRawArgs(), true);
 
-        return array_values($parameters)[$position] ?? false;
+        return array_values($parameters)[$position] ?? $parameters[self::VARIADIC] ?? false;
     }
 
     /**
@@ -2249,7 +2253,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * only once it has compiled it all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null
      * for any other call.
      *
-     * @return ?array<string, bool> whether each takes a reference, by name, in order
+     * @return ?array<string, bool> whether each takes a reference, by name, in order, the variadic one by VARIADIC
      */
     private function knownParameters(CallLike $call): ?array
     {
@@ -2269,7 +2273,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $variable = $parameter->var;
                 /** @var string $parameterName by a name PHP knows while compiling */
                 $parameterName = $variable->name;
-                $parameters[$parameterName] = $parameter->byRef;
+                $parameters[$parameter->variadic ? self::VARIADIC : $parameterName] = $parameter->byRef;
             }
 
             return $parameters;
@@ -2280,7 +2284,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach (new ReflectionFunction($name->toString())->getParameters() as $parameter) {
-            $parameters[$parameter->name] = $parameter->isPassedByReference();
+            $parameters[$parameter->isVariadic() ? self::VARIADIC : $parameter->name] = $parameter->isPassedByReference();
         }
 
         return $parameters;
