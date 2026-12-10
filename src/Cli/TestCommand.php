@@ -279,10 +279,11 @@ final readonly class TestCommand
      * configuration may still have run only some of the tests, which is said: it starts no map. Nor
      * does one that passed with other arguments for the runner, which may have narrowed it: when
      * nothing else kept it from starting the map, that is said too. Only a run of the whole suite
-     * that passed gives the map the fingerprint of the configuration as it is now (see
-     * TestMap::withFingerprint()), which a later `--affected` holds it to. A map that cannot be read or saved
-     * costs only the speed of the next `--affected`, which then runs the whole suite: the coverage of
-     * this run still holds, so it is a warning and the command goes on.
+     * that passed and ran all its tests (see partialRun()) gives the map the fingerprint of the
+     * configuration as it is now (see TestMap::withFingerprint()), which a later `--affected` holds
+     * it to: one that ran only some of them still adds what it ran to a map there is. A map that
+     * cannot be read or saved costs only the speed of the next `--affected`, which then runs the
+     * whole suite: the coverage of this run still holds, so it is a warning and the command goes on.
      *
      * @param resource $output
      */
@@ -306,8 +307,9 @@ final readonly class TestCommand
             }
 
             $updated = $testMap->updatedWith($run, $testFiles);
-            // Only a run of the whole suite that passed taught the map under the configuration as it is now.
-            ($wholeSuite ? $updated->withFingerprint(TestMap::fingerprint($configuration->path)) : $updated)->save($mapPath, $projectRoot, $configuration->path);
+            // Only a run of the whole suite that passed and ran all its tests taught the map under the configuration as it is now.
+            $ranWholeSuite = $wholeSuite && $this->partialRun($run, $testFiles, $projectRoot) === '';
+            ($ranWholeSuite ? $updated->withFingerprint(TestMap::fingerprint($configuration->path)) : $updated)->save($mapPath, $projectRoot, $configuration->path);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }

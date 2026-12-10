@@ -1452,6 +1452,27 @@ it('adds to a test map there is what a run of some tests ran', function (): void
         ->fingerprint->toBe('older');
 });
 
+it('holds a test map there is to the configuration as it is now only after a passing run of the whole suite that ran all its tests', function (int $status, bool $aborted, array $tests, array $arguments, bool $refreshed): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []], fingerprint: 'older')->save($mapPath, $root, $root . '/phpunit.xml');
+    $records = [];
+    $records['OrderTest::test'] = [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]];
+    $records['OtherTest::test'] = [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []];
+    $runner = new FakeRunner($status, tests: array_intersect_key($records, array_flip($tests)), aborted: $aborted);
+
+    [, $output] = runTestCommand($runner, $root, new TestOptions(parallel: false, runnerArguments: $arguments), $temporaryRoot);
+
+    expect(TestMap::load($mapPath, $root, $root . '/phpunit.xml')->fingerprint)->toBe($refreshed ? TestMap::fingerprint($root . '/phpunit.xml') : 'older', $output);
+})->with([
+    'a passing run of the whole suite' => [0, false, ['OrderTest::test', 'OtherTest::test'], [], true],
+    'a passing run of the whole suite PHPUnit stopped' => [0, true, ['OrderTest::test', 'OtherTest::test'], [], false],
+    'a passing run of the whole suite that finished no test of a test file' => [0, false, ['OrderTest::test'], [], false],
+    'a failing run of the whole suite' => [1, false, ['OrderTest::test', 'OtherTest::test'], [], false],
+    'a passing filtered run of all the test files' => [0, false, ['OrderTest::test', 'OtherTest::test'], ['--filter', 'test'], false],
+]);
+
 it('adds to a test map there is what a passing run of only some test files ran, which PHPUnit stopped, saying nothing of it', function (): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
