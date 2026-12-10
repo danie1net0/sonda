@@ -6683,9 +6683,9 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'a statement that holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\ninside:\necho 2;\n}", [4, 5, 7], []],
     'the code inside it' => ["return 1;\nif (\$a) {\necho 2;\n}", [4], [5, 6]],
     'a statement past one that cannot go on, inside it' => ["return 1;\nif (\$a) {\nreturn 2;\necho 3;\n} else {\necho 4;\n}", [4], [5, 6, 7, 9]],
-    'a statement that makes a closure PHP runs to its end, whose last line PCOV counts' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 5, 6], []],
+    'a statement that makes a closure PHP runs to its end, whose last line PCOV counts' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 6, 7], [5]],
     'a statement that makes a closure ending in a return, whose code PHP compiles on its own' => ["return 1;\n\$f = function () {\nreturn 2;\n};", [4, 6], [5]],
-    'a statement that makes a closure inside a statement it holds' => ["return 1;\nif (\$a) {\necho 1;\n\$f = function () {\necho 2;\n};\necho 3;\n}", [4, 7, 8], [5, 6, 10]],
+    'a statement that makes a closure inside a statement it holds' => ["return 1;\nif (\$a) {\necho 1;\n\$f = function () {\necho 2;\n};\necho 3;\n}", [4, 8, 9], [5, 6, 7, 10]],
     'a statement that makes a closure ending in a return inside a statement it holds' => ["return 1;\nif (\$a) {\n\$f = function () {\nreturn 2;\n};\n}", [4, 7], [5, 6, 8]],
     'a condition that makes a closure ending in a return' => ["return 1;\nif ((function () {\nreturn 2;\n})()) {\necho 1;\n}", [4, 6], [5, 8]],
     'a statement that makes a class with a method' => ["return 1;\n\$o = new class {\npublic function m() {\necho 2;\n}\n};", [4, 7], [5]],
@@ -6700,6 +6700,23 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'the condition of a do a continue of a loop inside it leaves out' => ["do {\nforeach (\$a as \$b) { continue; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
     'the condition of a do a continue out of a loop inside it reaches' => ["do {\nforeach (\$a as \$b) { continue 2; }\nreturn 1;\n} while (\$a);", [5, 6, 7], []],
     'the condition of a do a break leaves out' => ["do {\nif (\$a) { break; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
+]);
+
+it('gives a statement PHP can reach no path to no line of its own but those the closures it makes end on, where PHP runs them to their end: PCOV finds those in the code of the closure', function (string $body, array $lines): void {
+    // PCOV: no line 5 for `echo 0; $f = function () {`, line 7 for the `};` where the closure returns.
+    [, $probes] = instrumentCode("<?php\nfunction sondaUnreachable(\$a) {\n    foreach ([1] as \$once) {\n{$body}\n    }\n}\n");
+
+    expect(array_map(static fn (Probe $probe): array => $probe->lines(), $probes))->toBe($lines);
+})->with([
+    'a closure that runs to its end' => ["return 1;\n\$f = function () {\necho 2;\n};", [[3], [4], [7], [6]]],
+    'a statement before it on its line' => ["return 1;\necho 0; \$f = function () {\necho 2;\n};", [[3], [4], [], [7], [6]]],
+    'a closure that ends in a return of one that runs to its end' => ["return 1;\n\$f = function () {\nreturn function () {\necho 1;\n};\n};", [[3], [4], [], [8, 6], [7]]],
+    'a class whose method makes a closure that runs to its end' => ["return 1;\n\$o = new class {\npublic function m() {\n\$f = function () {\necho 1;\n};\n}\n};", [[3], [4], [], [7], [8]]],
+    'an arrow function that returns a closure that runs to its end' => ["return 1;\n\$f = fn () => function () {\necho 1;\n};", [[3], [4], [], [5, 7, 5], [6]]],
+    'a condition that makes a closure that runs to its end, and the body past it' => ["return 1;\nif ((function () {\necho 1;\n})()) {\necho 2;\n}", [[3], [4], [7], [], [6]]],
+    'a statement inside it that makes one' => ["return 1;\nif (\$a) {\n\$f = function () {\necho 2;\n};\n}", [[3], [4], [], [8], [7]]],
+    'closures that run to their end and end in a return' => ["return 1;\n\$f = [function () {\necho 1;\n}, function () {\nreturn 2;\n}];", [[3], [4], [7], [6], [8]]],
+    'the condition of a do whose body cannot reach it' => ["do {\nreturn 1;\n} while ((function () {\necho 1;\n})());", [[3], [4], [8], [5], [7]]],
 ]);
 
 it('gives no line to a namespace past one whose code returns, and leaves the functions it declares their lines', function (string $code): void {

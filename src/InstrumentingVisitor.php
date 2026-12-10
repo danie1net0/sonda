@@ -363,8 +363,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The traversal enters a statement PHP can reach no path to, unless it is in one already. A
      * function is code PHP compiles on its own, whose lines PCOV gives data even where PHP can reach
-     * no path to the code that makes it: inside it, the traversal is in no such statement. Nor is it
-     * in a node of that code that makes a closure running to its end (see makesClosureRunningToItsEnd).
+     * no path to the code that makes it: inside it, the traversal is in no such statement.
      */
     private function enterUnreachable(Node $node): void
     {
@@ -372,7 +371,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        if ($node instanceof FunctionLike || $this->makesClosureRunningToItsEnd($node)) {
+        if ($node instanceof FunctionLike) {
             $this->leaveUnreachableCodeIn($node);
 
             return;
@@ -395,21 +394,37 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether a node makes, out of the statements inside it, a closure PHP runs to its end: PCOV gives
-     * data to the line the closure ends on, where its implicit `return` is, even where PHP can reach no
-     * path to the node, and php-code-coverage shows the lines of the statement around it with that one.
+     * The lines PCOV gives data among those of a node of code PHP can reach no path to: the lines
+     * the closures it makes end on, where PHP runs them to their end, the line of their implicit
+     * `return`. PCOV finds that line in the code of the closure, which PHP compiles on its own, and
+     * php-code-coverage shows the lines of the statement around the closure with it. The node makes
+     * the closures in its parts but the statements of its lists, each of which is a node of such
+     * code of its own, and but the code of a function, closures inside it included, whose lines are
+     * its own (see enterUnreachable).
+     *
+     * @return list<int>
      */
-    private function makesClosureRunningToItsEnd(Node $node): bool
+    private function closureEndLines(Node $node): array
     {
-        foreach ($node->getSubNodeNames() as $name) {
+        $lines = [];
+
+        if ($this->isClosureRunningToItsEnd($node)) {
+            $lines[] = $node->getEndLine();
+        }
+
+        if ($node instanceof FunctionLike) {
+            return $lines;
+        }
+
+        foreach (array_diff($node->getSubNodeNames(), ['stmts']) as $name) {
             foreach (is_array($node->{$name}) ? $node->{$name} : [$node->{$name}] as $child) {
-                if ($child instanceof Node && ! $child instanceof Stmt && $this->holds($child, $this->isClosureRunningToItsEnd(...))) {
-                    return true;
+                if ($child instanceof Node) {
+                    $lines = [...$lines, ...$this->closureEndLines($child)];
                 }
             }
         }
 
-        return false;
+        return $lines;
     }
 
     /** Whether a node is a closure PHP runs to its end: one whose statements fall through (see fallsThrough). */
@@ -422,10 +437,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Marks the statements of a list PHP can reach no path to: those past one PHP cannot go on past
      * (see goesOn), up to one that is or holds a label a `goto` jumps to (see isGotoTarget). PHP
      * leaves their code out of the paths it can take, and PCOV gives their lines no data, as for
-     * `echo 2;` in `return 1; unused: echo 2;`. The code of a function inside them keeps its lines,
-     * and so does a statement that makes a closure PHP runs to its end (see enterUnreachable), but not
-     * one that makes another: PCOV gives `$f = function () {` and `};` no data where the closure ends
-     * in a `return`, the statements of the closure theirs.
+     * `echo 2;` in `return 1; unused: echo 2;`. The code of a function inside them keeps its lines
+     * (see enterUnreachable), and of a closure PHP runs to its end, a statement there keeps the line
+     * the closure ends on (see closureEndLines): PCOV gives `$f = function () {` no data, the
+     * statements of the closure theirs, and its `};` that of the implicit `return` there.
      *
      * @param array<Node> $statements
      */
@@ -458,6 +473,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function withoutLines(Probe $probe): Probe
     {
         return new Probe(null, $probe->isBranch, $probe->functionName, $probe->lineStart, $probe->lineEnd);
+    }
+
+    /**
+     * The probe of a node of code PHP can reach no path to: no lines but those PCOV gives data
+     * there, the ends of the closures the node makes that PHP runs to their end (see closureEndLines).
+     */
+    private function unreachableProbe(Probe $probe, Node $node): Probe
+    {
+        return new Probe(null, $probe->isBranch, $probe->functionName, $probe->lineStart, $probe->lineEnd, $this->closureEndLines($node));
     }
 
     /**
@@ -1404,7 +1428,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * A do: PHP evaluates its condition after the body, from its end or a `continue` of the loop. Where
      * neither reaches it, it is code PHP can reach no path to, which PCOV gives no data (see
      * markUnreachable), as for `} while ($items);` after `do { return 1; }`: its probe, and those
-     * inside it, have no lines.
+     * inside it, have no lines, but those the closures in it end on (see closureEndLines).
      */
     private function enterDo(Do_ $node): void
     {
@@ -1416,7 +1440,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $this->probes[$id] = $this->withoutLines($this->probes[$id]);
+        $this->probes[$id] = $this->unreachableProbe($this->probes[$id], $node->cond);
         $this->unreachableStatements[$node->cond] = $node->cond;
     }
 
@@ -2980,7 +3004,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $id = $this->probe($probe);
 
             if ($this->isInUnreachableCode($statement)) {
-                $this->probes[$id] = $this->makesClosureRunningToItsEnd($statement) ? $probe : $this->withoutLines($probe);
+                $this->probes[$id] = $this->unreachableProbe($probe, $statement);
             }
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');
