@@ -81,6 +81,11 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   function deixaria de fora. Dentro da closure essa variável vale null: lê-la não dá o aviso
   `Undefined variable` quando a closure é chamada, e o `get_defined_vars()` e o `compact()` da
   expressão a listam. Nenhuma reescrita mantém a referência devolvida e deixa a variável de fora.
+- **Ticks.** Com `declare(ticks=1)`, o PHP chama as funções de tick depois de cada instrução que
+  roda, e as sondas que o Sonda escreve no código também são instruções: num arquivo instrumentado
+  uma função de tick roda mais vezes do que sem o Sonda (7 vezes em vez de 3 num script curto).
+  Código cujo resultado depende de quantos ticks há, como um contador de ticks, dá outro resultado
+  sob o Sonda.
 - **Um case que o PHP dobra pelo que só a execução sabe.** O PHP calcula, ao compilar, uma
   condição de `case` ou de match feita de constantes e a compara na linha do `switch` ou do
   `match`: a linha do case fica sem código. O Sonda lê o arquivo sozinho e dobra o mesmo, mas não
@@ -154,9 +159,12 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   `if (false)`; o Sonda conta também os branches de uma decisão depois de um `return`, que o Xdebug
   não vê. No PHPUnit 11 e no 12, o Sonda não dá linha, como o PCOV, ao código depois de um `return`,
   `throw`, `break`, `continue` ou `goto` que nenhum rótulo para onde um `goto` salta alcança; o
-  resto do código morto aparece descoberto: o corpo de um `if (false)`, uma instrução ali que cria
-  uma closure ou uma classe com método, e a condição de um `if` para dentro do qual salta um `goto`
-  de antes dele. Nos dois casos, a saída é remover o código morto.
+  resto do código morto aparece descoberto: o corpo de um `if (false)` e o código que só um `goto`
+  decide. O Sonda toma um rótulo por alcançado quando algum `goto` da função salta para ele, mesmo
+  um que o PHP não alcança (um `goto` de volta a um rótulo depois de um `return`), e não segue o
+  `goto` que salta para dentro de um `if`: a linha desse `if`, que o PCOV conta como executada, e o
+  `else` dele, que o PHP nunca alcança, aparecem descobertos. Nos dois casos, a saída é remover o
+  código morto.
 - **Alvos de cobertura.** O PHPUnit conta para um teste com alvos de cobertura (`#[CoversClass]`,
   `#[CoversMethod]`, `#[CoversFunction]`, `#[CoversTrait]`, ou `@covers` no PHPUnit 11) só as linhas
   dos alvos; o Sonda conta toda linha que o teste rodou, como o PHPUnit faz para um teste sem alvos.

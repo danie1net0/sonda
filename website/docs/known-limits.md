@@ -80,6 +80,11 @@ The limits found so far; an issue is welcome for any other.
   the arrow function would leave out. Inside the closure that variable is null: reading it gives no
   `Undefined variable` warning when the closure is called, and `get_defined_vars()` and `compact()`
   in the expression list it. No rewrite keeps the returned reference and leaves the variable out.
+- **Ticks.** Under `declare(ticks=1)`, PHP calls the tick functions after each statement it runs,
+  and the probes Sonda writes into the code are statements too: in an instrumented file a tick
+  function runs more often than without Sonda (7 times instead of 3 in a short script). Code whose
+  result depends on how many ticks there are, such as a counter of ticks, gives another result under
+  Sonda.
 - **A case that PHP folds by what only the run knows.** PHP computes, while compiling, a `case`
   or a match condition made of constants and compares it on the line of the `switch` or the
   `match`: the line of the case has no code then. Sonda reads the file alone and folds the same,
@@ -153,9 +158,11 @@ The limits found so far; an issue is welcome for any other.
   also counts the branches of a decision after a `return`, which Xdebug does not see. Under PHPUnit
   11 and 12, Sonda gives no line, as PCOV does, to the code past a `return`, `throw`, `break`,
   `continue` or `goto` that no label a `goto` jumps to reaches; the rest of the dead code shows as
-  uncovered: the body of an `if (false)`, a statement there that makes a closure or a class with a
-  method, and the condition of an `if` that a `goto` from before it jumps into. Either way, the way
-  out is to remove the dead code.
+  uncovered: the body of an `if (false)`, and code that only a `goto` decides. Sonda takes a label
+  for reached when any `goto` of its function jumps to it, even one PHP cannot reach (a `goto` back
+  to a label past a `return`), and it does not follow a `goto` that jumps into an `if`: the line of
+  that `if`, which PCOV counts as run, and its `else`, which PHP never reaches, show as uncovered.
+  Either way, the way out is to remove the dead code.
 - **Coverage targets.** PHPUnit counts for a test with coverage targets (`#[CoversClass]`,
   `#[CoversMethod]`, `#[CoversFunction]`, `#[CoversTrait]`, or `@covers` under PHPUnit 11) only the
   lines of its targets; Sonda counts every line the test ran, as PHPUnit does for a test without

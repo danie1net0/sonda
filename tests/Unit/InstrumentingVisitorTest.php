@@ -5243,17 +5243,29 @@ it('leaves a ?? on the left of && to probe its own line', function (): void {
         ]);
 });
 
-it('gives no line in a view to inline HTML of blanks alone, which its analysis copy leaves out', function (string $mainScope, ?int $afterEcho, ?int $bodyStart): void {
+it('gives no line in a view to inline HTML of blanks alone a statement follows in its list, which its analysis copy leaves out', function (string $mainScope, ?int $bodyStart): void {
     $source = "<?php switch (\$type):\n    case A::class: ?>\n        a\n        <?php echo 2; ?>\n    <?php case B::class: ?>\n        b\n<?php endswitch; ?>\n<?php if (\$c): ?>    <?php echo 1; ?>\n<?php endif; ?>\n";
     [, $probes] = instrumentCode($source, mainScope: $mainScope);
 
-    // The blanks after the echo, then those that start the body of the if, its outcome.
-    expect($probes[4])->toEqual(new Probe($afterEcho, false, $mainScope, 0, 0))
-        ->and($probes[6])->toEqual(new Probe($bodyStart, true, $mainScope, 8, 8))
+    // The blanks that start the body of the if, its outcome.
+    expect($probes[6])->toEqual(new Probe($bodyStart, true, $mainScope, 8, 8))
         ->and($probes[7]->line)->toBe(8);
 })->with([
-    'in a view' => ['view', null, null],
-    'in a file' => ['{main}', 5, 8],
+    'in a view' => ['view', null],
+    'in a file' => ['{main}', 8],
+]);
+
+it('counts in a view inline HTML of blanks alone that ends its list on its line, the indent of the directive after it, which PHP prints there on its way past that directive', function (string $source, int $line, int $probes): void {
+    [, $all] = instrumentCode($source, mainScope: 'view');
+    $onTheLine = array_filter($all, static fn (Probe $probe): bool => $probe->line === $line);
+
+    // The blanks, and the comparison of the case or the elseif, which runs on another path.
+    expect($onTheLine)->toHaveCount($probes);
+})->with([
+    'the next case' => ["<?php switch (\$type):\n    case 'a': ?>\n        a\n        <?php echo 2; ?>\n    <?php case 'b': ?>\n        b\n<?php endswitch; ?>\n", 5, 2],
+    'a case stacked on another' => ["<?php switch (\$type):\n    case 'a': ?>\n    <?php case 'b': ?>\n        b\n<?php endswitch; ?>\n", 3, 2],
+    'an elseif after an endif' => ["<?php if (\$a): ?>\n    <?php if (\$b): ?>\n        b\n    <?php endif; ?>\n    <?php elseif (\$c): ?>\n        c\n<?php endif; ?>\n", 5, 2],
+    'the end of a loop' => ["<?php for (\$i = 0; \$i < \$n; \$i++): ?>\n    <?php endfor; ?>\nz\n", 2, 1],
 ]);
 
 it('counts in a view inline HTML of blanks alone on its line where the statement after it starts there and gives no code there, which PHP prints on that line', function (string $source, ?int $line): void {
@@ -6109,16 +6121,82 @@ it('counts the line past the first where a statement makes a closure or a class 
     expect($probes[0]->extraLines)->toBe($lines);
 })->with([
     'a closure' => ["\$a = array_map(\n    function (\$v) { return \$v * 2; },\n    \$items\n);", [3]],
+    'a closure, in a return' => ["return array_map(\n    function (\$v) { return \$v * 2; },\n    \$items\n);", [3]],
     'a class with a method' => ["\$a = array_merge(\n    [new class { public function m() { return 1; } }],\n    \$items\n);", [3]],
     'a closure whose statements start on its next line' => ["\$a = array_map(\n    function (\$v) {\n        return \$v;\n    },\n    \$items\n);", []],
     'a closure an operand evaluated on some paths makes' => ["\$a = \$b\n    ?: array_map(function (\$v) { return \$v; }, \$items);", []],
 ]);
 
-it('counts an operand evaluated on some paths on its other lines where a closure it makes holds a statement on its first', function (): void {
-    [, $probes] = instrumentCode("<?php\n\$c = \$a ?: f(function (\$v) { return \$v; },\n    \$items);\n");
-    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineEnd === 3))[0];
+it('counts an operand evaluated on some paths on its other lines where a closure it makes holds a statement on its first', function (string $namespace, array $lines): void {
+    // PCOV: `SEND_VAR` of `$items` on line 4 to `array_map`, but `SEND_VAR_EX`, which it skips, where PHP falls back from the name in a namespace.
+    [, $probes] = instrumentCode("<?php\n{$namespace}\n\$c = \$a ?: array_map(function (\$v) { return \$v; },\n    \$items);\n");
+    $operand = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch && $probe->lineEnd === 4))[0];
 
-    expect($operand->extraLines)->toBe([3]);
+    expect($operand->extraLines)->toBe($lines);
+})->with([
+    'a function of PHP' => ['', [4]],
+    'a function of PHP by a name PHP falls back from' => ['namespace N;', []],
+]);
+
+it('counts a later line of a statement a closure or a class on its first line takes out only where PHP sends an argument there by an opcode PCOV counts', function (string $before, string $call, array $lines, string $after = ''): void {
+    // PCOV: `SEND_VAR` of `$items` on line 4 to a function PHP knows while compiling, but `SEND_VAR_EX` to one it
+    // resolves only as it runs and `SEND_VAL` of a literal to one it knows, which it skips; `SEND_VAL_EX` of a literal to the others.
+    [, $probes] = instrumentCode("<?php\n{$before}\n\$a = {$call};{$after}\n");
+    $statement = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->line === 3))[0];
+
+    expect($statement->extraLines)->toBe($lines);
+})->with([
+    'a variable to a function of PHP' => ['', "array_map(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a variable to a function the file declares before' => ['function g($f, $x) {}', "g(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a variable by the name of its parameter' => ['', "array_map(callback: function (\$v) { return \$v; },\n    array: \$items)", [4]],
+    'a variable past the parameters' => ['', "strrev(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a variable to a static method PHP resolves' => ['final class K { public static function s($f, $x) {} } function t($items) {', "K::s(function (\$v) { return \$v; },\n    \$items)", [4], "\n}"],
+    'a variable to a function PHP compiles to code of its own' => ['', "call_user_func(function (\$v) { return \$v; },\n    \$items)", [4]],
+    'a literal to a function PHP compiles to code of its own' => ['', "call_user_func(function (\$v) { return \$v; },\n    5)", [4]],
+    'a literal to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    5)", [4]],
+    'a value with code of its own' => ['namespace N;', "array_map(function (\$v) { return \$v; },\n    g(\$items))", [4]],
+    'a value with code of its own, to a function of PHP' => ['', "\\array_map(function (\$v) { return \$v; },\n    \\strrev(\$items))", [4]],
+    'a literal over lines to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    [\n        1])", [4]],
+    'a variable to a function of PHP by a name PHP falls back from' => ['namespace N;', "array_map(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a static method PHP resolves only as it runs' => ['', "K::m(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a constructor' => ['', "new K(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a function the file declares later' => ['', "g(function (\$v) { return \$v; },\n    \$items); function g(\$f, \$x) {}", []],
+    'a variable to a function declared in a function' => ['function h() { function g($f, $x) {} }', "g(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable PHP passes by reference' => ['', "preg_match('/a/', function (\$v) { return \$v; },\n    \$matches)", []],
+    'a variable a function the file declares takes by reference' => ['function g($f, &$x) {}', "g(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable by a name no parameter has' => ['', "array_map(function (\$v) { return \$v; },\n    nothing: \$items)", []],
+    'a variable unpacked' => ['', "array_map(function (\$v) { return \$v; },\n    ...\$items)", []],
+    'a variable to a function PHP calls without a frame' => ['', "in_array(function (\$v) { return \$v; },\n    \$items)", []],
+    'a literal to a function of PHP' => ['', "array_map(function (\$v) { return \$v; },\n    [1])", []],
+    'a value PHP folds, to a function the file declares before' => ['function g($f, $x) {}', "g(function (\$v) { return \$v; },\n    PHP_EOL)", []],
+    'a literal to a static method PHP resolves' => ['final class K { public static function s($f, $x) {} } function t() {', "K::s(function (\$v) { return \$v; },\n    5)", [], "\n}"],
+    'a class, a variable to a method' => ['', "\$o->m(new class { public \$p = 1; },\n    \$items)", []],
+]);
+
+it('counts a later line of a statement a closure on its first line takes out where PHP takes the value of a call there, past an argument it sends by an opcode PCOV skips', function (string $before, string $statement, array $lines): void {
+    // PCOV: `RETURN` on line 4 after `SEND_VAL` of `[1]` to `\array_map`, but on line 3 after `SEND_VAR_EX` of `$items` to `array_map`
+    // in a namespace, which PHP compiles on the line of the arguments.
+    [, $probes] = instrumentCode("<?php\n{$before} function k(\$o, \$items) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'a literal to a function of PHP' => ['', "return \\array_map(function (\$v) { return \$v; },\n        [1]);", [4]],
+    'a variable PHP passes by reference' => ['', "return preg_match('/a/', function (\$v) { return \$v; },\n        \$matches);", [4]],
+    'a variable to a function PHP calls without a frame' => ['namespace N;', "return in_array(function (\$v) { return \$v; },\n        \$items);", [4]],
+    'a variable unpacked' => ['namespace N;', "return array_map(function (\$v) { return \$v; },\n        ...\$items);", [4]],
+    'a variable to a function of PHP by a name PHP falls back from' => ['namespace N;', "return array_map(function (\$v) { return \$v; },\n        \$items);", []],
+    'a variable to a method' => ['', "return \$o->m(function (\$v) { return \$v; },\n        \$items);", []],
+    'a literal to a function of PHP, assigned' => ['', "\$a = \\array_map(function (\$v) { return \$v; },\n        [1]);", []],
+    'a callable made of a function' => ['', "return array_map(function (\$v) { return \$v; }, strrev(...)\n        );", []],
+    'a call past a value it sends to a method' => ['', "return \$o->m(function (\$v) { return \$v; },\n        \\strrev(\n            'x'));", [4, 5]],
+]);
+
+it('counts no later line of a statement on the line of a parameter where PHP sends an argument there by an opcode PCOV skips', function (): void {
+    // PCOV: `SEND_VAR_EX` of `$items` on line 3 to `later`, a function the file declares after the call.
+    [, $probes] = instrumentCode("<?php\nfunction d(\$items) { return later(1,\n    \$items); }\nfunction later(\$a, \$b) { return \$b; }\n");
+
+    expect($probes[0]->extraLines)->toBe([]);
 });
 
 it('counts the closing brace of a function where its last statement starts on a line a closure it makes holds a statement on, and ends on it', function (): void {
@@ -6605,12 +6683,47 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'a statement that holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\ninside:\necho 2;\n}", [4, 5, 7], []],
     'the code inside it' => ["return 1;\nif (\$a) {\necho 2;\n}", [4], [5, 6]],
     'a statement past one that cannot go on, inside it' => ["return 1;\nif (\$a) {\nreturn 2;\necho 3;\n} else {\necho 4;\n}", [4], [5, 6, 7, 9]],
-    'a statement that makes a closure, whose code PHP compiles on its own' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 5, 6], []],
-    'a statement that makes a class with a method' => ["return 1;\n\$o = new class {\npublic function m() {\necho 2;\n}\n};", [4, 5, 7], []],
+    'a statement that makes a closure PHP runs to its end, whose last line PCOV counts' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 5, 6], []],
+    'a statement that makes a closure ending in a return, whose code PHP compiles on its own' => ["return 1;\n\$f = function () {\nreturn 2;\n};", [4, 6], [5]],
+    'a statement that makes a closure inside a statement it holds' => ["return 1;\nif (\$a) {\necho 1;\n\$f = function () {\necho 2;\n};\necho 3;\n}", [4, 7, 8], [5, 6, 10]],
+    'a statement that makes a closure ending in a return inside a statement it holds' => ["return 1;\nif (\$a) {\n\$f = function () {\nreturn 2;\n};\n}", [4, 7], [5, 6, 8]],
+    'a condition that makes a closure ending in a return' => ["return 1;\nif ((function () {\nreturn 2;\n})()) {\necho 1;\n}", [4, 6], [5, 8]],
+    'a statement that makes a class with a method' => ["return 1;\n\$o = new class {\npublic function m() {\necho 2;\n}\n};", [4, 7], [5]],
     'a statement that makes a class without one, which holds no code of its own' => ["return 1;\n\$o = new class {\npublic \$p = 1;\n};", [4], [5, 6, 7]],
     'a statement past a declare whose body returns' => ["declare(ticks=1) { return 1; }\necho 2;", [4], [5]],
     'a statement past an if whose every branch returns' => ["if (\$a) { return 1; } else { return 2; }\necho 3;", [4], [5]],
     'a statement past an if one of whose branches goes on' => ["if (\$a) { return 1; }\necho 2;", [4, 5], []],
+    'the condition of a do whose body cannot reach it' => ["do {\nreturn 1;\n} while (\$a);", [5], [6]],
+    'the code inside the condition' => ["do {\nreturn 1;\n} while (\$a\n    ? \$b\n    : \$c);", [5], [6, 7, 8]],
+    'the condition of a do whose body runs to its end' => ["do {\necho 1;\n} while (\$a);", [5, 6], []],
+    'the condition of a do a continue of it reaches' => ["do {\nif (\$a) { continue; }\nreturn 1;\n} while (\$a);", [5, 6, 7], []],
+    'the condition of a do a continue of a loop inside it leaves out' => ["do {\nforeach (\$a as \$b) { continue; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
+    'the condition of a do a continue out of a loop inside it reaches' => ["do {\nforeach (\$a as \$b) { continue 2; }\nreturn 1;\n} while (\$a);", [5, 6, 7], []],
+    'the condition of a do a break leaves out' => ["do {\nif (\$a) { break; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
+]);
+
+it('gives no line to a namespace past one whose code returns, and leaves the functions it declares their lines', function (string $code): void {
+    [, $probes] = instrumentCode($code);
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([0 => 3, 1 => 4, 2 => null, 3 => 8]);
+})->with([
+    'without braces' => ["<?php\nnamespace A;\necho 1;\nreturn;\nnamespace B;\necho 2;\nfunction late() {\n    echo 3;\n}\n"],
+    'with braces' => ["<?php\nnamespace A {\necho 1;\nreturn; }\nnamespace B {\necho 2;\nfunction late() {\n    echo 3;\n} }\n"],
+]);
+
+it('gives a namespace past one whose code goes on its lines', function (): void {
+    [, $probes] = instrumentCode("<?php\nnamespace A;\nif (\$a) {\n    return;\n}\nnamespace B;\necho 2;\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toContain(7);
+});
+
+it('gives no line to a label, which marks a place in the code and gives none of its own: a goto jumps past the probe before it', function (string $code, array $lines): void {
+    [, $probes] = instrumentCode($code);
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe($lines);
+})->with([
+    'alone in its own block' => ["<?php goto end; ?>\nskipped\n<?php end: ?>\nafter\n<?php echo 1;\n", [1, null, null, 4, 5]],
+    'before a statement' => ["<?php\ngoto end;\nend:\necho 1;\n", [2, null, 4]],
 ]);
 
 it('gives no line to the file-level code past a return, and leaves the functions it declares their lines', function (): void {
