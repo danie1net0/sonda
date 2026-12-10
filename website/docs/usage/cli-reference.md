@@ -70,7 +70,9 @@ parallel just the same: ParaTest only takes one on the command line, so Sonda pu
 end. Beside `--test-files-file`, whose files would take the place of that suite, the paths go to the
 runner as given. With `--no-configuration` given to the runner and no `-c`, the runner reads no
 `phpunit.xml`, and neither does the run: Sonda chains no bootstrap of it, and the `phpunit.xml` it
-generates for several paths holds their suite alone.
+generates for several paths holds their suite alone. Except under `php artisan test`: Laravel's
+runner names the project's `phpunit.xml` to PHPUnit and ParaTest all the same, which beats
+`--no-configuration`, so the run reads it too.
 
 ### Signals
 

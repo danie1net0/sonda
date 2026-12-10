@@ -109,6 +109,9 @@ final readonly class TestSelection
      * @param bool         $choosesGroups  whether the options name groups to run or to leave out (`--group`, `--exclude-group`)
      * @param bool         $runsAll        whether the options ask for the tests the configuration leaves out (`--all`)
      * @param bool         $ignoresConfiguration whether the options have the runner leave the configuration aside (`--no-configuration`)
+     * @param bool         $artisan        whether the runner is `php artisan test`, whose Collision names the configuration of
+     *                                     the project to PHPUnit and ParaTest whatever the arguments: a configuration named
+     *                                     beats `--no-configuration`, so the runner reads it all the same
      */
     public function __construct(
         public array $options,
@@ -119,11 +122,12 @@ final readonly class TestSelection
         public bool $choosesGroups = false,
         public bool $runsAll = false,
         public bool $ignoresConfiguration = false,
+        public bool $artisan = false,
     ) {
     }
 
     /** @param list<string> $runnerArguments */
-    public static function of(array $runnerArguments, bool $pest = false, bool $parallel = false): self
+    public static function of(array $runnerArguments, bool $pest = false, bool $parallel = false, bool $artisan = false): self
     {
         $options = [];
         $paths = [];
@@ -187,17 +191,18 @@ final readonly class TestSelection
             }
         }
 
-        return new self($options, $paths, $configuration, $suites, $listsTestFiles, $choosesGroups, $runsAll, $ignoresConfiguration);
+        return new self($options, $paths, $configuration, $suites, $listsTestFiles, $choosesGroups, $runsAll, $ignoresConfiguration, $artisan);
     }
 
     /**
      * Whether the runner reads a configuration: the one named (`-c`, `--configuration`), which it
-     * reads even beside `--no-configuration`, or its own, unless `--no-configuration` leaves it
-     * aside, and with it its bootstrap, its suites, its groups and its `<php>` settings.
+     * reads even beside `--no-configuration`, the one `php artisan test` names to it, or its own,
+     * unless `--no-configuration` leaves it aside, and with it its bootstrap, its suites, its groups
+     * and its `<php>` settings.
      */
     public function readsConfiguration(): bool
     {
-        return ! $this->ignoresConfiguration || $this->configuration !== null;
+        return ! $this->ignoresConfiguration || $this->configuration !== null || $this->artisan;
     }
 
     /**

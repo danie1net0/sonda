@@ -70,7 +70,9 @@ paralelo do mesmo jeito: o ParaTest só aceita um na linha de comando, então o 
 no fim. Ao lado do `--test-files-file`, cujos arquivos tomariam o lugar dessa suíte, os caminhos vão
 ao runner como foram dados. Com `--no-configuration` dado ao runner e sem `-c`, o runner não lê
 `phpunit.xml` nenhum, e a rodada também não: o Sonda não encadeia o bootstrap dele, e o
-`phpunit.xml` que gera para vários caminhos só tem a suíte deles.
+`phpunit.xml` que gera para vários caminhos só tem a suíte deles. Menos sob `php artisan test`: o
+runner do Laravel passa o `phpunit.xml` do projeto ao PHPUnit e ao ParaTest mesmo assim, o que vence
+o `--no-configuration`, então a rodada também o lê.
 
 ### Sinais
 

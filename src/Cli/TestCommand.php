@@ -593,8 +593,9 @@ final readonly class TestCommand
 
     /**
      * The bootstrap the runner would run: the one given to it, which wins over the configuration's,
-     * or the configuration's, unless the runner leaves it aside (`--no-configuration`), when it runs
-     * none: Sonda's run must not pass where the runner alone fails.
+     * or the configuration's, unless the runner leaves it aside (`--no-configuration`, which
+     * `php artisan test` overrides by naming the configuration), when it runs none: Sonda's run must
+     * not pass where the runner alone fails, nor fail where it passes.
      */
     private function runnerBootstrap(TestOptions $options, TestConfiguration $configuration, string $projectRoot): ?string
     {
@@ -691,8 +692,9 @@ final readonly class TestCommand
     /**
      * The arguments for the runner. ParaTest takes a single test path on its command line: with
      * several, in parallel, they go into a configuration generated beside the project's one, a copy
-     * of it with their suite, or their suite alone when the runner reads none (`--no-configuration`),
-     * which the configuration named beside it then stands for. Not beside `--test-files-file`, whose
+     * of it with their suite, or their suite alone when the runner reads none (`--no-configuration`,
+     * but not under `php artisan test`, which names the configuration all the same), which the
+     * configuration named beside it then stands for. Not beside `--test-files-file`, whose
      * files would take the place of the suite generated, paths and all: ParaTest refuses the option,
      * and PHPUnit takes the paths as given.
      *
@@ -724,6 +726,7 @@ final readonly class TestCommand
             $arguments,
             is_file($projectRoot . '/vendor/bin/pest'),
             $options->parallel && is_file($projectRoot . '/vendor/bin/paratest'),
+            is_file($projectRoot . '/artisan'),
         );
     }
 
