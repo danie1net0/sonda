@@ -6184,6 +6184,7 @@ it('counts a later line of a statement a closure or a class on its first line ta
     'a literal by its name in order, to a function the file declares before' => ['function g($f, $a) {}', "g(function (\$v) { return \$v; },\n    a: 2)", []],
     'a variable by a name, to a method of a value a closure gives' => ['', "(function () { return new K(); })()->m(\n    a: \$items)", [4]],
     'a literal by its name, to a static method PHP resolves' => ['final class K { public static function s($f, $x) {} } function t() {', "K::s(function (\$v) { return \$v; },\n    x: 5)", [], "\n}"],
+    'a variable before one unpacked' => ['', "array_map(function (\$v) { return \$v; },\n    \$items,\n    ...\$l)", [4, 5]],
     'a variable by a name after one unpacked, which PHP sends as to a call it does not know' => ['', "str_pad(function (\$v) { return \$v; }, ...\$l,\n    pad_string: \$items)", []],
     'a variable to a function PHP calls without a frame' => ['', "in_array(function (\$v) { return \$v; },\n    \$items)", []],
     'a literal to a function of PHP' => ['', "array_map(function (\$v) { return \$v; },\n    [1])", []],

@@ -2673,15 +2673,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line where PHP takes the value of a call with arguments, where it compiles the code that
-     * takes it (see takesValueOn), or checks the arguments it left out (see checksUndefinedArguments):
-     * the line it is on after the arguments (see compiledEndLine). Null where it does neither there.
+     * The line where PHP takes the value of a call, where it compiles the code that takes it (see
+     * takesValueOn), or checks the arguments it left out (see checksUndefinedArguments): the line it
+     * is on after the arguments (see compiledEndLine). Null where it does neither there, and for a
+     * callable made of a function, which PHP does not call.
      */
     private function valueTakenLine(CallLike $call): ?int
     {
-        $arguments = $call->getRawArgs();
-
-        if (! end($arguments) instanceof Arg) {
+        if ($call->isFirstClassCallable()) {
             return null;
         }
 
