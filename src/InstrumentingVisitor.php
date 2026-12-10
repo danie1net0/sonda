@@ -9,7 +9,6 @@ use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
-use ReflectionParameter;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
@@ -2242,12 +2241,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * position, a position past the parameters as the variadic one takes it, by value where there is
      * none. A static method PHP knows (see isResolvedStaticCall) takes it by value. Null where PHP
      * knows neither the function nor the parameter, a name none has but the variadic one, which
-     * collects the arguments of the names it does not know, and which PHP leaves to the run.
+     * collects the arguments of the names it does not know, and past an argument unpacked, after
+     * which PHP forgets the function (see followsUnpacking): it leaves those to the run.
      */
     private function passesByReference(Arg $argument): ?bool
     {
         /** @var CallLike $call an argument is one of a call */
         $call = $argument->getAttribute('parent');
+
+        if ($this->followsUnpacking($argument)) {
+            return null;
+        }
 
         if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
             return false;
@@ -2267,6 +2271,28 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $position = array_search($argument, $call->getRawArgs(), true);
 
         return array_values($parameters)[$position] ?? $parameters[self::VARIADIC] ?? false;
+    }
+
+    /**
+     * Whether an argument comes after one unpacked: PHP sends those as to a call it does not know,
+     * whose count of arguments only the run tells (zend_compile_args drops the function there).
+     */
+    private function followsUnpacking(Arg $argument): bool
+    {
+        /** @var CallLike $call an argument is one of a call */
+        $call = $argument->getAttribute('parent');
+
+        foreach ($call->getArgs() as $earlier) {
+            if ($earlier === $argument) {
+                break;
+            }
+
+            if ($earlier->unpack) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2648,8 +2674,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line where PHP takes the value of a call with arguments, where it compiles the code that
-     * takes it (see takesValueOn): the line it is on after the arguments (see compiledEndLine). Null
-     * where nothing takes the value there.
+     * takes it (see takesValueOn), or checks the arguments it left out (see checksUndefinedArguments):
+     * the line it is on after the arguments (see compiledEndLine). Null where it does neither there.
      */
     private function valueTakenLine(CallLike $call): ?int
     {
@@ -2661,7 +2687,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $line = $this->compiledEndLine($call);
 
-        return $this->takesValueOn($call, $line) ? $line : null;
+        return ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line)) ? $line : null;
     }
 
     /**
@@ -3457,23 +3483,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether PHP checks, after the arguments of a call it resolves while compiling, that none it left
-     * out lacks a default (`CHECK_UNDEF_ARGS`, on the line it stays on after the last one): when an
-     * argument is named out of the order of the parameters, or by a name none has, as the function of
-     * PHP declares them, and where arguments are unpacked, whose count only the run tells. Not where
-     * the named arguments come in order, which PHP takes as positional.
+     * Whether PHP checks, after the arguments of a call, that none it left out lacks a default
+     * (`CHECK_UNDEF_ARGS`, on the line it stays on after the last one): where arguments are unpacked,
+     * whose count only the run tells, and where an argument is named out of the order of the
+     * parameters (see namedParameters), or by a name none has. Not where the named arguments come in
+     * order, which PHP takes as positional.
      */
     private function checksUndefinedArguments(CallLike $call): bool
     {
-        $name = $this->phpFunctionCalled($call);
+        $parameters = $this->namedParameters($call);
 
-        if (! $name instanceof Name) {
-            return false;
+        return array_any($call->getArgs(), static fn (Arg $argument, int $position): bool => $argument->unpack || ($parameters !== null && $argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
+    }
+
+    /**
+     * The names of the parameters PHP takes the named arguments of a call by, in order: those of the
+     * function it knows while compiling the call (see knownParameters), the variadic one aside, which
+     * no name reaches, and none for a call it does not know, which it leaves every name to. Null for
+     * a static method it knows (see isResolvedStaticCall), whose parameters the copy takes as the
+     * arguments come, as passesByReference does.
+     *
+     * @return ?list<string>
+     */
+    private function namedParameters(CallLike $call): ?array
+    {
+        if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
+            return null;
         }
 
-        $parameters = array_map(static fn (ReflectionParameter $parameter): string => $parameter->name, new ReflectionFunction($name->toString())->getParameters());
-
-        return array_any($call->getArgs(), fn (Arg $argument, int $position): bool => $argument->unpack || ($argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
+        return array_keys($this->knownParameters($call) ?? []);
     }
 
     /** The name of the function of PHP a call calls by a name PHP resolves while compiling (see isFunctionOfPhp), if any. */
