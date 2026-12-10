@@ -281,7 +281,8 @@ final readonly class TestCommand
      * nothing else kept it from starting the map, that is said too. Only a run of the whole suite
      * that passed and ran all its tests (see partialRun()) gives the map the fingerprint of the
      * configuration as it is now (see TestMap::withFingerprint()), which a later `--affected` holds
-     * it to: one that ran only some of them still adds what it ran to a map there is. A map that
+     * it to: one that ran only some of them still adds what it ran to a map there is, and says why it
+     * does not hold the map to a configuration that changed since (see unheldMap()). A map that
      * cannot be read or saved costs only the speed of the next `--affected`, which then runs the
      * whole suite: the coverage of this run still holds, so it is a warning and the command goes on.
      *
@@ -307,12 +308,32 @@ final readonly class TestCommand
             }
 
             $updated = $testMap->updatedWith($run, $testFiles);
+            $fingerprint = TestMap::fingerprint($configuration->path);
             // Only a run of the whole suite that passed and ran all its tests taught the map under the configuration as it is now.
-            $ranWholeSuite = $wholeSuite && $this->partialRun($run, $testFiles, $projectRoot) === '';
-            ($ranWholeSuite ? $updated->withFingerprint(TestMap::fingerprint($configuration->path)) : $updated)->save($mapPath, $projectRoot, $configuration->path);
+            $partial = $wholeSuite ? $this->partialRun($run, $testFiles, $projectRoot) : '';
+            ($wholeSuite && $partial === '' ? $updated->withFingerprint($fingerprint) : $updated)->save($mapPath, $projectRoot, $configuration->path);
+            fwrite($output, $this->unheldMap($testMap->fingerprint !== $fingerprint ? $partial : '', $configuration, $projectRoot));
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
+    }
+
+    /**
+     * What to say of a run of the whole suite that passed but ran only some of its tests, under a
+     * configuration that changed since the map was last held to it: the map learns what the run ran,
+     * but stays held to the configuration as it was, and every `--affected` runs the whole suite,
+     * blaming the configuration, until a run of the whole suite runs all its tests. Nothing when the
+     * reason is empty.
+     *
+     * @param string $partial why the run ran only some of the tests (see partialRun()), empty when there is nothing to say
+     */
+    private function unheldMap(string $partial, TestConfiguration $configuration, string $projectRoot): string
+    {
+        if ($partial === '') {
+            return '';
+        }
+
+        return 'This run does not hold the test map to ' . Filesystem::relative($configuration->path, $projectRoot) . " as it is now: {$partial}, so the next --affected runs the whole suite.\n";
     }
 
     /**

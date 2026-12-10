@@ -233,7 +233,12 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   termina numa rodada da suíte inteira (todos num grupo que a configuração exclui, todos pulados por
   um requisito antes de começar) impede o mapa de começar, e o `--affected` roda a suíte inteira
   toda vez; a rodada diz qual é o arquivo. Um acrescentado quando já há mapa é um arquivo de teste
-  que o mapa nunca viu rodar, que também roda a suíte inteira toda vez, dizendo qual é. No PHPUnit 11, um teste que encerra a rodada com `exit(0)` no último arquivo de teste a
+  que o mapa nunca viu rodar, que também roda a suíte inteira toda vez, dizendo qual é. Quando já há
+  mapa, uma rodada assim da suíte inteira ainda acrescenta o que rodou, mas não prende o mapa à
+  configuração como ela está agora: depois de uma mudança da configuração (um `phpunit.xml` que o git
+  ignora entre elas), o `--affected` roda a suíte inteira toda vez, culpando a configuração, até uma
+  rodada da suíte inteira terminar um teste de cada arquivo de teste; a rodada diz isso, nomeando o
+  arquivo. No PHPUnit 11, um teste que encerra a rodada com `exit(0)` no último arquivo de teste a
   rodar, depois que outro teste desse arquivo terminou, deixa o mapa começar sem os testes que não
   rodaram.
 - **Um arquivo de teste que usa outro arquivo de teste de outros jeitos, no `--affected`.** O mapa

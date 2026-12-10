@@ -47,6 +47,13 @@ The test map does not start from this run: the runner got arguments (--log-junit
 ```
 
 Once there is a map, every run that instruments the whole `<source>` adds to it, whatever it ran.
+Only a run of the whole suite that passes and runs all its tests holds it to the configuration as
+it is now (see `<configuration> changed since...` below); one that leaves tests out, after the
+configuration changed, says so:
+
+```
+This run does not hold the test map to phpunit.xml as it is now: no test of tests/Unit/InvoiceTest.php finished, so the next --affected runs the whole suite.
+```
 
 Each configuration has a map of its own: the whole suite of `phpunit.unit.xml` is not that of
 `phpunit.xml`, and a run of one knows nothing of the test files only the other runs. A run with
@@ -106,7 +113,7 @@ The reasons:
 | Reason printed | When |
 |---|---|
 | `this project has no test map yet; a run of the whole suite that passes with no arguments for the runner creates it` | no run of the whole suite of the configuration has passed yet with no arguments for the runner but the configuration and every test file run (the first run, or only runs with arguments for the runner, test paths among them, that failed, that PHPUnit stopped before its last test, or in which no test of some test file finished), the map file is missing or cannot be read, or it was saved by an older version of Sonda whose map this one does not read (one before the map of each configuration among them) |
-| `<configuration> changed since a run of its whole suite that passed last taught the test map` | the configuration is no longer as it was in the last run of its whole suite that passed with no arguments for the runner but the configuration: one git ignores (a `phpunit.xml` beside the `phpunit.xml.dist` the project commits) is no change `--changed` lists, and it may run other tests, or run them otherwise (a `<php>` variable, a suite, a group). Only such a run holds the map to the configuration as it is now |
+| `<configuration> changed since a run of its whole suite that passed last taught the test map` | the configuration is no longer as it was in the last run of its whole suite that passed with no arguments for the runner but the configuration: one git ignores (a `phpunit.xml` beside the `phpunit.xml.dist` the project commits) is no change `--changed` lists, and it may run other tests, or run them otherwise (a `<php>` variable, a suite, a group). Only such a run, in which PHPUnit ran to the last test and a test of every test file finished, holds the map to the configuration as it is now: a run of the whole suite that passes but leaves out a test file (all its tests skipped by a requirement, Pest's `only()`, a stop of the configuration) adds what it ran, holds the map to nothing and says so (`This run does not hold the test map to <configuration> as it is now: ...`), and the reason stays until such a run |
 | `<path> ran outside the tests, in a setUpBeforeClass(), a data provider or the bootstrap` | code of a changed file of the `<source>` ran outside any test: in `setUpBeforeClass()` or a `#[BeforeClass]` method, in a data provider, in the bootstrap, after the last test or in a test that never finished. It counts for no test, as in PHPUnit's coverage, and any test may depend on it |
 | `no known test runs <path>` | a file of the `<source>` that no known test executes changed: a new file, or one never executed |
 | `<test>, which ran <path>, is gone` | a test file the map knows executes a changed file of the `<source>` was renamed or deleted since: under its new name, the map does not know what it runs |

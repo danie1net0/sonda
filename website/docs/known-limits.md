@@ -227,7 +227,11 @@ The limits found so far; an issue is welcome for any other.
   suite (all in a group the configuration excludes, all skipped by a requirement before they start)
   keeps the map from starting, and `--affected` runs the whole suite every time; the run names the
   file. One added once there is a map is a test file the map never saw run, which runs the whole
-  suite every time too, naming it. Under PHPUnit
+  suite every time too, naming it. Once there is a map, such a run of the whole suite still adds
+  what it ran, but does not hold the map to the configuration as it is now: after a change of the
+  configuration (a `phpunit.xml` git ignores among them), `--affected` runs the whole suite every
+  time, blaming the configuration, until a run of the whole suite finishes a test of every test
+  file; the run says so, naming the file. Under PHPUnit
   11, a test that ends the run with `exit(0)` in the last test file to run, after another test of
   that file finished, lets the map start without the tests that never ran.
 - **A test file that uses another test file in other ways, under `--affected`.** The map knows that
