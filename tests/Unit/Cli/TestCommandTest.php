@@ -783,6 +783,19 @@ it('measures the Blade views of a Laravel project along with its source', functi
         ->and($output)->toContain("Coverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n");
 });
 
+it('hands --without-tty to php artisan test right after test, where Collision looks for it, serial or parallel', function (bool $parallel, array $expected): void {
+    $root = laravelProject();
+    touch($root . '/vendor/bin/paratest');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, new TestOptions(parallel: $parallel, blade: false, runnerArguments: ['--without-tty', 'tests/Unit']), TemporaryDirectory::create());
+
+    expect(array_slice($runner->command, 1))->toBe($expected);
+})->with([
+    'serial' => [false, ['artisan', 'test', '--without-tty', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', 'tests/Unit']],
+    'parallel' => [true, ['artisan', 'test', '--without-tty', '--parallel', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', 'tests/Unit']],
+]);
+
 it('narrows to a Blade view named explicitly, and not to a plain PHP file under the views', function (): void {
     $root = laravelProject();
     $runner = new FakeRunner();

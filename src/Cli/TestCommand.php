@@ -206,7 +206,7 @@ final readonly class TestCommand
             $invocation = $this->runnerArguments($options, $configuration, $projectRoot, $runs, $affectedTests);
 
             try {
-                return $this->processes->run([...$command, ...$invocation->arguments], $environment, $projectRoot);
+                return $this->processes->run(Runner::withArguments($command, $invocation->arguments), $environment, $projectRoot);
             } finally {
                 if ($invocation->generatedConfiguration !== null) {
                     unlink($invocation->generatedConfiguration);

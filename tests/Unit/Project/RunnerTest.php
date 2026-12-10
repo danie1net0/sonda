@@ -51,3 +51,23 @@ it('fails when no runner is installed', function (): void {
     expect(fn (): array => Runner::command($root, true))
         ->toThrow(RuntimeException::class, "No test runner in {$root}: expected artisan, vendor/bin/pest or vendor/bin/phpunit.");
 });
+
+it('puts the arguments after the command, as given', function (): void {
+    $command = Runner::command(projectWith(['vendor/bin/phpunit']), false);
+    $artisan = Runner::command(projectWith(['artisan', 'vendor/bin/phpunit']), false);
+
+    expect(Runner::withArguments([...$command, '--no-coverage'], ['--without-tty', 'tests/Unit']))
+        ->toBe([PHP_BINARY, 'vendor/bin/phpunit', '--no-coverage', '--without-tty', 'tests/Unit'])
+        ->and(Runner::withArguments([...$artisan, '--no-coverage'], ['--filter', 'Order', 'tests/Unit']))
+        ->toBe([PHP_BINARY, 'artisan', 'test', '--no-coverage', '--filter', 'Order', 'tests/Unit']);
+});
+
+it('puts --without-tty right after test under artisan, the one place Collision looks for it', function (bool $parallel, array $expected): void {
+    $command = Runner::command(projectWith(['artisan', 'vendor/bin/paratest']), $parallel);
+
+    expect(Runner::withArguments([...$command, '--no-coverage', '--bootstrap=sonda.php'], ['--filter', 'Order', '--without-tty', 'tests/Unit']))
+        ->toBe($expected);
+})->with([
+    'serial' => [false, [PHP_BINARY, 'artisan', 'test', '--without-tty', '--no-coverage', '--bootstrap=sonda.php', '--filter', 'Order', 'tests/Unit']],
+    'parallel' => [true, [PHP_BINARY, 'artisan', 'test', '--without-tty', '--parallel', '--no-coverage', '--bootstrap=sonda.php', '--filter', 'Order', 'tests/Unit']],
+]);
