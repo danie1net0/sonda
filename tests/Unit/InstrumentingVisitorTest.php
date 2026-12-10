@@ -6705,6 +6705,15 @@ it('gives a namespace past one whose code goes on its lines', function (): void 
     expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toContain(7);
 });
 
+it('gives no line to a label, which marks a place in the code and gives none of its own: a goto jumps past the probe before it', function (string $code, array $lines): void {
+    [, $probes] = instrumentCode($code);
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe($lines);
+})->with([
+    'alone in its own block' => ["<?php goto end; ?>\nskipped\n<?php end: ?>\nafter\n<?php echo 1;\n", [1, null, null, 4, 5]],
+    'before a statement' => ["<?php\ngoto end;\nend:\necho 1;\n", [2, null, 4]],
+]);
+
 it('gives no line to the file-level code past a return, and leaves the functions it declares their lines', function (): void {
     [, $probes] = instrumentCode("<?php\necho 1;\nreturn;\nfunction sondaLate() {\n    echo 2;\n}\necho 3;\n");
 
