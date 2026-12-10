@@ -401,19 +401,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function makesClosureRunningToItsEnd(Node $node): bool
     {
-        $parts = [];
-
         foreach ($node->getSubNodeNames() as $name) {
             foreach (is_array($node->{$name}) ? $node->{$name} : [$node->{$name}] as $child) {
-                if ($child instanceof Node && ! $child instanceof Stmt) {
-                    $parts[] = $child;
+                if ($child instanceof Node && ! $child instanceof Stmt && $this->holds($child, $this->isClosureRunningToItsEnd(...))) {
+                    return true;
                 }
             }
         }
 
-        $closures = new NodeFinder()->findInstanceOf($parts, Closure::class);
+        return false;
+    }
 
-        return array_any($closures, fn (Closure $closure): bool => $this->fallsThrough($closure->stmts));
+    /** Whether a node is a closure PHP runs to its end: one whose statements fall through (see fallsThrough). */
+    private function isClosureRunningToItsEnd(Node $node): bool
+    {
+        return $node instanceof Closure && $this->fallsThrough($node->stmts);
     }
 
     /**
