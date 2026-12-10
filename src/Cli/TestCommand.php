@@ -279,10 +279,11 @@ final readonly class TestCommand
      * configuration may still have run only some of the tests, which is said: it starts no map. Nor
      * does one that passed with other arguments for the runner, which may have narrowed it: when
      * nothing else kept it from starting the map, that is said too. Only a run of the whole suite
-     * that passed gives the map the fingerprint of the configuration as it is now (see
-     * TestMap::withFingerprint()), which a later `--affected` holds it to. A map that cannot be read or saved
-     * costs only the speed of the next `--affected`, which then runs the whole suite: the coverage of
-     * this run still holds, so it is a warning and the command goes on.
+     * that passed and ran all its tests (see partialRun()) gives the map the fingerprint of the
+     * configuration as it is now (see TestMap::withFingerprint()), which a later `--affected` holds
+     * it to: one that ran only some of them still adds what it ran to a map there is. A map that
+     * cannot be read or saved costs only the speed of the next `--affected`, which then runs the
+     * whole suite: the coverage of this run still holds, so it is a warning and the command goes on.
      *
      * @param resource $output
      */
@@ -306,8 +307,9 @@ final readonly class TestCommand
             }
 
             $updated = $testMap->updatedWith($run, $testFiles);
-            // Only a run of the whole suite that passed taught the map under the configuration as it is now.
-            ($wholeSuite ? $updated->withFingerprint(TestMap::fingerprint($configuration->path)) : $updated)->save($mapPath, $projectRoot, $configuration->path);
+            // Only a run of the whole suite that passed and ran all its tests taught the map under the configuration as it is now.
+            $ranWholeSuite = $wholeSuite && $this->partialRun($run, $testFiles, $projectRoot) === '';
+            ($ranWholeSuite ? $updated->withFingerprint(TestMap::fingerprint($configuration->path)) : $updated)->save($mapPath, $projectRoot, $configuration->path);
         } catch (RuntimeException $runtimeException) {
             fwrite($output, "Warning: Sonda could not save the test map, so the next --affected may run the whole suite: {$runtimeException->getMessage()}\n");
         }
@@ -591,8 +593,9 @@ final readonly class TestCommand
 
     /**
      * The bootstrap the runner would run: the one given to it, which wins over the configuration's,
-     * or the configuration's, unless the runner leaves it aside (`--no-configuration`), when it runs
-     * none: Sonda's run must not pass where the runner alone fails.
+     * or the configuration's, unless the runner leaves it aside (`--no-configuration`, which
+     * `php artisan test` overrides by naming the configuration), when it runs none: Sonda's run must
+     * not pass where the runner alone fails, nor fail where it passes.
      */
     private function runnerBootstrap(TestOptions $options, TestConfiguration $configuration, string $projectRoot): ?string
     {
@@ -689,8 +692,9 @@ final readonly class TestCommand
     /**
      * The arguments for the runner. ParaTest takes a single test path on its command line: with
      * several, in parallel, they go into a configuration generated beside the project's one, a copy
-     * of it with their suite, or their suite alone when the runner reads none (`--no-configuration`),
-     * which the configuration named beside it then stands for. Not beside `--test-files-file`, whose
+     * of it with their suite, or their suite alone when the runner reads none (`--no-configuration`,
+     * but not under `php artisan test`, which names the configuration all the same), which the
+     * configuration named beside it then stands for. Not beside `--test-files-file`, whose
      * files would take the place of the suite generated, paths and all: ParaTest refuses the option,
      * and PHPUnit takes the paths as given.
      *
@@ -722,6 +726,7 @@ final readonly class TestCommand
             $arguments,
             is_file($projectRoot . '/vendor/bin/pest'),
             $options->parallel && is_file($projectRoot . '/vendor/bin/paratest'),
+            is_file($projectRoot . '/artisan'),
         );
     }
 

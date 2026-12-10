@@ -270,14 +270,20 @@ it('tells whether the runner leaves the configuration aside (--no-configuration)
     'an option that begins like it' => [['--no-configurations'], false],
 ]);
 
-it('tells whether the runner reads a configuration: unless --no-configuration leaves it aside, but for the one named, which the runner reads anyway', function (array $arguments, bool $readsConfiguration): void {
-    expect(TestSelection::of([...$arguments, 'tests/Unit'])->readsConfiguration())->toBe($readsConfiguration);
+it('tells whether the runner reads a configuration: unless --no-configuration leaves it aside, but for the one named or the one php artisan test names, which the runner reads anyway', function (array $arguments, bool $artisan, bool $readsConfiguration): void {
+    expect(TestSelection::of([...$arguments, 'tests/Unit'], artisan: $artisan)->readsConfiguration())->toBe($readsConfiguration);
 })->with([
-    'no options' => [[], true],
-    'with --no-configuration' => [['--no-configuration'], false],
-    'with --no-configuration and one named' => [['--no-configuration', '-c', 'phpunit.xml'], true],
-    'with one named' => [['--configuration=phpunit.xml'], true],
+    'no options' => [[], false, true],
+    'with --no-configuration' => [['--no-configuration'], false, false],
+    'with --no-configuration and one named' => [['--no-configuration', '-c', 'phpunit.xml'], false, true],
+    'with one named' => [['--configuration=phpunit.xml'], false, true],
+    'with --no-configuration under php artisan test' => [['--no-configuration'], true, true],
+    'no options under php artisan test' => [[], true, true],
 ]);
+
+it('keeps under php artisan test that --no-configuration was given, which still sets --affected aside', function (): void {
+    expect(TestSelection::of(['--no-configuration', 'tests/Unit'], artisan: true))->toEqual(new TestSelection(['--no-configuration'], ['tests/Unit'], ignoresConfiguration: true, artisan: true));
+});
 
 it('refuses an abbreviation of --no-configuration, which the runner expands and Sonda would miss', function (): void {
     expect(fn (): TestSelection => TestSelection::of(['--no-progress', '--no-conf', 'tests/Unit']))

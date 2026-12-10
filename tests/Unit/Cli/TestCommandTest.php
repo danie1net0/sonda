@@ -197,21 +197,28 @@ it('chains the bootstrap given to the runner in place of the configuration one, 
     'after the separator' => [['--', '--filter=Order', '--bootstrap', 'tests/ci.php']],
 ]);
 
-it('chains no bootstrap of the configuration the runner leaves aside with --no-configuration, but the one given to it, or that of a configuration named', function (array $arguments, string $chained): void {
+it('chains no bootstrap of the configuration the runner leaves aside with --no-configuration, but the one given to it, or that of a configuration named or that php artisan test names', function (array $arguments, bool $artisan, string $chained): void {
     $root = fakeProject('<phpunit bootstrap="tests/bootstrap.php"><source><include><directory>app</directory></include></source></phpunit>');
     mkdir($root . '/tests');
     file_put_contents($root . '/tests/bootstrap.php', '<?php');
     file_put_contents($root . '/tests/ci.php', '<?php');
+
+    if ($artisan) {
+        file_put_contents($root . '/artisan', '<?php');
+    }
+
     $runner = new FakeRunner();
 
     runTestCommand($runner, $root, TestOptions::parse(['--no-parallel', '--', '--no-configuration', ...$arguments]), TemporaryDirectory::create());
 
     expect($runner->environment)->toHaveKey('SONDA_CHAIN', $chained === '' ? '' : $root . '/' . $chained);
 })->with([
-    'none given' => [[], ''],
-    'one given' => [['--bootstrap=tests/ci.php'], 'tests/ci.php'],
+    'none given' => [[], false, ''],
+    'one given' => [['--bootstrap=tests/ci.php'], false, 'tests/ci.php'],
     // The runner reads a configuration named, --no-configuration or not.
-    'a configuration named' => [['-c', 'phpunit.xml'], 'tests/bootstrap.php'],
+    'a configuration named' => [['-c', 'phpunit.xml'], false, 'tests/bootstrap.php'],
+    // Collision names the configuration to the runner under php artisan test, --no-configuration or not.
+    'none given, under php artisan test' => [[], true, 'tests/bootstrap.php'],
 ]);
 
 it('refuses a bootstrap to chain that does not exist, given or from the configuration, before running anything', function (array $arguments, string $bootstrap): void {
@@ -589,8 +596,13 @@ it('runs several test paths in parallel through a configuration generated beside
         ->and(array_slice($series->command, -2))->toBe(['tests/Unit', 'tests/Feature']);
 });
 
-it('generates for several paths in parallel, when the runner leaves the configuration aside with --no-configuration, one with their suite alone, unless a configuration is named', function (array $arguments, bool $copied): void {
+it('generates for several paths in parallel, when the runner leaves the configuration aside with --no-configuration, one with their suite alone, unless a configuration is named or php artisan test names one', function (array $arguments, bool $artisan, bool $copied): void {
     $root = projectWithGeneratedConfiguration();
+
+    if ($artisan) {
+        file_put_contents($root . '/artisan', '<?php');
+    }
+
     $runner = new FakeRunner();
 
     runTestCommand($runner, $root, TestOptions::parse(['--', '--no-configuration', ...$arguments, 'tests/Unit', 'tests/Feature']), TemporaryDirectory::create());
@@ -599,8 +611,9 @@ it('generates for several paths in parallel, when the runner leaves the configur
         ->and($runner->generatedConfiguration)->toContain('<testsuites><testsuite name="sonda"><directory suffix="Test.php">' . $root . '/tests/Unit</directory>')
         ->and(array_slice($runner->command, -2, 1))->toBe(['--no-configuration']);
 })->with([
-    'none named' => [[], false],
-    'one named' => [['-c', 'phpunit.xml'], true],
+    'none named' => [[], false, false],
+    'one named' => [['-c', 'phpunit.xml'], false, true],
+    'none named, under php artisan test' => [[], true, true],
 ]);
 
 it('names the configuration it generates in the lock of the run, for a later run to remove it should a signal end this one first', function (): void {
@@ -1451,6 +1464,27 @@ it('adds to a test map there is what a run of some tests ran', function (): void
         ->sources->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
         ->fingerprint->toBe('older');
 });
+
+it('holds a test map there is to the configuration as it is now only after a passing run of the whole suite that ran all its tests', function (int $status, bool $aborted, array $tests, array $arguments, bool $refreshed): void {
+    $root = affectedFakeProject();
+    $temporaryRoot = TemporaryDirectory::create();
+    $mapPath = testMapPath($temporaryRoot, $root);
+    new TestMap([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []], fingerprint: 'older')->save($mapPath, $root, $root . '/phpunit.xml');
+    $records = [];
+    $records['OrderTest::test'] = [$root . '/tests/OrderTest.php', 'unknown', true, 0.0, ['o' => pack('V', 0)]];
+    $records['OtherTest::test'] = [$root . '/tests/OtherTest.php', 'unknown', true, 0.0, []];
+    $runner = new FakeRunner($status, tests: array_intersect_key($records, array_flip($tests)), aborted: $aborted);
+
+    [, $output] = runTestCommand($runner, $root, new TestOptions(parallel: false, runnerArguments: $arguments), $temporaryRoot);
+
+    expect(TestMap::load($mapPath, $root, $root . '/phpunit.xml')->fingerprint)->toBe($refreshed ? TestMap::fingerprint($root . '/phpunit.xml') : 'older', $output);
+})->with([
+    'a passing run of the whole suite' => [0, false, ['OrderTest::test', 'OtherTest::test'], [], true],
+    'a passing run of the whole suite PHPUnit stopped' => [0, true, ['OrderTest::test', 'OtherTest::test'], [], false],
+    'a passing run of the whole suite that finished no test of a test file' => [0, false, ['OrderTest::test'], [], false],
+    'a failing run of the whole suite' => [1, false, ['OrderTest::test', 'OtherTest::test'], [], false],
+    'a passing filtered run of all the test files' => [0, false, ['OrderTest::test', 'OtherTest::test'], ['--filter', 'test'], false],
+]);
 
 it('adds to a test map there is what a passing run of only some test files ran, which PHPUnit stopped, saying nothing of it', function (): void {
     $root = affectedFakeProject();
