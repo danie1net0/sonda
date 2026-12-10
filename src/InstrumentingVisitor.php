@@ -159,8 +159,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> the statements PHP can reach no path to (see markUnreachable); each holds itself */
     private SplObjectStorage $unreachableStatements;
 
-    /** The outermost such statement the traversal is in, if any. */
+    /** The outermost such statement the traversal is in, if any, out of the functions inside it. */
     private ?Node $unreachableCode = null;
+
+    /** @var SplObjectStorage<Node, ?Node> that statement in force before each function-like node */
+    private SplObjectStorage $enclosingUnreachableCode;
 
     /** @var SplObjectStorage<Node, Node> the nodes given as other text, whose parts go with them; each holds itself */
     private SplObjectStorage $replacedNodes;
@@ -212,6 +215,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->hookProperties = new SplObjectStorage();
         $this->rootEntries = new SplObjectStorage();
         $this->unreachableStatements = new SplObjectStorage();
+        $this->enclosingUnreachableCode = new SplObjectStorage();
     }
 
     /** @return list<Edit> */
@@ -279,7 +283,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof StaticVar => $this->enterStaticVariable($node),
             $node instanceof If_ => $this->enterIf($node),
             $node instanceof ElseIf_ => $this->enterElseIf($node),
-            $node instanceof Do_ => $this->enterConditionalBody($node, $node->cond, $node->stmts),
+            $node instanceof Do_ => $this->enterDo($node),
             $node instanceof Else_ => $this->body($node, $node->stmts, ! isset($this->plainBodies[$node])),
             $node instanceof Foreach_ => $this->body($node, $node->stmts, ! $this->isBladeLoop($node)),
             $node instanceof While_,
@@ -348,25 +352,78 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $this->unreachableCode = null;
         }
 
+        if (isset($this->enclosingUnreachableCode[$node])) {
+            $this->unreachableCode = $this->enclosingUnreachableCode[$node];
+            unset($this->enclosingUnreachableCode[$node]);
+        }
+
         return null;
     }
 
-    /** The traversal enters a statement PHP can reach no path to, unless it is in one already. */
+    /**
+     * The traversal enters a statement PHP can reach no path to, unless it is in one already. A
+     * function is code PHP compiles on its own, whose lines PCOV gives data even where PHP can reach
+     * no path to the code that makes it: inside it, the traversal is in no such statement. Nor is it
+     * in a node of that code that makes a closure running to its end (see makesClosureRunningToItsEnd).
+     */
     private function enterUnreachable(Node $node): void
     {
-        if ($this->unreachableCode instanceof Node || ! isset($this->unreachableStatements[$node])) {
+        if (! $this->isInUnreachableCode($node)) {
             return;
         }
 
-        $this->unreachableCode = $node;
+        if ($node instanceof FunctionLike || $this->makesClosureRunningToItsEnd($node)) {
+            $this->leaveUnreachableCodeIn($node);
+
+            return;
+        }
+
+        $this->unreachableCode ??= $node;
+    }
+
+    /** Whether a node is code PHP can reach no path to, or inside such code (see markUnreachable). */
+    private function isInUnreachableCode(Node $node): bool
+    {
+        return $this->unreachableCode instanceof Node || isset($this->unreachableStatements[$node]);
+    }
+
+    /** Inside a node, the traversal is in no statement PHP can reach no path to, until it leaves the node. */
+    private function leaveUnreachableCodeIn(Node $node): void
+    {
+        $this->enclosingUnreachableCode[$node] = $this->unreachableCode;
+        $this->unreachableCode = null;
+    }
+
+    /**
+     * Whether a node makes, out of the statements inside it, a closure PHP runs to its end: PCOV gives
+     * data to the line the closure ends on, where its implicit `return` is, even where PHP can reach no
+     * path to the node, and php-code-coverage shows the lines of the statement around it with that one.
+     */
+    private function makesClosureRunningToItsEnd(Node $node): bool
+    {
+        $parts = [];
+
+        foreach ($node->getSubNodeNames() as $name) {
+            foreach (is_array($node->{$name}) ? $node->{$name} : [$node->{$name}] as $child) {
+                if ($child instanceof Node && ! $child instanceof Stmt) {
+                    $parts[] = $child;
+                }
+            }
+        }
+
+        $closures = new NodeFinder()->findInstanceOf($parts, Closure::class);
+
+        return array_any($closures, fn (Closure $closure): bool => $this->fallsThrough($closure->stmts));
     }
 
     /**
      * Marks the statements of a list PHP can reach no path to: those past one PHP cannot go on past
      * (see goesOn), up to one that is or holds a label a `goto` jumps to (see isGotoTarget). PHP
      * leaves their code out of the paths it can take, and PCOV gives their lines no data, as for
-     * `echo 2;` in `return 1; unused: echo 2;`. Not one that holds a function, which PHP compiles to
-     * code of its own, the line a closure ends on too, which PCOV counts with the statement around it.
+     * `echo 2;` in `return 1; unused: echo 2;`. The code of a function inside them keeps its lines,
+     * and so does a statement that makes a closure PHP runs to its end (see enterUnreachable), but not
+     * one that makes another: PCOV gives `$f = function () {` and `};` no data where the closure ends
+     * in a `return`, the statements of the closure theirs.
      *
      * @param array<Node> $statements
      */
@@ -377,7 +434,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         foreach ($statements as $statement) {
             $isReached = $isReached || $this->holds($statement, fn (Node $node): bool => $node instanceof Label && $this->isGotoTarget($node));
 
-            if (! $isReached && ! $this->holds($statement, static fn (Node $node): bool => $node instanceof FunctionLike)) {
+            if (! $isReached) {
                 $this->unreachableStatements[$statement] = $statement;
             }
 
@@ -1201,6 +1258,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $statement instanceof TryCatch => $this->goesOnPastTry($statement),
             $statement instanceof Do_ => $this->fallsThrough($statement->stmts) || array_any($statement->stmts, fn (Node $nested): bool => $this->leavesLoop($nested, 1)),
             $statement instanceof Declare_ => $this->fallsThrough($statement->stmts ?? []),
+            $statement instanceof Namespace_ => $this->fallsThrough($statement->stmts),
             default => true,
         };
     }
@@ -1227,16 +1285,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether a `break` or a `continue` in a statement ends the loop or the switch it is the depth
      * deep in: by its level, that of the loops and switches around it inside that one, plus the depth.
+     * Only a jump of a kind, where one is given: a `continue`, which goes on to the condition of a do.
+     *
+     * @param class-string<Stmt> $kind
      */
-    private function leavesLoop(Node $statement, int $depth): bool
+    private function leavesLoop(Node $statement, int $depth, string $kind = Stmt::class): bool
     {
         if ($statement instanceof Break_ || $statement instanceof Continue_) {
-            return ($statement->num instanceof Int_ ? $statement->num->value : 1) === $depth;
+            return $statement instanceof $kind && ($statement->num instanceof Int_ ? $statement->num->value : 1) === $depth;
         }
 
         $innerDepth = $statement instanceof While_ || $statement instanceof Do_ || $statement instanceof For_ || $statement instanceof Foreach_ || $statement instanceof Switch_ ? $depth + 1 : $depth;
 
-        return array_any($this->nestedStatements($statement), fn (Node $nested): bool => $this->leavesLoop($nested, $innerDepth));
+        return array_any($this->nestedStatements($statement), fn (Node $nested): bool => $this->leavesLoop($nested, $innerDepth, $kind));
     }
 
     /**
@@ -1335,6 +1396,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $separator = $this->endsWithIfWithoutElse($node) ? '; ' : '';
 
         $this->close($endif->pos, $separator . 'else: ' . $this->probeCode($id) . '; ');
+    }
+
+    /**
+     * A do: PHP evaluates its condition after the body, from its end or a `continue` of the loop. Where
+     * neither reaches it, it is code PHP can reach no path to, which PCOV gives no data (see
+     * markUnreachable), as for `} while ($items);` after `do { return 1; }`: its probe, and those
+     * inside it, have no lines.
+     */
+    private function enterDo(Do_ $node): void
+    {
+        $id = $this->expressionProbe($node->cond, false, $this->writtenLines($node->cond));
+        $this->wrap($id, $node->cond);
+        $this->body($node, $node->stmts);
+
+        if ($this->fallsThrough($node->stmts) || array_any($node->stmts, fn (Node $nested): bool => $this->leavesLoop($nested, 1, Continue_::class))) {
+            return;
+        }
+
+        $this->probes[$id] = $this->withoutLines($this->probes[$id]);
+        $this->unreachableStatements[$node->cond] = $node->cond;
     }
 
     /** @param array<Node> $statements */
@@ -2896,8 +2977,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             );
             $id = $this->probe($probe);
 
-            if (isset($this->unreachableStatements[$statement])) {
-                $this->probes[$id] = $this->withoutLines($probe);
+            if ($this->isInUnreachableCode($statement)) {
+                $this->probes[$id] = $this->makesClosureRunningToItsEnd($statement) ? $probe : $this->withoutLines($probe);
             }
 
             $this->statementProbe($statement, $id, $isFirst ? $prefix : '');

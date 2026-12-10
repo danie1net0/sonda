@@ -6671,13 +6671,39 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'a statement that holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\ninside:\necho 2;\n}", [4, 5, 7], []],
     'the code inside it' => ["return 1;\nif (\$a) {\necho 2;\n}", [4], [5, 6]],
     'a statement past one that cannot go on, inside it' => ["return 1;\nif (\$a) {\nreturn 2;\necho 3;\n} else {\necho 4;\n}", [4], [5, 6, 7, 9]],
-    'a statement that makes a closure, whose code PHP compiles on its own' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 5, 6], []],
-    'a statement that makes a class with a method' => ["return 1;\n\$o = new class {\npublic function m() {\necho 2;\n}\n};", [4, 5, 7], []],
+    'a statement that makes a closure PHP runs to its end, whose last line PCOV counts' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 5, 6], []],
+    'a statement that makes a closure ending in a return, whose code PHP compiles on its own' => ["return 1;\n\$f = function () {\nreturn 2;\n};", [4, 6], [5]],
+    'a statement that makes a closure inside a statement it holds' => ["return 1;\nif (\$a) {\necho 1;\n\$f = function () {\necho 2;\n};\necho 3;\n}", [4, 7, 8], [5, 6, 10]],
+    'a statement that makes a closure ending in a return inside a statement it holds' => ["return 1;\nif (\$a) {\n\$f = function () {\nreturn 2;\n};\n}", [4, 7], [5, 6, 8]],
+    'a condition that makes a closure ending in a return' => ["return 1;\nif ((function () {\nreturn 2;\n})()) {\necho 1;\n}", [4, 6], [5, 8]],
+    'a statement that makes a class with a method' => ["return 1;\n\$o = new class {\npublic function m() {\necho 2;\n}\n};", [4, 7], [5]],
     'a statement that makes a class without one, which holds no code of its own' => ["return 1;\n\$o = new class {\npublic \$p = 1;\n};", [4], [5, 6, 7]],
     'a statement past a declare whose body returns' => ["declare(ticks=1) { return 1; }\necho 2;", [4], [5]],
     'a statement past an if whose every branch returns' => ["if (\$a) { return 1; } else { return 2; }\necho 3;", [4], [5]],
     'a statement past an if one of whose branches goes on' => ["if (\$a) { return 1; }\necho 2;", [4, 5], []],
+    'the condition of a do whose body cannot reach it' => ["do {\nreturn 1;\n} while (\$a);", [5], [6]],
+    'the code inside the condition' => ["do {\nreturn 1;\n} while (\$a\n    ? \$b\n    : \$c);", [5], [6, 7, 8]],
+    'the condition of a do whose body runs to its end' => ["do {\necho 1;\n} while (\$a);", [5, 6], []],
+    'the condition of a do a continue of it reaches' => ["do {\nif (\$a) { continue; }\nreturn 1;\n} while (\$a);", [5, 6, 7], []],
+    'the condition of a do a continue of a loop inside it leaves out' => ["do {\nforeach (\$a as \$b) { continue; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
+    'the condition of a do a continue out of a loop inside it reaches' => ["do {\nforeach (\$a as \$b) { continue 2; }\nreturn 1;\n} while (\$a);", [5, 6, 7], []],
+    'the condition of a do a break leaves out' => ["do {\nif (\$a) { break; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
 ]);
+
+it('gives no line to a namespace past one whose code returns, and leaves the functions it declares their lines', function (string $code): void {
+    [, $probes] = instrumentCode($code);
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([0 => 3, 1 => 4, 2 => null, 3 => 8]);
+})->with([
+    'without braces' => ["<?php\nnamespace A;\necho 1;\nreturn;\nnamespace B;\necho 2;\nfunction late() {\n    echo 3;\n}\n"],
+    'with braces' => ["<?php\nnamespace A {\necho 1;\nreturn; }\nnamespace B {\necho 2;\nfunction late() {\n    echo 3;\n} }\n"],
+]);
+
+it('gives a namespace past one whose code goes on its lines', function (): void {
+    [, $probes] = instrumentCode("<?php\nnamespace A;\nif (\$a) {\n    return;\n}\nnamespace B;\necho 2;\n");
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toContain(7);
+});
 
 it('gives no line to the file-level code past a return, and leaves the functions it declares their lines', function (): void {
     [, $probes] = instrumentCode("<?php\necho 1;\nreturn;\nfunction sondaLate() {\n    echo 2;\n}\necho 3;\n");
