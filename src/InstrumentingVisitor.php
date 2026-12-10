@@ -1979,13 +1979,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line PHP is on once it has compiled an expression that ends with a concatenation of literals:
      * the line of the token after it, where the parser folds it into a value (see valueLine), past the
-     * lines of the concatenation, which hold no code of it. The line the expression ends on for one
-     * that ends with anything else.
+     * lines of the concatenation, which hold no code of it; with a call whose last argument PHP sends on
+     * the line of the list of them, that line (see sentArgumentsLine). The line the expression ends on
+     * for one that ends with anything else.
      */
     private function endLine(Node $node): int
     {
         if ($this->isLiteralConcatenation($node)) {
             return $this->valueLine($node);
+        }
+
+        $argumentsLine = $this->sentArgumentsLine($node);
+
+        if ($argumentsLine !== null) {
+            return $argumentsLine;
         }
 
         foreach ($node->getSubNodeNames() as $name) {
@@ -2080,14 +2087,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * where a match, a ternary or a short-circuit the value is ends (see operandEndLine), the line of
      * the text of a heredoc or a nowdoc, the line of the token after a concatenation of literals (see
      * valueLine), the line where a closure or an arrow function ends as PHP sees it (see
-     * functionEndLine), the line of the last argument of a call, which PHP compiles last, of the right
+     * functionEndLine), the line of the list of the arguments of a call after a last one PHP sends there
+     * (see sentArgumentsLine), else the line of the last one, which PHP compiles last, of the right
      * operand of an operation and of the operand of a unary operator, folded or not (`MUL` by -1 or
      * `int(-1)` on the line of `1` for `-\n1`), and the line of the `]` of an empty array,
      * which the parser makes there; for any other value the line it starts.
      */
     private function compiledEndLine(Expr $value): int
     {
-        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? match (true) {
+        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $this->sentArgumentsLine($value) ?? match (true) {
             $this->isLiteralConcatenation($value) => $this->valueLine($value),
             $value instanceof Closure, $value instanceof ArrowFunction => $this->functionEndLine($value),
             $value instanceof CallLike && ! $value->isFirstClassCallable() && $value->getArgs() !== [] => $this->compiledEndLine($value->getArgs()[array_key_last($value->getArgs())]->value),
@@ -2096,6 +2104,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $value instanceof Array_ && $value->items === [] => $value->getEndLine(),
             default => $value->getStartLine(),
         };
+    }
+
+    /**
+     * The line of the list of the arguments of a call, which PHP stays on once it has sent the last one
+     * there (see isSentOnTheLineOfTheArguments). None for a call whose last argument it sends
+     * otherwise, nor for one without arguments.
+     */
+    private function sentArgumentsLine(Node $node): ?int
+    {
+        if (! $node instanceof CallLike || $node->isFirstClassCallable() || $node->getArgs() === []) {
+            return null;
+        }
+
+        $arguments = $node->getArgs();
+
+        return $this->isSentOnTheLineOfTheArguments($arguments[array_key_last($arguments)]) ? $arguments[0]->getStartLine() : null;
     }
 
     /**
@@ -2581,11 +2605,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP compiles code PCOV counts of a part on the line it starts (see givesCodeOnItsLine).
      * An argument whose value gives no code of its own (see compilesToCode), and what is in that
-     * value, give none there but the send of the value, where PCOV counts it (see sendsCountedCode).
+     * value, give none there but the send of the value, where PCOV counts it (see sendsCountedCode);
+     * one PHP sends on the line of the list of the arguments gives none at all there (see
+     * isSentOnTheLineOfTheArguments), `$this` included, which it fetches on that line too.
      */
     private function givesCountedCodeOnItsLine(Node $part): bool
     {
         $argument = $this->argumentAround($part);
+
+        if ($argument instanceof Arg && $this->isSentOnTheLineOfTheArguments($argument)) {
+            return false;
+        }
 
         if ($argument instanceof Arg && ! $this->compilesToCode($argument->value)) {
             return $part === $argument->value && $this->sendsCountedCode($argument);
@@ -2618,32 +2648,34 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * The line where PHP takes the value of a call with arguments, where it compiles the code that
-     * takes it (see takesValueOn): the line it stays on after the last argument (see compiledEndLine),
-     * but the line the arguments start on after a plain variable it sends to a call it resolves only
-     * as it runs (`SEND_VAR_EX`, which PHP compiles on the line of the list of the arguments, and the
-     * `RETURN` after it). Null where nothing takes the value there.
+     * takes it (see takesValueOn): the line it is on after the arguments (see compiledEndLine). Null
+     * where nothing takes the value there.
      */
     private function valueTakenLine(CallLike $call): ?int
     {
         $arguments = $call->getRawArgs();
-        $last = end($arguments);
 
-        if (! $last instanceof Arg) {
+        if (! end($arguments) instanceof Arg) {
             return null;
         }
 
-        $line = $this->isSentOnTheLineOfTheArguments($last) ? $arguments[0]->getStartLine() : $this->compiledEndLine($last->value);
+        $line = $this->compiledEndLine($call);
 
         return $this->takesValueOn($call, $line) ? $line : null;
     }
 
-    /** Whether PHP sends a plain variable to a call it resolves only as it runs (`SEND_VAR_EX`, see valueTakenLine). */
+    /**
+     * Whether PHP sends a plain variable or `$this` to a call it resolves only as it runs: on the line
+     * of the list of the arguments, where it fetches `$this` too (`FETCH_THIS`, `SEND_VAR_EX`, see
+     * zend_compile_args), and stays then.
+     */
     private function isSentOnTheLineOfTheArguments(Arg $argument): bool
     {
         /** @var CallLike $call an argument is one of a call */
         $call = $argument->getAttribute('parent');
+        $value = $argument->value;
 
-        return $this->isCompiledVariable($argument->value) && ! $argument->unpack && ! $this->isFrameless($call) && $this->passesByReference($argument) === null;
+        return ($this->isCompiledVariable($value) || $this->isVariableNamed($value, 'this')) && ! $argument->unpack && ! $this->isFrameless($call) && $this->passesByReference($argument) === null;
     }
 
     /** The argument a part is, or is in, the nearest one, if any. */

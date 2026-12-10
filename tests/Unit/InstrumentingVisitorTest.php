@@ -6181,6 +6181,8 @@ it('counts a later line of a statement a closure or a class on its first line ta
     'a value PHP folds, to a function the file declares before' => ['function g($f, $x) {}', "g(function (\$v) { return \$v; },\n    PHP_EOL)", []],
     'a literal to a static method PHP resolves' => ['final class K { public static function s($f, $x) {} } function t() {', "K::s(function (\$v) { return \$v; },\n    5)", [], "\n}"],
     'a class, a variable to a method' => ['', "\$o->m(new class { public \$p = 1; },\n    \$items)", []],
+    '`$this` to a function of PHP' => ['', "array_map(function (\$v) { return \$v; },\n    \$this)", [4]],
+    '`$this` to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    \$this)", []],
 ]);
 
 it('counts a later line of a statement a closure on its first line takes out where PHP takes the value of a call there, past an argument it sends by an opcode PCOV skips', function (string $before, string $statement, array $lines): void {
@@ -6199,6 +6201,23 @@ it('counts a later line of a statement a closure on its first line takes out whe
     'a literal to a function of PHP, assigned' => ['', "\$a = \\array_map(function (\$v) { return \$v; },\n        [1]);", []],
     'a callable made of a function' => ['', "return array_map(function (\$v) { return \$v; }, strrev(...)\n        );", []],
     'a call past a value it sends to a method' => ['', "return \$o->m(function (\$v) { return \$v; },\n        \\strrev(\n            'x'));", [4, 5]],
+    '`$this` to a method' => ['', "return \$o->m(function (\$v) { return \$v; },\n        \$this);", []],
+]);
+
+it('counts the line where PHP takes the value of a call through the code around it as it stays on after its last argument, the line of the arguments after a variable it sends there', function (string $statement, bool $counted): void {
+    // PCOV: `SEND_VAR_EX` of `$items` to `array_map` in a namespace, compiled on the line of the arguments, where PHP stays: the `QM_ASSIGN`,
+    // `JMP_NULL`, `YIELD`, `STRLEN` and `RETURN` that take the value of the call go there, not on line 4; after `SEND_VAR` to `\array_map`, on line 4.
+    [, $probes] = instrumentCode("<?php\nnamespace N; function k(\$cached, \$items) {\n    {$statement}\n}\n");
+    $lines = array_merge(...array_map(static fn (Probe $probe): array => $probe->lines(), array_values($probes)));
+
+    expect(in_array(4, $lines, true))->toBe($counted);
+})->with([
+    'a short ternary' => ["return \$cached ?: array_map(function (\$v) { return \$v; },\n        \$items);", false],
+    'a short ternary, to a function PHP knows' => ["return \$cached ?: \\array_map(function (\$v) { return \$v; },\n        \$items);", true],
+    'a coalesce' => ["return \$cached ?? array_map(function (\$v) { return \$v; },\n        \$items);", false],
+    'a yield' => ["yield \$cached ?: array_map(function (\$v) { return \$v; },\n        \$items);", false],
+    'a call PHP compiles to code of its own' => ["return \\strlen(array_map(function (\$v) { return \$v; },\n        \$items));", false],
+    'an arm of a match' => ["return match (true) { default => array_map(function (\$v) { return \$v; },\n        \$items) };", false],
 ]);
 
 it('counts no later line of a statement on the line of a parameter where PHP sends an argument there by an opcode PCOV skips', function (): void {
