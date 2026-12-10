@@ -20,7 +20,7 @@ use PhpParser\Node\Expr\Cast\Void_;
 use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
-use function class_exists, dirname, implode, in_array, preg_match, str_replace, str_starts_with, substr, trim;
+use function class_exists, dirname, implode, in_array, preg_match, str_contains, str_replace, str_starts_with, substr, trim;
 
 /**
  * Walks the AST and records the edits (probe insertions) and the probe metadata of a file.
@@ -4038,7 +4038,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $line = $blank->getStartLine();
 
-        if (! $this->view || ! $next instanceof Node || $this->startsWithoutCodeOn($line, $next)) {
+        if (! $this->view || ! $next instanceof Node || $this->startsWithoutCodeOn($line, $next) || $this->indentsWithoutCode($blank, $next)) {
             return $line;
         }
 
@@ -4049,6 +4049,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function startsWithoutCodeOn(int $line, Node $statement): bool
     {
         return $statement->getStartLine() === $line && $this->lineOf($statement, null) !== $line;
+    }
+
+    /**
+     * Whether blanks indent a line the statement after them gives no code on: nothing but them
+     * runs there, past which that statement starts (`ECHO` of the indent of `@php`, whose code
+     * starts on the next line, or of `@php /* c *\/ @endphp`).
+     */
+    private function indentsWithoutCode(InlineHTML $blank, Node $next): bool
+    {
+        return str_contains("\n\r", substr("\n" . $this->code, $blank->getStartFilePos(), 1)) && $this->lineOf($next, null) !== $blank->getStartLine();
     }
 
     /**

@@ -5332,6 +5332,18 @@ it('counts in a view inline HTML of blanks alone on its line where the statement
     'an if that starts on the next line' => ["<?php if (\$user): ?>  \n<?php if (\$status\n        === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", null],
 ]);
 
+it('counts in a view inline HTML of blanks alone that indent a line where nothing else gives code, which PHP prints on that line', function (string $source, array $lines): void {
+    // PCOV: `ECHO` of the indent on line 2, past which the code of `@php` starts on line 3, and none past `@php /* c */ @endphp`.
+    [, $probes] = instrumentCode($source, mainScope: 'view');
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'a statement past the opening tag on its line' => ["<?php if (\$flag): ?>\n    <?php\n        \$q = 1;\n    ?>\n    <?php endif; ?>\nz\n", [1, 6, 2, 3, 5]],
+    'a PHP block of a comment alone' => ["<?php if (\$flag): ?>\n    <?php /* c */ ?>\n    x\n<?php endif; ?>\nz\n", [1, 5, 2, 3]],
+    'the first line of the view' => ["    <?php\n\$q = 1;\n?>\n<?php if (\$flag): ?>\n    <?php\n        \$q = 1;\n    ?>\n<?php endif; ?>\n", [1, 2, 4, 5, 6]],
+    'blanks after code on their line' => ["<?php if (\$flag): ?>\n<?php echo 1; ?>  \n<?php\n\$q = 1;\n?>\n<?php endif; ?>\n", [1, 2, null, 4]],
+]);
+
 it('prints the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
     [$code] = instrumentCode("\r\n<p>x</p><?php echo 1;\r\n");
 
