@@ -103,7 +103,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<string, ?list<string>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
     private array $boundClasses = [];
 
-    /** @var array<string, Function_> the functions at the top of the file, by lowercase name: PHP binds each as it starts to compile it */
+    /** @var array<string, Function_> the functions at the top of the file, by lowercase name: PHP knows each once it has compiled it */
     private array $topLevelFunctions = [];
 
     /** @var array<string, array<string, mixed>> the classes declared so far that PHP binds while compiling the file, by lowercase name, with their constants so */
@@ -535,8 +535,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * PHP binds while compiling the file a class declared at its top, or at the top of a namespace,
      * through the braces of a block there, which it compiles as the top too, that implements no
      * interface and uses no trait, and an interface that extends none: their constants fold in the
-     * code after them. Not an enum, nor a trait. And a function declared there, which PHP binds as it
-     * starts to compile it: the code after that knows it (see knownParameters).
+     * code after them. Not an enum, nor a trait. And a function declared there, which PHP knows once it
+     * has compiled it: the code after it knows it (see knownParameters).
      *
      * @param array<Node> $statements
      */
@@ -2244,8 +2244,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The parameters of the function a call calls, where PHP knows it while compiling the call, by a
      * name it resolves then: one of PHP (see isFunctionOfPhp), or one the file declares at its top
-     * before the call, which PHP has bound by then (see registerTopLevelDeclarations), the function
-     * the call is in included. Null for any other call.
+     * before the call, which PHP has bound by then (see registerTopLevelDeclarations). Not from inside
+     * that function, a closure in it included: PHP binds it before it compiles its body, but knows it
+     * only once it has compiled it all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null
+     * for any other call.
      *
      * @return ?array<string, bool> whether each takes a reference, by name, in order
      */
@@ -2260,8 +2262,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $function = $this->topLevelFunctions[$name->toLowerString()] ?? null;
 
-        // The call comes after the start of the function: the two never start at the same position.
-        if ($function instanceof Function_ && ($call->getStartFilePos() <=> $function->getStartFilePos()) === 1) {
+        // The call comes after the end of the function: it never starts where the function ends, on its closing brace.
+        if ($function instanceof Function_ && ($call->getStartFilePos() <=> $function->getEndFilePos()) === 1) {
             foreach ($function->params as $parameter) {
                 /** @var Variable $variable a parameter names its variable */
                 $variable = $parameter->var;
