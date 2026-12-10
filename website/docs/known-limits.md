@@ -208,6 +208,17 @@ The limits found so far; an issue is welcome for any other.
   whose code runs there makes the whole suite run when it changes, but one only loaded there does
   not, since Pest's `covers()` loads every class it names as the test file loads, and a change of
   each would run the whole suite.
+- **State a test leaves in a static property, under `--affected`.** Tests of one process share the
+  static properties of the classes they use: a value an earlier test computed and kept there (a
+  memoized result, a singleton, a registry) a later test reads without running the code that
+  computed it, and Sonda sees that code only in the earlier test. When only that code changes,
+  `--affected` runs the earlier test and leaves the later one out, and passes where the whole suite,
+  or the later test alone, fails. No run can show such a dependency. PHPUnit's
+  `backupStaticProperties` (`#[BackupStaticProperties(true)]` on the test class, or
+  `backupStaticProperties="true"` in `phpunit.xml`) puts the static properties back after each test,
+  so each test computes what it uses and the map sees it; of a class first loaded during the test,
+  though, PHPUnit resets only the properties whose default is not `null` (a `private static ?int
+  $rate = null` keeps its value). Resetting the state in `tearDown()` works for any.
 - **A test that inspects code instead of running it, under `--affected`.** An architecture test
   reads the classes with a parser or by reflection, and a class another test loaded before it does
   not load again: the probes see nothing of what it checks. `--affected` runs, whatever changed, every

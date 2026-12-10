@@ -158,16 +158,18 @@ Eight other cases set `--affected` aside without a map lookup:
   leaves out, and leave out tests it runs:
   `--affected ignored: groups choose the tests to run, and the configuration puts the tests of a directory or a file of its suites in groups (groups="..."), which the runner gives them only from its suites, not from the test files --affected would hand it.`
 
-A stale map never leaves an affected test out: it starts from a run of the whole suite, which ran
+A stale map never leaves out a test that runs what changed: it starts from a run of the whole suite, which ran
 a test of every test file there was to its end, and every run that instruments the whole
 `<source>` adds what the test files that ran execute and the test files they depend on, and takes
 away only the test files the whole suite of its configuration no longer runs, never what a test file executes, since a run with
 `--filter`, `--group` or a stop at the first failure runs only some tests of a file. A file of the `<source>` the map does not know makes the whole suite run, and so
 do one whose code ran outside the tests, one any of whose known tests was renamed or deleted
 since, and a test file of the whole suite that no run that taught the map ran. What it can do is run extra tests.
-What no run shows is a test that also runs code of the `<source>` and, besides, uses only the
-constants of a class another test already loaded, or inspects a class outside the group `arch` (see
-the [known limits](../known-limits.md)).
+What no run shows is a test that depends on code it does not run: one that also runs code of the
+`<source>` and, besides, uses only the constants of a class another test already loaded, inspects a
+class outside the group `arch`, or uses a value an earlier test of its process left in a static
+property, computed by code it never runs itself. `--affected` leaves such a test out when only that
+code changes, and passes where the whole suite fails (see the [known limits](../known-limits.md)).
 
 ## `--map=<file>`
 

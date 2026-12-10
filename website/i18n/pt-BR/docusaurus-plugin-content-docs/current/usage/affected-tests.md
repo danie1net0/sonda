@@ -163,7 +163,7 @@ Oito outros casos deixam o `--affected` de lado sem consultar o mapa:
   rodada sem `--affected` deixa de fora e deixaria de fora testes que ela roda:
   `--affected ignored: groups choose the tests to run, and the configuration puts the tests of a directory or a file of its suites in groups (groups="..."), which the runner gives them only from its suites, not from the test files --affected would hand it.`
 
-Um mapa desatualizado nunca deixa um teste afetado de fora: ele começa de uma rodada da suíte
+Um mapa desatualizado nunca deixa de fora um teste que roda o que mudou: ele começa de uma rodada da suíte
 inteira, que rodou até o fim um teste de cada arquivo de teste que havia, e cada rodada que
 instrumenta o `<source>` inteiro acrescenta o que os arquivos de teste que rodaram executam e os
 arquivos de teste de que eles dependem, e só tira os arquivos de teste que a suíte inteira da configuração dela não roda mais, nunca o que um arquivo de teste executa, já que uma rodada com `--filter`,
@@ -171,8 +171,11 @@ arquivos de teste de que eles dependem, e só tira os arquivos de teste que a su
 não conhece faz a suíte inteira rodar, e também um cujo código rodou fora dos testes, um de cujos
 testes conhecidos algum foi renomeado ou apagado desde então, e um arquivo de teste da suíte inteira
 que nenhuma rodada que ensinou o mapa rodou. O que ele pode fazer é rodar testes a mais. O que nenhuma rodada mostra é um
-teste que também roda código do `<source>` e, além disso, usa só as constantes de uma classe que
-outro teste já carregou, ou inspeciona uma classe fora do grupo `arch` (veja as
+teste que depende de código que ele não roda: um que também roda código do `<source>` e, além disso,
+usa só as constantes de uma classe que outro teste já carregou, inspeciona uma classe fora do grupo
+`arch`, ou usa um valor que um teste anterior do processo dele deixou numa propriedade estática,
+calculado por código que ele mesmo nunca roda. O `--affected` deixa esse teste de fora quando só
+esse código muda, e passa onde a suíte inteira falha (veja as
 [limitações conhecidas](../known-limits.md)).
 
 ## `--map=<arquivo>`

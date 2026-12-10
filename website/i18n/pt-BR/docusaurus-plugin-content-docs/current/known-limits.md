@@ -213,6 +213,18 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   roda ali faz a suíte inteira rodar quando muda, mas um só carregado ali não, já que o `covers()`
   do Pest carrega toda classe que nomeia quando o arquivo de teste carrega, e uma mudança em cada uma
   rodaria a suíte inteira.
+- **Estado que um teste deixa numa propriedade estática, no `--affected`.** Os testes de um processo
+  compartilham as propriedades estáticas das classes que usam: um valor que um teste anterior
+  calculou e guardou ali (um resultado memoizado, um singleton, um registro) um teste posterior lê
+  sem rodar o código que o calculou, e o Sonda vê esse código só no teste anterior. Quando só esse
+  código muda, o `--affected` roda o teste anterior e deixa o posterior de fora, e passa onde a suíte
+  inteira, ou o teste posterior sozinho, falha. Nenhuma rodada consegue mostrar uma dependência
+  assim. O `backupStaticProperties` do PHPUnit (`#[BackupStaticProperties(true)]` na classe de
+  teste, ou `backupStaticProperties="true"` no `phpunit.xml`) devolve as propriedades estáticas
+  depois de cada teste, então cada teste calcula o que usa e o mapa vê isso; de uma classe carregada
+  pela primeira vez durante o teste, porém, o PHPUnit só reinicia as propriedades cujo padrão não é
+  `null` (um `private static ?int $rate = null` mantém o valor). Reiniciar o estado no `tearDown()`
+  serve para qualquer uma.
 - **Um teste que inspeciona o código em vez de rodá-lo, no `--affected`.** Um teste de arquitetura
   lê as classes com um parser ou por reflection, e uma classe que outro teste carregou antes dele não
   carrega de novo: as sondas não veem nada do que ele confere. O `--affected` roda, qualquer que seja
