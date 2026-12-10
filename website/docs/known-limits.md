@@ -208,6 +208,17 @@ The limits found so far; an issue is welcome for any other.
   whose code runs there makes the whole suite run when it changes, but one only loaded there does
   not, since Pest's `covers()` loads every class it names as the test file loads, and a change of
   each would run the whole suite.
+- **State a test leaves in a static property, under `--affected`.** Tests of one process share the
+  static properties of the classes they use: a value an earlier test computed and kept there (a
+  memoized result, a singleton, a registry) a later test reads without running the code that
+  computed it, and Sonda sees that code only in the earlier test. When only that code changes,
+  `--affected` runs the earlier test and leaves the later one out, and passes where the whole suite,
+  or the later test alone, fails. No run can show such a dependency. PHPUnit's
+  `backupStaticProperties` (`#[BackupStaticProperties(true)]` on the test class, or
+  `backupStaticProperties="true"` in `phpunit.xml`) puts the static properties back after each test,
+  so each test computes what it uses and the map sees it; of a class first loaded during the test,
+  though, PHPUnit resets only the properties whose default is not `null` (a `private static ?int
+  $rate = null` keeps its value). Resetting the state in `tearDown()` works for any.
 - **A test that inspects code instead of running it, under `--affected`.** An architecture test
   reads the classes with a parser or by reflection, and a class another test loaded before it does
   not load again: the probes see nothing of what it checks. `--affected` runs, whatever changed, every
@@ -227,7 +238,11 @@ The limits found so far; an issue is welcome for any other.
   suite (all in a group the configuration excludes, all skipped by a requirement before they start)
   keeps the map from starting, and `--affected` runs the whole suite every time; the run names the
   file. One added once there is a map is a test file the map never saw run, which runs the whole
-  suite every time too, naming it. Under PHPUnit
+  suite every time too, naming it. Once there is a map, such a run of the whole suite still adds
+  what it ran, but does not hold the map to the configuration as it is now: after a change of the
+  configuration (a `phpunit.xml` git ignores among them), `--affected` runs the whole suite every
+  time, blaming the configuration, until a run of the whole suite finishes a test of every test
+  file; the run says so, naming the file. Under PHPUnit
   11, a test that ends the run with `exit(0)` in the last test file to run, after another test of
   that file finished, lets the map start without the tests that never ran.
 - **A test file that uses another test file in other ways, under `--affected`.** The map knows that

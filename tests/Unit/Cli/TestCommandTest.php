@@ -783,6 +783,19 @@ it('measures the Blade views of a Laravel project along with its source', functi
         ->and($output)->toContain("Coverage: lines 3/3 (100.00%), branches 2/2 (100.00%)\n");
 });
 
+it('hands --without-tty to php artisan test right after test, where Collision looks for it, serial or parallel', function (bool $parallel, array $expected): void {
+    $root = laravelProject();
+    touch($root . '/vendor/bin/paratest');
+    $runner = new FakeRunner();
+
+    runTestCommand($runner, $root, new TestOptions(parallel: $parallel, blade: false, runnerArguments: ['--without-tty', 'tests/Unit']), TemporaryDirectory::create());
+
+    expect(array_slice($runner->command, 1))->toBe($expected);
+})->with([
+    'serial' => [false, ['artisan', 'test', '--without-tty', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', 'tests/Unit']],
+    'parallel' => [true, ['artisan', 'test', '--without-tty', '--parallel', '--no-coverage', '--bootstrap=/opt/sonda/bootstrap.php', 'tests/Unit']],
+]);
+
 it('narrows to a Blade view named explicitly, and not to a plain PHP file under the views', function (): void {
     $root = laravelProject();
     $runner = new FakeRunner();
@@ -1465,7 +1478,7 @@ it('adds to a test map there is what a run of some tests ran', function (): void
         ->fingerprint->toBe('older');
 });
 
-it('holds a test map there is to the configuration as it is now only after a passing run of the whole suite that ran all its tests', function (int $status, bool $aborted, array $tests, array $arguments, bool $refreshed): void {
+it('holds a test map there is to the configuration as it is now only after a passing run of the whole suite that ran all its tests, saying why a passing run of it does not', function (int $status, bool $aborted, array $tests, array $arguments, bool $refreshed, array $said): void {
     $root = affectedFakeProject();
     $temporaryRoot = TemporaryDirectory::create();
     $mapPath = testMapPath($temporaryRoot, $root);
@@ -1477,13 +1490,16 @@ it('holds a test map there is to the configuration as it is now only after a pas
 
     [, $output] = runTestCommand($runner, $root, new TestOptions(parallel: false, runnerArguments: $arguments), $temporaryRoot);
 
-    expect(TestMap::load($mapPath, $root, $root . '/phpunit.xml')->fingerprint)->toBe($refreshed ? TestMap::fingerprint($root . '/phpunit.xml') : 'older', $output);
+    expect(TestMap::load($mapPath, $root, $root . '/phpunit.xml')->fingerprint)->toBe($refreshed ? TestMap::fingerprint($root . '/phpunit.xml') : 'older', $output)
+        ->and(array_values(preg_grep('/^The test map|^This run/', explode("\n", $output))))->toBe($said);
 })->with([
-    'a passing run of the whole suite' => [0, false, ['OrderTest::test', 'OtherTest::test'], [], true],
-    'a passing run of the whole suite PHPUnit stopped' => [0, true, ['OrderTest::test', 'OtherTest::test'], [], false],
-    'a passing run of the whole suite that finished no test of a test file' => [0, false, ['OrderTest::test'], [], false],
-    'a failing run of the whole suite' => [1, false, ['OrderTest::test', 'OtherTest::test'], [], false],
-    'a passing filtered run of all the test files' => [0, false, ['OrderTest::test', 'OtherTest::test'], ['--filter', 'test'], false],
+    'a passing run of the whole suite' => [0, false, ['OrderTest::test', 'OtherTest::test'], [], true, []],
+    'a passing run of the whole suite PHPUnit stopped' => [0, true, ['OrderTest::test', 'OtherTest::test'], [], false, ['This run does not hold the test map to phpunit.xml as it is now: PHPUnit stopped it before its last test, as the configuration asks, so the next --affected runs the whole suite.']],
+    'a passing run of the whole suite that finished no test of a test file' => [0, false, ['OrderTest::test'], [], false, ['This run does not hold the test map to phpunit.xml as it is now: no test of tests/OtherTest.php finished, so the next --affected runs the whole suite.']],
+    'a failing run of the whole suite' => [1, false, ['OrderTest::test', 'OtherTest::test'], [], false, []],
+    'a failing run of the whole suite that finished no test of a test file' => [1, false, ['OrderTest::test'], [], false, []],
+    'a passing filtered run of all the test files' => [0, false, ['OrderTest::test', 'OtherTest::test'], ['--filter', 'test'], false, []],
+    'a passing filtered run of some test files' => [0, false, ['OrderTest::test'], ['--filter', 'OrderTest'], false, []],
 ]);
 
 it('adds to a test map there is what a passing run of only some test files ran, which PHPUnit stopped, saying nothing of it', function (): void {
@@ -1496,7 +1512,8 @@ it('adds to a test map there is what a passing run of only some test files ran, 
     [, $output] = runTestCommand($runner, $root, new TestOptions(parallel: false), $temporaryRoot);
 
     expect(TestMap::load($mapPath, $root, $root . '/phpunit.xml')->sources)->toBe([$root . '/tests/OrderTest.php' => [$root . '/app/Order.php'], $root . '/tests/OtherTest.php' => []])
-        ->and($output)->not->toContain('The test map does not start');
+        ->and($output)->not->toContain('The test map')
+        ->and($output)->not->toContain('This run');
 });
 
 it('leaves --affected aside with a floor or with the tests to run given', function (): void {
