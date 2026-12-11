@@ -221,7 +221,8 @@ it('counts every attempt of a test that #[Retry] runs again, each for itself whe
 
 it("keeps the instrumented code out of OPcache, which would give it to a later include of the original file", function (): void {
     $fileCache = TemporaryDirectory::create();
-    $opcache = [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_cache=' . $fileCache, '-d', 'opcache.validate_timestamps=0', '-d', 'opcache.file_update_protection=0'];
+    // Without the JIT, which a coverage extension like PCOV turns off with a warning on stderr.
+    $opcache = [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=disable', '-d', 'opcache.file_cache=' . $fileCache, '-d', 'opcache.validate_timestamps=0', '-d', 'opcache.file_update_protection=0'];
     $sources = realpath(__DIR__ . '/../Fixtures/Project/src');
     $costOfShipping = [...$opcache, '-r', "require '{$sources}/Shipping.php'; echo Fixture\\Project\\Shipping::cost(5);"];
     $rateOfDiscount = [...$opcache, '-r', "require '{$sources}/Discount.php'; echo Fixture\\Project\\Discount::rate(20);"];
