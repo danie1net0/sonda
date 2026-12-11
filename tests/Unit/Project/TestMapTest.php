@@ -304,14 +304,15 @@ it('lists the test files none of whose tests a run recorded, among those that de
     $directory = TemporaryDirectory::create();
     $files = [];
 
-    foreach (['ATest' => 'final class ATest {}', 'BTest' => 'final class BTest {}', 'CTest' => "it('works');", 'DTest' => 'final class DTest {}', 'BaseTest' => 'abstract class BaseTest {}'] as $name => $code) {
+    foreach (['ATest' => 'final class ATest {}', 'BTest' => 'final class BTest {}', 'CTest' => "it('works');", 'DTest' => 'final class DTest {}', 'BaseTest' => 'abstract class BaseTest {}', 'Pest' => 'uses()->beforeEach(fn () => null)->in(__DIR__); function shout(string $text): string { return strtoupper($text); }'] as $name => $code) {
         $files[$name] = $directory . "/{$name}.php";
         file_put_contents($files[$name], "<?php {$code}");
     }
 
     $run = runOfTests([$files['BTest'] => [], $files['DTest'] => []]);
 
-    expect(TestMap::unrecorded($run, [$files['ATest'], $files['BTest'], $files['BaseTest'], $files['CTest'], $files['DTest']]))->toBe([$files['ATest'], $files['CTest']])
+    // The configuration of Pest, which a suite whose suffix is .php lists, declares no test.
+    expect(TestMap::unrecorded($run, [$files['ATest'], $files['BTest'], $files['BaseTest'], $files['CTest'], $files['DTest'], $files['Pest']]))->toBe([$files['ATest'], $files['CTest']])
         ->and(TestMap::unrecorded($run, [$files['BTest'], $files['DTest']]))->toBe([]);
 });
 

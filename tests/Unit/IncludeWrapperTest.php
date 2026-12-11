@@ -315,22 +315,84 @@ it('creates, renames, lists and removes files and directories', function (): voi
         ->and(is_dir($directory . '/a/b'))->toBeFalse();
 });
 
-it('fails to open what does not exist with the warnings PHP gives', function (): void {
+it('fails to open what does not exist with the one warning PHP gives, naming the function called', function (): void {
     wrapping(static fn (): ?string => null);
-    $warnings = warningsDuring(static function () use (&$file, &$directory): void {
+    $warnings = warningsDuring(static function () use (&$file, &$content, &$directory): void {
         $file = fopen('/nowhere/file.txt', 'r');
+        $content = file_get_contents('/nowhere/file.txt');
         $directory = opendir('/nowhere');
     });
 
     expect($file)->toBeFalse()
+        ->and($content)->toBeFalse()
         ->and($directory)->toBeFalse()
-        ->and(implode("\n", $warnings))->toContain('fopen(/nowhere/file.txt): Failed to open stream: No such file or directory')
-        ->toContain('opendir(/nowhere): Failed to open directory: No such file or directory');
+        ->and($warnings)->toBe([
+            'fopen(/nowhere/file.txt): Failed to open stream: "' . IncludeWrapper::class . '::stream_open" call failed',
+            'file_get_contents(/nowhere/file.txt): Failed to open stream: "' . IncludeWrapper::class . '::stream_open" call failed',
+            'opendir(/nowhere): Failed to open directory: "' . IncludeWrapper::class . '::dir_opendir" call failed',
+        ]);
 });
 
-it('fails to include what does not exist or is no file with the warnings of the include alone, as PHP does', function (string $name): void {
+it('shows the warning of PHP alone for a failed open, and leaves it as the last error', function (): void {
+    wrapping(static fn (): ?string => null);
+    $displayErrors = ini_set('display_errors', '1');
+    $logErrors = ini_set('log_errors', '0');
+    $htmlErrors = ini_set('html_errors', '0');
+    $reporting = error_reporting(E_ALL);
+    // A handler that declines each warning hands it on to PHP's own, which shows it and keeps it as the last error.
+    set_error_handler(static fn (): bool => false);
+    ob_start();
+
+    try {
+        $file = fopen('/nowhere/file.txt', 'r');
+        $directory = opendir('/nowhere');
+    } finally {
+        $shown = (string) ob_get_clean();
+        restore_error_handler();
+        ini_set('display_errors', (string) $displayErrors);
+        ini_set('log_errors', (string) $logErrors);
+        ini_set('html_errors', (string) $htmlErrors);
+        error_reporting($reporting);
+    }
+
+    expect($file)->toBeFalse()
+        ->and($directory)->toBeFalse()
+        ->and(substr_count($shown, 'Warning: '))->toBe(2)
+        ->and($shown)->toContain('Warning: fopen(/nowhere/file.txt): Failed to open stream: "' . IncludeWrapper::class . '::stream_open" call failed')
+        ->toContain('Warning: opendir(/nowhere): Failed to open directory: "' . IncludeWrapper::class . '::dir_opendir" call failed')
+        ->and(error_get_last()['message'] ?? null)->toBe('opendir(/nowhere): Failed to open directory: "' . IncludeWrapper::class . '::dir_opendir" call failed');
+});
+
+it('lets a class of SPL that opens a path throw the exception of PHP, naming the class, from the code that called it', function (Closure $open, string $class, string $message): void {
+    wrapping(static fn (): ?string => null);
+
+    try {
+        $open();
+    } catch (Exception $exception) {
+        $thrown = $exception;
+    }
+
+    expect($thrown ?? null)->toBeInstanceOf($class)
+        ->and($thrown->getMessage())->toBe($message)
+        ->and($thrown->getFile())->toBe(__FILE__);
+})->with([
+    'a file' => [
+        static fn (): SplFileObject => new SplFileObject('/nowhere/file.txt'),
+        RuntimeException::class,
+        'SplFileObject::__construct(/nowhere/file.txt): Failed to open stream: "' . IncludeWrapper::class . '::stream_open" call failed',
+    ],
+    'a directory' => [
+        static fn (): DirectoryIterator => new DirectoryIterator('/nowhere'),
+        UnexpectedValueException::class,
+        'DirectoryIterator::__construct(/nowhere): Failed to open directory: "' . IncludeWrapper::class . '::dir_opendir" call failed',
+    ],
+]);
+
+it('fails to include what does not exist, is no file or cannot be read with the warnings of the include alone, as PHP does', function (string $name): void {
     $directory = TemporaryDirectory::create();
     mkdir($directory . '/directory');
+    file_put_contents($directory . '/locked.php', '<?php return 1;');
+    chmod($directory . '/locked.php', 0o000);
     wrapping(static fn (): ?string => null);
     $warnings = warningsDuring(static function () use (&$included, $directory, $name): void {
         $included = include $directory . '/' . $name;
@@ -340,7 +402,7 @@ it('fails to include what does not exist or is no file with the warnings of the 
         ->and($warnings)->toHaveCount(2)
         ->and($warnings[0])->toStartWith("include({$directory}/{$name}): Failed to open stream:")
         ->and($warnings[1])->toStartWith("include(): Failed opening '{$directory}/{$name}' for inclusion");
-})->with(['missing.php', 'directory']);
+})->with(['missing.php', 'directory', 'locked.php']);
 
 it("puts PHP's own wrapper back after each operation and when unregistered", function (): void {
     wrapping(static fn (): ?string => null);
@@ -391,7 +453,7 @@ it('opens a relative path from the working directory, not through the include pa
     }
 
     expect($handle)->toBeFalse()
-        ->and(implode("\n", $warnings))->toContain("fopen({$name}): Failed to open stream: No such file or directory");
+        ->and($warnings)->toBe(["fopen({$name}): Failed to open stream: \"Sonda\\IncludeWrapper::stream_open\" call failed"]);
 });
 
 it('closes the file it opened, releasing its lock', function (): void {
