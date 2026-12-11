@@ -7,7 +7,7 @@ namespace Sonda\Blade;
 use PhpToken;
 use Sonda\Pattern;
 
-use function preg_match, trim;
+use function preg_match;
 
 /**
  * The lines of a compiled view that start with the newline Blade writes a second time after an
@@ -17,8 +17,8 @@ use function preg_match, trim;
  * whose code alone tells none of them from a raw echo: the template does. Inline HTML that starts
  * with newlines, `n` of them before its text, starts with that second newline where the template
  * line `n` lines before the line of its text holds the echo tag; otherwise that template line is
- * the first of those newlines, a blank line. A line map that takes the text before the start of the
- * template tells none.
+ * the first of those newlines, an empty line: with blanks on it, the HTML would start with them. A
+ * line map that takes the text before the start of the template tells none.
  */
 final class DoubledNewlines
 {
@@ -35,7 +35,7 @@ final class DoubledNewlines
         foreach (PhpToken::tokenize($compiled) as $token) {
             $newlines = self::leadingNewlines($token);
 
-            if ($newlines === 0 || trim($templateLines[$lineMap[$token->line + $newlines] - $newlines - 1] ?? '') === '') {
+            if ($newlines === 0 || ($templateLines[$lineMap[$token->line + $newlines] - $newlines - 1] ?? '') === '') {
                 continue;
             }
 
