@@ -16,12 +16,18 @@ use function preg_match;
  * constructs it compiles to an echo (`@include`, `@yield`, `@json`, `@php echo`, `<?php echo`),
  * whose code alone tells none of them from a raw echo: the template does. Inline HTML that starts
  * with newlines, `n` of them before its text, starts with that second newline where the template
- * line `n` lines before the line of its text holds the echo tag; otherwise that template line is
- * the first of those newlines, an empty line: with blanks on it, the HTML would start with them. A
- * line map that takes the text before the start of the template tells none.
+ * line `n` lines before the line of its text ends with the closing tag of an echo, right before
+ * its newline; otherwise that template line is the first of those newlines: an empty line, a
+ * comment (`{{-- --}}`) or the opening of a block (`@verbatim`), which Blade compiles to nothing
+ * there. The template counts its lines by line feed, as the line map does, and the compiled code
+ * as PHP does, where a lone carriage return ends a line too. A line map that takes the text before
+ * the start of the template tells none.
  */
 final class DoubledNewlines
 {
+    /** The closing tag of an echo at the end of a line, before the carriage return of a Windows newline: not that of a comment. */
+    private const string ECHO_END = '/(?:(?<!--)\}\}|!!\})\r?$/';
+
     /**
      * @param array<int, int> $lineMap compiled line => template line (see LineMap)
      *
@@ -29,13 +35,14 @@ final class DoubledNewlines
      */
     public static function of(string $template, string $compiled, array $lineMap): array
     {
-        $templateLines = explode("\n", Pattern::replace('/\r\n?/', "\n", $template));
+        $templateLines = explode("\n", $template);
         $lines = [];
 
         foreach (PhpToken::tokenize($compiled) as $token) {
-            $newlines = self::leadingNewlines($token);
+            $blanks = self::leadingBlanks($token);
+            $textLine = $token->line + substr_count(Pattern::replace('/\r\n?/', "\n", $blanks), "\n");
 
-            if ($newlines === 0 || ($templateLines[$lineMap[$token->line + $newlines] - $newlines - 1] ?? '') === '') {
+            if ($blanks === '' || preg_match(self::ECHO_END, $templateLines[$lineMap[$textLine] - substr_count($blanks, "\n") - 1] ?? '') !== 1) {
                 continue;
             }
 
@@ -45,13 +52,13 @@ final class DoubledNewlines
         return $lines;
     }
 
-    /** How many newlines inline HTML starts with before its text, if it starts with one and holds text; none otherwise. */
-    private static function leadingNewlines(PhpToken $token): int
+    /** The newlines and blanks inline HTML starts with before its text, if it starts with a newline and holds text; none otherwise. */
+    private static function leadingBlanks(PhpToken $token): string
     {
-        if (! $token->is(T_INLINE_HTML) || preg_match('/^\r?\n\s*+\S/', $token->text, $blanks) !== 1) {
-            return 0;
+        if (! $token->is(T_INLINE_HTML) || preg_match('/^\r?\n\s*+(?=\S)/', $token->text, $blanks) !== 1) {
+            return '';
         }
 
-        return substr_count(Pattern::replace('/\r\n?/', "\n", $blanks[0]), "\n");
+        return $blanks[0];
     }
 }
