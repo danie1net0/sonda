@@ -20,7 +20,7 @@ use PhpParser\Node\Expr\Cast\Void_;
 use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
-use function class_exists, dirname, implode, in_array, preg_match, str_contains, str_replace, str_starts_with, substr, trim;
+use function class_exists, dirname, implode, in_array, preg_match, str_contains, str_starts_with, substr, trim;
 
 /**
  * Walks the AST and records the edits (probe insertions) and the probe metadata of a file.
@@ -4009,7 +4009,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP returns on a line from the code it is in: on that of the closing brace of the
      * function, or on the last line of the file, which php-code-coverage counts only where it holds
-     * more than blanks (`RETURN 1` of a file that does not end in a newline).
+     * more than blanks (`RETURN 1` of a file that does not end in a newline). The lines of the file
+     * are counted as the parser counts those of the nodes: by line feed.
      */
     private function returnsOn(int $line): bool
     {
@@ -4019,7 +4020,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $function->getEndLine() === $line;
         }
 
-        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $this->code));
+        $lines = explode("\n", $this->code);
 
         return count($lines) === $line && trim(end($lines)) !== '';
     }
