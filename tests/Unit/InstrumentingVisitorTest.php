@@ -6396,6 +6396,7 @@ it('counts the last line of a closure that takes the first line out of the state
     'a closure that may return before its end' => ["\$f = function (\$v) { if (\$v) { return 1; }\n        echo 'b';\n    };", [5]],
     'a closure past one on the first line' => ["\$j = [function () { return 1; },\n        function () { echo 'c';\n        }];", [5]],
     'a closure on one line' => ["\$f = function () { echo 'a'; };", []],
+    'a closure on one line whose last statement gives no code, on the line the statement counts on' => ["\$f = function () { echo 'a'; \$f; };", []],
     'a closure that returns at its end' => ["\$f = function (\$v) { return \$v;\n    };", []],
     'a closure whose first line holds none of its statements' => ["\$f = function () {\n        echo 'a';\n    };", []],
 ]);
