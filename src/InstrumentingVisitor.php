@@ -459,7 +459,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $isReached = true;
 
         foreach ($statements as $statement) {
-            $isReached = $isReached || $this->holds($statement, fn (Node $node): bool => $node instanceof Label && $this->isGotoTarget($node));
+            $isReached = $isReached || $this->holdsGotoTarget($statement);
 
             if (! $isReached) {
                 $this->unreachableStatements[$statement] = $statement;
@@ -470,13 +470,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether a statement is or holds a node that passes a test.
-     *
-     * @param callable(Node): bool $test
+     * Whether a statement is or holds a label a `goto` jumps to (see isGotoTarget), in its own code:
+     * not in that of a function or a closure it declares, whose labels a `goto` of the list cannot
+     * reach (`$i = function () { again: goto again; };`).
      */
-    private function holds(Node $statement, callable $test): bool
+    private function holdsGotoTarget(Node $statement): bool
     {
-        return new NodeFinder()->findFirst([$statement], $test) instanceof Node;
+        if ($statement instanceof Label) {
+            return $this->isGotoTarget($statement);
+        }
+
+        if ($statement instanceof FunctionLike) {
+            return false;
+        }
+
+        return array_any($this->nestedStatements($statement), $this->holdsGotoTarget(...));
     }
 
     /** A probe without lines, for code PHP can reach no path to (see markUnreachable). */
