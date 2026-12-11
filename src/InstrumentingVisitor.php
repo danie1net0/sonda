@@ -714,14 +714,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $this->statementList($statements, true);
 
-        if (isset($this->endingClosures[$function])) {
+        if (isset($this->endingClosures[$function]) && ! $this->countsOnItsEndLine($function, $statements)) {
             $this->endProbe($function);
         }
     }
 
     /**
+     * Whether the last statement of a function counts on the line the function ends on: the line
+     * counts with it, as PHP gets there (inline HTML of blanks alone before the `}`, see blankLine).
+     *
+     * @param array<Node> $statements
+     */
+    private function countsOnItsEndLine(Node $function, array $statements): bool
+    {
+        /** @var Node $last a function that holds code has a statement, one at least */
+        $last = end($statements);
+
+        return $this->lineOf($last, null) === $function->getEndLine();
+    }
+
+    /**
      * The last line of a closure counts as PHP gets to its end, past its last statement: where it
-     * returns null (`RETURN null` on the line of `}`), which PCOV counts there.
+     * returns null (`RETURN null` on the line of `}`), which PCOV counts there. Where its last
+     * statement counts on that line already, it needs no probe of its own (see countsOnItsEndLine).
      */
     private function endProbe(Node $function): void
     {
