@@ -219,6 +219,48 @@ it('counts inline HTML that starts with a newline on the line its text starts wh
     'at the end of a body, on the last line of a file a lone carriage return starts, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\r<?php }", [1, 1, 3]],
 ]);
 
+it('counts inline HTML that starts with a newline on the line PHP prints it where code on its last line starts a group of lines of its own in php-code-coverage, out of the group of the HTML', function (string $code, array $lines): void {
+    // PCOV: `ECHO` on line 2 alone; php-code-coverage counts line 4 in the group the code there starts, so line 3 gets no data.
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'before an if, its condition there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php if (\$a) { echo 5; }\n", [1, 2, 4, 4]],
+    'before an elseif there' => ["<?php \$a = 1; \$b = 0; if (\$b) { echo 0; ?>\n\n<p>x</p>\n<?php echo 1; } elseif (\$a) { echo 5; }\n", [1, 1, 1, 1, 2, 4, 4, 4]],
+    'before a while, its condition there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php while (\$a--) { echo 5; }\n", [1, 2, 4, 4]],
+    'before a do, its condition there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php do { echo 5; } while (--\$a);\n", [1, 2, 4, 4, 4]],
+    'before a for, its initialization there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (\$i = 0; \$i < 1; \$i++) { echo 5; }\n", [1, 2, 4, 4]],
+    'before a for, its condition alone there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (; \$a < 2;) { echo 5; break; }\n", [1, 2, 4, 4, 4]],
+    'before a for, its step alone there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (;; \$a++) { echo 5; break; }\n", [1, 2, 4, 4, 4]],
+    'before a foreach, its subject there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php foreach ([1] as \$q) { echo \$q; }\n", [1, 2, 4, 4]],
+    'before a switch, its first case there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php switch (\$a) { case 1: echo 5; }\n", [1, 2, 4, 4, 4]],
+    'before the next case' => ["<?php switch (1) { case 1: echo \"a\"; ?>\n\n<p>x</p>\n<?php break; case 2: echo 2; }\n", [1, 1, 1, 2, 4, 4, 4]],
+    'before a catch there' => ["<?php try { ?>\n\n<p>x</p>\n<?php echo 2; } catch (Exception \$e) { }\n", [1, 2, 4, 4]],
+    'before a throw, its value ending there' => ["<?php function t() { ?>\n\n<p>x</p>\n<?php throw new Exception(); }\ntry { t(); } catch (Exception \$e) {}\n", [5, 2, 4, 5, 5]],
+    'before a match, an arm there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$b = match (\$a) { 1 => 2, default => 3 }; echo \$b;\n", [1, 2, 4, 4, 4, 4, 4]],
+    'before a closure, a statement of it there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () { echo 5; }; \$f();\n", [1, 2, 4, 4, 4]],
+    'before a closure, a statement of it there past a comment' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () { /* c */ echo 5; }; \$f();\n", [1, 2, 4, 4, 4]],
+    'before a function declared there, a statement of it there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 1; function g() { echo 5; }\n", [1, 2, 4, 4]],
+    'before a statement that gives code there, an if after it' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 2; if (\$a) { echo 3; }\n", [1, 2, 4, 4, 4]],
+]);
+
+it('counts inline HTML that starts with a newline on the line its text starts where the code on its last line starts no group of its own in php-code-coverage', function (string $code, array $lines): void {
+    // PCOV: `ECHO` on line 2, and the code of line 4, which php-code-coverage shows with line 3.
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'a call' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php printf('%d', \$a);\n", [1, 3, 4]],
+    'a do whose condition is on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php do { echo 5; }\nwhile (--\$a);\n", [1, 3, 4, 5, 4]],
+    'a for without parts' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (;;) { echo 5; break; }\n", [1, 3, 4, 4, 4]],
+    'a switch whose first case is the default' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php switch (\$a) { default: echo 5; }\n", [1, 3, 4, 4]],
+    'a catch whose types are on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php echo 2; } catch (\nException \$e) { }\n", [1, 3, 4, 4]],
+    'a throw whose value ends on a later line' => ["<?php function t() { ?>\n\n<p>x</p>\n<?php throw new Exception(\n); }\ntry { t(); } catch (Exception \$e) {}\n", [6, 3, 4, 6, 6]],
+    'a match whose arms are on later lines' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$b = match (\$a) {\n1 => 2, default => 3 }; echo \$b;\n", [1, 3, 4, 5, 5, 5, 5]],
+    'a closure whose statements are on later lines' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () {\necho 5; }; \$f();\n", [1, 3, 4, 5, 5]],
+    'a closure that holds a comment alone' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () { /* c */ }; \$f();\n", [1, 3, 4, 4, 4]],
+]);
+
 it('counts inline HTML that starts with a newline in a view as in a file: on the line its text starts only where code follows on its last line', function (string $code, array $lines): void {
     [, $probes] = instrumentCode($code, mainScope: 'view');
 
@@ -226,6 +268,7 @@ it('counts inline HTML that starts with a newline in a view as in a file: on the
 })->with([
     'at the end of the body of an @if' => ["<?php if (\$n === 0): ?>\n\n  a\n<?php elseif (\$n === 1): ?>\n  x\n<?php endif; ?>\n", [1, 2, 4, 5]],
     'before a statement that gives code there' => ["<?php if (\$n === 0): ?>\n\n  a\n<?php echo 1; endif; ?>\n", [1, 3, 4]],
+    'before an @if, which starts a group of lines of its own in php-code-coverage' => ["<?php if (\$n === 0): ?>\n  a\n<?php endif; ?>\n\n<p>x</p>\n<?php if (\$n === 1): ?>\n  b\n<?php endif; ?>\n", [1, 4, 6, 2, 7]],
 ]);
 
 it('counts inline HTML right after an echo in a view past the newline Blade writes twice there, which the template has not, as the template written in PHP does', function (string $mainScope, string $code, array $lines): void {

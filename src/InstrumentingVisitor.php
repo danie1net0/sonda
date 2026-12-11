@@ -191,6 +191,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<int, int> lines of a `finally` PHP calls from the end of the body before it, each keyed by itself (see enterTry) */
     private array $finallyCallLines = [];
 
+    /** @var array<int, int>|null the lines php-code-coverage starts a group of its own on (see groupLines); null until asked */
+    private ?array $groupLines = null;
+
     /** @var SplObjectStorage<Node, Node> the statements right after an echo in their list (see markEchoed); each holds itself */
     private SplObjectStorage $echoedStatements;
 
@@ -4070,15 +4073,64 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP compiles code on the line a statement ends on, past it, that php-code-coverage
      * shows with it: that of the statement that follows in its list, if it gives code there, or at
      * the end of the list, where the function or the file returns (see returnsOn), or where PHP
-     * calls a `finally` (see enterTry).
+     * calls a `finally` (see enterTry). Not where code there starts a group of lines of its own
+     * (see groupLines), which takes the line out of that of the statement.
      */
     private function codeFollowsOn(int $line, ?Node $next): bool
     {
+        if (isset($this->groupLines()[$line])) {
+            return false;
+        }
+
         if ($next instanceof Node) {
             return $this->lineOf($next, null) === $line;
         }
 
         return $this->returnsOn($line) || isset($this->finallyCallLines[$line]);
+    }
+
+    /**
+     * The lines where php-code-coverage starts a group of lines of its own for code that starts there
+     * (see startsGroupOnItsLine), each keyed by itself. The lines of a group take the status of any of
+     * them PCOV counts: a line taken out of the group of the inline HTML before it gives the HTML none.
+     *
+     * @return array<int, int>
+     */
+    private function groupLines(): array
+    {
+        if ($this->groupLines === null) {
+            $this->groupLines = [];
+
+            foreach (new NodeFinder()->find($this->fileStatements, $this->startsGroupOnItsLine(...)) as $node) {
+                $this->groupLines[$node->getStartLine()] = $node->getStartLine();
+            }
+        }
+
+        return $this->groupLines;
+    }
+
+    /**
+     * Whether php-code-coverage starts a group of lines of its own on the line a node starts on, one
+     * no code before it there joins: for the condition of an if, an elseif, a while or a do, the first
+     * part of a for, the subject of a foreach, the condition of a case, the types of a catch, the end
+     * of the value of a throw, the body of an arm of a match, and a statement of a closure or of a
+     * function (not a comment), whose lines it takes out of the code around them.
+     */
+    private function startsGroupOnItsLine(Node $node): bool
+    {
+        $line = $node->getStartLine();
+
+        return match (true) {
+            $node instanceof If_, $node instanceof ElseIf_, $node instanceof While_, $node instanceof Do_ => $node->cond->getStartLine() === $line,
+            $node instanceof For_ => array_any([...$node->init, ...$node->cond, ...$node->loop], static fn (Expr $part): bool => $part->getStartLine() === $line),
+            $node instanceof Foreach_ => $node->expr->getStartLine() === $line,
+            $node instanceof Case_ => $node->cond instanceof Expr && $node->cond->getStartLine() === $line,
+            $node instanceof Catch_ => $node->types[0]->getStartLine() === $line,
+            $node instanceof Expression => $node->expr instanceof Throw_ && $node->expr->expr->getEndLine() === $line,
+            $node instanceof Match_ => array_any($node->arms, static fn (MatchArm $arm): bool => $arm->body->getStartLine() === $line),
+            $node instanceof Closure, $node instanceof Function_ => array_any($node->stmts, static fn (Node $statement): bool => ! $statement instanceof Nop && $statement->getStartLine() === $line),
+            default => false,
+        };
     }
 
     /**
