@@ -214,6 +214,7 @@ it('counts inline HTML that starts with a newline on the line its text starts wh
     'before a statement that gives code there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 2;\n", [1, 3, 4]],
     'at the end of a function, which returns there' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php }\n", [3]],
     'before a finally PHP calls there' => ["<?php try { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 3, 4]],
+    'at the end of a catch, before a finally PHP calls there, past a catch on another line' => ["<?php try { echo 0; } catch (Exception \$e) { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 1, 3, 1, 4]],
     'at the end of a file that does not end in a newline, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }", [1, 1, 3, 4]],
     'on the last line of a file of Windows newlines, which returns there' => ["<?php \$a = 1; ?>\r\n\r\n<p>x</p>\r\n<b>y</b>", [1, 3]],
     'at the end of a body, on the last line of a file a lone carriage return starts, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\r<?php }", [1, 1, 3, 4]],
@@ -226,6 +227,7 @@ it('counts inline HTML that starts with a newline on the line PHP prints it wher
     expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
 })->with([
     'before an if, its condition there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php if (\$a) { echo 5; }\n", [1, 2, 4, 4]],
+    'before a for, its init alone there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (\$i = 0;\n\$i < 1; \$i++) { echo \$i; }\n", [1, 2, 4, 5]],
     'before an elseif there' => ["<?php \$a = 1; \$b = 0; if (\$b) { echo 0; ?>\n\n<p>x</p>\n<?php echo 1; } elseif (\$a) { echo 5; }\n", [1, 1, 1, 1, 2, 4, 4, 4]],
     'before a while, its condition there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php while (\$a--) { echo 5; }\n", [1, 2, 4, 4]],
     'before a do, its condition there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php do { echo 5; } while (--\$a);\n", [1, 2, 4, 4, 4]],
@@ -273,6 +275,7 @@ it('counts inline HTML of blanks alone at the end of its list on the line it end
     'of spaces too, at the end of a function' => ["<?php function f() { echo \"a\"; ?>\n  \n<?php }\nf();\n", [4, 1, 3]],
     'at the end of a file that does not end in a newline' => ["<?php \$a = 1; ?>\n\n<?php ?>", [1, 3]],
     'at the end of a function that returns on a later line, on the line it starts on' => ["<?php function f() { echo \"a\"; ?>\n\n<?php\n}\nf();\n", [5, 1, 2]],
+    'before a statement on the line the function returns, on the line it starts on' => ["<?php function f() { echo \"a\"; ?>\n\n<?php echo 2; }\nf();\n", [4, 1, 2, 3]],
 ]);
 
 it('counts inline HTML that starts with a newline in a view as in a file: on the line its text starts only where code follows on its last line', function (string $code, array $lines): void {

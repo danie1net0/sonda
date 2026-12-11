@@ -405,7 +405,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $position = end($code) instanceof Namespace_ && end($code)->getAttribute('kind') === Namespace_::KIND_BRACED ? $last->pos : $last->pos + strlen($last->text);
+        // Of the statements, only a namespace has a kind: with braces or with a semicolon.
+        $position = end($code)->getAttribute('kind') === Namespace_::KIND_BRACED ? $last->pos : $last->pos + strlen($last->text);
         $id = $this->probe(new Probe($line, false, $this->currentFunction(), 0, 0));
 
         $this->edits[] = Edit::opening($position, ';' . $this->probeCode($id) . ';');
