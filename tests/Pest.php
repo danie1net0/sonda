@@ -6,6 +6,7 @@ require __DIR__ . '/Support/helpers.php';
 
 pest()
     ->beforeEach(function (): void {
+        ErrorHandlers::begin();
         useNativeFileWrapper();
         IsolatedGit::begin();
         IsolatedWorkingDirectory::begin();
@@ -24,5 +25,6 @@ pest()
         }
 
         TemporaryDirectory::$created = [];
+        ErrorHandlers::end();
     })
     ->in('Unit', 'Feature');

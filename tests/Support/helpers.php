@@ -544,6 +544,34 @@ final class IsolatedWorkingDirectory
 }
 
 /**
+ * Fails a test that leaves an error handler of its own behind, as PHPUnit 12 and 13 do and 11 does
+ * not: under PHPUnit 11, code that forgot its restore_error_handler() would pass, and so would the
+ * mutant that removes it.
+ */
+final class ErrorHandlers
+{
+    private static mixed $before = null;
+
+    public static function begin(): void
+    {
+        self::$before = self::current();
+    }
+
+    public static function end(): void
+    {
+        expect(self::current())->toBe(self::$before, 'The test left an error handler of its own behind.');
+    }
+
+    private static function current(): mixed
+    {
+        $handler = set_error_handler(null);
+        restore_error_handler();
+
+        return $handler;
+    }
+}
+
+/**
  * Keeps the git of the tests away from the configuration of the machine that runs them: a global
  * commit.gpgsign or core.hooksPath (a signing key, a commit-msg hook) would fail every commit the
  * suite makes, and the ignore and attributes files git reads by default
