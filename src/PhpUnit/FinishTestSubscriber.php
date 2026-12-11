@@ -20,11 +20,10 @@ use function property_exists;
 final class FinishTestSubscriber implements FinishedSubscriber
 {
     /**
-     * The yes-or-no options of the configuration that make PHPUnit collect the coverage of every test
-     * whatever its metadata says, by whether the configuration has them: only PHPUnit 13 has one,
-     * `--disable-coverage-targeting`.
+     * What tells whether PHPUnit collects the coverage of every test whatever its metadata says, by
+     * whether the configuration has `--disable-coverage-targeting`: only PHPUnit 13 has it.
      */
-    private const array TARGETING_OPTIONS = [[], ['disableCoverageTargeting']];
+    private const array COVERAGE_TARGETING = [NoCoverageTargetingOption::class, CoverageTargetingOption::class];
 
     public function notify(Finished $event): void
     {
@@ -174,10 +173,9 @@ final class FinishTestSubscriber implements FinishedSubscriber
         $configuration = Registry::get();
         // A lookup, not a condition: each test run sees one version, and a branch would show one side
         // untested. The answer is the index, false 0 and true 1.
-        $options = self::TARGETING_OPTIONS[in_array('disableCoverageTargeting', get_class_methods($configuration), true)];
-        $answers = array_map(static fn (string $option): mixed => $configuration->{$option}(), $options);
+        $targeting = self::COVERAGE_TARGETING[in_array('disableCoverageTargeting', get_class_methods($configuration), true)];
 
-        return $answers === [true];
+        return $targeting::disabled($configuration);
     }
 
     /**
