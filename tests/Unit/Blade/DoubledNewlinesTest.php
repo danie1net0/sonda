@@ -28,6 +28,7 @@ it('finds the lines that start with the newline Blade writes a second time after
     'two echoes' => ["{{ \$a }}\nx\n{{ \$b }}\ny\n", [2 => 2, 5 => 5]],
     'a lone carriage return on the line of the echo' => ["<p>\r{{ \$a }}\n\n\rx\n", [3 => 3]],
     'lone carriage returns before the text' => ["{{ \$a }}\n\r\rx", [2 => 2]],
+    'an echo past a comment' => ["{{-- c --}}\n<p>x</p>\n{{ \$a }}\ny\n", [4 => 4]],
 ]);
 
 it('finds no such line where Blade writes the newline once', function (string $template): void {
