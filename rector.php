@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Rector\CodeQuality\Rector\ClassMethod\InlineArrayReturnAssignRector;
 use Rector\CodingStyle\Rector\Use_\SeparateMultiUseImportsRector;
 use Rector\Config\RectorConfig;
-use Rector\DeadCode\Rector\ClassMethod\RemoveUnusedPrivateMethodRector;
+use Rector\DeadCode\Rector\ClassMethod\{RemoveEmptyClassMethodRector, RemoveUnusedPrivateMethodRector};
 use Rector\Privatization\Rector\ClassMethod\PrivatizeFinalClassMethodRector;
 use Rector\Set\ValueObject\SetList;
 
@@ -28,6 +28,8 @@ return RectorConfig::configure()
         // The driver overrides methods only php-code-coverage 14 declares: under 11 or 12 they look unused.
         RemoveUnusedPrivateMethodRector::class => [__DIR__ . '/src/Report/CoverageDriver.php'],
         PrivatizeFinalClassMethodRector::class => [__DIR__ . '/src/Report/CoverageDriver.php'],
+        // The empty test methods of the anonymous classes are the tests the subscriber looks at.
+        RemoveEmptyClassMethodRector::class => [__DIR__ . '/tests/Unit/PhpUnit/FinishTestSubscriberTest.php'],
     ])
     ->withPhpSets(php84: true)
     ->withSets([
