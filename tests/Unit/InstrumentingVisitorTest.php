@@ -201,6 +201,8 @@ it('counts inline HTML that starts with a newline on the line PHP prints it wher
     'before a finally on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php }\nfinally { echo 1; }\n", [1, 2, 5]],
     'at the end of a body, at the end of a file whose last line holds blanks alone' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }\n  ", [1, 1, 2]],
     'at the end of a file whose last line, where it ends, holds blanks alone' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n  ", [1, 2]],
+    'ending on a line before the last of a file whose last line a lone carriage return starts' => ["<?php \$a = 1; ?>\n\n<p>x</p>\r<b>y</b>", [1, 2]],
+    'starting with a lone carriage return, on a line before the last of the file' => ["<?php \$a = 1; ?>\n\r<p>x</p>\r<b>y</b>", [1, 2]],
 ]);
 
 it('counts inline HTML that starts with a newline on the line its text starts where code follows on its last line, which php-code-coverage shows the HTML with', function (string $code, array $lines): void {
@@ -214,6 +216,7 @@ it('counts inline HTML that starts with a newline on the line its text starts wh
     'before a finally PHP calls there' => ["<?php try { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 3, 4]],
     'at the end of a file that does not end in a newline, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }", [1, 1, 3]],
     'on the last line of a file of Windows newlines, which returns there' => ["<?php \$a = 1; ?>\r\n\r\n<p>x</p>\r\n<b>y</b>", [1, 3]],
+    'at the end of a body, on the last line of a file a lone carriage return starts, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\r<?php }", [1, 1, 3]],
 ]);
 
 it('counts inline HTML that starts with a newline in a view as in a file: on the line its text starts only where code follows on its last line', function (string $code, array $lines): void {

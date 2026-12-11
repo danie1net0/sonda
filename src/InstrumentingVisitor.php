@@ -4084,8 +4084,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP returns on a line from the code it is in: on that of the closing brace of the
      * function, or on the last line of the file, which php-code-coverage counts only where it holds
-     * more than blanks (`RETURN 1` of a file that does not end in a newline). The lines of the file
-     * are counted as the parser counts those of the nodes: by line feed.
+     * more than blanks (`RETURN 1` of a file that does not end in a newline). PHP counts the lines
+     * of the file as it counts those of the code: a lone carriage return ends a line too.
      */
     private function returnsOn(int $line): bool
     {
@@ -4095,9 +4095,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $function->getEndLine() === $line;
         }
 
-        $lines = explode("\n", $this->code);
-
-        return count($lines) === $line && trim(end($lines)) !== '';
+        return preg_match_all('/\r\n|\r|\n/', $this->code) + 1 === $line && preg_match('/\S[^\r\n]*+\z/', $this->code) === 1;
     }
 
     /**
