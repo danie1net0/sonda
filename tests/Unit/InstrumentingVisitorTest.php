@@ -173,17 +173,69 @@ it('prints the newline the closing tag of the probe eats before inline HTML, so 
         ->and($plain)->toBe(expected("<?php {p0} ?><p>x</p>\n<?php {p1}echo 1;\n"));
 });
 
-it('counts inline HTML on the line its text starts, as php-code-coverage does', function (string $code, array $lines): void {
+it('counts inline HTML on the line its text starts where code follows on its last line, which php-code-coverage shows its lines with', function (string $code, array $lines): void {
     [, $probes] = instrumentCode($code);
 
     expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
 })->with([
     'a newline first' => ["\n<p>x</p>\n<?php echo 1;\n", [2, 3]],
-    'blank lines first' => ["\n\n  \n<p>x</p>\n", [4]],
-    'a Windows newline first' => ["\r\n<p>x</p>\r\n", [2]],
-    'after a closing tag' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n", [1, 3]],
+    'a newline first, at the end of a file that does not end in one' => ["\n<p>x</p>", [2]],
     'whitespace only' => ["\n \n<?php echo 1;\n", [1, 3]],
     'text first' => ["<p>x</p>\n", [1]],
+    'text first, alone on the one line of the file' => ['<p>x</p>', [1]],
+]);
+
+it('counts inline HTML that starts with a newline on the line PHP prints it where no code follows on its last line: php-code-coverage leaves that line out and shows the HTML with no code', function (string $code, array $lines): void {
+    // PCOV: `ECHO` on line 2, which holds no text, and nothing on the `<?php }` of line 4: no line of the HTML.
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'blank lines first' => ["\n\n  \n<p>x</p>\n", [1]],
+    'a Windows newline first' => ["\r\n<p>x</p>\r\n", [1]],
+    'after a closing tag, at the end of the file' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n", [1, 2]],
+    'at the end of a body, before the brace' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }\n", [1, 1, 2]],
+    'before a statement on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php\necho 2;\n", [1, 2, 5]],
+    'at the end of a function that returns on a later line' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php\n}\n", [2]],
+    'before a catch on the line of the finally' => ["<?php try { ?>\n\n<p>x</p>\n<?php } catch (Exception \$e) { echo 2; } finally { echo 1; }\n", [1, 2, 4, 4, 4]],
+    'before a finally on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php }\nfinally { echo 1; }\n", [1, 2, 5]],
+    'at the end of a body, at the end of a file whose last line holds blanks alone' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }\n  ", [1, 1, 2]],
+    'at the end of a file whose last line, where it ends, holds blanks alone' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n  ", [1, 2]],
+]);
+
+it('counts inline HTML that starts with a newline on the line its text starts where code follows on its last line, which php-code-coverage shows the HTML with', function (string $code, array $lines): void {
+    // PCOV: `ECHO` on line 2, and the code of line 4, which php-code-coverage shows with line 3.
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'before a statement that gives code there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 2;\n", [1, 3, 4]],
+    'at the end of a function, which returns there' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php }\n", [3]],
+    'before a finally PHP calls there' => ["<?php try { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 3, 4]],
+    'at the end of a file that does not end in a newline, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }", [1, 1, 3]],
+    'on the last line of a file of Windows newlines, which returns there' => ["<?php \$a = 1; ?>\r\n\r\n<p>x</p>\r\n<b>y</b>", [1, 3]],
+]);
+
+it('counts inline HTML that starts with a newline in a view as in a file: on the line its text starts only where code follows on its last line', function (string $code, array $lines): void {
+    [, $probes] = instrumentCode($code, mainScope: 'view');
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'at the end of the body of an @if' => ["<?php if (\$n === 0): ?>\n\n  a\n<?php elseif (\$n === 1): ?>\n  x\n<?php endif; ?>\n", [1, 2, 4, 5]],
+    'before a statement that gives code there' => ["<?php if (\$n === 0): ?>\n\n  a\n<?php echo 1; endif; ?>\n", [1, 3, 4]],
+]);
+
+it('counts inline HTML right after an echo in a view past the newline Blade writes twice there, which the template has not, as the template written in PHP does', function (string $mainScope, string $code, array $lines): void {
+    [, $probes] = instrumentCode($code, mainScope: $mainScope);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'its text past that newline' => ['view', "<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [1, 2, 4]],
+    'a blank line of the template past that newline' => ['view', "<?php echo e(\$a); ?>\n\n\nx\n", [1, 3]],
+    'a Windows newline' => ['view', "<?php echo e(\$a); ?>\r\n\r\nx\r\n", [1, 3]],
+    'its text on the line of the echo' => ['view', "<?php echo e(\$a); ?> x\n", [1, 1]],
+    'after another statement' => ['view', "<?php \$a = 1; ?>\n\nx\n", [1, 2]],
+    'in a file, where PHP prints the newline as it is' => ['{main}', "<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [1, 2, 3]],
 ]);
 
 it('probes __halt_compiler, which the file returns on, and stops there', function (): void {
@@ -5282,6 +5334,18 @@ it('counts in a view inline HTML of blanks alone on its line where the statement
     'an if that starts on the next line' => ["<?php if (\$user): ?>  \n<?php if (\$status\n        === 'active'): ?>\n        on\n    <?php endif; ?>\n<?php endif; ?>\n", null],
 ]);
 
+it('counts in a view inline HTML of blanks alone that indent a line where nothing else gives code, which PHP prints on that line', function (string $source, array $lines): void {
+    // PCOV: `ECHO` of the indent on line 2, past which the code of `@php` starts on line 3, and none past `@php /* c */ @endphp`.
+    [, $probes] = instrumentCode($source, mainScope: 'view');
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'a statement past the opening tag on its line' => ["<?php if (\$flag): ?>\n    <?php\n        \$q = 1;\n    ?>\n    <?php endif; ?>\nz\n", [1, 6, 2, 3, 5]],
+    'a PHP block of a comment alone' => ["<?php if (\$flag): ?>\n    <?php /* c */ ?>\n    x\n<?php endif; ?>\nz\n", [1, 5, 2, 3]],
+    'the first line of the view' => ["    <?php\n\$q = 1;\n?>\n<?php if (\$flag): ?>\n    <?php\n        \$q = 1;\n    ?>\n<?php endif; ?>\n", [1, 2, 4, 5, 6]],
+    'blanks after code on their line' => ["<?php if (\$flag): ?>\n<?php echo 1; ?>  \n<?php\n\$q = 1;\n?>\n<?php endif; ?>\n", [1, 2, null, 4]],
+]);
+
 it('prints the CRLF that the probe tag eats before inline HTML that starts with one and ends without', function (): void {
     [$code] = instrumentCode("\r\n<p>x</p><?php echo 1;\r\n");
 
@@ -6721,9 +6785,9 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'a statement that holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\ninside:\necho 2;\n}", [4, 5, 7], []],
     'the code inside it' => ["return 1;\nif (\$a) {\necho 2;\n}", [4], [5, 6]],
     'a statement past one that cannot go on, inside it' => ["return 1;\nif (\$a) {\nreturn 2;\necho 3;\n} else {\necho 4;\n}", [4], [5, 6, 7, 9]],
-    'a statement that makes a closure PHP runs to its end, whose last line PCOV counts' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 5, 6], []],
+    'a statement that makes a closure PHP runs to its end, whose last line PCOV counts' => ["return 1;\n\$f = function () {\necho 2;\n};", [4, 6, 7], [5]],
     'a statement that makes a closure ending in a return, whose code PHP compiles on its own' => ["return 1;\n\$f = function () {\nreturn 2;\n};", [4, 6], [5]],
-    'a statement that makes a closure inside a statement it holds' => ["return 1;\nif (\$a) {\necho 1;\n\$f = function () {\necho 2;\n};\necho 3;\n}", [4, 7, 8], [5, 6, 10]],
+    'a statement that makes a closure inside a statement it holds' => ["return 1;\nif (\$a) {\necho 1;\n\$f = function () {\necho 2;\n};\necho 3;\n}", [4, 8, 9], [5, 6, 7, 10]],
     'a statement that makes a closure ending in a return inside a statement it holds' => ["return 1;\nif (\$a) {\n\$f = function () {\nreturn 2;\n};\n}", [4, 7], [5, 6, 8]],
     'a condition that makes a closure ending in a return' => ["return 1;\nif ((function () {\nreturn 2;\n})()) {\necho 1;\n}", [4, 6], [5, 8]],
     'a statement that makes a class with a method' => ["return 1;\n\$o = new class {\npublic function m() {\necho 2;\n}\n};", [4, 7], [5]],
@@ -6738,6 +6802,23 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'the condition of a do a continue of a loop inside it leaves out' => ["do {\nforeach (\$a as \$b) { continue; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
     'the condition of a do a continue out of a loop inside it reaches' => ["do {\nforeach (\$a as \$b) { continue 2; }\nreturn 1;\n} while (\$a);", [5, 6, 7], []],
     'the condition of a do a break leaves out' => ["do {\nif (\$a) { break; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
+]);
+
+it('gives a statement PHP can reach no path to no line of its own but those the closures it makes end on, where PHP runs them to their end: PCOV finds those in the code of the closure', function (string $body, array $lines): void {
+    // PCOV: no line 5 for `echo 0; $f = function () {`, line 7 for the `};` where the closure returns.
+    [, $probes] = instrumentCode("<?php\nfunction sondaUnreachable(\$a) {\n    foreach ([1] as \$once) {\n{$body}\n    }\n}\n");
+
+    expect(array_map(static fn (Probe $probe): array => $probe->lines(), $probes))->toBe($lines);
+})->with([
+    'a closure that runs to its end' => ["return 1;\n\$f = function () {\necho 2;\n};", [[3], [4], [7], [6]]],
+    'a statement before it on its line' => ["return 1;\necho 0; \$f = function () {\necho 2;\n};", [[3], [4], [], [7], [6]]],
+    'a closure that ends in a return of one that runs to its end' => ["return 1;\n\$f = function () {\nreturn function () {\necho 1;\n};\n};", [[3], [4], [], [8, 6], [7]]],
+    'a class whose method makes a closure that runs to its end' => ["return 1;\n\$o = new class {\npublic function m() {\n\$f = function () {\necho 1;\n};\n}\n};", [[3], [4], [], [7], [8]]],
+    'an arrow function that returns a closure that runs to its end' => ["return 1;\n\$f = fn () => function () {\necho 1;\n};", [[3], [4], [], [5, 7, 5], [6]]],
+    'a condition that makes a closure that runs to its end, and the body past it' => ["return 1;\nif ((function () {\necho 1;\n})()) {\necho 2;\n}", [[3], [4], [7], [], [6]]],
+    'a statement inside it that makes one' => ["return 1;\nif (\$a) {\n\$f = function () {\necho 2;\n};\n}", [[3], [4], [], [8], [7]]],
+    'closures that run to their end and end in a return' => ["return 1;\n\$f = [function () {\necho 1;\n}, function () {\nreturn 2;\n}];", [[3], [4], [7], [6], [8]]],
+    'the condition of a do whose body cannot reach it' => ["do {\nreturn 1;\n} while ((function () {\necho 1;\n})());", [[3], [4], [8], [5], [7]]],
 ]);
 
 it('gives no line to a namespace past one whose code returns, and leaves the functions it declares their lines', function (string $code): void {
