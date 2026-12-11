@@ -71,7 +71,7 @@ it('keeps the tests of a line or a branch as indexes of the data, adding the tes
     $data = new ProcessedCodeCoverageData();
     $data->setTestIds([0 => 'sonda']);
 
-    $hits = new V14CoverageApi()->testHits($data, ['A::a', 'sonda', 'B::b']);
+    $hits = new V14CoverageApi()->testHits($data, ['A::a' => [], 'sonda' => [], 'B::b' => []]);
 
     expect($hits(['B::b', 'sonda']))->toBe([2 => 1, 0 => 1])
         ->and($hits([]))->toBe([])
@@ -81,7 +81,7 @@ it('keeps the tests of a line or a branch as indexes of the data, adding the tes
 it('starts the indexes at zero in data without tests', function (): void {
     $data = new ProcessedCodeCoverageData();
 
-    $hits = new V14CoverageApi()->testHits($data, ['A::a']);
+    $hits = new V14CoverageApi()->testHits($data, ['A::a' => []]);
 
     expect($hits(['A::a']))->toBe([0 => 1])
         ->and($data->testIds())->toBe([0 => 'A::a']);

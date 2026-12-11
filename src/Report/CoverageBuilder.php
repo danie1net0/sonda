@@ -42,7 +42,7 @@ final class CoverageBuilder
 
         if ($coveredBy) {
             $attribution = TestAttribution::of($run, $sourceFiles);
-            $hits = $api->testHits($data, array_keys($attribution->tests));
+            $hits = $api->testHits($data, $attribution->tests);
             $lines = self::attributedLines($lines, $attribution, $api, $analyser, $hits);
             $functions = self::attributedFunctions($functions, $attribution, $api, $hits);
             $tests = $attribution->tests;

@@ -55,7 +55,7 @@ final class V14CoverageApi implements CoverageApi
         $indexes = array_flip($data->testIds());
         $next = max([-1, ...$indexes]) + 1;
 
-        foreach ($tests as $test) {
+        foreach (array_keys($tests) as $test) {
             $indexes[$test] ??= $next++;
         }
 

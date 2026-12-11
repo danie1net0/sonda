@@ -29,7 +29,7 @@ it('puts the analyser in the property where a report keeps it', function (): voi
 });
 
 it('keeps the tests of a line or a branch as their ids', function (): void {
-    $hits = new Coverage12AndOlderUser()->testHits(new ProcessedCodeCoverageData(), ['A::a', 'B::b']);
+    $hits = new Coverage12AndOlderUser()->testHits(new ProcessedCodeCoverageData(), ['A::a' => [], 'B::b' => []]);
 
     expect($hits(['B::b', 'A::a']))->toBe(['B::b', 'A::a'])
         ->and($hits([]))->toBe([]);

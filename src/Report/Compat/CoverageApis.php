@@ -14,14 +14,18 @@ use function class_exists;
  */
 final class CoverageApis
 {
-    /** @var array{0: class-string<CoverageApi>, 1: class-string<CoverageApi>, 2: class-string<CoverageApi>} by how many of the two are installed */
-    private const array APIS = [V11CoverageApi::class, V12CoverageApi::class, V14CoverageApi::class];
+    /**
+     * By whether the analyser interface of 12 exists, then whether the registry of 14 does. 14 has
+     * both; 11 has neither, and no version has the registry alone.
+     *
+     * @var array<int, array<int, class-string<CoverageApi>>>
+     */
+    private const array APIS = [[V11CoverageApi::class, V11CoverageApi::class], [V12CoverageApi::class, V14CoverageApi::class]];
 
     public static function current(): CoverageApi
     {
         // A lookup, not a condition: each test run sees one version, and a branch would show one side untested.
-        // Each class found counts one: the sum of the two answers is the index.
-        $api = self::APIS[interface_exists(SourceAnalyser::class) + class_exists(Registry::class)];
+        $api = self::APIS[interface_exists(SourceAnalyser::class)][class_exists(Registry::class)];
 
         return new $api();
     }

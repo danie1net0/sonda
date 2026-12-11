@@ -45,7 +45,7 @@ interface CoverageApi
      * Turns lists of test ids into the tests of a line or a branch, of the kind php-code-coverage
      * keeps in the data: every test the lists name must be among the given tests.
      *
-     * @param list<string> $tests every test the lists will name
+     * @param array<string, mixed> $tests every test the lists will name, by its id
      *
      * @return Closure(list<string>): array<mixed>
      */
