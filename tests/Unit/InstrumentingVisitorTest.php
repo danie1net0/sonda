@@ -6333,6 +6333,7 @@ it('counts the line where PHP calls the value of an expression past a closure on
     'the value in parentheses' => ["\$a = ((mk(function (\$v) { return \$v; },\n        \$items)))\n    ();", [5]],
     'the value of a value called' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items)()\n    ();", [5, 4]],
     'no closure on the first line' => ["\$a = mk(1,\n        \$items)();", []],
+    'a variable on a line of its own, which PHP calls the value of there' => ["\$a = [function (\$v) { return \$v; }, (\n        \$f)\n    ()];", [4, 5]],
     'a callable made of the value, where PHP stays on the line of the arguments of the value' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items)\n    (...);", []],
     'a callable made of the value, on the line PHP is on once it has the value' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items + 1)\n    (...);", [4]],
     'a callable made of a method, on the line of its `...`' => ["\$a = [function (\$v) { return \$v; }, \$f->m(\n    ...)];", [4]],
@@ -6342,7 +6343,7 @@ it('counts the lines of the parts a `?->` skips on a null value with the probe o
     // PCOV: `DECLARE_LAMBDA_FUNCTION` on line 4 for `$r = $o?->m(\n        function ($v) { return $v; },\n        $x);` only when `$o` is not null:
     // `JMP_NULL` jumps to the `ASSIGN`, on line 3; but the `RETURN` of `return $o?->m(...)` on line 4, where PHP stays after `SEND_VAR_EX`, either way.
     [, $probes] = instrumentCode("<?php\nfunction a(\$o, \$x) {\n    {$statement}\n}\n");
-    $nonNull = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->line === null && $probe->lineStart === 3));
+    $nonNull = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->line === null && $probe->isBranch));
 
     expect($probes[0]->extraLines)->toBe($statementLines)
         ->and($nonNull[0]->extraLines)->toBe($nonNullLines);
@@ -6355,6 +6356,9 @@ it('counts the lines of the parts a `?->` skips on a null value with the probe o
     'the key of an element past the `?->`' => ["\$r = \$o?->a()[g(\n        function (\$v) { return \$v; },\n        \$x)];", [], [4]],
     'a return, which takes the value on the line of the arguments either way' => ["return \$o?->m(\n        function (\$v) { return \$v; },\n        \$x);", [4], [4]],
     'the value the `?->` reads from' => ["\$r = \$o->m(\n        function (\$v) { return \$v; },\n        \$x)?->n();", [4], []],
+    'a member past a property read through the `?->`' => ["\$r = \$o?->p->m(\n        function (\$v) { return \$v; },\n        \$x);", [], [4]],
+    'two lines the `?->` skips' => ["\$r = \$o?->m(function (\$v) { return \$v; },\n        \$x + 1,\n        \$x + 2);", [], [4, 5]],
+    'a line the statement runs before one the `?->` skips, the element of the value on it' => ["\$r = [function (\$v) { return \$v; },\n        \$x + 1, \$o?->m(\n        \$x + 2)];", [4, 5], [4, 5]],
 ]);
 
 it('counts no line of a function made past a `?->` with the probe of the value that is not null, the function running only when called', function (): void {
@@ -6368,9 +6372,10 @@ it('counts no line of a function made past a `?->` with the probe of the value t
 it('counts the later lines of the loop of a for where a closure on its first line holds a statement there with a probe before it, which runs only past the body', function (string $loop, array $probes): void {
     // PCOV: `ADD` on line 4 for `$i = m(function ($v) { return $v; },\n        $i + 1)` only where the loop gets past the body.
     [, $all] = instrumentCode("<?php\nfunction t(\$a) {\n    for (\$i = 0; \$i < 1; {$loop}) {\n        \$a = \$i;\n    }\n}\n");
-    $loopProbes = array_values(array_map(static fn (Probe $probe): array => $probe->extraLines, array_filter($all, static fn (Probe $probe): bool => $probe->line === null)));
+    $loopProbes = array_values(array_map(static fn (Probe $probe): array => $probe->extraLines, array_filter($all, static fn (Probe $probe): bool => $probe->line === null && ! $probe->isBranch)));
 
-    expect($loopProbes)->toBe($probes);
+    expect($loopProbes)->toBe($probes)
+        ->and(array_filter($all, static fn (Probe $probe): bool => $probe->line === null && $probe->isBranch))->toBe([]);
 })->with([
     'a closure' => ["\$i = m(function (\$v) { return \$v; },\n        \$i + 1)", [[4]]],
     'no closure' => ["\$i = m(\$a,\n        \$i + 1)", []],
