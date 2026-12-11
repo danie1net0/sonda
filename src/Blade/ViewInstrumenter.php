@@ -25,8 +25,9 @@ final readonly class ViewInstrumenter
     {
         $template = Filesystem::read($viewPath);
         $compiled = $compile($template);
-        $result = $this->instrumenter->instrumentCode($compiled, $compiledPath, $fileId, self::FUNCTION);
+        $lineMap = LineMap::of($template, $compiled, $compile);
+        $result = $this->instrumenter->instrumentCode($compiled, $compiledPath, $fileId, self::FUNCTION, DoubledNewlines::of($template, $compiled, $lineMap));
 
-        return new InstrumentationResult($result->code, $result->probes, LineMap::of($template, $compiled, $compile), AnalysisCopy::of($compiled, $template));
+        return new InstrumentationResult($result->code, $result->probes, $lineMap, AnalysisCopy::of($compiled, $template));
     }
 }

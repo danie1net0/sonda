@@ -194,19 +194,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<int, int>|null the lines php-code-coverage starts a group of its own on (see groupLines); null until asked */
     private ?array $groupLines = null;
 
-    /** @var SplObjectStorage<Node, Node> the statements right after an echo in their list (see markEchoed); each holds itself */
-    private SplObjectStorage $echoedStatements;
-
     /** Where the data after `__halt_compiler();` starts in the original file; null without one. */
     private ?int $haltOffset = null;
 
     /**
      * @param array<Token> $tokens
      * @param string       $code      the source the tokens come from
-     * @param string       $mainScope the function name of the file-level code: `{main}`, whose branches are
-     *                                not reported, or the name of a function declared in the analysis copy
+     * @param string          $mainScope       the function name of the file-level code: `{main}`, whose branches are
+     *                                         not reported, or the name of a function declared in the analysis copy
+     * @param array<int, int> $doubledNewlines in a view, the lines that start with the newline Blade writes a second
+     *                                         time after an echo tag (see DoubledNewlines), each keyed by itself
      */
-    public function __construct(private readonly array $tokens, private readonly string $code, private readonly string $fileId, private readonly string $path, private readonly bool $strict, private readonly bool $fast, string $mainScope = '{main}')
+    public function __construct(private readonly array $tokens, private readonly string $code, private readonly string $fileId, private readonly string $path, private readonly bool $strict, private readonly bool $fast, string $mainScope = '{main}', private readonly array $doubledNewlines = [])
     {
         $this->scope = ['name' => $mainScope, 'local' => false, 'node' => null, 'function' => '', 'method' => ''];
         $this->view = $mainScope !== '{main}';
@@ -224,7 +223,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingFunctionProbedLines = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
         $this->hookProperties = new SplObjectStorage();
-        $this->echoedStatements = new SplObjectStorage();
         $this->rootEntries = new SplObjectStorage();
         $this->unreachableStatements = new SplObjectStorage();
         $this->enclosingUnreachableCode = new SplObjectStorage();
@@ -468,26 +466,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             }
 
             $isReached = $isReached && $this->goesOn($statement);
-        }
-    }
-
-    /**
-     * Marks the statements of a list that come right after an echo: in a view, Blade writes the
-     * newline after `{{ }}` twice, one for the closing tag to eat, and inline HTML there starts
-     * with a newline the template has not (see printLine).
-     *
-     * @param array<Node> $statements
-     */
-    private function markEchoed(array $statements): void
-    {
-        $previous = null;
-
-        foreach ($statements as $statement) {
-            if ($previous instanceof Echo_) {
-                $this->echoedStatements[$statement] = $statement;
-            }
-
-            $previous = $statement;
         }
     }
 
@@ -3097,7 +3075,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lastLine = $last->getEndLine() - ($last instanceof InlineHTML && str_ends_with($last->value, "\n") ? 1 : 0);
         $instrumentable = $this->instrumentable($statements);
         $this->markUnreachable($statements);
-        $this->markEchoed($statements);
 
         if ($instrumentable === []) {
             return;
@@ -4054,15 +4031,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line PHP prints inline HTML on, the one it starts on. In a view, the newline Blade writes
-     * twice after `{{ }}` (see markEchoed) is no line of the template: past it, the HTML starts on
-     * the next line, as the same template written in PHP does.
+     * The line PHP prints inline HTML on, the one it starts on. In a view, the newline Blade writes a
+     * second time after an echo tag (see DoubledNewlines) is no line of the template: past it, the
+     * HTML starts on the next line, as the same template written in PHP does.
      */
     private function printLine(InlineHTML $html): int
     {
         $line = $html->getStartLine();
 
-        if (! $this->view || ! isset($this->echoedStatements[$html]) || preg_match('/^\r?\n/', $html->value) !== 1) {
+        if (! isset($this->doubledNewlines[$line])) {
             return $line;
         }
 

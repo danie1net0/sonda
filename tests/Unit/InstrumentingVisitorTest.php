@@ -271,17 +271,15 @@ it('counts inline HTML that starts with a newline in a view as in a file: on the
     'before an @if, which starts a group of lines of its own in php-code-coverage' => ["<?php if (\$n === 0): ?>\n  a\n<?php endif; ?>\n\n<p>x</p>\n<?php if (\$n === 1): ?>\n  b\n<?php endif; ?>\n", [1, 4, 6, 2, 7]],
 ]);
 
-it('counts inline HTML right after an echo in a view past the newline Blade writes twice there, which the template has not, as the template written in PHP does', function (string $mainScope, string $code, array $lines): void {
-    [, $probes] = instrumentCode($code, mainScope: $mainScope);
+it('counts inline HTML that starts with a newline Blade writes a second time after an echo tag past it, on the next line, as the template written in PHP does, and on the line it starts on elsewhere', function (string $code, array $doubledNewlines, array $lines): void {
+    [, $probes] = instrumentCode($code, mainScope: 'view', doubledNewlines: $doubledNewlines);
 
     expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
 })->with([
-    'its text past that newline' => ['view', "<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [1, 2, 4]],
-    'a blank line of the template past that newline' => ['view', "<?php echo e(\$a); ?>\n\n\nx\n", [1, 3]],
-    'a Windows newline' => ['view', "<?php echo e(\$a); ?>\r\n\r\nx\r\n", [1, 3]],
-    'its text on the line of the echo' => ['view', "<?php echo e(\$a); ?> x\n", [1, 1]],
-    'after another statement' => ['view', "<?php \$a = 1; ?>\n\nx\n", [1, 2]],
-    'in a file, where PHP prints the newline as it is' => ['{main}', "<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [1, 2, 3]],
+    'its text past that newline' => ["<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [3 => 3], [1, 2, 4]],
+    'a blank line of the template past that newline' => ["<?php echo e(\$a); ?>\n\n\nx\n", [2 => 2], [1, 3]],
+    'a newline of the template, after an echo Blade writes no newline after' => ["<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [], [1, 2, 3]],
+    'that newline on another line' => ["<p>\n<?php echo e(\$flag); ?>\n\n</p>\n", [4 => 4], [1, 2, 3]],
 ]);
 
 it('probes __halt_compiler, which the file returns on, and stops there', function (): void {

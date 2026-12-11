@@ -188,6 +188,7 @@ it('takes as sources the files that decide its output', function (): void {
         $directory . '/Probe.php',
         $directory . '/Pattern.php',
         $directory . '/Blade/AnalysisCopy.php',
+        $directory . '/Blade/DoubledNewlines.php',
         $directory . '/Blade/LineMap.php',
         $directory . '/Blade/RawBlock.php',
         $directory . '/Blade/ViewInstrumenter.php',
