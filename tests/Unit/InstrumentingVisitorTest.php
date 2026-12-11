@@ -6266,6 +6266,61 @@ it('counts a later line of a statement a closure or a class on its first line ta
     '`$this` to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    \$this)", []],
 ]);
 
+it('counts the later lines of what a statement evaluates whenever it runs where a closure on its first line holds a statement there, which php-code-coverage takes out of it', function (string $statement, array $lines): void {
+    // PCOV: `IS_SMALLER` and `JMPZ` on line 4 for `if (m(function ($v) { return $v; },\n        $x > 0)) {`, whose line 3 php-code-coverage counts with `return $v;`.
+    [, $probes] = instrumentCode("<?php\nfunction t(\$x, \$a) {\n    {$statement}\n}\n");
+    $statementProbes = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->line === 3 && $probe->functionName === 't'));
+
+    expect($statementProbes)->toHaveCount(1)
+        ->and($statementProbes[0]->extraLines)->toBe($lines);
+})->with([
+    'the condition of an if' => ["if (m(function (\$v) { return \$v; },\n        \$x > 0)) {\n        \$a = 1;\n    }", [4]],
+    'the condition of a while' => ["while (m(function (\$v) { return \$v; },\n        \$x-- > 0)) {\n        \$a = 1;\n    }", [4]],
+    'the subject of a switch' => ["switch (m(function (\$v) { return \$v; },\n        \$x + 1)) {\n        case 2: \$a = 1;\n    }", [4]],
+    'the array of a foreach' => ["foreach (m(function (\$v) { return \$v; },\n        [\$x]) as \$value) {\n        \$a = \$value;\n    }", [4]],
+    'the initializers and conditions of a for' => ["for (\$i = m(function (\$v) { return \$v; },\n        0); \$i < 1; \$i++) {\n        \$a = \$i;\n    }", [4]],
+    'what an unset unsets' => ["unset(\$a[m(function (\$v) { return \$v; },\n        'k')]);", [4]],
+    'the initializers of a static statement' => ["static \$s, \$t = m(function (\$v) { return \$v; },\n        'static');", [4]],
+    'a for that evaluates nothing' => ["for (;;) {\n        break;\n    }", []],
+    'a condition with no closure' => ["if (m(\$x,\n        \$x > 0)) {\n        \$a = 1;\n    }", []],
+]);
+
+it('counts the later lines of the condition of an elseif, a do and a case where a closure on its first line holds a statement there, with the probe of the condition', function (string $statement, int $start, array $lines): void {
+    // PCOV: `IS_SMALLER` and `JMPNZ` on line 6 for `} while (m(function ($v) { return $v; },\n        $x > 0));`.
+    [, $probes] = instrumentCode("<?php\nfunction t(\$x, \$a) {\n    {$statement}\n}\n");
+    $conditions = array_values(array_filter($probes, static fn (Probe $probe): bool => ! $probe->isBranch && $probe->lineStart === $start));
+
+    expect($conditions)->toHaveCount(1)
+        ->and($conditions[0]->extraLines)->toBe($lines);
+})->with([
+    'an elseif' => ["if (\$x > 5) {\n        \$a = 0;\n    } elseif (m(function (\$v) { return \$v; },\n        \$x + 1)) {\n        \$a = 2;\n    }", 5, [6]],
+    'a do' => ["do {\n        \$x--;\n    } while (m(function (\$v) { return \$v; },\n        \$x > 0));", 5, [6]],
+    'a case' => ["switch (\$x) {\n        case 0: \$a = 0;\n        case m(function (\$v) { return \$v; },\n            1):\n            \$a = 1;\n    }", 5, [6]],
+]);
+
+it('counts the later lines of the loop of a for where a closure on its first line holds a statement there with a probe before it, which runs only past the body', function (string $loop, array $probes): void {
+    // PCOV: `ADD` on line 4 for `$i = m(function ($v) { return $v; },\n        $i + 1)` only where the loop gets past the body.
+    [, $all] = instrumentCode("<?php\nfunction t(\$a) {\n    for (\$i = 0; \$i < 1; {$loop}) {\n        \$a = \$i;\n    }\n}\n");
+    $loopProbes = array_values(array_map(static fn (Probe $probe): array => $probe->extraLines, array_filter($all, static fn (Probe $probe): bool => $probe->line === null)));
+
+    expect($loopProbes)->toBe($probes);
+})->with([
+    'a closure' => ["\$i = m(function (\$v) { return \$v; },\n        \$i + 1)", [[4]]],
+    'no closure' => ["\$i = m(\$a,\n        \$i + 1)", []],
+]);
+
+it('counts the lines of the expression of an arrow function where a closure on its first line holds a statement there only where PHP compiles code PCOV counts', function (string $call, array $lines): void {
+    // PCOV: `SEND_VAR_EX` of `$y`, which it skips, on line 3 for `fn ($y) => $o->m(function ($v) { return $v; },\n    $y)`, where PHP sends it.
+    [, $probes] = instrumentCode("<?php\n\$d = fn (\$y) => {$call};\n");
+    $arrow = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->isBranch))[0];
+
+    expect($arrow->lines())->toBe($lines);
+})->with([
+    'a variable sent on the line of the arguments' => ["\$o->m(function (\$v) { return \$v; },\n    \$y)", [2, 2]],
+    'an operation on the later line' => ["\$o->m(function (\$v) { return \$v; },\n    \$y + 1)", [2, 3, 2]],
+    'a closure without statements on that line' => ["\$o->m(function (\$v) {\n    return \$v; },\n    \$y)", [2, 4, 2]],
+]);
+
 it('counts a later line of a statement a closure on its first line takes out where PHP takes the value of a call there, past an argument it sends by an opcode PCOV skips', function (string $before, string $statement, array $lines): void {
     // PCOV: `RETURN` on line 4 after `SEND_VAL` of `[1]` to `\array_map`, but on line 3 after `SEND_VAR_EX` of `$items` to `array_map`
     // in a namespace, which PHP compiles on the line of the arguments.

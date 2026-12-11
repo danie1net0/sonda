@@ -296,8 +296,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Do_ => $this->enterDo($node),
             $node instanceof Else_ => $this->body($node, $node->stmts, ! isset($this->plainBodies[$node])),
             $node instanceof Foreach_ => $this->body($node, $node->stmts, ! $this->isBladeLoop($node)),
-            $node instanceof While_,
-            $node instanceof For_ => $this->body($node, $node->stmts),
+            $node instanceof While_ => $this->body($node, $node->stmts),
+            $node instanceof For_ => $this->enterFor($node),
             $node instanceof Switch_ => $this->enterSwitch($node),
             $node instanceof Case_ => $this->enterCase($node),
             $node instanceof TryCatch => $this->enterTry($node),
@@ -704,7 +704,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The lines of the expression of an arrow function, up to the line PHP gives its value on: past
      * that of the text of a heredoc or a nowdoc it ends with, the closing label holds no code but the
      * `RETURN null` PHP ends the function with, which never runs. And the line where a function the
-     * expression ends with ends, where PHP returns it (see endingFunctionLines).
+     * expression ends with ends, where PHP returns it (see endingFunctionLines). Where
+     * php-code-coverage takes the line it starts on out of it, only those where PHP compiles code it
+     * runs then (see arrowExpressionLines).
      *
      * @return list<int>
      */
@@ -713,7 +715,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $valueLine = $this->endingDocStringValueLine($expression) ?? $expression->getEndLine();
         $lines = [];
 
-        foreach ($this->ownLines($expression) as $line) {
+        foreach ($this->arrowExpressionLines($expression) as $line) {
             if ($line <= $valueLine) {
                 $lines[] = $line;
             }
@@ -726,6 +728,26 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $lines;
+    }
+
+    /**
+     * The lines the expression of an arrow function runs on (see ownLines). Where php-code-coverage
+     * takes the line it starts on out of it, its other lines stand alone: those where PHP compiles
+     * code PCOV counts (see linesTakenOut), past the first, which the line of a closure on it holds,
+     * not a line where PHP compiles nothing it counts (`SEND_VAR_EX` of `$y` on the second line of
+     * `fn ($y) => $o->m(function ($v) { return $v; },\n $y)`, sent on the first).
+     *
+     * @return list<int>
+     */
+    private function arrowExpressionLines(Expr $expression): array
+    {
+        $line = $expression->getStartLine();
+
+        if (! $this->startsTakenOut($line, [$expression])) {
+            return $this->ownLines($expression);
+        }
+
+        return [$line, ...$this->linesTakenOut($line, [$expression])];
     }
 
     /**
@@ -1462,7 +1484,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function enterDo(Do_ $node): void
     {
-        $id = $this->expressionProbe($node->cond, false, $this->writtenLines($node->cond));
+        $id = $this->expressionProbe($node->cond, false, [...$this->writtenLines($node->cond), ...$this->expressionLinesTakenOut([$node->cond])]);
         $this->wrap($id, $node->cond);
         $this->body($node, $node->stmts);
 
@@ -1474,10 +1496,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->unreachableStatements[$node->cond] = $node->cond;
     }
 
+    /**
+     * A for: PHP evaluates its loop after the body, from its end or a `continue` of the loop, only
+     * when it gets there. Where php-code-coverage takes lines out of it (see linesTakenOut), a probe
+     * right before it holds them, which runs with it: the probe of the for runs before the body.
+     */
+    private function enterFor(For_ $node): void
+    {
+        $lines = $this->expressionLinesTakenOut($node->loop);
+
+        if ($lines !== []) {
+            $line = $node->loop[0]->getStartLine();
+            $this->wrap($this->probe(new Probe(null, false, $this->currentFunction(), $line, $line, $lines)), $node->loop[0]);
+        }
+
+        $this->body($node, $node->stmts);
+    }
+
     /** @param array<Node> $statements */
     private function enterConditionalBody(Node $owner, Expr $condition, array $statements): void
     {
-        $this->wrapExpression($condition, false, $this->writtenLines($condition));
+        $this->wrapExpression($condition, false, [...$this->writtenLines($condition), ...$this->expressionLinesTakenOut([$condition])]);
         $this->body($owner, $statements);
     }
 
@@ -1636,7 +1675,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterCase(Case_ $node): void
     {
         if (isset($this->casesOnTheirLine[$node])) {
-            $this->wrapExpression($this->casesOnTheirLine[$node], false);
+            /** @var Expr $condition a case PHP compares on a line of its own has a condition */
+            $condition = $node->cond;
+            $this->wrapExpression($this->casesOnTheirLine[$node], false, $this->expressionLinesTakenOut([$condition]));
         }
 
         $this->statementList($node->stmts, true);
@@ -3137,6 +3178,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                     ...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
                     ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
                     ...$this->takenOutLines($statement),
+                    ...$this->evaluatedLinesTakenOut($statement),
                     ...$this->returnedFunctionLines($statement),
                     ...$this->calledFunctionLines($statement),
                     ...$this->laterStaticVariableLines($statement),
@@ -3172,6 +3214,51 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $this->distinctLinesPast($line, [...$lines, ...$this->implicitReturnLines($statement)]);
+    }
+
+    /**
+     * The lines past their first that php-code-coverage takes out of the expressions a statement but
+     * a return, an echo or an expression (see takenOutLines) evaluates whenever it runs (see
+     * linesTakenOut): the condition of an if, a while and a switch, the array of a foreach, the
+     * initializers and conditions of a for, what an unset unsets, and the initializers of a static
+     * statement, which the statement evaluates the first time it runs. PHP compiles the code that
+     * takes their value on the line it stays on after them (`JMPZ`, `FE_RESET_R`, `UNSET_DIM`,
+     * `BIND_STATIC`). Not the loop of a for, which runs only past the body (see enterFor).
+     *
+     * @return list<int>
+     */
+    private function evaluatedLinesTakenOut(Node $statement): array
+    {
+        $expressions = match (true) {
+            $statement instanceof If_, $statement instanceof While_, $statement instanceof Switch_ => [$statement->cond],
+            $statement instanceof Foreach_ => [$statement->expr],
+            $statement instanceof For_ => [...$statement->init, ...$statement->cond],
+            $statement instanceof Unset_ => $statement->vars,
+            $statement instanceof Static_ => array_values(array_filter(array_map(static fn (StaticVar $variable): ?Expr => $variable->default, $statement->vars))),
+            default => [],
+        };
+
+        return $this->expressionLinesTakenOut($expressions);
+    }
+
+    /**
+     * The lines past their first that php-code-coverage takes out of expressions evaluated together,
+     * from the line the first starts (see linesTakenOut); none for no expression.
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<int>
+     */
+    private function expressionLinesTakenOut(array $expressions): array
+    {
+        $lines = [];
+        $first = $expressions[0] ?? null;
+
+        if (! $first instanceof Expr) {
+            return $lines;
+        }
+
+        return $this->linesTakenOut($first->getStartLine(), $expressions);
     }
 
     /**
