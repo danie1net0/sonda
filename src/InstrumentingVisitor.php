@@ -771,7 +771,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $this->ownLines($expression);
         }
 
-        return [$line, ...$this->linesTakenOut($line, [$expression])];
+        $lines = $this->linesTakenOut($line, [$expression]);
+        array_unshift($lines, $line);
+
+        return $lines;
     }
 
     /**
