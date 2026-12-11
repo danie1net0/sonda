@@ -191,8 +191,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<int, int> lines of a `finally` PHP calls from the end of the body before it, each keyed by itself (see enterTry) */
     private array $finallyCallLines = [];
 
-    /** @var SplObjectStorage<Node, Node> the statements right after an echo in their list (see markEchoed); each holds itself */
-    private SplObjectStorage $echoedStatements;
+    /** @var array<int, int>|null the lines php-code-coverage starts a group of its own on (see groupLines); null until asked */
+    private ?array $groupLines = null;
 
     /** Where the data after `__halt_compiler();` starts in the original file; null without one. */
     private ?int $haltOffset = null;
@@ -200,10 +200,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * @param array<Token> $tokens
      * @param string       $code      the source the tokens come from
-     * @param string       $mainScope the function name of the file-level code: `{main}`, whose branches are
-     *                                not reported, or the name of a function declared in the analysis copy
+     * @param string          $mainScope       the function name of the file-level code: `{main}`, whose branches are
+     *                                         not reported, or the name of a function declared in the analysis copy
+     * @param array<int, int> $doubledNewlines in a view, the lines that start with the newline Blade writes a second
+     *                                         time after an echo tag (see DoubledNewlines), each keyed by itself
      */
-    public function __construct(private readonly array $tokens, private readonly string $code, private readonly string $fileId, private readonly string $path, private readonly bool $strict, private readonly bool $fast, string $mainScope = '{main}')
+    public function __construct(private readonly array $tokens, private readonly string $code, private readonly string $fileId, private readonly string $path, private readonly bool $strict, private readonly bool $fast, string $mainScope = '{main}', private readonly array $doubledNewlines = [])
     {
         $this->scope = ['name' => $mainScope, 'local' => false, 'node' => null, 'function' => '', 'method' => ''];
         $this->view = $mainScope !== '{main}';
@@ -221,7 +223,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->enclosingFunctionProbedLines = new SplObjectStorage();
         $this->enclosingLeftAlone = new SplObjectStorage();
         $this->hookProperties = new SplObjectStorage();
-        $this->echoedStatements = new SplObjectStorage();
         $this->rootEntries = new SplObjectStorage();
         $this->unreachableStatements = new SplObjectStorage();
         $this->enclosingUnreachableCode = new SplObjectStorage();
@@ -249,6 +250,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->fileStatements = $statements;
         $this->registerTopLevelDeclarations($statements);
         $this->statementList($statements, false);
+    }
+
+    /** @param array<Node> $nodes */
+    public function afterTraverse(array $nodes): null
+    {
+        $this->fileReturnProbe($nodes);
+
+        return null;
     }
 
     public function enterNode(Node $node): ?int
@@ -370,6 +379,40 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * The file returns on its last line where that line holds more than blanks (see returnsOn): PHP
+     * runs the `RETURN 1` of the file there once it is past its last statement, and PCOV counts the
+     * line run, even where the code of the line runs on no path, as the body of a function only
+     * declared or an else not taken (`function f() { return 1; }` on the last line). A probe past
+     * the last statement, on no line break of its own, stands for it: before the comment the file
+     * may end with, and in the namespace with braces that ends it. Not in a view, whose code runs in
+     * a function, nor where inline HTML is the last code of the file, whose line already counts there
+     * (see htmlLine), nor in a file with `__halt_compiler`, which returns before the end, or without code.
+     *
+     * @param array<Node> $statements
+     */
+    private function fileReturnProbe(array $statements): void
+    {
+        $line = $this->fileReturnLine();
+        $code = array_filter($statements, static fn (Node $statement): bool => ! $statement instanceof Nop);
+
+        if ($this->view || $this->haltOffset !== null || $line === null || $code === []) {
+            return;
+        }
+
+        $last = $this->tokens[$this->previousSignificantPosition(count($this->tokens) - 1)];
+
+        if ($last->is(T_INLINE_HTML)) {
+            return;
+        }
+
+        // Of the statements, only a namespace has a kind: with braces or with a semicolon.
+        $position = end($code)->getAttribute('kind') === Namespace_::KIND_BRACED ? $last->pos : $last->pos + strlen($last->text);
+        $id = $this->probe(new Probe($line, false, $this->currentFunction(), 0, 0));
+
+        $this->edits[] = Edit::opening($position, ';' . $this->probeCode($id) . ';');
+    }
+
+    /**
      * The traversal enters a statement PHP can reach no path to, unless it is in one already. A
      * function is code PHP compiles on its own, whose lines PCOV gives data even where PHP can reach
      * no path to the code that makes it: inside it, the traversal is in no such statement.
@@ -458,7 +501,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $isReached = true;
 
         foreach ($statements as $statement) {
-            $isReached = $isReached || $this->holds($statement, fn (Node $node): bool => $node instanceof Label && $this->isGotoTarget($node));
+            $isReached = $isReached || $this->holdsGotoTarget($statement);
 
             if (! $isReached) {
                 $this->unreachableStatements[$statement] = $statement;
@@ -469,33 +512,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Marks the statements of a list that come right after an echo: in a view, Blade writes the
-     * newline after `{{ }}` twice, one for the closing tag to eat, and inline HTML there starts
-     * with a newline the template has not (see printLine).
-     *
-     * @param array<Node> $statements
+     * Whether a statement is or holds a label a `goto` jumps to (see isGotoTarget), in its own code:
+     * not in that of a function or a closure it declares, whose labels a `goto` of the list cannot
+     * reach (`$i = function () { again: goto again; };`).
      */
-    private function markEchoed(array $statements): void
+    private function holdsGotoTarget(Node $statement): bool
     {
-        $previous = null;
-
-        foreach ($statements as $statement) {
-            if ($previous instanceof Echo_) {
-                $this->echoedStatements[$statement] = $statement;
-            }
-
-            $previous = $statement;
+        if ($statement instanceof Label) {
+            return $this->isGotoTarget($statement);
         }
-    }
 
-    /**
-     * Whether a statement is or holds a node that passes a test.
-     *
-     * @param callable(Node): bool $test
-     */
-    private function holds(Node $statement, callable $test): bool
-    {
-        return new NodeFinder()->findFirst([$statement], $test) instanceof Node;
+        if ($statement instanceof FunctionLike) {
+            return false;
+        }
+
+        return array_any($this->nestedStatements($statement), $this->holdsGotoTarget(...));
     }
 
     /** A probe without lines, for code PHP can reach no path to (see markUnreachable). */
@@ -3094,7 +3125,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lastLine = $last->getEndLine() - ($last instanceof InlineHTML && str_ends_with($last->value, "\n") ? 1 : 0);
         $instrumentable = $this->instrumentable($statements);
         $this->markUnreachable($statements);
-        $this->markEchoed($statements);
 
         if ($instrumentable === []) {
             return;
@@ -4051,15 +4081,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line PHP prints inline HTML on, the one it starts on. In a view, the newline Blade writes
-     * twice after `{{ }}` (see markEchoed) is no line of the template: past it, the HTML starts on
-     * the next line, as the same template written in PHP does.
+     * The line PHP prints inline HTML on, the one it starts on. In a view, the newline Blade writes a
+     * second time after an echo tag (see DoubledNewlines) is no line of the template: past it, the
+     * HTML starts on the next line, as the same template written in PHP does.
      */
     private function printLine(InlineHTML $html): int
     {
         $line = $html->getStartLine();
 
-        if (! $this->view || ! isset($this->echoedStatements[$html]) || preg_match('/^\r?\n/', $html->value) !== 1) {
+        if (! isset($this->doubledNewlines[$line])) {
             return $line;
         }
 
@@ -4070,10 +4100,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP compiles code on the line a statement ends on, past it, that php-code-coverage
      * shows with it: that of the statement that follows in its list, if it gives code there, or at
      * the end of the list, where the function or the file returns (see returnsOn), or where PHP
-     * calls a `finally` (see enterTry).
+     * calls a `finally` (see enterTry). Not where code there starts a group of lines of its own
+     * (see groupLines), which takes the line out of that of the statement.
      */
     private function codeFollowsOn(int $line, ?Node $next): bool
     {
+        if (isset($this->groupLines()[$line])) {
+            return false;
+        }
+
         if ($next instanceof Node) {
             return $this->lineOf($next, null) === $line;
         }
@@ -4082,10 +4117,54 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * The lines where php-code-coverage starts a group of lines of its own for code that starts there
+     * (see startsGroupOnItsLine), each keyed by itself. The lines of a group take the status of any of
+     * them PCOV counts: a line taken out of the group of the inline HTML before it gives the HTML none.
+     *
+     * @return array<int, int>
+     */
+    private function groupLines(): array
+    {
+        if ($this->groupLines === null) {
+            $this->groupLines = [];
+
+            foreach (new NodeFinder()->find($this->fileStatements, $this->startsGroupOnItsLine(...)) as $node) {
+                $this->groupLines[$node->getStartLine()] = $node->getStartLine();
+            }
+        }
+
+        return $this->groupLines;
+    }
+
+    /**
+     * Whether php-code-coverage starts a group of lines of its own on the line a node starts on, one
+     * no code before it there joins: for the condition of an if, an elseif, a while or a do, the first
+     * part of a for, the subject of a foreach, the condition of a case, the types of a catch, the end
+     * of the value of a throw, the body of an arm of a match, and a statement of a closure or of a
+     * function (not a comment), whose lines it takes out of the code around them.
+     */
+    private function startsGroupOnItsLine(Node $node): bool
+    {
+        $line = $node->getStartLine();
+
+        return match (true) {
+            $node instanceof If_, $node instanceof ElseIf_, $node instanceof While_, $node instanceof Do_ => $node->cond->getStartLine() === $line,
+            $node instanceof For_ => array_any([...$node->init, ...$node->cond, ...$node->loop], static fn (Expr $part): bool => $part->getStartLine() === $line),
+            $node instanceof Foreach_ => $node->expr->getStartLine() === $line,
+            $node instanceof Case_ => $node->cond instanceof Expr && $node->cond->getStartLine() === $line,
+            $node instanceof Catch_ => $node->types[0]->getStartLine() === $line,
+            $node instanceof Expression => $node->expr instanceof Throw_ && $node->expr->expr->getEndLine() === $line,
+            $node instanceof Match_ => array_any($node->arms, static fn (MatchArm $arm): bool => $arm->body->getStartLine() === $line),
+            $node instanceof Closure, $node instanceof Function_ => array_any($node->stmts, static fn (Node $statement): bool => ! $statement instanceof Nop && $statement->getStartLine() === $line),
+            default => false,
+        };
+    }
+
+    /**
      * Whether PHP returns on a line from the code it is in: on that of the closing brace of the
      * function, or on the last line of the file, which php-code-coverage counts only where it holds
-     * more than blanks (`RETURN 1` of a file that does not end in a newline). The lines of the file
-     * are counted as the parser counts those of the nodes: by line feed.
+     * more than blanks (`RETURN 1` of a file that does not end in a newline). PHP counts the lines
+     * of the file as it counts those of the code: a lone carriage return ends a line too.
      */
     private function returnsOn(int $line): bool
     {
@@ -4095,24 +4174,39 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $function->getEndLine() === $line;
         }
 
-        $lines = explode("\n", $this->code);
+        return $this->fileReturnLine() === $line;
+    }
 
-        return count($lines) === $line && trim(end($lines)) !== '';
+    /** The last line of the file, where it holds more than blanks: PHP returns from the file there (see returnsOn); null otherwise. */
+    private function fileReturnLine(): ?int
+    {
+        if (preg_match('/\S[^\r\n]*+\z/', $this->code) !== 1) {
+            return null;
+        }
+
+        return preg_match_all('/\r\n|\r|\n/', $this->code) + 1;
     }
 
     /**
-     * The line of inline HTML of blanks alone. In a view it counts on none where a statement follows
-     * it in its list: the analysis copy leaves those blanks out, which PHP prints on the line of that
-     * statement, whose code counts there. But where that statement starts on their line and gives no
-     * code there, PHP prints the blanks on that line (`ECHO` of the indent of `@if ($status\n===
-     * 'a')`, its comparison on the next line): the line is that of the statement in the analysis
-     * copy, which nothing else runs. So it is where the blanks end their list, the indent of the
-     * directive that ends or follows it (`@endif`, `@elseif`, the next `@case`): the code of that
-     * directive runs on another path, or there is none.
+     * The line of inline HTML of blanks alone. At the end of its list, it counts on the line it ends
+     * on where code follows there that php-code-coverage shows it with (see codeFollowsOn): where the
+     * function or the file returns, PHP prints the blanks on a line php-code-coverage leaves out, and
+     * runs the `RETURN` of the line the HTML ends on once it has printed them. In a view it counts on
+     * none where a statement follows it in its list: the analysis copy leaves those blanks out, which
+     * PHP prints on the line of that statement, whose code counts there. But where that statement
+     * starts on their line and gives no code there, PHP prints the blanks on that line (`ECHO` of the
+     * indent of `@if ($status\n=== 'a')`, its comparison on the next line): the line is that of the
+     * statement in the analysis copy, which nothing else runs. So it is where the blanks end their
+     * list, the indent of the directive that ends or follows it (`@endif`, `@elseif`, the next
+     * `@case`): the code of that directive runs on another path, or there is none.
      */
     private function blankLine(InlineHTML $blank, ?Node $next): ?int
     {
         $line = $blank->getStartLine();
+
+        if (! $next instanceof Node && $this->codeFollowsOn($blank->getEndLine(), null)) {
+            return $blank->getEndLine();
+        }
 
         if (! $this->view || ! $next instanceof Node || $this->startsWithoutCodeOn($line, $next) || $this->indentsWithoutCode($blank, $next)) {
             return $line;

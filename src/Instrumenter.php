@@ -41,10 +41,11 @@ final readonly class Instrumenter
     }
 
     /**
-     * @param string $path      what `__FILE__` and `__DIR__` in the code stand for
-     * @param string $mainScope the function name of the file-level code (see InstrumentingVisitor)
+     * @param string          $path            what `__FILE__` and `__DIR__` in the code stand for
+     * @param string          $mainScope       the function name of the file-level code (see InstrumentingVisitor)
+     * @param array<int, int> $doubledNewlines in a view, the lines Blade starts with a newline of its own, each keyed by itself (see InstrumentingVisitor)
      */
-    public function instrumentCode(string $code, string $path, string $fileId, string $mainScope = '{main}'): InstrumentationResult
+    public function instrumentCode(string $code, string $path, string $fileId, string $mainScope = '{main}', array $doubledNewlines = []): InstrumentationResult
     {
         // The parser of the factory throws on code that does not parse: it never gives null.
         /** @var array<Node> $ast */
@@ -56,7 +57,7 @@ final readonly class Instrumenter
         // expression a match is part of.
         new NodeTraverser(new NameResolver(new Collecting(), ['replaceNodes' => false]), new ParentConnectingVisitor())->traverse($ast);
 
-        $visitor = new InstrumentingVisitor($this->parser->getTokens(), $code, $fileId, $path, $this->strict, $this->fast, $mainScope);
+        $visitor = new InstrumentingVisitor($this->parser->getTokens(), $code, $fileId, $path, $this->strict, $this->fast, $mainScope, $doubledNewlines);
         $visitor->instrumentTopLevel($ast);
         new NodeTraverser($visitor)->traverse($ast);
 
@@ -87,6 +88,7 @@ final readonly class Instrumenter
         $sources[] = __DIR__ . '/Probe.php';
         $sources[] = __DIR__ . '/Pattern.php';
         $sources[] = __DIR__ . '/Blade/AnalysisCopy.php';
+        $sources[] = __DIR__ . '/Blade/DoubledNewlines.php';
         $sources[] = __DIR__ . '/Blade/LineMap.php';
         $sources[] = __DIR__ . '/Blade/RawBlock.php';
         $sources[] = __DIR__ . '/Blade/ViewInstrumenter.php';

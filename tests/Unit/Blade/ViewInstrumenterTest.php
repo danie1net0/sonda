@@ -26,3 +26,29 @@ it('instruments the compiled code of a view and keeps the way back to the templa
         ->and(array_unique(array_map(static fn (Probe $probe): string => $probe->functionName, $result->probes)))->toBe([ViewInstrumenter::FUNCTION])
         ->and($result->lineMap)->toBe([1 => 1, 2 => 2, 3 => 3, 4 => 3, 5 => 4, 6 => 4]);
 });
+
+it('counts inline HTML right after an echo past the newline Blade writes twice after an echo tag, which the template has not, and on the line PHP prints it after the other echoes, which Blade writes no newline after', function (string $template, array $lines): void {
+    // The template written in PHP: PCOV counts no line of `<p>x</p>` past a blank line, `ECHO` on that blank line.
+    $root = TemporaryDirectory::create();
+    $view = $root . '/view.blade.php';
+    file_put_contents($view, $template);
+    $compiler = new BladeCompiler(new Filesystem(), $root . '/compiled');
+
+    $result = new ViewInstrumenter(new Instrumenter())->instrument($view, $root . '/compiled/view.php', 'vid', static fn (string $source): string => $compiler->compileString($source));
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $result->probes)))->toBe($lines);
+})->with([
+    'an escaped echo, its text past that newline' => ["<p>\n{{ \$flag }}\n</p>\n", [1, 2, 4]],
+    'a raw echo' => ["<p>\n{!! \$flag !!}\n</p>\n", [1, 2, 4]],
+    'a triple echo' => ["<p>\n{{{ \$flag }}}\n</p>\n", [1, 2, 4]],
+    'an escaped echo, a blank line of the template past that newline' => ["{{ \$a }}\n\nx\n", [1, 3]],
+    'an escaped echo whose closing Blade takes up to its line' => ["{{ \$a\n}}\nx\n", [1, 3]],
+    'an escaped echo and its Windows newline' => ["{{ \$a }}\r\n\r\nx\r\n", [1, 3]],
+    'an escaped echo, its text on its line' => ["{{ \$a }} x\n", [1, 1]],
+    'an include' => ["@include('part')\n\n<p>x</p>\n", [1, 2]],
+    'a yield' => ["<body>\n    @yield('content')\n\n    <footer>x</footer>\n</body>\n", [1, 2, 3]],
+    'a stack' => ["@stack('s')\n\n<p>x</p>\n", [1, 2]],
+    'json' => ["@json(\$a)\n\n<p>x</p>\n", [1, 2]],
+    'an echo of a PHP block' => ["@php echo 1; @endphp\n\n<p>x</p>\n", [1, 2]],
+    'an echo of raw PHP' => ["<?php echo 1; ?>\n\n<p>x</p>\n", [1, 2]],
+]);
