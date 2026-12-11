@@ -39,6 +39,16 @@ it('names each test of two merged lines once', function (): void {
     expect(new Coverage12AndOlderUser()->mergedHits(['A::a', 'B::b'], ['B::b', 'C::c']))->toBe(['A::a', 'B::b', 'C::c']);
 });
 
+it('takes the tests of the first compiled line of a template line as they are', function (): void {
+    expect(new Coverage12AndOlderUser()->mergedHits(null, ['B::b', 'B::b']))->toBe(['B::b'])
+        ->and(new Coverage12AndOlderUser()->mergedHits(null, []))->toBe([]);
+});
+
+it('tells a line a test ran from one none ran', function (): void {
+    expect(new Coverage12AndOlderUser()->ranByATest(['A::a']))->toBeTrue()
+        ->and(new Coverage12AndOlderUser()->ranByATest([]))->toBeFalse();
+});
+
 it('hands the coverage itself to the report writers', function (): void {
     $coverage = new CodeCoverage(new CoverageDriver(), new Filter());
 

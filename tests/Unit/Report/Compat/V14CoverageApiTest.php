@@ -91,6 +91,23 @@ it('names each test of two merged lines once', function (): void {
     expect(new V14CoverageApi()->mergedHits([0 => 1, 1 => 1], [1 => 1, 2 => 1]))->toBe([0 => 1, 1 => 1, 2 => 1]);
 });
 
+it('merges a compiled line into a template line, where a line not executable adds nothing', function (?array $templateTests, ?array $compiledTests, ?array $merged): void {
+    expect(new V14CoverageApi()->mergedHits($templateTests, $compiledTests))->toBe($merged);
+})->with([
+    'the first executable compiled line' => [null, [2 => 1], [2 => 1]],
+    'a first compiled line not executable' => [null, null, null],
+    'a compiled line not executable after one that is' => [[0 => 1], null, [0 => 1]],
+    'a compiled line no test ran' => [null, [], []],
+]);
+
+it('tells a line a test ran from one none ran or none can run', function (?array $tests, bool $ran): void {
+    expect(new V14CoverageApi()->ranByATest($tests))->toBe($ran);
+})->with([
+    'ran' => [[0 => 1], true],
+    'not run' => [[], false],
+    'unreachable' => [null, false],
+]);
+
 it('hands the tree of the report to the report writers', function (): void {
     expect(new V14CoverageApi()->reportInput(new CodeCoverage(new CoverageDriver(), new Filter())))->toBeInstanceOf(Directory::class);
 });

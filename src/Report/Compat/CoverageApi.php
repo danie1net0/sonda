@@ -52,14 +52,25 @@ interface CoverageApi
     public function testHits(ProcessedCodeCoverageData $data, array $tests): Closure;
 
     /**
-     * The tests of two lines that become one, each test once.
+     * The tests of a template line with those of one more of its compiled lines, each test once.
+     * php-code-coverage 14 marks an unreachable compiled line (code after a return) not
+     * executable, null: it adds nothing, and the template line stays null only while all its
+     * compiled lines are.
      *
-     * @param array<mixed> $first  the tests of a line, of the kind php-code-coverage keeps
-     * @param array<mixed> $second
+     * @param array<mixed>|null $templateTests the tests of a line, of the kind php-code-coverage keeps; null while no compiled line of it is executable
+     * @param array<mixed>|null $compiledTests null for a line not executable
      *
-     * @return array<mixed>
+     * @return array<mixed>|null
      */
-    public function mergedHits(array $first, array $second): array;
+    public function mergedHits(?array $templateTests, ?array $compiledTests): ?array;
+
+    /**
+     * Whether a test ran a line. php-code-coverage 14 marks an unreachable line (code after a
+     * return) not executable, null, whatever sonda's raw data says: no test ran it.
+     *
+     * @param array<mixed>|null $tests the tests of the line, of the kind php-code-coverage keeps
+     */
+    public function ranByATest(?array $tests): bool;
 
     /**
      * The branches of the processed data of a function.

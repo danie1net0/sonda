@@ -75,10 +75,19 @@ final class V14CoverageApi implements CoverageApi
         };
     }
 
-    public function mergedHits(array $first, array $second): array
+    public function mergedHits(?array $templateTests, ?array $compiledTests): ?array
     {
+        if ($compiledTests === null) {
+            return $templateTests;
+        }
+
         // sonda counts no hits: a test that ran a line counts once, as php-code-coverage marks it.
-        return $first + $second;
+        return ($templateTests ?? []) + $compiledTests;
+    }
+
+    public function ranByATest(?array $tests): bool
+    {
+        return ($tests ?? []) !== [];
     }
 
     public function reportInput(CodeCoverage $coverage): Directory

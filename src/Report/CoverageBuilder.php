@@ -118,10 +118,9 @@ final class CoverageBuilder
                 }
             }
 
-            // A line no test ran names none; nor does one php-code-coverage 14 found unreachable (code
-            // after a return), which it marks not executable, null, whatever sonda's raw data says.
+            // A line no test ran names none.
             foreach ($lines[$file] as $line => $tests) {
-                if (($tests ?? []) !== []) {
+                if ($api->ranByATest($tests)) {
                     $lines[$file][$line] = $hits(array_keys($blockTests[$blocks[$line]]));
                 }
             }
@@ -233,29 +232,12 @@ final class CoverageBuilder
         foreach ($compiledLines as $compiledLine => $tests) {
             // The line map has every line of the compiled code, which the analysis copy keeps.
             $templateLine = $lineMap[$compiledLine];
-            $lines[$templateLine] = self::merged($lines[$templateLine] ?? null, $tests, $api);
+            $lines[$templateLine] = $api->mergedHits($lines[$templateLine] ?? null, $tests);
         }
 
         ksort($lines);
 
         return $lines;
-    }
-
-    /**
-     * The tests of a template line with those of one more of its compiled lines.
-     *
-     * @param array<mixed>|null $templateTests null while no compiled line of it is executable
-     * @param array<mixed>|null $compiledTests null for a line not executable
-     *
-     * @return array<mixed>|null
-     */
-    private static function merged(?array $templateTests, ?array $compiledTests, CoverageApi $api): ?array
-    {
-        if ($compiledTests === null) {
-            return $templateTests;
-        }
-
-        return $api->mergedHits($templateTests ?? [], $compiledTests);
     }
 
     /**

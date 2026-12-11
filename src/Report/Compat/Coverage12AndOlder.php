@@ -34,11 +34,17 @@ trait Coverage12AndOlder
         return static fn (array $tests): array => $tests;
     }
 
-    public function mergedHits(array $first, array $second): array
+    public function mergedHits(?array $templateTests, ?array $compiledTests): ?array
     {
-        /** @var list<string> $first the ids of the tests, in this version */
-        /** @var list<string> $second */
-        return array_values(array_unique([...$first, ...$second]));
+        /** @var list<string> $templateTests the ids of the tests, in this version */
+        /** @var list<string> $compiledTests every executable line names a list, in this version */
+        return array_values(array_unique([...$templateTests ?? [], ...$compiledTests]));
+    }
+
+    public function ranByATest(?array $tests): bool
+    {
+        /** @var list<string> $tests every executable line names a list, in this version */
+        return $tests !== [];
     }
 
     public function reportInput(CodeCoverage $coverage): CodeCoverage
