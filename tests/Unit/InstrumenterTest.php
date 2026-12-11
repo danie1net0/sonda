@@ -426,6 +426,6 @@ it('names the file-level code as asked, so its branches can count toward a decla
 it('keeps the notes on \$path and \$mainScope in the one doc comment PHP attaches to instrumentCode', function (): void {
     $documentation = (string) new ReflectionMethod(Instrumenter::class, 'instrumentCode')->getDocComment();
 
-    expect($documentation)->toContain('@param string $path ')
-        ->and($documentation)->toContain('@param string $mainScope ');
+    expect($documentation)->toMatch('/@param string +\$path /')
+        ->and($documentation)->toMatch('/@param string +\$mainScope /');
 });

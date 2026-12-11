@@ -399,7 +399,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return;
         }
 
-        $last = $this->tokens[$this->previousSignificantPosition(array_key_last($this->tokens))];
+        $last = $this->tokens[$this->previousSignificantPosition(count($this->tokens) - 1)];
 
         if ($last->is(T_INLINE_HTML)) {
             return;

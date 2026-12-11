@@ -52,6 +52,6 @@ final class DoubledNewlines
             return 0;
         }
 
-        return preg_match_all('/\r\n|\r|\n/', $blanks[0]);
+        return substr_count(Pattern::replace('/\r\n?/', "\n", $blanks[0]), "\n");
     }
 }

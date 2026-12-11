@@ -41,9 +41,9 @@ final readonly class Instrumenter
     }
 
     /**
-     * @param string $path            what `__FILE__` and `__DIR__` in the code stand for
-     * @param string $mainScope       the function name of the file-level code (see InstrumentingVisitor)
-     * @param int[]  $doubledNewlines in a view, the lines Blade starts with a newline of its own, each keyed by itself (see InstrumentingVisitor)
+     * @param string          $path            what `__FILE__` and `__DIR__` in the code stand for
+     * @param string          $mainScope       the function name of the file-level code (see InstrumentingVisitor)
+     * @param array<int, int> $doubledNewlines in a view, the lines Blade starts with a newline of its own, each keyed by itself (see InstrumentingVisitor)
      */
     public function instrumentCode(string $code, string $path, string $fileId, string $mainScope = '{main}', array $doubledNewlines = []): InstrumentationResult
     {
