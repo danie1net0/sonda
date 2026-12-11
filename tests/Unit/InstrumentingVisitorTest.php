@@ -6298,6 +6298,27 @@ it('counts the later lines of the condition of an elseif, a do and a case where 
     'a case' => ["switch (\$x) {\n        case 0: \$a = 0;\n        case m(function (\$v) { return \$v; },\n            1):\n            \$a = 1;\n    }", 5, [6]],
 ]);
 
+it('counts the last line of a closure that takes the first line out of the statement around it as PHP gets to its end', function (string $statement, array $endLines): void {
+    // PCOV: `RETURN null` on line 4 for `$f = function () { echo 'a';\n    };`, the only code there, which php-code-coverage shows with the statement:
+    // as the closure gets to its end, and not where PHP can reach no path to it (past a `return`).
+    [$code, $probes] = instrumentCode("<?php\nfunction a(\$x) {\n    {$statement}\n}\n");
+    $ends = array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === '{closure}' && ! $probe->isBranch && $probe->lineStart === $probe->line);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $ends)))->toBe($endLines);
+
+    foreach (array_keys($ends) as $id) {
+        expect($code)->toContain("['f'][{$id}]=1;}");
+    }
+})->with([
+    'a closure assigned' => ["\$f = function () { echo 'a';\n    };", [4]],
+    'a closure passed' => ["\$i = array_map(function (\$v) { echo \$v;\n    }, [1]);", [4]],
+    'a closure that may return before its end' => ["\$f = function (\$v) { if (\$v) { return 1; }\n        echo 'b';\n    };", [5]],
+    'a closure past one on the first line' => ["\$j = [function () { return 1; },\n        function () { echo 'c';\n        }];", [5]],
+    'a closure on one line' => ["\$f = function () { echo 'a'; };", []],
+    'a closure that returns at its end' => ["\$f = function (\$v) { return \$v;\n    };", []],
+    'a closure whose first line holds none of its statements' => ["\$f = function () {\n        echo 'a';\n    };", []],
+]);
+
 it('counts the line where PHP calls the value of an expression past a closure on the first line of the statement, that of the `(` of the arguments', function (string $statement, array $lines): void {
     // PCOV: `DO_FCALL` on line 5 for `$a = mk(function ($v) { return $v; },\n        $items)\n    ();`: the parser gives the call the line of the `(`
     // it reads once it has the expression it calls, past the `SEND_VAR_EX` of `$items` and the `INIT_DYNAMIC_CALL` on line 3.

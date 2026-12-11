@@ -150,6 +150,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<NullsafeMethodCall|NullsafePropertyFetch, list<int>> the lines php-code-coverage takes out of parts each `?->` skips on a null value (see linesTakenOut) */
     private SplObjectStorage $nonNullLines;
 
+    /** @var SplObjectStorage<Node, Node> the closures whose last line counts as PHP gets to their end (see linesTakenOut); each holds itself */
+    private SplObjectStorage $endingClosures;
+
     /** @var SplObjectStorage<Expr, int> the condition of a switch or match PHP compares with the parts of it it folded, and the line it gives them */
     private SplObjectStorage $foldingLines;
 
@@ -217,6 +220,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->replacedNodes = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
         $this->nonNullLines = new SplObjectStorage();
+        $this->endingClosures = new SplObjectStorage();
         $this->foldingLines = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
         $this->enclosingProbedLines = new SplObjectStorage();
@@ -678,6 +682,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->statementList($statements, true);
+
+        if (isset($this->endingClosures[$function])) {
+            $this->endProbe($function);
+        }
+    }
+
+    /**
+     * The last line of a closure counts as PHP gets to its end, past its last statement: where it
+     * returns null (`RETURN null` on the line of `}`), which PCOV counts there.
+     */
+    private function endProbe(Node $function): void
+    {
+        $line = $function->getEndLine();
+        $id = $this->probe(new Probe($line, false, $this->currentFunction(), $line, $line));
+
+        $this->edits[] = Edit::opening($function->getEndFilePos(), $this->probeCode($id) . ';');
     }
 
     /**
@@ -3262,7 +3282,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * `function ($v) { return $v; },` past the first of `array_map(`), the `RETURN` of the value of
      * a call PHP stays on the line of its arguments for. The line of a part a `?->` skips on a null
      * value runs only with the member it reads: it goes to the probe of the value that is not null
-     * (see enterNullsafe).
+     * (see enterNullsafe). The last line of a closure past its first is one of their lines too, where
+     * nothing else may run but the `RETURN null` the closure ends with where PHP runs it to its end
+     * (see isClosureRunningToItsEnd): it counts with the probe of the end of the closure (see
+     * endProbe).
      *
      * @param array<Expr> $expressions
      *
@@ -3280,6 +3303,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
             if (($startsTakenOut || in_array($partLine, $takenLines, true)) && $this->givesCountedCodeOnItsLine($part)) {
                 $candidates = $this->withPartLine($candidates, $part, $partLine, $line);
+            }
+        }
+
+        foreach ($startsTakenOut ? $parts : [] as $part) {
+            if ($this->isClosureRunningToItsEnd($part) && $part->getEndLine() > $part->getStartLine()) {
+                $this->endingClosures[$part] = $part;
             }
         }
 
