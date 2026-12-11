@@ -4128,18 +4128,25 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line of inline HTML of blanks alone. In a view it counts on none where a statement follows
-     * it in its list: the analysis copy leaves those blanks out, which PHP prints on the line of that
-     * statement, whose code counts there. But where that statement starts on their line and gives no
-     * code there, PHP prints the blanks on that line (`ECHO` of the indent of `@if ($status\n===
-     * 'a')`, its comparison on the next line): the line is that of the statement in the analysis
-     * copy, which nothing else runs. So it is where the blanks end their list, the indent of the
-     * directive that ends or follows it (`@endif`, `@elseif`, the next `@case`): the code of that
-     * directive runs on another path, or there is none.
+     * The line of inline HTML of blanks alone. At the end of its list, it counts on the line it ends
+     * on where code follows there that php-code-coverage shows it with (see codeFollowsOn): where the
+     * function or the file returns, PHP prints the blanks on a line php-code-coverage leaves out, and
+     * runs the `RETURN` of the line the HTML ends on once it has printed them. In a view it counts on
+     * none where a statement follows it in its list: the analysis copy leaves those blanks out, which
+     * PHP prints on the line of that statement, whose code counts there. But where that statement
+     * starts on their line and gives no code there, PHP prints the blanks on that line (`ECHO` of the
+     * indent of `@if ($status\n=== 'a')`, its comparison on the next line): the line is that of the
+     * statement in the analysis copy, which nothing else runs. So it is where the blanks end their
+     * list, the indent of the directive that ends or follows it (`@endif`, `@elseif`, the next
+     * `@case`): the code of that directive runs on another path, or there is none.
      */
     private function blankLine(InlineHTML $blank, ?Node $next): ?int
     {
         $line = $blank->getStartLine();
+
+        if (! $next instanceof Node && $this->codeFollowsOn($blank->getEndLine(), null)) {
+            return $blank->getEndLine();
+        }
 
         if (! $this->view || ! $next instanceof Node || $this->startsWithoutCodeOn($line, $next) || $this->indentsWithoutCode($blank, $next)) {
             return $line;

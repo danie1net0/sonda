@@ -261,6 +261,20 @@ it('counts inline HTML that starts with a newline on the line its text starts wh
     'a closure that holds a comment alone' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () { /* c */ }; \$f();\n", [1, 3, 4, 4, 4]],
 ]);
 
+it('counts inline HTML of blanks alone at the end of its list on the line it ends on where the function or the file returns there, which php-code-coverage shows the HTML with', function (string $code, array $lines): void {
+    // PCOV: `ECHO` on the blank line the HTML starts on, which php-code-coverage leaves out, and `RETURN` on the line it ends on.
+    [, $probes] = instrumentCode($code);
+
+    expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
+})->with([
+    'at the end of a closure' => ["<?php \$f = function () { echo \"a\"; ?>\n\n<?php };\n\$f();\n", [1, 4, 1, 3]],
+    'at the end of a closure never called' => ["<?php \$f = function () { echo \"a\"; ?>\n\n<?php };\n", [1, 1, 3]],
+    'at the end of a method' => ["<?php \$o = new class {\npublic function m() {\necho \"a\"; ?>\n\n<?php }\n}; \$o->m();\n", [1, 6, 3, 5]],
+    'of spaces too, at the end of a function' => ["<?php function f() { echo \"a\"; ?>\n  \n<?php }\nf();\n", [4, 1, 3]],
+    'at the end of a file that does not end in a newline' => ["<?php \$a = 1; ?>\n\n<?php ?>", [1, 3]],
+    'at the end of a function that returns on a later line, on the line it starts on' => ["<?php function f() { echo \"a\"; ?>\n\n<?php\n}\nf();\n", [5, 1, 2]],
+]);
+
 it('counts inline HTML that starts with a newline in a view as in a file: on the line its text starts only where code follows on its last line', function (string $code, array $lines): void {
     [, $probes] = instrumentCode($code, mainScope: 'view');
 
