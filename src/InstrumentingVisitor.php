@@ -147,6 +147,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on a line of their own, with what it compares there */
     private SplObjectStorage $casesOnTheirLine;
 
+    /** @var SplObjectStorage<NullsafeMethodCall|NullsafePropertyFetch, list<int>> the lines php-code-coverage takes out of parts each `?->` skips on a null value (see linesTakenOut) */
+    private SplObjectStorage $nonNullLines;
+
     /** @var SplObjectStorage<Expr, int> the condition of a switch or match PHP compares with the parts of it it folded, and the line it gives them */
     private SplObjectStorage $foldingLines;
 
@@ -213,6 +216,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->constantExpressions = new SplObjectStorage();
         $this->replacedNodes = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
+        $this->nonNullLines = new SplObjectStorage();
         $this->foldingLines = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
         $this->enclosingProbedLines = new SplObjectStorage();
@@ -1037,7 +1041,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $line = $this->initializerLine($initializer);
-        $calledLines = $this->distinctLinesPast($variable->getStartLine(), $this->calledFunctionEnds([$initializer]));
+        $calledLines = $this->distinctLinesPast($variable->getStartLine(), $this->calledFunctionEnds([$initializer], $variable->getStartLine()));
 
         if ($line <= $variable->getStartLine() && $calledLines === []) {
             return;
@@ -1832,7 +1836,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $start = $node->getStartLine();
         $end = $node->getEndLine();
         $memberLines = $this->nullsafeMemberLines($node);
-        $nonNull = $this->probe(new Probe(null, true, $function, $start, $end, $memberLines));
+        $nonNull = $this->probe(new Probe(null, true, $function, $start, $end, [...$memberLines, ...$this->nonNullLines[$node] ?? []]));
         $null = $this->nullProbe($start, $end, $this->nullsafeValueLines($node, $memberLines));
         $silentValue = isset($this->silentNodes[spl_object_id($node)]) ? ' ?? null' : '';
 
@@ -2794,28 +2798,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines where PHP takes the value of the calls among parts (see valueTakenLine).
-     *
-     * @param list<Node> $parts
-     *
-     * @return list<int>
-     */
-    private function valueTakenLines(array $parts): array
-    {
-        $lines = [];
-
-        foreach ($parts as $part) {
-            $line = $part instanceof CallLike ? $this->valueTakenLine($part) : null;
-
-            if ($line !== null) {
-                $lines[] = $line;
-            }
-        }
-
-        return $lines;
-    }
-
-    /**
      * The line where PHP takes the value of a call, where it compiles the code that takes it (see
      * takesValueOn), or checks the arguments it left out (see checksUndefinedArguments): the line it
      * is on after the arguments (see compiledEndLine). Null where it does neither there, and for a
@@ -3270,8 +3252,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * those where a part evaluated whenever they are starts and gives code PCOV counts (see
      * givesCountedCodeOnItsLine), and those where PHP takes the value of a call (see valueTakenLine),
      * not a line of closing parentheses or brackets alone, where PHP compiles nothing. Past the line
-     * they start, such a line is one where they make the function nested in them (see
-     * isTakenFunction).
+     * they start, a line it takes out counts so only where it holds such code, which runs with them
+     * there: the function nested in them made on it (`DECLARE_LAMBDA_FUNCTION` on the line of
+     * `function ($v) { return $v; },` past the first of `array_map(`), the `RETURN` of the value of
+     * a call PHP stays on the line of its arguments for. The line of a part a `?->` skips on a null
+     * value runs only with the member it reads: it goes to the probe of the value that is not null
+     * (see enterNullsafe).
      *
      * @param array<Expr> $expressions
      *
@@ -3285,16 +3271,99 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $candidates = [];
 
         foreach ($parts as $part) {
-            if (($startsTakenOut && $this->givesCountedCodeOnItsLine($part)) || $this->isTakenFunction($part, $takenLines)) {
-                $candidates[] = $this->valueLine($part);
+            $partLine = $this->valueLine($part);
+
+            if (($startsTakenOut || in_array($partLine, $takenLines, true)) && $this->givesCountedCodeOnItsLine($part)) {
+                $candidates = $this->withPartLine($candidates, $part, $partLine, $line);
             }
         }
 
-        if ($startsTakenOut) {
-            $candidates = [...$candidates, ...$this->valueTakenLines($parts)];
+        foreach ($parts as $part) {
+            $takenLine = $part instanceof CallLike ? $this->valueTakenLine($part) : null;
+
+            if ($takenLine !== null && ($startsTakenOut || in_array($takenLine, $takenLines, true))) {
+                $candidates = $this->withPartLine($candidates, $part, $takenLine, $line);
+            }
         }
 
         return $this->distinctLinesPast($line, $candidates);
+    }
+
+    /**
+     * The candidates with the line of a part, where it runs whenever the expressions around it do;
+     * else, past the line they start, the line goes to the `?->` that skips the part on a null value
+     * (see skippingNullsafe), whose probe holds it.
+     *
+     * @param list<int> $candidates
+     *
+     * @return list<int>
+     */
+    private function withPartLine(array $candidates, Node $part, int $partLine, int $line): array
+    {
+        $nullsafe = $this->skippingNullsafe($part);
+
+        if (! $nullsafe instanceof Node) {
+            $candidates[] = $partLine;
+
+            return $candidates;
+        }
+
+        $this->nonNullLines[$nullsafe] = $this->distinctLinesPast($line, [...$this->nonNullLines[$nullsafe] ?? [], $partLine]);
+
+        return $candidates;
+    }
+
+    /**
+     * The `?->` whose null value skips a part: the nearest member read through one, itself or a
+     * member past it in its chain, that takes the part in its arguments or its key (`$o?->m(\n
+     * function () {...},\n $x)`, `$o?->a()->m(...)`), not as the value it reads from. None where
+     * the part runs whatever the values.
+     */
+    private function skippingNullsafe(Node $part): NullsafeMethodCall|NullsafePropertyFetch|null
+    {
+        $node = $part;
+        /** @var Node $parent a part is in a statement or a function, where the walk ends */
+        $parent = $part->getAttribute('parent');
+
+        while (! $parent instanceof Stmt && ! $parent instanceof FunctionLike) {
+            $nullsafe = $this->memberNullsafe($parent, $node);
+
+            if ($nullsafe instanceof Node) {
+                return $nullsafe;
+            }
+
+            $node = $parent;
+            /** @var Node $parent */
+            $parent = $parent->getAttribute('parent');
+        }
+
+        return null;
+    }
+
+    /**
+     * The `?->` a member reads through (see chainNullsafe), where a node is one of its arguments or
+     * its key, not the value it reads from.
+     */
+    private function memberNullsafe(Node $member, Node $node): NullsafeMethodCall|NullsafePropertyFetch|null
+    {
+        if (! $member instanceof NullsafeMethodCall && ! $member instanceof MethodCall && ! $member instanceof ArrayDimFetch || $member->var === $node) {
+            return null;
+        }
+
+        return $this->chainNullsafe($member);
+    }
+
+    /**
+     * The `?->` a member of a chain reads through: the member itself, or the nearest one before it
+     * in the chain, by the values the chain reads from. None where the chain has none.
+     */
+    private function chainNullsafe(Expr $member): NullsafeMethodCall|NullsafePropertyFetch|null
+    {
+        return match (true) {
+            $member instanceof NullsafeMethodCall, $member instanceof NullsafePropertyFetch => $member,
+            $member instanceof MethodCall, $member instanceof PropertyFetch, $member instanceof ArrayDimFetch => $this->chainNullsafe($member->var),
+            default => null,
+        };
     }
 
     /**
@@ -3330,19 +3399,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $lines;
-    }
-
-    /**
-     * Whether a part is a closure or a class a statement makes on a line php-code-coverage takes out
-     * of it, where one of its statements starts too (see nestedStatementLines): PHP makes it there
-     * whenever the statement gets to it (`DECLARE_LAMBDA_FUNCTION`, `NEW`), which PCOV counts, as on
-     * the line of `function ($v) { return $v; },` past the first of `array_map(`.
-     *
-     * @param list<int> $takenLines
-     */
-    private function isTakenFunction(Node $part, array $takenLines): bool
-    {
-        return ($part instanceof Closure || $part instanceof Class_) && in_array($part->getStartLine(), $takenLines, true);
     }
 
     /**
@@ -3428,18 +3484,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function calledFunctionLines(Node $statement): array
     {
-        return $this->distinctLinesPast($statement->getStartLine(), $this->calledFunctionEnds($this->statementExpressions($statement)));
+        return $this->distinctLinesPast($statement->getStartLine(), $this->calledFunctionEnds($this->statementExpressions($statement), $statement->getStartLine()));
     }
 
     /**
-     * The lines where the functions that expressions make for a call end as PHP sees it (see
-     * calledFunction).
+     * The lines where the functions that expressions starting on a line make for a call end as PHP
+     * sees it (see calledFunction), those a `?->` skips on a null value aside (see withPartLine).
      *
      * @param array<Expr> $expressions
      *
      * @return list<int>
      */
-    private function calledFunctionEnds(array $expressions): array
+    private function calledFunctionEnds(array $expressions, int $line): array
     {
         $lines = [];
 
@@ -3447,7 +3503,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $function = $this->calledFunction($part);
 
             if ($function instanceof FunctionLike) {
-                $lines[] = $this->functionEndLine($function);
+                $lines = $this->withPartLine($lines, $part, $this->functionEndLine($function), $line);
             }
         }
 
@@ -4581,7 +4637,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $probedLines = $this->probedLines;
         $this->conditionalOperands[$operand] = $operand;
         $line = $operand->getStartLine();
-        $ownLines = $this->distinctLinesPast($line, [...$this->calledFunctionEnds([$operand]), ...$this->linesTakenOut($line, [$operand])]);
+        $ownLines = $this->distinctLinesPast($line, [...$this->calledFunctionEnds([$operand], $line), ...$this->linesTakenOut($line, [$operand])]);
 
         $this->wrapExpression($operand, $isBranch, [...$extraLines, ...$ownLines]);
 

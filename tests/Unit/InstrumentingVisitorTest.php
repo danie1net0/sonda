@@ -732,7 +732,7 @@ it('counts the line where an arrow function passed to a call ends as a line of t
     expect($probes[0]->extraLines)->toBe($lines);
 })->with([
     'a method' => ["\$a = \$o->m(fn (\$v) =>\n        \$v);", [4]],
-    'a nullsafe method' => ["\$a = \$o?->m(fn (\$v) =>\n        \$v);", [4]],
+    'a nullsafe method, which runs only when the value is not null' => ["\$a = \$o?->m(fn (\$v) =>\n        \$v);", []],
     'a constructor' => ["\$a = new O(fn (\$v) =>\n        \$v);", [4]],
     'a function by a variable' => ["\$a = \$g(fn (\$v) =>\n        \$v);", [4]],
     'a function of the user' => ["\$a = userFunction(fn (\$v) =>\n        \$v);", [4]],
@@ -6297,6 +6297,33 @@ it('counts the later lines of the condition of an elseif, a do and a case where 
     'a do' => ["do {\n        \$x--;\n    } while (m(function (\$v) { return \$v; },\n        \$x > 0));", 5, [6]],
     'a case' => ["switch (\$x) {\n        case 0: \$a = 0;\n        case m(function (\$v) { return \$v; },\n            1):\n            \$a = 1;\n    }", 5, [6]],
 ]);
+
+it('counts the lines of the parts a `?->` skips on a null value with the probe of the value that is not null, not with the statement', function (string $statement, array $statementLines, array $nonNullLines): void {
+    // PCOV: `DECLARE_LAMBDA_FUNCTION` on line 4 for `$r = $o?->m(\n        function ($v) { return $v; },\n        $x);` only when `$o` is not null:
+    // `JMP_NULL` jumps to the `ASSIGN`, on line 3; but the `RETURN` of `return $o?->m(...)` on line 4, where PHP stays after `SEND_VAR_EX`, either way.
+    [, $probes] = instrumentCode("<?php\nfunction a(\$o, \$x) {\n    {$statement}\n}\n");
+    $nonNull = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->line === null && $probe->lineStart === 3));
+
+    expect($probes[0]->extraLines)->toBe($statementLines)
+        ->and($nonNull[0]->extraLines)->toBe($nonNullLines);
+})->with([
+    'a closure in the arguments' => ["\$r = \$o?->m(\n        function (\$v) { return \$v; },\n        \$x);", [], [4]],
+    'an operation past a closure on the first line' => ["\$r = \$o?->m(function (\$v) { return \$v; },\n        \$x + 1);", [], [4]],
+    'an arrow function PHP goes on with the call past' => ["\$r = \$o?->m(fn (\$y) =>\n        \$y);", [], [4]],
+    'a member past the `?->` in its chain' => ["\$r = \$o?->a()->m(\n        function (\$v) { return \$v; },\n        \$x);", [], [4]],
+    'a member past a property past the `?->`' => ["\$r = \$o?->a()->p->m(\n        function (\$v) { return \$v; },\n        \$x);", [], [4]],
+    'the key of an element past the `?->`' => ["\$r = \$o?->a()[g(\n        function (\$v) { return \$v; },\n        \$x)];", [], [4]],
+    'a return, which takes the value on the line of the arguments either way' => ["return \$o?->m(\n        function (\$v) { return \$v; },\n        \$x);", [4], [4]],
+    'the value the `?->` reads from' => ["\$r = \$o->m(\n        function (\$v) { return \$v; },\n        \$x)?->n();", [4], []],
+]);
+
+it('counts no line of a function made past a `?->` with the probe of the value that is not null, the function running only when called', function (): void {
+    // PCOV: `ADD` on line 4 for `$r = $o?->m(fn ($y) => g(function ($v) { return $v; },\n        $y + 1));` whenever the arrow function runs.
+    [, $probes] = instrumentCode("<?php\nfunction a(\$o) {\n    \$r = \$o?->m(fn (\$y) => g(function (\$v) { return \$v; },\n        \$y + 1));\n}\n");
+    $arrow = array_values(array_filter($probes, static fn (Probe $probe): bool => $probe->functionName === '{closure}' && $probe->lineEnd === 4))[0];
+
+    expect($arrow->lines())->toBe([3, 4, 3]);
+});
 
 it('counts the later lines of the loop of a for where a closure on its first line holds a statement there with a probe before it, which runs only past the body', function (string $loop, array $probes): void {
     // PCOV: `ADD` on line 4 for `$i = m(function ($v) { return $v; },\n        $i + 1)` only where the loop gets past the body.
