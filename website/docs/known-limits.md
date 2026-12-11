@@ -216,9 +216,12 @@ The limits found so far; an issue is welcome for any other.
   or the later test alone, fails. No run can show such a dependency. PHPUnit's
   `backupStaticProperties` (`#[BackupStaticProperties(true)]` on the test class, or
   `backupStaticProperties="true"` in `phpunit.xml`) puts the static properties back after each test,
-  so each test computes what it uses and the map sees it; of a class first loaded during the test,
-  though, PHPUnit resets only the properties whose default is not `null` (a `private static ?int
-  $rate = null` keeps its value). Resetting the state in `tearDown()` works for any.
+  so each test computes what it uses and the map sees it. It leaves some alone, though: one that,
+  as the test starts, is not initialized (a typed `private static int $rate;` with no default) or
+  holds a value PHPUnit cannot serialize (a closure, an anonymous class, a resource, or an array or
+  object holding one, as a container with closure bindings does), and, of a class first loaded
+  during the test, one whose default is `null` or that has none (a `private static ?int $rate =
+  null` keeps its value). Resetting the state in `tearDown()` works for any.
 - **A test that inspects code instead of running it, under `--affected`.** An architecture test
   reads the classes with a parser or by reflection, and a class another test loaded before it does
   not load again: the probes see nothing of what it checks. `--affected` runs, whatever changed, every

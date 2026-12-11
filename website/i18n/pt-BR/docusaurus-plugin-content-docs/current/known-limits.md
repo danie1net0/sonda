@@ -221,10 +221,13 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   inteira, ou o teste posterior sozinho, falha. Nenhuma rodada consegue mostrar uma dependência
   assim. O `backupStaticProperties` do PHPUnit (`#[BackupStaticProperties(true)]` na classe de
   teste, ou `backupStaticProperties="true"` no `phpunit.xml`) devolve as propriedades estáticas
-  depois de cada teste, então cada teste calcula o que usa e o mapa vê isso; de uma classe carregada
-  pela primeira vez durante o teste, porém, o PHPUnit só reinicia as propriedades cujo padrão não é
-  `null` (um `private static ?int $rate = null` mantém o valor). Reiniciar o estado no `tearDown()`
-  serve para qualquer uma.
+  depois de cada teste, então cada teste calcula o que usa e o mapa vê isso. Algumas ele deixa como estão, porém: a que,
+  quando o teste começa, não está inicializada (um `private static int $rate;` tipado sem padrão) ou
+  guarda um valor que o PHPUnit não consegue serializar (uma closure, uma classe anônima, um recurso,
+  ou um array ou objeto que guarde um deles, como um container com bindings em closure), e, de uma
+  classe carregada pela primeira vez durante o teste, aquela cujo padrão é `null` ou que não tem padrão
+  (um `private static ?int $rate = null` mantém o valor). Reiniciar o estado no `tearDown()` serve
+  para qualquer uma.
 - **Um teste que inspeciona o código em vez de rodá-lo, no `--affected`.** Um teste de arquitetura
   lê as classes com um parser ou por reflection, e uma classe que outro teste carregou antes dele não
   carrega de novo: as sondas não veem nada do que ele confere. O `--affected` roda, qualquer que seja
