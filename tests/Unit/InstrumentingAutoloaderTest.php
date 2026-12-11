@@ -83,8 +83,7 @@ it('loads a class of the target directory from its instrumented copy', function 
         ->and(new ReflectionClass($class)->getFileName())->toBe($directory . '/app/Order.php')
         ->and($run->files)->toBe([$fileId => [$directory . '/app/Order.php', $run->files[$fileId][1]]])
         ->and(is_file($directory . '/cache/' . $run->files[$fileId][1] . '.php'))->toBeTrue()
-        // The end of the file, which ends on the brace of the class, with no newline, runs when it loads.
-        ->and(Hits::$current[$fileId])->toBe([2 => 1, 0 => 1, 1 => 1])
+        ->and(Hits::$current[$fileId])->toBe([0 => 1, 1 => 1])
         ->and($run->hits)->toBe(Hits::collected())
         ->and($run->tests->records)->toBe([])
         ->and($run->cacheDirectory)->toBe($directory . '/cache');

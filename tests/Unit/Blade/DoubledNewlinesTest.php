@@ -26,6 +26,9 @@ it('finds the lines that start with the newline Blade writes a second time after
     'an echo whose closing Blade takes up to its line' => ["{{ \$a\n}}\nx\n", [2 => 2]],
     'Windows newlines' => ["{{ \$a }}\r\n\r\nx\r\n", [2 => 2]],
     'two echoes' => ["{{ \$a }}\nx\n{{ \$b }}\ny\n", [2 => 2, 5 => 5]],
+    'a lone carriage return on the line of the echo' => ["<p>\r{{ \$a }}\n\n\rx\n", [3 => 3]],
+    'lone carriage returns before the text' => ["{{ \$a }}\n\r\rx", [2 => 2]],
+    'an echo past a comment' => ["{{-- c --}}\n<p>x</p>\n{{ \$a }}\ny\n", [4 => 4]],
 ]);
 
 it('finds no such line where Blade writes the newline once', function (string $template): void {
@@ -42,6 +45,13 @@ it('finds no such line where Blade writes the newline once', function (string $t
     'an echo of raw PHP' => ["<?php echo 1; ?>\n\n<p>x</p>\n"],
     'a template that starts with a newline' => ["\nx\n"],
     'a directive' => ["@if (\$a)\n\nx\n@endif\n"],
+    'a comment' => ["{{-- header --}}\n<div>x</div>\n"],
+    'a comment with Windows newlines' => ["{{-- header --}}\r\n<div>x</div>\r\n"],
+    'a comment in a directive' => ["@if (\$a)\n{{-- c --}}\n<p>x</p>\n@endif\n"],
+    'the end of a comment of two lines' => ["@php echo 1; @endphp\n{{-- a\nb --}}\n<p>x</p>\n"],
+    'a comment after an include' => ["@include('part')\n{{-- c --}}\n<p>x</p>\n"],
+    'a verbatim block' => ["@verbatim\n<p>{{ x }}</p>\n@endverbatim\n"],
+    'a verbatim block in a directive' => ["@if (\$a)\n@verbatim\n<p>{{ x }}</p>\n@endverbatim\n@endif\n"],
     'a string of PHP code whose text past an interpolation starts with a newline' => ["@php \$x = \"{\$a}\ny\"; @endphp\n"],
 ]);
 
