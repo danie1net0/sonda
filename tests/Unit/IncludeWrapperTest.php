@@ -548,15 +548,28 @@ it('frees each wrapper PHP drops when it hands an operation to PHP, and when it 
     // PHP keeps a "stream factory" resource per registered user wrapper, until the process ends
     // if dropped without being freed: a wrapper that leaks shows up here, operation by operation.
     $before = count(get_resources('stream factory'));
+    // Restoring PHP's wrapper without taking this one out first only gets a notice, which PHPUnit 11
+    // does not fail a test for.
+    $notices = [];
+    set_error_handler(static function (int $level, string $message) use (&$notices): bool {
+        $notices[] = $message;
 
-    for ($attempt = 0; $attempt < 100; $attempt++) {
-        file_exists($path);
-        fclose(fopen($path, 'r'));
-        IncludeWrapper::unregister();
-        wrapping(static fn (): ?string => null);
+        return true;
+    });
+
+    try {
+        for ($attempt = 0; $attempt < 100; $attempt++) {
+            file_exists($path);
+            fclose(fopen($path, 'r'));
+            IncludeWrapper::unregister();
+            wrapping(static fn (): ?string => null);
+        }
+    } finally {
+        restore_error_handler();
     }
 
-    expect(count(get_resources('stream factory')))->toBe($before);
+    expect(count(get_resources('stream factory')))->toBe($before)
+        ->and($notices)->toBe([]);
 });
 
 it('includes a path with the code of another file, under the name of the path, and leaves no wrapper behind', function (): void {
