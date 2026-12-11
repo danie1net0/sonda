@@ -9,7 +9,6 @@ use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
-use ReflectionParameter;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
@@ -42,6 +41,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private const string LIVEWIRE_EXTEND_BLADE = 'Livewire\\Mechanisms\\ExtendBlade\\ExtendBlade';
 
     private const array SUPERGLOBALS = ['GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'];
+
+    /** The key of the variadic parameter among the parameters of a function (see knownParameters): a name no argument can have. */
+    private const string VARIADIC = '...';
 
     /**
      * The functions of PHP it compiles to code of their own (`STRLEN`, `TYPE_CHECK`, `IN_ARRAY`...), or
@@ -103,7 +105,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<string, ?list<string>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
     private array $boundClasses = [];
 
-    /** @var array<string, Function_> the functions at the top of the file, by lowercase name: PHP binds each as it starts to compile it */
+    /** @var array<string, Function_> the functions at the top of the file, by lowercase name: PHP knows each once it has compiled it */
     private array $topLevelFunctions = [];
 
     /** @var array<string, array<string, mixed>> the classes declared so far that PHP binds while compiling the file, by lowercase name, with their constants so */
@@ -535,8 +537,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * PHP binds while compiling the file a class declared at its top, or at the top of a namespace,
      * through the braces of a block there, which it compiles as the top too, that implements no
      * interface and uses no trait, and an interface that extends none: their constants fold in the
-     * code after them. Not an enum, nor a trait. And a function declared there, which PHP binds as it
-     * starts to compile it: the code after that knows it (see knownParameters).
+     * code after them. Not an enum, nor a trait. And a function declared there, which PHP knows once it
+     * has compiled it: the code after it knows it (see knownParameters).
      *
      * @param array<Node> $statements
      */
@@ -1976,13 +1978,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The line PHP is on once it has compiled an expression that ends with a concatenation of literals:
      * the line of the token after it, where the parser folds it into a value (see valueLine), past the
-     * lines of the concatenation, which hold no code of it. The line the expression ends on for one
-     * that ends with anything else.
+     * lines of the concatenation, which hold no code of it; with a call whose last argument PHP sends on
+     * the line of the list of them, that line (see sentArgumentsLine). The line the expression ends on
+     * for one that ends with anything else.
      */
     private function endLine(Node $node): int
     {
         if ($this->isLiteralConcatenation($node)) {
             return $this->valueLine($node);
+        }
+
+        $argumentsLine = $this->sentArgumentsLine($node);
+
+        if ($argumentsLine !== null) {
+            return $argumentsLine;
         }
 
         foreach ($node->getSubNodeNames() as $name) {
@@ -2077,14 +2086,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * where a match, a ternary or a short-circuit the value is ends (see operandEndLine), the line of
      * the text of a heredoc or a nowdoc, the line of the token after a concatenation of literals (see
      * valueLine), the line where a closure or an arrow function ends as PHP sees it (see
-     * functionEndLine), the line of the last argument of a call, which PHP compiles last, of the right
+     * functionEndLine), the line of the list of the arguments of a call after a last one PHP sends there
+     * (see sentArgumentsLine), else the line of the last one, which PHP compiles last, of the right
      * operand of an operation and of the operand of a unary operator, folded or not (`MUL` by -1 or
      * `int(-1)` on the line of `1` for `-\n1`), and the line of the `]` of an empty array,
      * which the parser makes there; for any other value the line it starts.
      */
     private function compiledEndLine(Expr $value): int
     {
-        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? match (true) {
+        return $this->operandEndLine($value) ?? $this->docStringValueLine($value) ?? $this->sentArgumentsLine($value) ?? match (true) {
             $this->isLiteralConcatenation($value) => $this->valueLine($value),
             $value instanceof Closure, $value instanceof ArrowFunction => $this->functionEndLine($value),
             $value instanceof CallLike && ! $value->isFirstClassCallable() && $value->getArgs() !== [] => $this->compiledEndLine($value->getArgs()[array_key_last($value->getArgs())]->value),
@@ -2093,6 +2103,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $value instanceof Array_ && $value->items === [] => $value->getEndLine(),
             default => $value->getStartLine(),
         };
+    }
+
+    /**
+     * The line of the list of the arguments of a call, which PHP stays on once it has sent the last one
+     * there (see isSentOnTheLineOfTheArguments). None for a call whose last argument it sends
+     * otherwise, nor for one without arguments.
+     */
+    private function sentArgumentsLine(Node $node): ?int
+    {
+        if (! $node instanceof CallLike || $node->isFirstClassCallable() || $node->getArgs() === []) {
+            return null;
+        }
+
+        $arguments = $node->getArgs();
+
+        return $this->isSentOnTheLineOfTheArguments($arguments[array_key_last($arguments)]) ? $arguments[0]->getStartLine() : null;
     }
 
     /**
@@ -2212,14 +2238,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP passes an argument by reference, to a function it knows while compiling the call (see
      * knownParameters): as its parameter takes it, by its name for a named argument, else by its
-     * position, a position past the parameters by value. A static method PHP knows (see
-     * isResolvedStaticCall) takes it by value. Null where PHP knows neither the function nor the
-     * parameter, a name none has, which it leaves to the run.
+     * position, a position past the parameters as the variadic one takes it, by value where there is
+     * none. A static method PHP knows (see isResolvedStaticCall) takes it by value. Null where PHP
+     * knows neither the function nor the parameter, a name none has but the variadic one, which
+     * collects the arguments of the names it does not know, and past an argument unpacked, after
+     * which PHP forgets the function (see followsUnpacking): it leaves those to the run.
      */
     private function passesByReference(Arg $argument): ?bool
     {
         /** @var CallLike $call an argument is one of a call */
         $call = $argument->getAttribute('parent');
+
+        if ($this->followsUnpacking($argument)) {
+            return null;
+        }
 
         if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
             return false;
@@ -2238,16 +2270,40 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         /** @var int $position the argument is one of its call */
         $position = array_search($argument, $call->getRawArgs(), true);
 
-        return array_values($parameters)[$position] ?? false;
+        return array_values($parameters)[$position] ?? $parameters[self::VARIADIC] ?? false;
+    }
+
+    /**
+     * Whether an argument comes after one unpacked: PHP sends those as to a call it does not know,
+     * whose count of arguments only the run tells (zend_compile_args drops the function there).
+     */
+    private function followsUnpacking(Arg $argument): bool
+    {
+        /** @var CallLike $call an argument is one of a call */
+        $call = $argument->getAttribute('parent');
+
+        foreach ($call->getArgs() as $earlier) {
+            if ($earlier === $argument) {
+                break;
+            }
+
+            if ($earlier->unpack) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
      * The parameters of the function a call calls, where PHP knows it while compiling the call, by a
      * name it resolves then: one of PHP (see isFunctionOfPhp), or one the file declares at its top
-     * before the call, which PHP has bound by then (see registerTopLevelDeclarations), the function
-     * the call is in included. Null for any other call.
+     * before the call, which PHP has bound by then (see registerTopLevelDeclarations). Not from inside
+     * that function, a closure in it included: PHP binds it before it compiles its body, but knows it
+     * only once it has compiled it all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null
+     * for any other call.
      *
-     * @return ?array<string, bool> whether each takes a reference, by name, in order
+     * @return ?array<string, bool> whether each takes a reference, by name, in order, the variadic one by VARIADIC
      */
     private function knownParameters(CallLike $call): ?array
     {
@@ -2260,14 +2316,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         $function = $this->topLevelFunctions[$name->toLowerString()] ?? null;
 
-        // The call comes after the start of the function: the two never start at the same position.
-        if ($function instanceof Function_ && ($call->getStartFilePos() <=> $function->getStartFilePos()) === 1) {
+        // The call comes after the end of the function: it never starts where the function ends, on its closing brace.
+        if ($function instanceof Function_ && ($call->getStartFilePos() <=> $function->getEndFilePos()) === 1) {
             foreach ($function->params as $parameter) {
                 /** @var Variable $variable a parameter names its variable */
                 $variable = $parameter->var;
                 /** @var string $parameterName by a name PHP knows while compiling */
                 $parameterName = $variable->name;
-                $parameters[$parameterName] = $parameter->byRef;
+                $parameters[$parameter->variadic ? self::VARIADIC : $parameterName] = $parameter->byRef;
             }
 
             return $parameters;
@@ -2278,7 +2334,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach (new ReflectionFunction($name->toString())->getParameters() as $parameter) {
-            $parameters[$parameter->name] = $parameter->isPassedByReference();
+            $parameters[$parameter->isVariadic() ? self::VARIADIC : $parameter->name] = $parameter->isPassedByReference();
         }
 
         return $parameters;
@@ -2575,11 +2631,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP compiles code PCOV counts of a part on the line it starts (see givesCodeOnItsLine).
      * An argument whose value gives no code of its own (see compilesToCode), and what is in that
-     * value, give none there but the send of the value, where PCOV counts it (see sendsCountedCode).
+     * value, give none there but the send of the value, where PCOV counts it (see sendsCountedCode);
+     * one PHP sends on the line of the list of the arguments gives none at all there (see
+     * isSentOnTheLineOfTheArguments), `$this` included, which it fetches on that line too.
      */
     private function givesCountedCodeOnItsLine(Node $part): bool
     {
         $argument = $this->argumentAround($part);
+
+        if ($argument instanceof Arg && $this->isSentOnTheLineOfTheArguments($argument)) {
+            return false;
+        }
 
         if ($argument instanceof Arg && ! $this->compilesToCode($argument->value)) {
             return $part === $argument->value && $this->sendsCountedCode($argument);
@@ -2611,33 +2673,34 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The line where PHP takes the value of a call with arguments, where it compiles the code that
-     * takes it (see takesValueOn): the line it stays on after the last argument (see compiledEndLine),
-     * but the line the arguments start on after a plain variable it sends to a call it resolves only
-     * as it runs (`SEND_VAR_EX`, which PHP compiles on the line of the list of the arguments, and the
-     * `RETURN` after it). Null where nothing takes the value there.
+     * The line where PHP takes the value of a call, where it compiles the code that takes it (see
+     * takesValueOn), or checks the arguments it left out (see checksUndefinedArguments): the line it
+     * is on after the arguments (see compiledEndLine). Null where it does neither there, and for a
+     * callable made of a function, which PHP does not call.
      */
     private function valueTakenLine(CallLike $call): ?int
     {
-        $arguments = $call->getRawArgs();
-        $last = end($arguments);
-
-        if (! $last instanceof Arg) {
+        if ($call->isFirstClassCallable()) {
             return null;
         }
 
-        $line = $this->isSentOnTheLineOfTheArguments($last) ? $arguments[0]->getStartLine() : $this->compiledEndLine($last->value);
+        $line = $this->compiledEndLine($call);
 
-        return $this->takesValueOn($call, $line) ? $line : null;
+        return ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line)) ? $line : null;
     }
 
-    /** Whether PHP sends a plain variable to a call it resolves only as it runs (`SEND_VAR_EX`, see valueTakenLine). */
+    /**
+     * Whether PHP sends a plain variable or `$this` to a call it resolves only as it runs: on the line
+     * of the list of the arguments, where it fetches `$this` too (`FETCH_THIS`, `SEND_VAR_EX`, see
+     * zend_compile_args), and stays then.
+     */
     private function isSentOnTheLineOfTheArguments(Arg $argument): bool
     {
         /** @var CallLike $call an argument is one of a call */
         $call = $argument->getAttribute('parent');
+        $value = $argument->value;
 
-        return $this->isCompiledVariable($argument->value) && ! $argument->unpack && ! $this->isFrameless($call) && $this->passesByReference($argument) === null;
+        return ($this->isCompiledVariable($value) || $this->isVariableNamed($value, 'this')) && ! $argument->unpack && ! $this->isFrameless($call) && $this->passesByReference($argument) === null;
     }
 
     /** The argument a part is, or is in, the nearest one, if any. */
@@ -3419,23 +3482,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether PHP checks, after the arguments of a call it resolves while compiling, that none it left
-     * out lacks a default (`CHECK_UNDEF_ARGS`, on the line it stays on after the last one): when an
-     * argument is named out of the order of the parameters, or by a name none has, as the function of
-     * PHP declares them, and where arguments are unpacked, whose count only the run tells. Not where
-     * the named arguments come in order, which PHP takes as positional.
+     * Whether PHP checks, after the arguments of a call, that none it left out lacks a default
+     * (`CHECK_UNDEF_ARGS`, on the line it stays on after the last one): where arguments are unpacked,
+     * whose count only the run tells, and where an argument is named out of the order of the
+     * parameters (see namedParameters), or by a name none has. Not where the named arguments come in
+     * order, which PHP takes as positional.
      */
     private function checksUndefinedArguments(CallLike $call): bool
     {
-        $name = $this->phpFunctionCalled($call);
+        $parameters = $this->namedParameters($call);
 
-        if (! $name instanceof Name) {
-            return false;
+        return array_any($call->getArgs(), static fn (Arg $argument, int $position): bool => $argument->unpack || ($parameters !== null && $argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
+    }
+
+    /**
+     * The names of the parameters PHP takes the named arguments of a call by, in order: those of the
+     * function it knows while compiling the call (see knownParameters), the variadic one aside, which
+     * no name reaches, and none for a call it does not know, which it leaves every name to. Null for
+     * a static method it knows (see isResolvedStaticCall), whose parameters the copy takes as the
+     * arguments come, as passesByReference does.
+     *
+     * @return ?list<string>
+     */
+    private function namedParameters(CallLike $call): ?array
+    {
+        if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
+            return null;
         }
 
-        $parameters = array_map(static fn (ReflectionParameter $parameter): string => $parameter->name, new ReflectionFunction($name->toString())->getParameters());
-
-        return array_any($call->getArgs(), fn (Arg $argument, int $position): bool => $argument->unpack || ($argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
+        return array_keys($this->knownParameters($call) ?? []);
     }
 
     /** The name of the function of PHP a call calls by a name PHP resolves while compiling (see isFunctionOfPhp), if any. */
