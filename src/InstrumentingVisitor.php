@@ -8,9 +8,10 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use ReflectionClass;
 use ReflectionFunction;
+use ReflectionFunctionAbstract;
 use ReflectionMethod;
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
+use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt, VariadicPlaceholder};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Break_, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Continue_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, Goto_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Label, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
@@ -99,10 +100,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<string, mixed> the constants of that class declared so far, by name, with the value PHP folds them to: one it cannot fold is left out */
     private array $classConstants = [];
 
-    /** @var list<string> the methods of that class the traversal has entered so far, lowercase: PHP adds each to the class as it starts to compile it */
+    /** @var array<string, array<string, bool>> the methods of that class the traversal has entered so far, by lowercase name, with their parameters (see declaredParameters): PHP adds each to the class as it starts to compile it */
     private array $classMethods = [];
 
-    /** @var array<string, ?list<string>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
+    /** @var array<string, ?array<string, array<string, bool>>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
     private array $boundClasses = [];
 
     /** @var array<string, Function_> the functions at the top of the file, by lowercase name: PHP knows each once it has compiled it */
@@ -128,7 +129,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, array<int, int>> the probed lines in force before each function-like node */
     private SplObjectStorage $enclosingFunctionProbedLines;
 
-    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>, methods: list<string>}> the class in force before each class node, and each named function */
+    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>, methods: array<string, array<string, bool>>}> the class in force before each class node, and each named function */
     private SplObjectStorage $enclosingClasses;
 
     /** @var SplObjectStorage<Node, array{name: string, local: bool, node: ?Node, function: string, method: string}> the scope in force before each function-like node */
@@ -145,6 +146,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on a line of their own, with what it compares there */
     private SplObjectStorage $casesOnTheirLine;
+
+    /** @var SplObjectStorage<NullsafeMethodCall|NullsafePropertyFetch, list<int>> the lines php-code-coverage takes out of parts each `?->` skips on a null value (see linesTakenOut) */
+    private SplObjectStorage $nonNullLines;
+
+    /** @var SplObjectStorage<Node, Node> the closures whose last line counts as PHP gets to their end (see linesTakenOut); each holds itself */
+    private SplObjectStorage $endingClosures;
 
     /** @var SplObjectStorage<Expr, int> the condition of a switch or match PHP compares with the parts of it it folded, and the line it gives them */
     private SplObjectStorage $foldingLines;
@@ -214,6 +221,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->constantExpressions = new SplObjectStorage();
         $this->replacedNodes = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
+        $this->nonNullLines = new SplObjectStorage();
+        $this->endingClosures = new SplObjectStorage();
         $this->foldingLines = new SplObjectStorage();
         $this->conditionalOperands = new SplObjectStorage();
         $this->enclosingProbedLines = new SplObjectStorage();
@@ -304,8 +313,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Do_ => $this->enterDo($node),
             $node instanceof Else_ => $this->body($node, $node->stmts, ! isset($this->plainBodies[$node])),
             $node instanceof Foreach_ => $this->body($node, $node->stmts, ! $this->isBladeLoop($node)),
-            $node instanceof While_,
-            $node instanceof For_ => $this->body($node, $node->stmts),
+            $node instanceof While_ => $this->body($node, $node->stmts),
+            $node instanceof For_ => $this->enterFor($node),
             $node instanceof Switch_ => $this->enterSwitch($node),
             $node instanceof Case_ => $this->enterCase($node),
             $node instanceof TryCatch => $this->enterTry($node),
@@ -605,7 +614,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterMethod(ClassMethod $node): void
     {
-        $this->classMethods[] = $node->name->toLowerString();
+        $this->classMethods[$node->name->toLowerString()] = $this->declaredParameters($node->params);
         $this->enterFunction($node, $this->className() . '->' . $node->name->toString(), $node->stmts);
     }
 
@@ -704,6 +713,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->statementList($statements, true);
+
+        if (isset($this->endingClosures[$function])) {
+            $this->endProbe($function);
+        }
+    }
+
+    /**
+     * The last line of a closure counts as PHP gets to its end, past its last statement: where it
+     * returns null (`RETURN null` on the line of `}`), which PCOV counts there.
+     */
+    private function endProbe(Node $function): void
+    {
+        $line = $function->getEndLine();
+        $id = $this->probe(new Probe($line, false, $this->currentFunction(), $line, $line));
+
+        $this->edits[] = Edit::opening($function->getEndFilePos(), $this->probeCode($id) . ';');
     }
 
     /**
@@ -734,7 +759,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The lines of the expression of an arrow function, up to the line PHP gives its value on: past
      * that of the text of a heredoc or a nowdoc it ends with, the closing label holds no code but the
      * `RETURN null` PHP ends the function with, which never runs. And the line where a function the
-     * expression ends with ends, where PHP returns it (see endingFunctionLines).
+     * expression ends with ends, where PHP returns it (see endingFunctionLines). Where
+     * php-code-coverage takes the line it starts on out of it, only those where PHP compiles code it
+     * runs then (see arrowExpressionLines).
      *
      * @return list<int>
      */
@@ -743,7 +770,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $valueLine = $this->endingDocStringValueLine($expression) ?? $expression->getEndLine();
         $lines = [];
 
-        foreach ($this->ownLines($expression) as $line) {
+        foreach ($this->arrowExpressionLines($expression) as $line) {
             if ($line <= $valueLine) {
                 $lines[] = $line;
             }
@@ -754,6 +781,29 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                 $lines[] = $line;
             }
         }
+
+        return $lines;
+    }
+
+    /**
+     * The lines the expression of an arrow function runs on (see ownLines). Where php-code-coverage
+     * takes the line it starts on out of it, its other lines stand alone: those where PHP compiles
+     * code PCOV counts (see linesTakenOut), past the first, which the line of a closure on it holds,
+     * not a line where PHP compiles nothing it counts (`SEND_VAR_EX` of `$y` on the second line of
+     * `fn ($y) => $o->m(function ($v) { return $v; },\n $y)`, sent on the first).
+     *
+     * @return list<int>
+     */
+    private function arrowExpressionLines(Expr $expression): array
+    {
+        $line = $expression->getStartLine();
+
+        if (! $this->startsTakenOut($line, [$expression])) {
+            return $this->ownLines($expression);
+        }
+
+        $lines = $this->linesTakenOut($line, [$expression]);
+        array_unshift($lines, $line);
 
         return $lines;
     }
@@ -1045,7 +1095,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $line = $this->initializerLine($initializer);
-        $calledLines = $this->distinctLinesPast($variable->getStartLine(), $this->calledFunctionEnds([$initializer]));
+        $calledLines = $this->distinctLinesPast($variable->getStartLine(), $this->calledFunctionEnds([$initializer], $variable->getStartLine()));
 
         if ($line <= $variable->getStartLine() && $calledLines === []) {
             return;
@@ -1492,7 +1542,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function enterDo(Do_ $node): void
     {
-        $id = $this->expressionProbe($node->cond, false, $this->writtenLines($node->cond));
+        $id = $this->expressionProbe($node->cond, false, [...$this->writtenLines($node->cond), ...$this->expressionLinesTakenOut([$node->cond])]);
         $this->wrap($id, $node->cond);
         $this->body($node, $node->stmts);
 
@@ -1504,10 +1554,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->unreachableStatements[$node->cond] = $node->cond;
     }
 
+    /**
+     * A for: PHP evaluates its loop after the body, from its end or a `continue` of the loop, only
+     * when it gets there. Where php-code-coverage takes lines out of it (see linesTakenOut), a probe
+     * right before it holds them, which runs with it: the probe of the for runs before the body.
+     */
+    private function enterFor(For_ $node): void
+    {
+        $lines = $this->expressionLinesTakenOut($node->loop);
+
+        if ($lines !== []) {
+            $line = $node->loop[0]->getStartLine();
+            $this->wrap($this->probe(new Probe(null, false, $this->currentFunction(), $line, $line, $lines)), $node->loop[0]);
+        }
+
+        $this->body($node, $node->stmts);
+    }
+
     /** @param array<Node> $statements */
     private function enterConditionalBody(Node $owner, Expr $condition, array $statements): void
     {
-        $this->wrapExpression($condition, false, $this->writtenLines($condition));
+        $this->wrapExpression($condition, false, [...$this->writtenLines($condition), ...$this->expressionLinesTakenOut([$condition])]);
         $this->body($owner, $statements);
     }
 
@@ -1666,7 +1733,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function enterCase(Case_ $node): void
     {
         if (isset($this->casesOnTheirLine[$node])) {
-            $this->wrapExpression($this->casesOnTheirLine[$node], false);
+            /** @var Expr $condition a case PHP compares on a line of its own has a condition */
+            $condition = $node->cond;
+            $this->wrapExpression($this->casesOnTheirLine[$node], false, $this->expressionLinesTakenOut([$condition]));
         }
 
         $this->statementList($node->stmts, true);
@@ -1821,7 +1890,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $start = $node->getStartLine();
         $end = $node->getEndLine();
         $memberLines = $this->nullsafeMemberLines($node);
-        $nonNull = $this->probe(new Probe(null, true, $function, $start, $end, $memberLines));
+        $nonNull = $this->probe(new Probe(null, true, $function, $start, $end, [...$memberLines, ...$this->nonNullLines[$node] ?? []]));
         $null = $this->nullProbe($start, $end, $this->nullsafeValueLines($node, $memberLines));
         $silentValue = isset($this->silentNodes[spl_object_id($node)]) ? ' ?? null' : '';
 
@@ -2347,7 +2416,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP passes an argument by reference, to a function it knows while compiling the call (see
      * knownParameters): as its parameter takes it, by its name for a named argument, else by its
      * position, a position past the parameters as the variadic one takes it, by value where there is
-     * none. A static method PHP knows (see isResolvedStaticCall) takes it by value. Null where PHP
+     * none. Null where PHP
      * knows neither the function nor the parameter, a name none has but the variadic one, which
      * collects the arguments of the names it does not know, and past an argument unpacked, after
      * which PHP forgets the function (see followsUnpacking): it leaves those to the run.
@@ -2359,10 +2428,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         if ($this->followsUnpacking($argument)) {
             return null;
-        }
-
-        if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
-            return false;
         }
 
         $parameters = $this->knownParameters($call);
@@ -2406,17 +2471,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The parameters of the function a call calls, where PHP knows it while compiling the call, by a
      * name it resolves then: one of PHP (see isFunctionOfPhp), or one the file declares at its top
-     * before the call, which PHP has bound by then (see registerTopLevelDeclarations). Not from inside
-     * that function, a closure in it included: PHP binds it before it compiles its body, but knows it
-     * only once it has compiled it all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null
-     * for any other call.
+     * before the call, which PHP has bound by then (see registerTopLevelDeclarations), and a static
+     * method it knows then (see resolvedStaticMethod). Not from inside that function, a closure in it
+     * included: PHP binds it before it compiles its body, but knows it only once it has compiled it
+     * all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null for any other call.
      *
      * @return ?array<string, bool> whether each takes a reference, by name, in order, the variadic one by VARIADIC
      */
     private function knownParameters(CallLike $call): ?array
     {
+        if ($call instanceof StaticCall) {
+            return $this->resolvedStaticMethod($call);
+        }
+
         $name = $call instanceof FuncCall ? $call->name->getAttribute('resolvedName') : null;
-        $parameters = [];
 
         if (! $name instanceof Name) {
             return null;
@@ -2426,22 +2494,47 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         // The call comes after the end of the function: it never starts where the function ends, on its closing brace.
         if ($function instanceof Function_ && ($call->getStartFilePos() <=> $function->getEndFilePos()) === 1) {
-            foreach ($function->params as $parameter) {
-                /** @var Variable $variable a parameter names its variable */
-                $variable = $parameter->var;
-                /** @var string $parameterName by a name PHP knows while compiling */
-                $parameterName = $variable->name;
-                $parameters[$parameter->variadic ? self::VARIADIC : $parameterName] = $parameter->byRef;
-            }
-
-            return $parameters;
+            return $this->declaredParameters($function->params);
         }
 
         if (! $this->isFunctionOfPhp($name)) {
             return null;
         }
 
-        foreach (new ReflectionFunction($name->toString())->getParameters() as $parameter) {
+        return $this->reflectedParameters(new ReflectionFunction($name->toString()));
+    }
+
+    /**
+     * Whether each parameter a function or method of the file declares takes a reference.
+     *
+     * @param  array<Param>  $declared
+     * @return array<string, bool> by name, in order, the variadic one by VARIADIC
+     */
+    private function declaredParameters(array $declared): array
+    {
+        $parameters = [];
+
+        foreach ($declared as $parameter) {
+            /** @var Variable $variable a parameter names its variable */
+            $variable = $parameter->var;
+            /** @var string $parameterName by a name PHP knows while compiling */
+            $parameterName = $variable->name;
+            $parameters[$parameter->variadic ? self::VARIADIC : $parameterName] = $parameter->byRef;
+        }
+
+        return $parameters;
+    }
+
+    /**
+     * Whether each parameter of a function or method of PHP takes a reference.
+     *
+     * @return array<string, bool> by name, in order, the variadic one by VARIADIC
+     */
+    private function reflectedParameters(ReflectionFunctionAbstract $function): array
+    {
+        $parameters = [];
+
+        foreach ($function->getParameters() as $parameter) {
             $parameters[$parameter->isVariadic() ? self::VARIADIC : $parameter->name] = $parameter->isPassedByReference();
         }
 
@@ -2741,10 +2834,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * An argument whose value gives no code of its own (see compilesToCode), and what is in that
      * value, give none there but the send of the value, where PCOV counts it (see sendsCountedCode);
      * one PHP sends on the line of the list of the arguments gives none at all there (see
-     * isSentOnTheLineOfTheArguments), `$this` included, which it fetches on that line too.
+     * isSentOnTheLineOfTheArguments), `$this` included, which it fetches on that line too. Nor does
+     * the `...` of a callable made of the value of an expression (see callLines).
      */
     private function givesCountedCodeOnItsLine(Node $part): bool
     {
+        if ($part instanceof VariadicPlaceholder && $this->isDynamicCall($part->getAttribute('parent'))) {
+            return false;
+        }
+
         $argument = $this->argumentAround($part);
 
         if ($argument instanceof Arg && $this->isSentOnTheLineOfTheArguments($argument)) {
@@ -2756,28 +2854,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $this->givesCodeOnItsLine($part);
-    }
-
-    /**
-     * The lines where PHP takes the value of the calls among parts (see valueTakenLine).
-     *
-     * @param list<Node> $parts
-     *
-     * @return list<int>
-     */
-    private function valueTakenLines(array $parts): array
-    {
-        $lines = [];
-
-        foreach ($parts as $part) {
-            $line = $part instanceof CallLike ? $this->valueTakenLine($part) : null;
-
-            if ($line !== null) {
-                $lines[] = $line;
-            }
-        }
-
-        return $lines;
     }
 
     /**
@@ -3142,6 +3218,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
                     ...$this->laterStartLines($statement->getStartLine(), $this->firstEvaluated($statement)),
                     ...$this->writtenLines($statement instanceof If_ ? $statement->cond : null),
                     ...$this->takenOutLines($statement),
+                    ...$this->evaluatedLinesTakenOut($statement),
                     ...$this->returnedFunctionLines($statement),
                     ...$this->calledFunctionLines($statement),
                     ...$this->laterStaticVariableLines($statement),
@@ -3180,6 +3257,51 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * The lines past their first that php-code-coverage takes out of the expressions a statement but
+     * a return, an echo or an expression (see takenOutLines) evaluates whenever it runs (see
+     * linesTakenOut): the condition of an if, a while and a switch, the array of a foreach, the
+     * initializers and conditions of a for, what an unset unsets, and the initializers of a static
+     * statement, which the statement evaluates the first time it runs. PHP compiles the code that
+     * takes their value on the line it stays on after them (`JMPZ`, `FE_RESET_R`, `UNSET_DIM`,
+     * `BIND_STATIC`). Not the loop of a for, which runs only past the body (see enterFor).
+     *
+     * @return list<int>
+     */
+    private function evaluatedLinesTakenOut(Node $statement): array
+    {
+        $expressions = match (true) {
+            $statement instanceof If_, $statement instanceof While_, $statement instanceof Switch_ => [$statement->cond],
+            $statement instanceof Foreach_ => [$statement->expr],
+            $statement instanceof For_ => [...$statement->init, ...$statement->cond],
+            $statement instanceof Unset_ => $statement->vars,
+            $statement instanceof Static_ => array_values(array_filter(array_map(static fn (StaticVar $variable): ?Expr => $variable->default, $statement->vars))),
+            default => [],
+        };
+
+        return $this->expressionLinesTakenOut($expressions);
+    }
+
+    /**
+     * The lines past their first that php-code-coverage takes out of expressions evaluated together,
+     * from the line the first starts (see linesTakenOut); none for no expression.
+     *
+     * @param array<Expr> $expressions
+     *
+     * @return list<int>
+     */
+    private function expressionLinesTakenOut(array $expressions): array
+    {
+        $lines = [];
+        $first = $expressions[0] ?? null;
+
+        if (! $first instanceof Expr) {
+            return $lines;
+        }
+
+        return $this->linesTakenOut($first->getStartLine(), $expressions);
+    }
+
+    /**
      * The lines expressions that start on a line run on past it that php-code-coverage takes out of
      * their code: a line that holds a parameter of the function or method they are in, or a statement
      * of a function nested in them (see nestedStatementLines), which it counts with that statement.
@@ -3188,8 +3310,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * those where a part evaluated whenever they are starts and gives code PCOV counts (see
      * givesCountedCodeOnItsLine), and those where PHP takes the value of a call (see valueTakenLine),
      * not a line of closing parentheses or brackets alone, where PHP compiles nothing. Past the line
-     * they start, such a line is one where they make the function nested in them (see
-     * isTakenFunction).
+     * they start, a line it takes out counts so only where it holds such code, which runs with them
+     * there: the function nested in them made on it (`DECLARE_LAMBDA_FUNCTION` on the line of
+     * `function ($v) { return $v; },` past the first of `array_map(`), the `RETURN` of the value of
+     * a call PHP stays on the line of its arguments for. The line of a part a `?->` skips on a null
+     * value runs only with the member it reads: it goes to the probe of the value that is not null
+     * (see enterNullsafe). The last line of a closure past its first is one of their lines too, where
+     * nothing else may run but the `RETURN null` the closure ends with where PHP runs it to its end
+     * (see isClosureRunningToItsEnd): it counts with the probe of the end of the closure (see
+     * endProbe).
      *
      * @param array<Expr> $expressions
      *
@@ -3203,16 +3332,155 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $candidates = [];
 
         foreach ($parts as $part) {
-            if (($startsTakenOut && $this->givesCountedCodeOnItsLine($part)) || $this->isTakenFunction($part, $takenLines)) {
-                $candidates[] = $this->valueLine($part);
+            $partLine = $this->valueLine($part);
+
+            if (($startsTakenOut || in_array($partLine, $takenLines, true)) && $this->givesCountedCodeOnItsLine($part)) {
+                $candidates = $this->withPartLine($candidates, $part, $partLine, $line);
             }
         }
 
-        if ($startsTakenOut) {
-            $candidates = [...$candidates, ...$this->valueTakenLines($parts)];
+        foreach ($startsTakenOut ? $parts : [] as $part) {
+            if ($this->isClosureRunningToItsEnd($part) && $part->getEndLine() > $part->getStartLine()) {
+                $this->endingClosures[$part] = $part;
+            }
+        }
+
+        foreach ($parts as $part) {
+            foreach ($this->callLines($part) as $callLine) {
+                if ($startsTakenOut || in_array($callLine, $takenLines, true)) {
+                    $candidates = $this->withPartLine($candidates, $part, $callLine, $line);
+                }
+            }
         }
 
         return $this->distinctLinesPast($line, $candidates);
+    }
+
+    /**
+     * The lines where PHP compiles code PCOV counts for a part that is a call, past where it starts:
+     * where it takes the value of the call (see valueTakenLine), and where it calls the value of an
+     * expression (see dynamicCallLine), or makes a callable of it: on the line it is on once it has
+     * the value (see compiledEndLine), which `CALLABLE_CONVERT` takes, not that of the `...`.
+     *
+     * @return list<int>
+     */
+    private function callLines(Node $part): array
+    {
+        $lines = [];
+        $takenLine = $part instanceof CallLike ? $this->valueTakenLine($part) : null;
+
+        if ($takenLine !== null) {
+            $lines[] = $takenLine;
+        }
+
+        if ($this->isDynamicCall($part)) {
+            /** @var FuncCall $part */
+            /** @var Expr $name */
+            $name = $part->name;
+            $lines[] = $part->isFirstClassCallable() ? $this->compiledEndLine($name) : $this->dynamicCallLine($part);
+        }
+
+        return $lines;
+    }
+
+    /** Whether a node is a call of the value of an expression, a function PHP finds only as it runs. */
+    private function isDynamicCall(mixed $node): bool
+    {
+        return $node instanceof FuncCall && $node->name instanceof Expr;
+    }
+
+    /**
+     * The line where PHP calls the value of an expression: that of the `(` that opens the arguments,
+     * the token the parser reads once it has the expression, whose line it gives the call
+     * (`DO_FCALL` on the line of `()` for `strrev(function ($v) { return $v; },\n$items)()`), past
+     * the `)` of the parentheses around the expression, if any.
+     */
+    private function dynamicCallLine(FuncCall $call): int
+    {
+        $position = $this->nextSignificantToken($call->name->getEndTokenPos());
+
+        while ($this->tokens[$position]->text === ')') {
+            $position = $this->nextSignificantToken($position);
+        }
+
+        return $this->tokens[$position]->line;
+    }
+
+    /**
+     * The candidates with the line of a part, where it runs whenever the expressions around it do;
+     * else, past the line they start, the line goes to the `?->` that skips the part on a null value
+     * (see skippingNullsafe), whose probe holds it.
+     *
+     * @param list<int> $candidates
+     *
+     * @return list<int>
+     */
+    private function withPartLine(array $candidates, Node $part, int $partLine, int $line): array
+    {
+        $nullsafe = $this->skippingNullsafe($part);
+
+        if (! $nullsafe instanceof Node) {
+            $candidates[] = $partLine;
+
+            return $candidates;
+        }
+
+        $this->nonNullLines[$nullsafe] = $this->distinctLinesPast($line, [...$this->nonNullLines[$nullsafe] ?? [], $partLine]);
+
+        return $candidates;
+    }
+
+    /**
+     * The `?->` whose null value skips a part: the nearest member read through one, itself or a
+     * member past it in its chain, that takes the part in its arguments or its key (`$o?->m(\n
+     * function () {...},\n $x)`, `$o?->a()->m(...)`), not as the value it reads from. None where
+     * the part runs whatever the values.
+     */
+    private function skippingNullsafe(Node $part): NullsafeMethodCall|NullsafePropertyFetch|null
+    {
+        $node = $part;
+        /** @var Node $parent a part is in a statement or a function, where the walk ends */
+        $parent = $part->getAttribute('parent');
+
+        while (! $parent instanceof Stmt && ! $parent instanceof FunctionLike) {
+            $nullsafe = $this->memberNullsafe($parent, $node);
+
+            if ($nullsafe instanceof Node) {
+                return $nullsafe;
+            }
+
+            $node = $parent;
+            /** @var Node $parent */
+            $parent = $parent->getAttribute('parent');
+        }
+
+        return null;
+    }
+
+    /**
+     * The `?->` a member reads through (see chainNullsafe), where a node is one of its arguments or
+     * its key, not the value it reads from.
+     */
+    private function memberNullsafe(Node $member, Node $node): NullsafeMethodCall|NullsafePropertyFetch|null
+    {
+        if (! $member instanceof NullsafeMethodCall && ! $member instanceof MethodCall && ! $member instanceof ArrayDimFetch || $member->var === $node) {
+            return null;
+        }
+
+        return $this->chainNullsafe($member);
+    }
+
+    /**
+     * The `?->` a member of a chain reads through: the member itself, or the nearest one before it
+     * in the chain, by the values the chain reads from. None where the chain has none.
+     */
+    private function chainNullsafe(Expr $member): NullsafeMethodCall|NullsafePropertyFetch|null
+    {
+        return match (true) {
+            $member instanceof NullsafeMethodCall, $member instanceof NullsafePropertyFetch => $member,
+            $member instanceof MethodCall, $member instanceof PropertyFetch, $member instanceof ArrayDimFetch => $this->chainNullsafe($member->var),
+            default => null,
+        };
     }
 
     /**
@@ -3248,19 +3516,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $lines;
-    }
-
-    /**
-     * Whether a part is a closure or a class a statement makes on a line php-code-coverage takes out
-     * of it, where one of its statements starts too (see nestedStatementLines): PHP makes it there
-     * whenever the statement gets to it (`DECLARE_LAMBDA_FUNCTION`, `NEW`), which PCOV counts, as on
-     * the line of `function ($v) { return $v; },` past the first of `array_map(`.
-     *
-     * @param list<int> $takenLines
-     */
-    private function isTakenFunction(Node $part, array $takenLines): bool
-    {
-        return ($part instanceof Closure || $part instanceof Class_) && in_array($part->getStartLine(), $takenLines, true);
     }
 
     /**
@@ -3346,18 +3601,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function calledFunctionLines(Node $statement): array
     {
-        return $this->distinctLinesPast($statement->getStartLine(), $this->calledFunctionEnds($this->statementExpressions($statement)));
+        return $this->distinctLinesPast($statement->getStartLine(), $this->calledFunctionEnds($this->statementExpressions($statement), $statement->getStartLine()));
     }
 
     /**
-     * The lines where the functions that expressions make for a call end as PHP sees it (see
-     * calledFunction).
+     * The lines where the functions that expressions starting on a line make for a call end as PHP
+     * sees it (see calledFunction), those a `?->` skips on a null value aside (see withPartLine).
      *
      * @param array<Expr> $expressions
      *
      * @return list<int>
      */
-    private function calledFunctionEnds(array $expressions): array
+    private function calledFunctionEnds(array $expressions, int $line): array
     {
         $lines = [];
 
@@ -3365,7 +3620,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $function = $this->calledFunction($part);
 
             if ($function instanceof FunctionLike) {
-                $lines[] = $this->functionEndLine($function);
+                $lines = $this->withPartLine($lines, $part, $this->functionEndLine($function), $line);
             }
         }
 
@@ -3600,24 +3855,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $parameters = $this->namedParameters($call);
 
-        return array_any($call->getArgs(), static fn (Arg $argument, int $position): bool => $argument->unpack || ($parameters !== null && $argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
+        return array_any($call->getArgs(), static fn (Arg $argument, int $position): bool => $argument->unpack || ($argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
     }
 
     /**
      * The names of the parameters PHP takes the named arguments of a call by, in order: those of the
      * function it knows while compiling the call (see knownParameters), the variadic one aside, which
-     * no name reaches, and none for a call it does not know, which it leaves every name to. Null for
-     * a static method it knows (see isResolvedStaticCall), whose parameters the copy takes as the
-     * arguments come, as passesByReference does.
+     * no name reaches, and none for a call it does not know, which it leaves every name to.
      *
-     * @return ?list<string>
+     * @return list<string>
      */
-    private function namedParameters(CallLike $call): ?array
+    private function namedParameters(CallLike $call): array
     {
-        if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
-            return null;
-        }
-
         return array_keys($this->knownParameters($call) ?? []);
     }
 
@@ -3646,16 +3895,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function isResolvedStaticCall(StaticCall $call): bool
     {
+        return $this->resolvedStaticMethod($call) !== null;
+    }
+
+    /**
+     * The parameters of the static method a call calls, where PHP knows it while compiling the call
+     * (see isResolvedStaticCall), as knownParameters gives them; null for any other.
+     *
+     * @return ?array<string, bool>
+     */
+    private function resolvedStaticMethod(StaticCall $call): ?array
+    {
         $method = $call->name instanceof Identifier ? $call->name->toLowerString() : $this->compiledName($call->name);
 
         if (! $call->class instanceof Name || $method === null) {
-            return false;
+            return null;
         }
 
         $method = strtolower($method);
 
         if ($call->class->toLowerString() === 'self') {
-            return $this->isClassKnown() && in_array($method, $this->classMethods, true);
+            return $this->selfMethod($method);
         }
 
         /** @var Name $class NameResolver resolves every class, `static` and `parent` to themselves, which name no class */
@@ -3665,7 +3925,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             default => $this->internalPublicMethods($class->toString()),
         };
 
-        return in_array($method, $methods ?? [], true);
+        return $methods[$method] ?? null;
+    }
+
+    /**
+     * The parameters of a method `self::` calls, one declared above the call in the class PHP knows
+     * there (see isClassKnown), none where it does not know the class.
+     *
+     * @return ?array<string, bool>
+     */
+    private function selfMethod(string $method): ?array
+    {
+        if (! $this->isClassKnown()) {
+            return null;
+        }
+
+        return $this->classMethods[$method] ?? null;
     }
 
     /** Whether a class is the one PHP compiles the code in, by its name. */
@@ -3678,7 +3953,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The public methods of a class at the top of the file, with those it inherits, none where PHP
      * cannot bind it while compiling, its parent not bound before it.
      *
-     * @return ?list<string> lowercase
+     * @return ?array<string, array<string, bool>> by lowercase name, with their parameters (see declaredParameters)
      */
     private function publicMethodsOf(Class_|Interface_ $declaration): ?array
     {
@@ -3690,7 +3965,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($declaration->getMethods() as $method) {
             if ($method->isPublic()) {
-                $inherited[] = $method->name->toLowerString();
+                $inherited[$method->name->toLowerString()] = $this->declaredParameters($method->params);
             }
         }
 
@@ -3701,7 +3976,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The public methods a class at the top of the file inherits from the class it extends, bound
      * before it, of PHP or of the file. None where PHP has not bound it.
      *
-     * @return ?list<string> lowercase
+     * @return ?array<string, array<string, bool>> by lowercase name, with their parameters
      */
     private function inheritedPublicMethods(Class_|Interface_ $declaration): ?array
     {
@@ -3721,7 +3996,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The public methods of a class, an interface or an enum of PHP itself, none for any other: one
      * of the user the process has loaded is no class PHP knows as it compiles the file alone.
      *
-     * @return ?list<string> lowercase
+     * @return ?array<string, array<string, bool>> by lowercase name, with their parameters (see reflectedParameters)
      */
     private function internalPublicMethods(string $class): ?array
     {
@@ -3738,7 +4013,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $methods = [];
 
         foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
-            $methods[] = strtolower($method->name);
+            $methods[strtolower($method->name)] = $this->reflectedParameters($method);
         }
 
         return $methods;
@@ -4543,7 +4818,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $probedLines = $this->probedLines;
         $this->conditionalOperands[$operand] = $operand;
         $line = $operand->getStartLine();
-        $ownLines = $this->distinctLinesPast($line, [...$this->calledFunctionEnds([$operand]), ...$this->linesTakenOut($line, [$operand])]);
+        $ownLines = $this->distinctLinesPast($line, [...$this->calledFunctionEnds([$operand], $line), ...$this->linesTakenOut($line, [$operand])]);
 
         $this->wrapExpression($operand, $isBranch, [...$extraLines, ...$ownLines]);
 
