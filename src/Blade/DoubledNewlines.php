@@ -40,9 +40,16 @@ final class DoubledNewlines
 
         foreach (PhpToken::tokenize($compiled) as $token) {
             $blanks = self::leadingBlanks($token);
-            $textLine = $token->line + substr_count(Pattern::replace('/\r\n?/', "\n", $blanks), "\n");
 
-            if ($blanks === '' || preg_match(self::ECHO_END, $templateLines[$lineMap[$textLine] - substr_count($blanks, "\n") - 1] ?? '') !== 1) {
+            if ($blanks === '') {
+                continue;
+            }
+
+            $textLine = $token->line + substr_count(Pattern::replace('/\r\n?/', "\n", $blanks), "\n");
+            // The template line the blanks start on, the end of the line of the construct before them.
+            $templateLine = $lineMap[$textLine] - substr_count($blanks, "\n");
+
+            if ($templateLine < 1 || preg_match(self::ECHO_END, $templateLines[$templateLine - 1]) !== 1) {
                 continue;
             }
 
