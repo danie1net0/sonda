@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sonda;
 
 use Closure;
+use Exception;
 
 /**
  * The `file://` stream wrapper while sonda runs: a file of the scope that code includes or
@@ -127,7 +128,7 @@ final class IncludeWrapper
             }
 
             // PHP resolves the include path before it reaches the wrapper: the path here is the file.
-            return fopen($path, $mode, false, $this->context);
+            return $this->quietly(fn (): mixed => fopen($path, $mode, false, $this->context));
         });
 
         if ($handle === false) {
@@ -270,7 +271,7 @@ final class IncludeWrapper
 
     public function dir_opendir(string $path): bool
     {
-        $directory = $this->native(fn (): mixed => opendir($path, $this->context));
+        $directory = $this->native(fn (): mixed => $this->quietly(fn (): mixed => opendir($path, $this->context)));
 
         if ($directory === false) {
             return false;
@@ -310,7 +311,7 @@ final class IncludeWrapper
         }
 
         // PHP has resolved the include path already.
-        return fopen($path, $mode, context: $this->context);
+        return $this->quietly(fn (): mixed => fopen($path, $mode, context: $this->context));
     }
 
     /** The file whose code an included path gets: the one given for that include, or the copy the closure maps. */
@@ -429,6 +430,35 @@ final class IncludeWrapper
             return $operation();
         } finally {
             $this->reinstate();
+        }
+    }
+
+    /**
+     * Opens a file or a directory without a warning of its own: where the open fails, PHP gives
+     * the one warning it gives without this wrapper, naming the function the code called, with
+     * the failed call of the wrapper in place of the reason of the system, which it gives no way
+     * to pass on. A warning here would come before that one, under another name, and a handler
+     * that throws it would throw it from inside the wrapper. A class of SPL that opens a path
+     * (new SplFileObject(), new DirectoryIterator()) has each warning thrown while it runs, without
+     * asking any handler: the exception thrown here is the failure, and PHP throws its own, which
+     * names the class, in its place.
+     *
+     * @template T
+     *
+     * @param Closure(): (T|false) $open
+     *
+     * @return T|false
+     */
+    private function quietly(Closure $open): mixed
+    {
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            return $open();
+        } catch (Exception) {
+            return false;
+        } finally {
+            restore_error_handler();
         }
     }
 }

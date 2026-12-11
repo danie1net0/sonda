@@ -59,8 +59,13 @@ As limitações achadas até agora; uma issue é bem-vinda para qualquer outra.
   permissão do arquivo e pelo usuário e grupos do processo, como faz com qualquer stream wrapper
   escrito em PHP, e não pelo sistema: onde uma ACL, ou o root, pode escrever o que os bits proíbem,
   a resposta difere da que se tem sem o Sonda. Abrir o arquivo continua com a resposta do sistema.
-  E o include de um arquivo que não existe dá os dois avisos do PHP, o primeiro com o `stream_open`
-  do wrapper no lugar do motivo do sistema. Um arquivo aberto ali mantém o buffer de leitura, que
+  E uma abertura que falha ali dá o aviso que o PHP dá sem o Sonda, um só e com o nome da mesma
+  função, mas com a chamada do wrapper que falhou no lugar do motivo do sistema:
+  `file_get_contents(/ausente): Failed to open stream: "Sonda\IncludeWrapper::stream_open" call
+  failed` onde o PHP diz `No such file or directory`, e `dir_opendir` para um diretório
+  (`opendir()`, `scandir()`). O `error_get_last()` e a exceção do `new SplFileObject()` ou do
+  `new DirectoryIterator()` trazem essa mensagem também. O include de um arquivo que não existe dá
+  os dois avisos do PHP, o primeiro com essa chamada no lugar do motivo. Um arquivo aberto ali mantém o buffer de leitura, que
   o PHP nunca tira de um stream wrapper escrito em PHP: o `stream_set_read_buffer($arquivo, 0)` dá
   -1, e o arquivo segue com buffer. O `--no-includes` deixa o wrapper fora dos testes, como um
   alvo cujos arquivos o autoloader carrega, mas o processo de um teste isolado o tem até o teste

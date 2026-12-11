@@ -58,9 +58,14 @@ The limits found so far; an issue is welcome for any other.
   `is_writable()`, `is_readable()` and `is_executable()` from the mode bits of the file and the
   user and groups of the process, as for any stream wrapper of PHP code, and not from the system:
   where an ACL, or root, may write what the bits forbid, the answer differs from the one without
-  Sonda. Opening the file still gets the system's answer. And an include of a file that is not
-  there gives the two warnings of PHP, the first one with the `stream_open` of the wrapper in place
-  of the reason of the system. A file opened there keeps its read buffer, which PHP never drops for
+  Sonda. Opening the file still gets the system's answer. And an open that fails there gives
+  the one warning PHP gives without Sonda, naming the same function, but with the failed call of
+  the wrapper in place of the reason of the system: `file_get_contents(/missing): Failed to open
+  stream: "Sonda\IncludeWrapper::stream_open" call failed` where PHP says `No such file or
+  directory`, and `dir_opendir` for a directory (`opendir()`, `scandir()`). `error_get_last()` and
+  the exception of `new SplFileObject()` or `new DirectoryIterator()` carry that message too. An
+  include of a file that is not there gives the two warnings of PHP, the first one with that call in
+  place of the reason. A file opened there keeps its read buffer, which PHP never drops for
   a stream wrapper of PHP code: `stream_set_read_buffer($file, 0)` gives -1, and the file stays
   buffered. `--no-includes` keeps the wrapper out of the tests, as does a target whose files the
   autoloader loads, though the process of an isolated test has it until its test begins. It hands
