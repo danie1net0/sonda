@@ -42,6 +42,7 @@ it('finds no such line where Blade writes the newline once', function (string $t
     'an echo of raw PHP' => ["<?php echo 1; ?>\n\n<p>x</p>\n"],
     'a template that starts with a newline' => ["\nx\n"],
     'a directive' => ["@if (\$a)\n\nx\n@endif\n"],
+    'a string of PHP code whose text past an interpolation starts with a newline' => ["@php \$x = \"{\$a}\ny\"; @endphp\n"],
 ]);
 
 it('tells none where the line map takes the text of the HTML before the start of the template', function (): void {
