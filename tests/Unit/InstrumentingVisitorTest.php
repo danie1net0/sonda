@@ -6298,6 +6298,25 @@ it('counts the later lines of the condition of an elseif, a do and a case where 
     'a case' => ["switch (\$x) {\n        case 0: \$a = 0;\n        case m(function (\$v) { return \$v; },\n            1):\n            \$a = 1;\n    }", 5, [6]],
 ]);
 
+it('counts the line where PHP calls the value of an expression past a closure on the first line of the statement, that of the `(` of the arguments', function (string $statement, array $lines): void {
+    // PCOV: `DO_FCALL` on line 5 for `$a = mk(function ($v) { return $v; },\n        $items)\n    ();`: the parser gives the call the line of the `(`
+    // it reads once it has the expression it calls, past the `SEND_VAR_EX` of `$items` and the `INIT_DYNAMIC_CALL` on line 3.
+    [, $probes] = instrumentCode("<?php\nfunction k(\$items, \$f) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->extraLines)->toBe($lines);
+})->with([
+    'the value of a call' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items)();", [4]],
+    'the `(` on a line of its own' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items)\n    ();", [5]],
+    'the `)` of the arguments on a later line' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items)(\n    );", [4]],
+    'the value of a variable' => ["\$a = \$f(function (\$v) { return \$v; },\n        \$items)();", [4]],
+    'the value in parentheses' => ["\$a = ((mk(function (\$v) { return \$v; },\n        \$items)))\n    ();", [5]],
+    'the value of a value called' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items)()\n    ();", [5, 4]],
+    'no closure on the first line' => ["\$a = mk(1,\n        \$items)();", []],
+    'a callable made of the value, where PHP stays on the line of the arguments of the value' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items)\n    (...);", []],
+    'a callable made of the value, on the line PHP is on once it has the value' => ["\$a = mk(function (\$v) { return \$v; },\n        \$items + 1)\n    (...);", [4]],
+    'a callable made of a method, on the line of its `...`' => ["\$a = [function (\$v) { return \$v; }, \$f->m(\n    ...)];", [4]],
+]);
+
 it('counts the lines of the parts a `?->` skips on a null value with the probe of the value that is not null, not with the statement', function (string $statement, array $statementLines, array $nonNullLines): void {
     // PCOV: `DECLARE_LAMBDA_FUNCTION` on line 4 for `$r = $o?->m(\n        function ($v) { return $v; },\n        $x);` only when `$o` is not null:
     // `JMP_NULL` jumps to the `ASSIGN`, on line 3; but the `RETURN` of `return $o?->m(...)` on line 4, where PHP stays after `SEND_VAR_EX`, either way.

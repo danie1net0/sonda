@@ -11,7 +11,7 @@ use ReflectionFunction;
 use ReflectionFunctionAbstract;
 use ReflectionMethod;
 use SplObjectStorage;
-use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
+use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt, VariadicPlaceholder};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
 use PhpParser\Node\Stmt\{Block, Break_, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Continue_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, Goto_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Label, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
@@ -2780,10 +2780,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * An argument whose value gives no code of its own (see compilesToCode), and what is in that
      * value, give none there but the send of the value, where PCOV counts it (see sendsCountedCode);
      * one PHP sends on the line of the list of the arguments gives none at all there (see
-     * isSentOnTheLineOfTheArguments), `$this` included, which it fetches on that line too.
+     * isSentOnTheLineOfTheArguments), `$this` included, which it fetches on that line too. Nor does
+     * the `...` of a callable made of the value of an expression (see callLines).
      */
     private function givesCountedCodeOnItsLine(Node $part): bool
     {
+        if ($part instanceof VariadicPlaceholder && $this->isDynamicCall($part->getAttribute('parent'))) {
+            return false;
+        }
+
         $argument = $this->argumentAround($part);
 
         if ($argument instanceof Arg && $this->isSentOnTheLineOfTheArguments($argument)) {
@@ -3279,14 +3284,64 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach ($parts as $part) {
-            $takenLine = $part instanceof CallLike ? $this->valueTakenLine($part) : null;
-
-            if ($takenLine !== null && ($startsTakenOut || in_array($takenLine, $takenLines, true))) {
-                $candidates = $this->withPartLine($candidates, $part, $takenLine, $line);
+            foreach ($this->callLines($part) as $callLine) {
+                if ($startsTakenOut || in_array($callLine, $takenLines, true)) {
+                    $candidates = $this->withPartLine($candidates, $part, $callLine, $line);
+                }
             }
         }
 
         return $this->distinctLinesPast($line, $candidates);
+    }
+
+    /**
+     * The lines where PHP compiles code PCOV counts for a part that is a call, past where it starts:
+     * where it takes the value of the call (see valueTakenLine), and where it calls the value of an
+     * expression (see dynamicCallLine), or makes a callable of it: on the line it is on once it has
+     * the value (see compiledEndLine), which `CALLABLE_CONVERT` takes, not that of the `...`.
+     *
+     * @return list<int>
+     */
+    private function callLines(Node $part): array
+    {
+        $lines = [];
+        $takenLine = $part instanceof CallLike ? $this->valueTakenLine($part) : null;
+
+        if ($takenLine !== null) {
+            $lines[] = $takenLine;
+        }
+
+        if ($this->isDynamicCall($part)) {
+            /** @var FuncCall $part */
+            /** @var Expr $name */
+            $name = $part->name;
+            $lines[] = $part->isFirstClassCallable() ? $this->compiledEndLine($name) : $this->dynamicCallLine($part);
+        }
+
+        return $lines;
+    }
+
+    /** Whether a node is a call of the value of an expression, a function PHP finds only as it runs. */
+    private function isDynamicCall(mixed $node): bool
+    {
+        return $node instanceof FuncCall && $node->name instanceof Expr;
+    }
+
+    /**
+     * The line where PHP calls the value of an expression: that of the `(` that opens the arguments,
+     * the token the parser reads once it has the expression, whose line it gives the call
+     * (`DO_FCALL` on the line of `()` for `strrev(function ($v) { return $v; },\n$items)()`), past
+     * the `)` of the parentheses around the expression, if any.
+     */
+    private function dynamicCallLine(FuncCall $call): int
+    {
+        $position = $this->nextSignificantToken($call->name->getEndTokenPos());
+
+        while ($this->tokens[$position]->text === ')') {
+            $position = $this->nextSignificantToken($position);
+        }
+
+        return $this->tokens[$position]->line;
     }
 
     /**
