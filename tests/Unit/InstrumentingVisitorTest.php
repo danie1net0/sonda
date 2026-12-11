@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Sonda\{Hits, Probe};
+use Sonda\{Hits, Instrumenter, Probe};
 
 /** Instrumented code with its probes on the file `t`, to run it: the expected sources keep `f`. */
 function withRunnableProbes(string $code): string
@@ -286,7 +286,7 @@ it('counts inline HTML that starts with a newline in a view as in a file: on the
 ]);
 
 it('counts inline HTML that starts with a newline Blade writes a second time after an echo tag past it, on the next line, as the template written in PHP does, and on the line it starts on elsewhere', function (string $code, array $doubledNewlines, array $lines): void {
-    [, $probes] = instrumentCode($code, mainScope: 'view', doubledNewlines: $doubledNewlines);
+    $probes = new Instrumenter()->instrumentCode($code, '/project/src/File.php', 'f', 'view', $doubledNewlines)->probes;
 
     expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
 })->with([

@@ -639,13 +639,11 @@ function commitAll(string $directory, string $message = 'base'): void
 /**
  * Instruments a piece of code as the file `f`, checking that every line stays where it was.
  *
- * @param array<int, int> $doubledNewlines in a view, the lines Blade starts with a newline of its own (see DoubledNewlines)
- *
  * @return array{0: string, 1: array<int, Probe>}
  */
-function instrumentCode(string $code, bool $strict = false, bool $fast = false, string $path = '/project/src/File.php', string $mainScope = '{main}', array $doubledNewlines = []): array
+function instrumentCode(string $code, bool $strict = false, bool $fast = false, string $path = '/project/src/File.php', string $mainScope = '{main}'): array
 {
-    $result = new Instrumenter($strict, $fast)->instrumentCode($code, $path, 'f', $mainScope, $doubledNewlines);
+    $result = new Instrumenter($strict, $fast)->instrumentCode($code, $path, 'f', $mainScope);
     $lineBreaks = static fn (string $text): int => (int) preg_match_all('/\r\n|\r|\n/', $text);
 
     expect($lineBreaks($result->code))->toBe($lineBreaks($code), "The instrumented code has lines the original has not:\n{$result->code}");
