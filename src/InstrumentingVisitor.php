@@ -8,6 +8,7 @@ use PhpParser\Node\{Arg, ArrayItem, Const_ as NodeConstant};
 use PhpParser\{Node, NodeFinder, NodeVisitorAbstract, Token};
 use ReflectionClass;
 use ReflectionFunction;
+use ReflectionFunctionAbstract;
 use ReflectionMethod;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt};
@@ -99,10 +100,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var array<string, mixed> the constants of that class declared so far, by name, with the value PHP folds them to: one it cannot fold is left out */
     private array $classConstants = [];
 
-    /** @var list<string> the methods of that class the traversal has entered so far, lowercase: PHP adds each to the class as it starts to compile it */
+    /** @var array<string, array<string, bool>> the methods of that class the traversal has entered so far, by lowercase name, with their parameters (see declaredParameters): PHP adds each to the class as it starts to compile it */
     private array $classMethods = [];
 
-    /** @var array<string, ?list<string>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
+    /** @var array<string, ?array<string, array<string, bool>>> the classes at the top of the file PHP has bound so far, by lowercase name, with their public methods then (see publicMethodsOf) */
     private array $boundClasses = [];
 
     /** @var array<string, Function_> the functions at the top of the file, by lowercase name: PHP knows each once it has compiled it */
@@ -128,7 +129,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, array<int, int>> the probed lines in force before each function-like node */
     private SplObjectStorage $enclosingFunctionProbedLines;
 
-    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>, methods: list<string>}> the class in force before each class node, and each named function */
+    /** @var SplObjectStorage<Node, array{class: ?ClassLike, constants: array<string, mixed>, methods: array<string, array<string, bool>>}> the class in force before each class node, and each named function */
     private SplObjectStorage $enclosingClasses;
 
     /** @var SplObjectStorage<Node, array{name: string, local: bool, node: ?Node, function: string, method: string}> the scope in force before each function-like node */
@@ -574,7 +575,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     private function enterMethod(ClassMethod $node): void
     {
-        $this->classMethods[] = $node->name->toLowerString();
+        $this->classMethods[$node->name->toLowerString()] = $this->declaredParameters($node->params);
         $this->enterFunction($node, $this->className() . '->' . $node->name->toString(), $node->stmts);
     }
 
@@ -2316,7 +2317,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * Whether PHP passes an argument by reference, to a function it knows while compiling the call (see
      * knownParameters): as its parameter takes it, by its name for a named argument, else by its
      * position, a position past the parameters as the variadic one takes it, by value where there is
-     * none. A static method PHP knows (see isResolvedStaticCall) takes it by value. Null where PHP
+     * none. Null where PHP
      * knows neither the function nor the parameter, a name none has but the variadic one, which
      * collects the arguments of the names it does not know, and past an argument unpacked, after
      * which PHP forgets the function (see followsUnpacking): it leaves those to the run.
@@ -2328,10 +2329,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         if ($this->followsUnpacking($argument)) {
             return null;
-        }
-
-        if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
-            return false;
         }
 
         $parameters = $this->knownParameters($call);
@@ -2375,17 +2372,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The parameters of the function a call calls, where PHP knows it while compiling the call, by a
      * name it resolves then: one of PHP (see isFunctionOfPhp), or one the file declares at its top
-     * before the call, which PHP has bound by then (see registerTopLevelDeclarations). Not from inside
-     * that function, a closure in it included: PHP binds it before it compiles its body, but knows it
-     * only once it has compiled it all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null
-     * for any other call.
+     * before the call, which PHP has bound by then (see registerTopLevelDeclarations), and a static
+     * method it knows then (see resolvedStaticMethod). Not from inside that function, a closure in it
+     * included: PHP binds it before it compiles its body, but knows it only once it has compiled it
+     * all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null for any other call.
      *
      * @return ?array<string, bool> whether each takes a reference, by name, in order, the variadic one by VARIADIC
      */
     private function knownParameters(CallLike $call): ?array
     {
+        if ($call instanceof StaticCall) {
+            return $this->resolvedStaticMethod($call);
+        }
+
         $name = $call instanceof FuncCall ? $call->name->getAttribute('resolvedName') : null;
-        $parameters = [];
 
         if (! $name instanceof Name) {
             return null;
@@ -2395,22 +2395,47 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         // The call comes after the end of the function: it never starts where the function ends, on its closing brace.
         if ($function instanceof Function_ && ($call->getStartFilePos() <=> $function->getEndFilePos()) === 1) {
-            foreach ($function->params as $parameter) {
-                /** @var Variable $variable a parameter names its variable */
-                $variable = $parameter->var;
-                /** @var string $parameterName by a name PHP knows while compiling */
-                $parameterName = $variable->name;
-                $parameters[$parameter->variadic ? self::VARIADIC : $parameterName] = $parameter->byRef;
-            }
-
-            return $parameters;
+            return $this->declaredParameters($function->params);
         }
 
         if (! $this->isFunctionOfPhp($name)) {
             return null;
         }
 
-        foreach (new ReflectionFunction($name->toString())->getParameters() as $parameter) {
+        return $this->reflectedParameters(new ReflectionFunction($name->toString()));
+    }
+
+    /**
+     * Whether each parameter a function or method of the file declares takes a reference.
+     *
+     * @param  array<Param>  $declared
+     * @return array<string, bool> by name, in order, the variadic one by VARIADIC
+     */
+    private function declaredParameters(array $declared): array
+    {
+        $parameters = [];
+
+        foreach ($declared as $parameter) {
+            /** @var Variable $variable a parameter names its variable */
+            $variable = $parameter->var;
+            /** @var string $parameterName by a name PHP knows while compiling */
+            $parameterName = $variable->name;
+            $parameters[$parameter->variadic ? self::VARIADIC : $parameterName] = $parameter->byRef;
+        }
+
+        return $parameters;
+    }
+
+    /**
+     * Whether each parameter of a function or method of PHP takes a reference.
+     *
+     * @return array<string, bool> by name, in order, the variadic one by VARIADIC
+     */
+    private function reflectedParameters(ReflectionFunctionAbstract $function): array
+    {
+        $parameters = [];
+
+        foreach ($function->getParameters() as $parameter) {
             $parameters[$parameter->isVariadic() ? self::VARIADIC : $parameter->name] = $parameter->isPassedByReference();
         }
 
@@ -3570,24 +3595,18 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $parameters = $this->namedParameters($call);
 
-        return array_any($call->getArgs(), static fn (Arg $argument, int $position): bool => $argument->unpack || ($parameters !== null && $argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
+        return array_any($call->getArgs(), static fn (Arg $argument, int $position): bool => $argument->unpack || ($argument->name instanceof Identifier && array_search($argument->name->toString(), $parameters, true) !== $position));
     }
 
     /**
      * The names of the parameters PHP takes the named arguments of a call by, in order: those of the
      * function it knows while compiling the call (see knownParameters), the variadic one aside, which
-     * no name reaches, and none for a call it does not know, which it leaves every name to. Null for
-     * a static method it knows (see isResolvedStaticCall), whose parameters the copy takes as the
-     * arguments come, as passesByReference does.
+     * no name reaches, and none for a call it does not know, which it leaves every name to.
      *
-     * @return ?list<string>
+     * @return list<string>
      */
-    private function namedParameters(CallLike $call): ?array
+    private function namedParameters(CallLike $call): array
     {
-        if ($call instanceof StaticCall && $this->isResolvedStaticCall($call)) {
-            return null;
-        }
-
         return array_keys($this->knownParameters($call) ?? []);
     }
 
@@ -3616,16 +3635,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function isResolvedStaticCall(StaticCall $call): bool
     {
+        return $this->resolvedStaticMethod($call) !== null;
+    }
+
+    /**
+     * The parameters of the static method a call calls, where PHP knows it while compiling the call
+     * (see isResolvedStaticCall), as knownParameters gives them; null for any other.
+     *
+     * @return ?array<string, bool>
+     */
+    private function resolvedStaticMethod(StaticCall $call): ?array
+    {
         $method = $call->name instanceof Identifier ? $call->name->toLowerString() : $this->compiledName($call->name);
 
         if (! $call->class instanceof Name || $method === null) {
-            return false;
+            return null;
         }
 
         $method = strtolower($method);
 
         if ($call->class->toLowerString() === 'self') {
-            return $this->isClassKnown() && in_array($method, $this->classMethods, true);
+            return $this->selfMethod($method);
         }
 
         /** @var Name $class NameResolver resolves every class, `static` and `parent` to themselves, which name no class */
@@ -3635,7 +3665,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             default => $this->internalPublicMethods($class->toString()),
         };
 
-        return in_array($method, $methods ?? [], true);
+        return $methods[$method] ?? null;
+    }
+
+    /**
+     * The parameters of a method `self::` calls, one declared above the call in the class PHP knows
+     * there (see isClassKnown), none where it does not know the class.
+     *
+     * @return ?array<string, bool>
+     */
+    private function selfMethod(string $method): ?array
+    {
+        if (! $this->isClassKnown()) {
+            return null;
+        }
+
+        return $this->classMethods[$method] ?? null;
     }
 
     /** Whether a class is the one PHP compiles the code in, by its name. */
@@ -3648,7 +3693,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The public methods of a class at the top of the file, with those it inherits, none where PHP
      * cannot bind it while compiling, its parent not bound before it.
      *
-     * @return ?list<string> lowercase
+     * @return ?array<string, array<string, bool>> by lowercase name, with their parameters (see declaredParameters)
      */
     private function publicMethodsOf(Class_|Interface_ $declaration): ?array
     {
@@ -3660,7 +3705,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($declaration->getMethods() as $method) {
             if ($method->isPublic()) {
-                $inherited[] = $method->name->toLowerString();
+                $inherited[$method->name->toLowerString()] = $this->declaredParameters($method->params);
             }
         }
 
@@ -3671,7 +3716,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The public methods a class at the top of the file inherits from the class it extends, bound
      * before it, of PHP or of the file. None where PHP has not bound it.
      *
-     * @return ?list<string> lowercase
+     * @return ?array<string, array<string, bool>> by lowercase name, with their parameters
      */
     private function inheritedPublicMethods(Class_|Interface_ $declaration): ?array
     {
@@ -3691,7 +3736,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The public methods of a class, an interface or an enum of PHP itself, none for any other: one
      * of the user the process has loaded is no class PHP knows as it compiles the file alone.
      *
-     * @return ?list<string> lowercase
+     * @return ?array<string, array<string, bool>> by lowercase name, with their parameters (see reflectedParameters)
      */
     private function internalPublicMethods(string $class): ?array
     {
@@ -3708,7 +3753,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $methods = [];
 
         foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
-            $methods[] = strtolower($method->name);
+            $methods[strtolower($method->name)] = $this->reflectedParameters($method);
         }
 
         return $methods;
