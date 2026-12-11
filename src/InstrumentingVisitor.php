@@ -252,6 +252,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->statementList($statements, false);
     }
 
+    /** @param array<Node> $nodes */
+    public function afterTraverse(array $nodes): null
+    {
+        $this->fileReturnProbe($nodes);
+
+        return null;
+    }
+
     public function enterNode(Node $node): ?int
     {
         $this->visitIndex++;
@@ -368,6 +376,39 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return null;
+    }
+
+    /**
+     * The file returns on its last line where that line holds more than blanks (see returnsOn): PHP
+     * runs the `RETURN 1` of the file there once it is past its last statement, and PCOV counts the
+     * line run, even where the code of the line runs on no path, as the body of a function only
+     * declared or an else not taken (`function f() { return 1; }` on the last line). A probe past
+     * the last statement, on no line break of its own, stands for it: before the comment the file
+     * may end with, and in the namespace with braces that ends it. Not in a view, whose code runs in
+     * a function, nor where inline HTML is the last code of the file, whose line already counts there
+     * (see htmlLine), nor in a file with `__halt_compiler`, which returns before the end, or without code.
+     *
+     * @param array<Node> $statements
+     */
+    private function fileReturnProbe(array $statements): void
+    {
+        $line = $this->fileReturnLine();
+        $code = array_filter($statements, static fn (Node $statement): bool => ! $statement instanceof Nop);
+
+        if ($this->view || $this->haltOffset !== null || $line === null || $code === []) {
+            return;
+        }
+
+        $last = $this->tokens[$this->previousSignificantPosition(array_key_last($this->tokens))];
+
+        if ($last->is(T_INLINE_HTML)) {
+            return;
+        }
+
+        $position = end($code) instanceof Namespace_ && end($code)->getAttribute('kind') === Namespace_::KIND_BRACED ? $last->pos : $last->pos + strlen($last->text);
+        $id = $this->probe(new Probe($line, false, $this->currentFunction(), 0, 0));
+
+        $this->edits[] = Edit::opening($position, ';' . $this->probeCode($id) . ';');
     }
 
     /**
@@ -4132,7 +4173,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $function->getEndLine() === $line;
         }
 
-        return preg_match_all('/\r\n|\r|\n/', $this->code) + 1 === $line && preg_match('/\S[^\r\n]*+\z/', $this->code) === 1;
+        return $this->fileReturnLine() === $line;
+    }
+
+    /** The last line of the file, where it holds more than blanks: PHP returns from the file there (see returnsOn); null otherwise. */
+    private function fileReturnLine(): ?int
+    {
+        if (preg_match('/\S[^\r\n]*+\z/', $this->code) !== 1) {
+            return null;
+        }
+
+        return preg_match_all('/\r\n|\r|\n/', $this->code) + 1;
     }
 
     /**
