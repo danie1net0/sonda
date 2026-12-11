@@ -218,6 +218,23 @@ it('leaves out a view that does not compile, saying so', function (): void {
         ->and(streamContents($errors))->toBe("Sonda: the view {$viewsDirectory}/nested/item.blade.php did not compile and is not measured: boom\n");
 });
 
+it('compiles each view on a copy of the Blade compiler of the application, whose state a view it compiles does not change', function (): void {
+    ['views' => $viewsDirectory, 'settings' => $settings, 'compiled' => $compiled] = viewsProject();
+    // A draft with a stray @empty lowers the counter of @forelse of the compiler that compiles it.
+    file_put_contents($viewsDirectory . '/a-draft.blade.php', "<p>Nothing here: @empty</p>\n");
+    file_put_contents($viewsDirectory . '/b-list.blade.php', "<ul>\n@forelse (\$items as \$item)\n<li>{{ \$item }}</li>\n@empty\n<li>none</li>\n@endforelse\n</ul>\n");
+    $errors = memoryStream();
+    $views = new Views($settings->scope(), $settings->viewDirectories, new InstrumentationCache($settings->cacheDirectory), $compiled, new Instrumenter(), $errors);
+    $container = laravelLike($compiled);
+    $compiler = $container->make('blade.compiler');
+
+    $views->prepare($container);
+
+    expect(array_column($views->files(), 0))->toContain($viewsDirectory . '/b-list.blade.php')
+        ->and(streamContents($errors))->toBe("Sonda: the view {$viewsDirectory}/a-draft.blade.php did not compile and is not measured: Syntax error, unexpected T_ENDFOREACH on line 1\n")
+        ->and($compiler->compileString("@forelse (\$items as \$item)\n@empty\n@endforelse\n"))->toContain('$__empty_1 = true;');
+});
+
 it('does nothing with a container that has no Blade compiler, and tries again later', function (): void {
     ['settings' => $settings, 'compiled' => $compiled] = viewsProject();
     $views = Views::configure($settings, new Instrumenter());

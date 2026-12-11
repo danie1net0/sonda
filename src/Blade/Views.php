@@ -130,10 +130,15 @@ final class Views
         return $this->files;
     }
 
+    /**
+     * Each compile of the view runs on a copy of the application's compiler: compiling changes its
+     * state, as the counter of `@forelse` that a stray `@empty` lowers, which the next views it
+     * compiles, Sonda's or the application's, would otherwise inherit.
+     */
     private function prepareView(BladeCompiler $compiler, string $view): void
     {
         $fileId = substr(sha1($view), 0, 12);
-        $compile = static fn (string $template): string => $compiler->compileString($template);
+        $compile = static fn (string $template): string => (clone $compiler)->compileString($template);
         $compiledPath = $compiler->getCompiledPath($view);
 
         try {
