@@ -8,7 +8,8 @@ declare(strict_types=1);
 // --ignore-min-score-on-zero-mutations would let them pass unmutated. "refuse" names the PHPUnit
 // that measures each of them and fails; "skip" leaves them to the mutation jobs of the CI that
 // install the other versions. "everything" names the files of src/ that a mutation of the whole of
-// it leaves out here. scripts/check-mutations.sh runs it.
+// it leaves out here, and lists the files of src/ it mutates, for the shards of MUTATION_SHARD.
+// scripts/check-mutations.sh runs it.
 //
 // php tools/mutation-scope.php refuse|skip [file...]
 // php tools/mutation-scope.php everything
@@ -41,6 +42,32 @@ function noteOf(string $mode, string $file, int $installed, array $leftOut): str
     return "PHPUnit {$installed} does not measure {$file}, and would give it no mutant: mutate it with {$versions} installed, as the mutation job of the CI for that version does.\n";
 }
 
+/**
+ * The files of src/ that the installed PHPUnit measures, in order.
+ *
+ * @param list<string> $leftOutHere the files the installed PHPUnit leaves out
+ *
+ * @return list<string>
+ */
+function measuredFiles(array $leftOutHere): array
+{
+    $root = dirname(__DIR__);
+    $files = [];
+
+    /** @var SplFileInfo $entry */
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$root}/src", FilesystemIterator::SKIP_DOTS)) as $entry) {
+        $file = substr($entry->getPathname(), strlen($root) + 1);
+
+        if (str_ends_with($file, '.php') && ! in_array($file, $leftOutHere, true)) {
+            $files[] = $file;
+        }
+    }
+
+    sort($files);
+
+    return $files;
+}
+
 /** @var array<int, list<string>> $leftOut */
 $leftOut = require __DIR__ . '/files-left-out-by-phpunit-version.php';
 $installed = Version::majorVersionNumber();
@@ -51,6 +78,10 @@ $mode = $strings[1] ?? '';
 if ($mode === 'everything') {
     foreach ($leftOut[$installed] as $file) {
         fwrite(STDERR, "Not mutated here, as PHPUnit {$installed} does not measure it (mutate it with " . versionsMeasuring($file, $leftOut) . " installed): {$file}\n");
+    }
+
+    foreach (measuredFiles($leftOut[$installed]) as $file) {
+        echo $file, "\n";
     }
 
     exit(0);

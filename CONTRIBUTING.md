@@ -39,7 +39,8 @@ the whole of `src/`. `MUTATION_BASE` picks another base; `MUTATION_SCOPE=all` mu
 not install (`tools/files-left-out-by-phpunit-version.php`) are outside its `<source>` and get no
 mutant: the gate refuses a changed one and names the PHPUnit that measures it. Install that version
 to mutate it, as the CI does, with one mutation job per PHPUnit version that leaves the other
-versions' classes to their own jobs (`MUTATION_OTHER_VERSIONS=skip`):
+versions' classes to their own jobs (`MUTATION_OTHER_VERSIONS=skip`), split into four shards of the
+files (`MUTATION_SHARD=1/4` to `4/4`, `tools/mutation-shard.php`):
 
 ```bash
 composer require --no-update "phpunit/phpunit:^11.5" && composer update -W

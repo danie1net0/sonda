@@ -200,14 +200,16 @@ jobs:
   # version measures, and leaves the others to the jobs of their versions (MUTATION_OTHER_VERSIONS=skip).
   mutation:
     runs-on: ubuntu-latest
-    # The whole of src/ (no base, or a change to the helpers of tests/) is about 3900 mutants: 16 minutes on 8 cores
-    # in Docker, so some 35 to 45 on the 4 vCPUs of a runner. 90 leaves room for src/ to grow and for a slow runner.
+    # The whole of src/ (no base, or a change to the helpers of tests/) is about 8000 mutants for each version: an hour
+    # on 8 cores in Docker, so some two on the 4 vCPUs of a runner. Four shards of the files (MUTATION_SHARD) take
+    # some 30 minutes each; 90 leaves room for src/ to grow and for a slow runner.
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         phpunit: [ '^11.5', '^12.0', '^13.0' ]
-    name: Mutation testing of changed code - PHPUnit ${{ matrix.phpunit }}
+        shard: [ 1, 2, 3, 4 ]
+    name: Mutation testing of changed code - PHPUnit ${{ matrix.phpunit }} - shard ${{ matrix.shard }}/4
     steps:
       - uses: actions/checkout@v7
         with:
@@ -246,4 +248,5 @@ jobs:
         env:
           MUTATION_BASE: ${{ steps.base.outputs.sha }}
           MUTATION_OTHER_VERSIONS: skip
+          MUTATION_SHARD: ${{ matrix.shard }}/4
         run: scripts/check-mutations.sh

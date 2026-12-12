@@ -6,7 +6,8 @@
 # fixtures), may weaken any test, and mutates the whole of src/. The installed PHPUnit measures no compatibility file
 # of the php-code-coverage versions it does not install: the gate refuses such a file, naming the PHPUnit to mutate
 # it on, or leaves it to the mutation job of that version with MUTATION_OTHER_VERSIONS=skip, as the CI runs it.
-# composer check and the mutation jobs of the CI run it.
+# MUTATION_SHARD=<shard>/<shards> mutates only that shard of the files (tools/mutation-shard.php), so that the CI can
+# split a mutation over parallel jobs. composer check and the mutation jobs of the CI run it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -165,6 +166,50 @@ mutate() {
         --ignore-min-score-on-zero-mutations "$@"
 }
 
+# The files of the list, or with MUTATION_SHARD only those of its shard.
+mutate_files() {
+    local paths=()
+    local path
+    local files="$1"
+
+    while IFS= read -r path; do
+        paths+=("$path")
+    done <<<"$1"
+
+    if [ -n "${MUTATION_SHARD:-}" ]; then
+        files=$(php tools/mutation-shard.php "$MUTATION_SHARD" "${paths[@]}")
+        echo "Shard $MUTATION_SHARD of the files."
+    fi
+
+    if [ -z "$files" ]; then
+        echo "Nothing to mutate in this shard."
+
+        exit 0
+    fi
+
+    echo "Mutating:"
+    echo "$files"
+
+    mutate --path="$(paste -sd, - <<<"$files")"
+}
+
+# The whole of src/: in one run, or with MUTATION_SHARD the files of its shard.
+mutate_everything() {
+    local files
+
+    files=$(php tools/mutation-scope.php everything)
+
+    if [ -z "${MUTATION_SHARD:-}" ]; then
+        mutate --everything
+
+        exit
+    fi
+
+    mutate_files "$files"
+
+    exit
+}
+
 require_coverage_driver
 refuse_cached_compilation
 
@@ -172,10 +217,7 @@ since=$(since_commit)
 
 if [ -z "$since" ]; then
     echo "No base, or MUTATION_SCOPE=all: mutating the whole of src/."
-    php tools/mutation-scope.php everything
-    mutate --everything
-
-    exit
+    mutate_everything
 fi
 
 changed=$(changed_paths "$since")
@@ -183,10 +225,7 @@ reason=$(reason_for_everything "$changed")
 
 if [ -n "$reason" ]; then
     echo "Mutating the whole of src/: $reason."
-    php tools/mutation-scope.php everything
-    mutate --everything
-
-    exit
+    mutate_everything
 fi
 
 files=$(files_to_mutate "$changed" | sort -u | sed '/^$/d')
@@ -205,7 +244,4 @@ if [ -z "$files" ]; then
     exit 0
 fi
 
-echo "Mutating:"
-echo "$files"
-
-mutate --path="$(paste -sd, - <<<"$files")"
+mutate_files "$files"

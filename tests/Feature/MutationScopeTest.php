@@ -99,7 +99,26 @@ it('names the files that a mutation of the whole of src/ leaves out here, each w
         $expected .= "Not mutated here, as PHPUnit {$version} does not measure it (mutate it with PHPUnit {$versions} installed): {$file}\n";
     }
 
-    expect(mutationScope(['everything']))->toBe([0, '', $expected]);
+    [$status, , $error] = mutationScope(['everything']);
+
+    expect($status)->toBe(0)
+        ->and($error)->toBe($expected);
+});
+
+it('lists, for the shards of a mutation of the whole of src/, every file of src/ the installed PHPUnit measures', function (): void {
+    [$here] = leftOutHere();
+    $root = dirname(__DIR__, 2);
+    $listed = [];
+    exec('git -C ' . escapeshellarg($root) . ' ls-files --cached --others --exclude-standard -- src', $listed);
+    $expected = array_values(array_filter($listed, static fn (string $file): bool => str_ends_with($file, '.php') && ! in_array($file, $here, true)));
+    sort($expected);
+
+    [$status, $output] = mutationScope(['everything']);
+
+    expect($status)->toBe(0)
+        ->and($output)->toBe(implode('', array_map(static fn (string $file): string => "{$file}\n", $expected)))
+        ->toContain("src/Edit.php\n")
+        ->not->toContain($here[0]);
 });
 
 it('fails on a mode it does not know', function (): void {
