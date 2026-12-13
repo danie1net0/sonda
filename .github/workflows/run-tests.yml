@@ -200,10 +200,10 @@ jobs:
   # version measures, and leaves the others to the jobs of their versions (MUTATION_OTHER_VERSIONS=skip).
   mutation:
     runs-on: ubuntu-latest
-    # The whole of src/ (no base, or a change to the helpers of tests/) is about 8000 mutants for each version: an hour
-    # on 8 cores in Docker, so some two on the 4 vCPUs of a runner. Four shards of the files (MUTATION_SHARD) take
-    # some 30 minutes each; 90 leaves room for src/ to grow and for a slow runner.
-    timeout-minutes: 90
+    # The whole of src/ (no base, or a change to the helpers of tests/) is about 8000 mutants for each version, in four
+    # shards of the files (MUTATION_SHARD). On 4 cores in Docker the first, InstrumentingVisitor.php alone, takes 37
+    # minutes, and each of the others about 10; 120 leaves room for src/ to grow and for a slower runner.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
