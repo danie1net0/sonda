@@ -161,8 +161,9 @@ measured_here() {
 mutate() {
     # No --processes: the plugin passes it on to each mutant without --parallel, PHPUnit refuses it and every mutant
     # counts as killed (a false 100%). The process that runs the mutants keeps the output of each of them: over the
-    # whole of src/ it outgrows the usual memory_limit of 128M.
-    php -d memory_limit=-1 vendor/bin/pest --mutate --parallel --no-cache --covered-only --min=100 \
+    # whole of src/ it outgrows the usual memory_limit of 128M. The plugin runs each mutant with the script that runs
+    # the plugin, and tools/mutation-pest.php repairs the filters that would leave a mutant without tests.
+    php -d memory_limit=-1 tools/mutation-pest.php --mutate --parallel --no-cache --covered-only --min=100 \
         --ignore-min-score-on-zero-mutations "$@"
 }
 

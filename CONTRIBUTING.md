@@ -40,7 +40,10 @@ not install (`tools/files-left-out-by-phpunit-version.php`) are outside its `<so
 mutant: the gate refuses a changed one and names the PHPUnit that measures it. Install that version
 to mutate it, as the CI does, with one mutation job per PHPUnit version that leaves the other
 versions' classes to their own jobs (`MUTATION_OTHER_VERSIONS=skip`), split into four shards of the
-files (`MUTATION_SHARD=1/4` to `4/4`, `tools/mutation-shard.php`):
+files (`MUTATION_SHARD=1/4` to `4/4`, `tools/mutation-shard.php`). The gate runs Pest through
+`tools/mutation-pest.php`: the plugin filters the tests of a mutant by name, and for a line that some
+250 tests cover, PCRE refuses the filter, no test runs and the mutant counts as killed. To mutate
+one version's classes:
 
 ```bash
 composer require --no-update "phpunit/phpunit:^11.5" && composer update -W
@@ -52,7 +55,7 @@ git checkout composer.json && composer update -W && php tools/phpunit-for-instal
 For one class while you work on it:
 
 ```bash
-XDEBUG_MODE=off vendor/bin/pest tests/Unit/ProbeTest.php --mutate --parallel --class='Sonda\Probe'
+XDEBUG_MODE=off tools/mutation-pest.php tests/Unit/ProbeTest.php --mutate --parallel --class='Sonda\Probe'
 ```
 
 ## What a change needs

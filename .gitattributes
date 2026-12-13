@@ -20,6 +20,7 @@
 /tools/self-coverage.php export-ignore
 /tools/mutation-scope.php export-ignore
 /tools/mutation-shard.php export-ignore
+/tools/mutation-pest.php export-ignore
 /tools/files-left-out-by-phpunit-version.php export-ignore
 /scripts            export-ignore
 /website            export-ignore
