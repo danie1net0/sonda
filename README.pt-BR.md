@@ -47,7 +47,7 @@ a [referência da CLI](https://danie1net0.github.io/sonda/pt-BR/docs/usage/cli-r
 
 ## Contribuir
 
-Veja o [CONTRIBUTING.md](CONTRIBUTING.md). Bug vai para as
+Veja o [guia de contribuição](CONTRIBUTING.pt-BR.md). Bug vai para as
 [issues](https://github.com/danie1net0/sonda/issues) com a saída de `sonda --version`.
 
 ## Licença

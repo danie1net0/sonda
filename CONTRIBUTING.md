@@ -1,5 +1,7 @@
 # Contributing
 
+[Português](CONTRIBUTING.pt-BR.md)
+
 ## Running the checks
 
 ```bash
@@ -60,7 +62,8 @@ XDEBUG_MODE=off tools/mutation-pest.php tests/Unit/ProbeTest.php --mutate --para
 
 ## What a change needs
 
-- Tests for the change, in the test file of the class (one test file per class, mirroring `src/`).
+- Tests for the change, in the test file of the class (one test file per class, mirroring `src/`),
+  with their descriptions in English.
 - 100% of lines and 100% of branches on the code you added or changed, measured with the command
   above. Code that looks unreachable is removed, not excluded from coverage.
 - No surviving mutant in what you changed (`composer test:mutation`). An equivalent mutant is
@@ -82,6 +85,8 @@ XDEBUG_MODE=off tools/mutation-pest.php tests/Unit/ProbeTest.php --mutate --para
 - Commit messages in the [Conventional Commits](https://www.conventionalcommits.org/) format
   (`fix:`, `feat:`, `perf:`, `docs:`...). semantic-release decides the next version from them: a
   `fix` is a patch, a `feat` is a minor, a `BREAKING CHANGE` footer is a major.
+- The documentation of the project is in English and in Portuguese (the READMEs, this guide and
+  `website/`): update both versions in the same change.
 
 ## Reporting a bug
 
