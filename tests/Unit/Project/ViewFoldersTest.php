@@ -23,6 +23,19 @@ it('finds resources/views of the project and of the packages and modules kept in
     ]);
 });
 
+// A file system lists a directory in an order of its own, which for ten modules is hardly the sorted one.
+it('sorts the folders whatever the order the file system lists them in', function (): void {
+    $root = TemporaryDirectory::create();
+    $modules = ['Fig', 'Cherry', 'Jackfruit', 'Apple', 'Grape', 'Date', 'Iceberg', 'Banana', 'Honeydew', 'Elderberry'];
+
+    foreach ($modules as $module) {
+        mkdir($root . '/Modules/' . $module . '/resources/views', 0777, true);
+    }
+
+    expect(array_map(static fn (string $path): string => basename(dirname($path, 2)), ViewFolders::in($root)))
+        ->toBe(['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry', 'Fig', 'Grape', 'Honeydew', 'Iceberg', 'Jackfruit']);
+});
+
 it('gives the real paths of the folders when the project is reached through a link', function (): void {
     $root = TemporaryDirectory::create();
     mkdir($root . '/project/resources/views', 0777, true);

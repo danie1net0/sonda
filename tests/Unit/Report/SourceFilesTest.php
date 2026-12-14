@@ -30,6 +30,19 @@ it('finds the PHP files under a directory, sorted', function (): void {
     ]);
 });
 
+// A file system lists a directory in an order of its own, which for ten files is hardly the sorted one.
+it('sorts the files whatever the order the file system lists them in', function (): void {
+    $directory = TemporaryDirectory::create();
+    $names = ['Fig', 'Cherry', 'Jackfruit', 'Apple', 'Grape', 'Date', 'Iceberg', 'Banana', 'Honeydew', 'Elderberry'];
+
+    foreach ($names as $name) {
+        file_put_contents($directory . '/' . $name . '.php', '<?php');
+    }
+
+    expect(array_map(static fn (string $path): string => basename($path, '.php'), SourceFiles::find($directory)))
+        ->toBe(['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry', 'Fig', 'Grape', 'Honeydew', 'Iceberg', 'Jackfruit']);
+});
+
 it('leaves out the excluded directories', function (): void {
     $directory = sourceTree();
 
