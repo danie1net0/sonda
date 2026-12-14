@@ -13,7 +13,7 @@ hora. Os números foram validados contra o path coverage do Xdebug nessa suíte 
 
 ## Instalação
 
-PHP 8.4+, PHPUnit 12 ou Pest 4.
+PHP 8.4+, PHPUnit 11.5 a 13 ou Pest 3 a 5.
 
 ```bash
 composer require --dev ddr/sonda
