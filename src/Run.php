@@ -42,9 +42,9 @@ final readonly class Run
 
         try {
             $run = unserialize($serialized, ['allowed_classes' => [self::class, TestRecords::class]]);
-        } catch (TypeError) {
+        } catch (TypeError $typeError) {
             // Saved by a version of sonda that kept the test records in another shape.
-            throw new RuntimeException("The file {$path} holds a run of another version of sonda; run the tests again.");
+            throw new RuntimeException("The file {$path} holds a run of another version of sonda; run the tests again.", previous: $typeError);
         }
 
         if (! $run instanceof self) {

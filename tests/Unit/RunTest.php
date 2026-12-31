@@ -159,7 +159,7 @@ it('fails to load a file that is not a run', function (): void {
 
 it('fails to load a run that another version of sonda saved, with its test records in another shape', function (): void {
     $path = TemporaryDirectory::create() . '/run.ser';
-    file_put_contents($path, 'O:9:"Sonda\\Run":5:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}s:5:"tests";a:0:{}s:8:"problems";a:0:{}}');
+    file_put_contents($path, 'O:9:"' . Run::class . '":5:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}s:5:"tests";a:0:{}s:8:"problems";a:0:{}}');
 
     expect(fn (): Run => Run::load($path))
         ->toThrow(RuntimeException::class, "The file {$path} holds a run of another version of sonda; run the tests again.");
@@ -167,10 +167,20 @@ it('fails to load a run that another version of sonda saved, with its test recor
 
 it('fails to load a run that an earlier version of sonda saved, whose test records did not say whether they count', function (): void {
     $path = TemporaryDirectory::create() . '/run.ser';
-    file_put_contents($path, 'O:9:"Sonda\\Run":5:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}s:5:"tests";O:17:"Sonda\\TestRecords":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}s:8:"problems";a:0:{}}');
+    file_put_contents($path, 'O:9:"' . Run::class . '":5:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}s:5:"tests";O:17:"' . TestRecords::class . '":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}s:8:"problems";a:0:{}}');
 
     expect(fn (): Run => Run::load($path))
         ->toThrow(RuntimeException::class, "The file {$path} holds a run of another version of sonda; run the tests again.");
+});
+
+it('keeps the error of the records of another version of sonda behind its own', function (): void {
+    $path = TemporaryDirectory::create() . '/run.ser';
+    file_put_contents($path, 'O:9:"' . Run::class . '":1:{s:5:"tests";O:17:"' . TestRecords::class . '":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}}');
+
+    expect(fn (): Run => Run::load($path))->toThrow(static function (RuntimeException $exception): void {
+        expect($exception->getPrevious())->toBeInstanceOf(TypeError::class)
+            ->and($exception->getPrevious()?->getMessage())->toBe('These test records do not say whether each counts for the coverage.');
+    });
 });
 
 it('fails to load a run that sonda 1.0 to 1.10 saved, before runs kept their test records', function (string $serialized): void {
@@ -180,8 +190,8 @@ it('fails to load a run that sonda 1.0 to 1.10 saved, before runs kept their tes
     expect(fn (): Run => Run::load($path))
         ->toThrow(RuntimeException::class, "The file {$path} holds a run of another version of sonda; run the tests again.");
 })->with([
-    'without test records nor problems' => ['O:9:"Sonda\\Run":3:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}}'],
-    'with problems, without test records' => ['O:9:"Sonda\\Run":4:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}s:8:"problems";a:0:{}}'],
+    'without test records nor problems' => ['O:9:"' . Run::class . '":3:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}}'],
+    'with problems, without test records' => ['O:9:"' . Run::class . '":4:{s:14:"cacheDirectory";s:6:"/cache";s:5:"files";a:0:{}s:4:"hits";a:0:{}s:8:"problems";a:0:{}}'],
 ]);
 
 it('fails to load a missing file', function (): void {

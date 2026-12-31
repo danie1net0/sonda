@@ -50,7 +50,7 @@ function controlFlowViolations(Node $node, int $depth = 0): array
     $depth += (int) ($node instanceof If_);
 
     foreach ($node->getSubNodeNames() as $name) {
-        $children = is_array($node->$name) ? $node->$name : [$node->$name];
+        $children = is_array($node->{$name}) ? $node->{$name} : [$node->{$name}];
 
         foreach ($children as $child) {
             if (! $child instanceof Node) {

@@ -541,7 +541,7 @@ it('leaves to the run a constant of a class of the user loaded already, and auto
     }
 
     expect(class_exists(Modifiers::class))->toBeTrue()
-        ->and(comparedConditions('-1, Modifiers::PUBLIC, -2', true, 'use PhpParser\\Modifiers;'))->toBe([1 => 'Modifiers::PUBLIC', 2 => '-2'])
+        ->and(comparedConditions('-1, Modifiers::PUBLIC, -2', true, 'use ' . Modifiers::class . ';'))->toBe([1 => 'Modifiers::PUBLIC', 2 => '-2'])
         ->and($unknown)->toBe([1 => '\\Nowhere\\Rates::LOW', 2 => '-2'])
         ->and($requested)->toBe([]);
 });

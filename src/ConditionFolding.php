@@ -584,8 +584,8 @@ final readonly class ConditionFolding
             $this->checkElements($expression);
 
             return $this->evaluated($expression);
-        } catch (ArithmeticError|TypeError) {
-            throw new ConstExprEvaluationException();
+        } catch (ArithmeticError|TypeError $error) {
+            throw new ConstExprEvaluationException($error->getMessage(), previous: $error);
         } finally {
             restore_error_handler();
         }
@@ -709,7 +709,7 @@ final readonly class ConditionFolding
         $operands = [];
 
         foreach ($node->getSubNodeNames() as $name) {
-            foreach (is_array($node->$name) ? $node->$name : [$node->$name] as $child) {
+            foreach (is_array($node->{$name}) ? $node->{$name} : [$node->{$name}] as $child) {
                 if ($child instanceof Node) {
                     $operands[] = $child;
                 }

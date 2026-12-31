@@ -28,7 +28,7 @@ function openingTheWindowOnAFreshFacade(bool $sealed): array
             $fresh->seal();
         }
 
-        $opened = CollectionWindow::open(false, static function (): void {
+        $opened = CollectionWindow::open(false, static function (): never {
             throw new LogicException('Only the child of an isolated test begins a test of its own.');
         });
     } finally {

@@ -1027,7 +1027,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach ($node->getSubNodeNames() as $name) {
-            $child = $node->$name;
+            $child = $node->{$name};
 
             foreach (is_array($child) ? $child : [$child] as $item) {
                 if ($item instanceof Node) {
@@ -1229,8 +1229,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach ($expression->getSubNodeNames() as $name) {
-            if ($expression->$name instanceof Expr) {
-                $operands[] = $expression->$name;
+            if ($expression->{$name} instanceof Expr) {
+                $operands[] = $expression->{$name};
             }
         }
 
@@ -2380,7 +2380,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach ($node->getSubNodeNames() as $name) {
-            $child = $node->$name;
+            $child = $node->{$name};
 
             foreach (is_array($child) ? $child : [$child] as $item) {
                 if ($item instanceof Node && $item->getEndTokenPos() === $node->getEndTokenPos()) {
@@ -5658,7 +5658,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         foreach ($node->getSubNodeNames() as $name) {
-            $child = $node->$name;
+            $child = $node->{$name};
 
             foreach (is_array($child) ? $child : [$child] as $item) {
                 if ($item instanceof Node) {

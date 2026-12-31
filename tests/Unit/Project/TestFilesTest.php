@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\TestCase;
 use SebastianBergmann\FileIterator\Facade;
 use Sonda\Project\TestFiles;
 
@@ -101,7 +102,7 @@ it('tells whether a test file declares tests the runner can run under it', funct
 
     expect(TestFiles::declaresTests($path))->toBe($declaresTests);
 })->with([
-    'a class' => ['<?php namespace Tests; use PHPUnit\Framework\TestCase; final class OrderTest extends TestCase {}', true],
+    'a class' => ['<?php namespace Tests; use ' . TestCase::class . '; final class OrderTest extends TestCase {}', true],
     'a class beside an abstract one' => ['<?php abstract class BaseTest {} class OrderTest extends BaseTest {}', true],
     'a class declared in a condition' => ['<?php if (! class_exists(OrderTest::class)) { class OrderTest {} }', true],
     'no class, as a Pest file' => ["<?php it('totals', function () { expect(1)->toBe(1); });", true],
@@ -140,6 +141,6 @@ it('tells whether a test file declares tests the runner can run under it', funct
     'a test in the else of a helper declared unless it exists' => ["<?php if (! function_exists('shout')) { function shout(): void {} } else { it('totals', function () { expect(1)->toBe(1); }); }", true],
     'a test in the elseif of a helper declared unless it exists' => ["<?php if (! function_exists('shout')) { function shout(): void {} } elseif (PHP_VERSION_ID >= 80500) { it('totals', function () { expect(1)->toBe(1); }); }", true],
     'a recoverable error beside an abstract class' => ['<?php abstract class OrderTest { public function total() { return 1 } }', true],
-    'an abstract class in a namespace with only declarations around it' => ['<?php declare(strict_types=1); namespace Tests; use PHPUnit\Framework\TestCase; const LIMIT = 3; function helper(): void {} abstract class OrderTest extends TestCase {}', false],
+    'an abstract class in a namespace with only declarations around it' => ['<?php declare(strict_types=1); namespace Tests; use ' . TestCase::class . '; const LIMIT = 3; function helper(): void {} abstract class OrderTest extends TestCase {}', false],
     'an abstract class after a require' => ["<?php require_once __DIR__ . '/bootstrap.php'; abstract class OrderTest {}", false],
 ]);
