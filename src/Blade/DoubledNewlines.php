@@ -48,7 +48,7 @@ final class DoubledNewlines
         foreach (PhpToken::tokenize($compiled) as $token) {
             $blanks = self::leadingBlanks($token);
 
-            if ($blanks === '') {
+            if ($blanks === null) {
                 continue;
             }
 
@@ -96,11 +96,11 @@ final class DoubledNewlines
         return $lines;
     }
 
-    /** The newlines and blanks inline HTML starts with before its text, if it starts with a newline and holds text; none otherwise. */
-    private static function leadingBlanks(PhpToken $token): string
+    /** The newlines and blanks inline HTML starts with before its text, if it starts with a newline and holds text; null otherwise. */
+    private static function leadingBlanks(PhpToken $token): ?string
     {
         if (! $token->is(T_INLINE_HTML) || preg_match('/^\r?\n\s*+(?=\S)/', $token->text, $blanks) !== 1) {
-            return '';
+            return null;
         }
 
         return $blanks[0];
