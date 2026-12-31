@@ -265,6 +265,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->statementList($statements, false);
     }
 
+    /** @param array<Node> $nodes */
+    public function afterTraverse(array $nodes): null
+    {
+        $this->fileReturnProbe();
+
+        return null;
+    }
+
     public function enterNode(Node $node): ?int
     {
         $this->visitIndex++;
@@ -381,6 +389,35 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return null;
+    }
+
+    /**
+     * The file returns on its last line where that line holds more than blanks (see fileReturnLine):
+     * PHP runs the `RETURN 1` of the file there once it is past its last statement, and PCOV counts
+     * the line run, even where the code of the line runs on no path, as the body of a function only
+     * declared or an else not taken (`function f() { return 1; }` on the last line). A probe past all
+     * the code stands for it, where the file gets there (see fallsThrough): in the namespace with
+     * braces that ends the file, which takes no code outside them, or else at the end of the file, past
+     * its `?>`, or one of its own, which ends the comment the file may end with, on no new line. Not in
+     * a view, whose code runs in a function, nor where the file ends in inline HTML, whose line counts
+     * there already (see htmlLine), nor in one with `__halt_compiler()`, which returns before the end.
+     */
+    private function fileReturnProbe(): void
+    {
+        $line = $this->fileReturnLine();
+        $last = array_find(array_reverse($this->fileStatements), static fn (Node $statement): bool => ! $statement instanceof Nop);
+
+        if ($this->view || $this->haltOffset !== null || $line === null || ! $last instanceof Node || $last instanceof InlineHTML || ! $this->fallsThrough($this->fileStatements)) {
+            return;
+        }
+
+        $probe = $this->probeCode($this->probe(new Probe($line, false, $this->currentFunction(), 0, 0))) . ';';
+
+        $this->edits[] = match (true) {
+            $last->getAttribute('kind') === Namespace_::KIND_BRACED => Edit::opening($last->getEndFilePos(), $probe),
+            str_ends_with($this->code, '?>') => Edit::opening(strlen($this->code), '<?php ' . $probe),
+            default => Edit::opening(strlen($this->code), ' ?><?php ' . $probe),
+        };
     }
 
     /**
@@ -4448,9 +4485,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * Whether PHP returns on a line from the code it is in: on that of the closing brace of the
-     * function, or on the last line of the file, which php-code-coverage counts only where it holds
-     * more than blanks (`RETURN 1` of a file that does not end in a newline). PHP counts the lines
-     * of the file as it counts those of the code: a lone carriage return ends a line too.
+     * function, or on the last line of the file (see fileReturnLine).
      */
     private function returnsOn(int $line): bool
     {
@@ -4460,7 +4495,22 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $function->getEndLine() === $line;
         }
 
-        return preg_match_all('/\r\n|\r|\n/', $this->code) + 1 === $line && preg_match('/\S[^\r\n]*+\z/', $this->code) === 1;
+        return $this->fileReturnLine() === $line;
+    }
+
+    /**
+     * The last line of the file, where PHP returns from it, which php-code-coverage counts only where
+     * it holds more than blanks (`RETURN 1` of a file that does not end in a newline); null
+     * otherwise. PHP counts the lines of the file as it counts those of the code: a lone carriage
+     * return ends a line too.
+     */
+    private function fileReturnLine(): ?int
+    {
+        if (preg_match('/\S[^\r\n]*+\z/', $this->code) !== 1) {
+            return null;
+        }
+
+        return preg_match_all('/\r\n|\r|\n/', $this->code) + 1;
     }
 
     /**

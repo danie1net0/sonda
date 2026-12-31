@@ -215,9 +215,9 @@ it('counts inline HTML that starts with a newline on the line its text starts wh
     'at the end of a function, which returns there' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php }\n", [3]],
     'before a finally PHP calls there' => ["<?php try { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 3, 4]],
     'at the end of a catch, before a finally PHP calls there, past a catch on another line' => ["<?php try { echo 0; } catch (Exception \$e) { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 1, 3, 1, 4]],
-    'at the end of a file that does not end in a newline, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }", [1, 1, 3]],
+    'at the end of a file that does not end in a newline, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }", [1, 1, 3, 4]],
     'on the last line of a file of Windows newlines, which returns there' => ["<?php \$a = 1; ?>\r\n\r\n<p>x</p>\r\n<b>y</b>", [1, 3]],
-    'at the end of a body, on the last line of a file a lone carriage return starts, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\r<?php }", [1, 1, 3]],
+    'at the end of a body, on the last line of a file a lone carriage return starts, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\r<?php }", [1, 1, 3, 4]],
 ]);
 
 it('counts inline HTML that starts with a newline on the line PHP prints it where code on its last line starts a group of lines of its own in php-code-coverage, out of the group of the HTML', function (string $code, array $lines): void {
@@ -1815,7 +1815,7 @@ it('keeps valid an if whose last body only declares before the closing tag that 
     "<?php if (\$a) ?>x",
 ]);
 
-it('keeps valid an if whose empty body the closing tag at the end of the file ends, with no newline after it, in strict mode', function (string $source): void {
+it('keeps valid what the closing tag at the end of the file ends, with no newline after it, in strict mode', function (string $source): void {
     [$code] = instrumentCode($source, strict: true);
     $path = TemporaryDirectory::create() . '/end.php';
     file_put_contents($path, $code);
@@ -1826,7 +1826,50 @@ it('keeps valid an if whose empty body the closing tag at the end of the file en
     'an if' => ["<?php \$a = true; if (\$a) ?>"],
     'an elseif' => ["<?php \$a = true; if (! \$a) echo 1; elseif (\$a) ?>"],
     'an if before a comment' => ["<?php \$a = true; if (\$a) // c\n?>"],
+    'a statement in an unbraced body' => ['<?php $a = true; if ($a) echo 1 ?>'],
+    'an alternative if' => ['<?php $a = true; if ($a): echo 1; endif ?>'],
+    'a statement before an open tag' => ['<?php echo 1 ?><?php '],
 ]);
+
+it('probes the end of a file that returns on its last line, which holds more than blanks: PCOV counts the RETURN 1 of the file there, the code of the line run or not', function (string $source, string $end): void {
+    // PCOV: line 2 run for `function f() { return 1; }` on the last line, by the `RETURN 1` of the file there.
+    [$code, $probes] = instrumentCode($source);
+    $id = array_key_last($probes);
+
+    expect($code)->toEndWith(str_replace('{end}', expected('{p' . $id . '}'), $end))
+        ->and($probes[$id])->toEqual(new Probe(substr_count($source, "\n") + 1, false, '{main}', 0, 0));
+})->with([
+    'past a function' => ["<?php\nfunction f() { return 1; }", 'return 1; } ?><?php {end}'],
+    'past an else' => ["<?php \$a = 1; if (\$a) { echo 'a';\n} else { echo 9; }", 'echo 9; } ?><?php {end}'],
+    'past an unbraced body, outside the braces it gets' => ["<?php \$a = 0; if (\$a)\necho 9;", 'echo 9; } ?><?php {end}'],
+    'past blanks' => ["<?php\nfunction f() { return 1; }   ", 'return 1; }    ?><?php {end}'],
+    'past a comment' => ["<?php\nfunction f() { return 1; } // end", 'return 1; } // end ?><?php {end}'],
+    'past a comment in a block' => ["<?php\nfunction f() { return 1; } /* end */", 'return 1; } /* end */ ?><?php {end}'],
+    'past a closing tag' => ["<?php\nfunction f() { return 1; } ?>", 'return 1; } ?><?php {end}'],
+    'past a closing tag that ends a statement' => ["<?php\necho 2 ?>", 'echo 2 ?><?php {end}'],
+    'in the namespace with braces that ends the file' => ["<?php\nnamespace A {\nfunction f() { return 1; } }", 'return 1; } {end}}'],
+    'in the namespace with braces before a comment' => ["<?php\nnamespace A {\nfunction f() { return 1; } } // end", 'return 1; } {end}} // end'],
+    'past a namespace without braces' => ["<?php\nnamespace A;\nfunction f() { return 1; }", 'return 1; } ?><?php {end}'],
+    'past code inside PHP after inline HTML' => ["<?php if (true) { ?>\n<p>x</p>\n<?php }", '<?php } ?><?php {end}'],
+]);
+
+it('probes no end of a file that returns past its last line, before it, in inline HTML, or holds no code', function (string $source): void {
+    expect(instrumentCode($source)[1])->toEqual(instrumentCode($source . "\n")[1]);
+})->with([
+    'a newline at the end' => ["<?php\nfunction f() { return 1; }\n"],
+    'blanks alone on the last line' => ["<?php\nfunction f() { return 1; }\n   "],
+    'inline HTML at the end' => ["<?php echo 1; ?>\n<p>x</p>"],
+    'inline HTML the last code before a comment' => ["<?php echo 1; ?>\n<p>x</p><?php // end"],
+    '__halt_compiler' => ["<?php\necho 1;\n__halt_compiler();\nraw"],
+    'a return before the end' => ["<?php\nreturn 1;\nfunction f() { return 1; }"],
+    'a comment alone' => ["<?php // end"],
+]);
+
+it('probes no end of a view, whose code runs in a function', function (): void {
+    [, $probes] = instrumentCode("<?php\nfunction f() { return 1; }", mainScope: 'view');
+
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2]);
+});
 
 it('gives no line to the end of a file that returns before it, on a last line with code and no newline after it', function (): void {
     // PCOV: line 2 run, line 3 no data, since PHP never reaches the RETURN 1 of the file there.
