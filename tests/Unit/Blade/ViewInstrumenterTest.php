@@ -45,6 +45,8 @@ it('counts inline HTML right after an echo past the newline Blade writes twice a
     'an escaped echo whose closing Blade takes up to its line' => ["{{ \$a\n}}\nx\n", [1, 3]],
     'an escaped echo and its Windows newline' => ["{{ \$a }}\r\n\r\nx\r\n", [1, 3]],
     'an escaped echo, its text on its line' => ["{{ \$a }} x\n", [1, 1]],
+    'an escaped echo, a comment of two lines before the text' => ["{{ \$a }}\n\n{{-- multi\nline --}}\n\nx\n", [1, 3]],
+    'an escaped echo, a comment before its newline' => ["{{ \$a }}{{-- c --}}\n\nx\n", [1, 3]],
     'an include' => ["@include('part')\n\n<p>x</p>\n", [1, 2]],
     'a yield' => ["<body>\n    @yield('content')\n\n    <footer>x</footer>\n</body>\n", [1, 2, 3]],
     'a stack' => ["@stack('s')\n\n<p>x</p>\n", [1, 2]],
