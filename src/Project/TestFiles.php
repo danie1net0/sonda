@@ -8,7 +8,7 @@ use PhpParser\Node\{Expr, Identifier, Name, Stmt};
 use PhpParser\{NodeFinder, ParserFactory};
 use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node\Expr\{FuncCall, Include_, MethodCall};
-use PhpParser\Node\Stmt\{Class_, ClassLike, Const_, Declare_, Expression, Function_, GroupUse, Namespace_, Nop, Use_};
+use PhpParser\Node\Stmt\{Class_, ClassLike, Const_, Declare_, Else_, Expression, Function_, GroupUse, If_, Namespace_, Nop, Use_};
 use SebastianBergmann\FileIterator\Facade;
 use Sonda\Filesystem;
 
@@ -126,12 +126,23 @@ final readonly class TestFiles
 
     /**
      * Whether a statement at the top of a file with no class declares something, and runs nothing
-     * that may declare a test: a function, a constant, an import, `declare()`, and an expression
-     * that runsCodeAtTheTop() leaves out, a require or a call that configures Pest.
+     * that may declare a test: a function, one declared in a condition included, a constant, an
+     * import, `declare()`, and an expression that runsCodeAtTheTop() leaves out, a require or a call
+     * that configures Pest.
      */
     private static function declaresOnly(Stmt $statement): bool
     {
+        if ($statement instanceof If_) {
+            return self::declaresFunctionsOnly($statement);
+        }
+
         return $statement instanceof Function_ || $statement instanceof Const_ || $statement instanceof Use_ || $statement instanceof GroupUse || $statement instanceof Declare_ || $statement instanceof Nop || $statement instanceof Expression;
+    }
+
+    /** Whether a condition holds only functions, as a helper declared unless it exists (`if (! function_exists('shout'))`). */
+    private static function declaresFunctionsOnly(If_ $condition): bool
+    {
+        return $condition->elseifs === [] && ! $condition->else instanceof Else_ && array_all($condition->stmts, static fn (Stmt $statement): bool => $statement instanceof Function_);
     }
 
     /**
