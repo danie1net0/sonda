@@ -6586,13 +6586,31 @@ it('counts a later line of a statement a closure or a class on its first line ta
     'a literal to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    5)", [4]],
     'a value with code of its own' => ['namespace N;', "array_map(function (\$v) { return \$v; },\n    g(\$items))", [4]],
     'a value with code of its own, to a function of PHP' => ['', "\\array_map(function (\$v) { return \$v; },\n    \\strrev(\$items))", [4]],
-    'a literal over lines to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    [\n        1])", [4]],
+    'an array of literals to a method, on the line of its first item' => ['', "\$o->m(function (\$v) { return \$v; },\n    [\n        1])", [5]],
+    'an array of literals to a method, on the line of the first operand of its first item' => ['', "\$o->m(function (\$v) { return \$v; },\n    [\n        -\n        1])", [6]],
+    'an array of literals by a name, on the line of its first item' => ['', "\$o->m(function (\$v) { return \$v; }, a: \$x, c: [\n    1])", [4]],
+    'an empty array to a method, on the line of its `]`' => ['', "\$o->m(function (\$v) { return \$v; }, [\n    ], 1)", [4]],
     'a variable to a function of PHP by a name PHP falls back from' => ['namespace N;', "array_map(function (\$v) { return \$v; },\n    \$items)", []],
     'a variable to a method' => ['', "\$o->m(function (\$v) { return \$v; },\n    \$items)", []],
     'a variable to a static method PHP resolves only as it runs' => ['', "K::m(function (\$v) { return \$v; },\n    \$items)", []],
     'a variable to a constructor' => ['', "new K(function (\$v) { return \$v; },\n    \$items)", []],
     'a variable to a function the file declares later' => ['', "g(function (\$v) { return \$v; },\n    \$items); function g(\$f, \$x) {}", []],
     'a variable to a function declared in a function' => ['function h() { function g($f, $x) {} }', "g(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a private method of `$this`' => ['class K { private function p($f, $x) {} function t($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [4], "\n} }"],
+    'a variable to a final method of `$this`' => ['class K { final function p($f, $x) {} function t($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [4], "\n} }"],
+    'a variable to a private method of `$this`, in braces, in another case' => ['class K { private function p($f, $x) {} function t($items) {', "\$this->{'P'}(function (\$v) { return \$v; },\n    \$items)", [4], "\n} }"],
+    'a variable a private method of `$this` takes by reference' => ['class K { private function p($f, &$x) {} function t($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [], "\n} }"],
+    'a literal to a private method of `$this`' => ['class K { private function p($f, $x) {} function t() {', "\$this->p(function (\$v) { return \$v; },\n    5)", [], "\n} }"],
+    'a variable to a public method of `$this`, which another class may replace' => ['final class K { public function p($f, $x) {} function t($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [], "\n} }"],
+    'a variable to a private method of `$this` declared later' => ['class K { function t($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [], "\n} private function p(\$f, \$x) {} }"],
+    'a variable to a private method of `$this` in a trait' => ['trait K { private function p($f, $x) {} function t($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [], "\n} }"],
+    'a variable to a method of `$this` the class does not declare' => ['class K { function t($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [], "\n} }"],
+    'a variable to a private method of `$this` in a closure' => ['class K { private function p($f, $x) {} function t($items) { return function () use ($items) {', "\$this->p(function (\$v) { return \$v; },\n    \$items)", [], "\n}; } }"],
+    'a variable to a method of `$this` out of a class' => ['', "\$this->p(function (\$v) { return \$v; },\n    \$items)", []],
+    'a variable to a private method of another object' => ['class K { private function p($f, $x) {} function t($items) {', "\$o->p(function (\$v) { return \$v; },\n    \$items)", [], "\n} }"],
+    'a variable to a method of `$this` by a name the run computes' => ['class K { private function p($f, $x) {} function t($items, $name) {', "\$this->\$name(function (\$v) { return \$v; },\n    \$items)", [], "\n} }"],
+    'a literal by its name to a function PHP compiles to code of its own, but for the name' => ['', "call_user_func_array(function (\$v) { return \$v; },\n    args: ['lit'])", []],
+    'a literal to a function PHP compiles to code of its own, but for an argument unpacked' => ['', "call_user_func(function (\$v) { return \$v; },\n    'lit',\n    ...\$l)", [5]],
     'a variable to the function the call is in' => ['function g($f, $x) {', "g(function (\$v) { return \$v; },\n    \$items)", [], "\n}"],
     'a variable to the function a closure the call is in is in' => ['function g($f, $x) { $h = function ($items) {', "g(function (\$v) { return \$v; },\n    \$items)", [], "\n}; }"],
     'a literal to the function the call is in' => ['function g($f, $x) {', "g(function (\$v) { return \$v; },\n    5)", [4], "\n}"],
@@ -7345,6 +7363,26 @@ it('marks the line a closure passed to a call ends on, where PHP sends it, where
     'a function by the literal of its name' => ["'sondaSentTo'(CLOSURES)", false],
     'a function by the literal of its full name' => ["'\\sondaSentTo'(CLOSURES)", false],
     'closures unpacked' => ['$a->take(...[CLOSURES])', true],
+]);
+
+it('counts a variable sent to a private method of `$this` past a `?->` with the probe of the `?->`', function (): void {
+    // PCOV: `SEND_VAR` of `$items` on line 4, where the `?->` of `$this`, never null, always gets to.
+    [, $probes] = instrumentCode("<?php\nclass K { private function p(\$f, \$x) {} function t(\$items) {\n\$a = \$this?->p(function (\$v) { return \$v; },\n    \$items);\n} }\n");
+
+    expect(array_column($probes, 'extraLines'))->toContain([4]);
+});
+
+it('counts no line where a function passed to a call ends, where PHP goes back to the line of the arguments for a variable it sends by a name no parameter has', function (string $statement, array $lines): void {
+    // PCOV: no data but that of the function on line 4 for `return array_filter($l, fn ($v) =>\n $v, nothing: $x);`: `SEND_VAL`, then `SEND_VAR_EX`, `CHECK_UNDEF_ARGS` and `RETURN` on line 3.
+    [, $probes] = instrumentCode("<?php\nfunction sondaGoesBack(\$l, \$x, \$o) {\n    {$statement}\n}\n");
+
+    expect(array_unique($probes[0]->extraLines))->toBe($lines);
+})->with([
+    'an arrow function, in a return' => ["return array_filter(\$l, fn (\$v) =>\n        \$v, nothing: \$x);", []],
+    'an arrow function, in an assignment' => ["\$r = array_filter(\$l, fn (\$v) =>\n        \$v, nothing: \$x);", []],
+    'a closure, in a return' => ["return array_filter(\$l, function (\$v) {\n        return \$v; }, nothing: \$x);", []],
+    'an arrow function to a method, which PHP sends there' => ["return \$o->m(fn (\$v) =>\n        \$v, nothing: \$x);", [4]],
+    'an arrow function before a literal, which PHP stays on the line of' => ["return array_filter(\$l, fn (\$v) =>\n        \$v, nothing: 1);", [4]],
 ]);
 
 it('counts no line where an arrow function ends that is passed to a function the file declares, which PHP knows while compiling: PCOV skips `SEND_VAL`', function (): void {

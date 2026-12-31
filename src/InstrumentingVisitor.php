@@ -857,8 +857,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The line where a function nested in an expression, and evaluated whenever it is, ends as PHP
      * sees it (see functionEndLine), when the expression ends with it: PHP compiles what takes the
      * function there, the `RETURN` of a function that returns it (`fn ($v) => function () use ($v)
-     * {...}`, `fn () => [function () {...}]`). The lines of a nested function are none of the
-     * expression's own but its first (see ownLines).
+     * {...}`, `fn () => [function () {...}]`). Not where it leaves that line for the one of the list of
+     * the arguments (see isLeftForTheLineOfTheArguments). The lines of a nested function are none of
+     * the expression's own but its first (see ownLines).
      *
      * @return list<int>
      */
@@ -867,12 +868,31 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $lines = [];
 
         foreach ($this->evaluatedParts($expression) as $part) {
-            if (($part instanceof Closure || $part instanceof ArrowFunction) && $part->getEndLine() === $expression->getEndLine()) {
+            if (($part instanceof Closure || $part instanceof ArrowFunction) && $part->getEndLine() === $expression->getEndLine() && ! $this->isLeftForTheLineOfTheArguments($part)) {
                 $lines[] = $this->functionEndLine($part);
             }
         }
 
         return $lines;
+    }
+
+    /**
+     * Whether PHP compiles no code PCOV counts where a function passed to a call ends: it sends the
+     * function by an opcode PCOV skips (see sendsCountedCode), and goes back to the line of the list of
+     * the arguments for the last one (see sentArgumentsLine), where it stays.
+     */
+    private function isLeftForTheLineOfTheArguments(Closure|ArrowFunction $function): bool
+    {
+        $argument = $function->getAttribute('parent');
+
+        if (! $argument instanceof Arg || $this->sendsCountedCode($argument)) {
+            return false;
+        }
+
+        /** @var CallLike $call an argument is one of a call */
+        $call = $argument->getAttribute('parent');
+
+        return $this->sentArgumentsLine($call) !== null;
     }
 
     /**
@@ -2594,13 +2614,14 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP compiles a call to a function of its own to code of its own (see COMPILED_FUNCTIONS):
      * not one it calls without a frame for some counts of arguments (see FRAMELESS_FUNCTIONS), which
-     * it calls as any other for the other counts.
+     * it calls as any other for the other counts, nor one with an argument unpacked or named (see
+     * hasUnpackedOrNamed).
      */
     private function isCompiledCall(CallLike $call): bool
     {
         $name = $this->phpFunctionCalled($call)?->toLowerString();
 
-        return in_array($name, self::COMPILED_FUNCTIONS, true) && ! array_key_exists($name, self::FRAMELESS_FUNCTIONS);
+        return ! $this->hasUnpackedOrNamed($call) && in_array($name, self::COMPILED_FUNCTIONS, true) && ! array_key_exists($name, self::FRAMELESS_FUNCTIONS);
     }
 
     /**
@@ -2683,10 +2704,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * The parameters of the function a call calls, where PHP knows it while compiling the call, by a
      * name it resolves then: one of PHP (see isFunctionOfPhp), or one the file declares at its top
-     * before the call, which PHP has bound by then (see registerTopLevelDeclarations), and a static
-     * method it knows then (see resolvedStaticMethod). Not from inside that function, a closure in it
-     * included: PHP binds it before it compiles its body, but knows it only once it has compiled it
-     * all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null for any other call.
+     * before the call, which PHP has bound by then (see registerTopLevelDeclarations), and a method it
+     * knows then (see resolvedStaticMethod and resolvedMethodOfThis). Not from inside that function, a
+     * closure in it included: PHP binds it before it compiles its body, but knows it only once it has
+     * compiled it all, and leaves a call made in it to the run (`SEND_VAR_EX`). Null for any other
+     * call.
      *
      * @return ?array<string, bool> whether each takes a reference, by name, in order, the variadic one by VARIADIC
      */
@@ -2694,6 +2716,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         if ($call instanceof StaticCall) {
             return $this->resolvedStaticMethod($call);
+        }
+
+        if ($call instanceof MethodCall || $call instanceof NullsafeMethodCall) {
+            return $this->resolvedMethodOfThis($call);
         }
 
         $name = $this->resolvedFunctionName($call);
@@ -3501,8 +3527,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * The lines past their first that php-code-coverage takes out of expressions evaluated together,
-     * from the line the first starts (see linesTakenOut); none for no expression.
+     * The lines past their first where expressions evaluated together run, from the line the first
+     * starts: those where a function they make for a call ends (see calledFunctionEnds), and those
+     * php-code-coverage takes out of them (see linesTakenOut); none for no expression.
      *
      * @param array<Expr> $expressions
      *
@@ -3551,7 +3578,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $candidates = [];
 
         foreach ($parts as $part) {
-            $partLine = $this->valueLine($part);
+            $partLine = $this->partLine($part);
 
             if (($startsTakenOut || in_array($partLine, $takenLines, true)) && $this->givesCountedCodeOnItsLine($part)) {
                 $candidates = $this->withPartLine($candidates, $part, $partLine, $line);
@@ -3573,6 +3600,23 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         return $this->distinctLinesPast($line, $candidates);
+    }
+
+    /**
+     * The line where PHP compiles the code a part gives: the one it gives its value (see valueLine),
+     * for an array that of the value of its first item (see syntaxLine), where its parser starts the
+     * list of the items (`SEND_VAL_EX array(...)` on the line of `1` for `[\n1]`), and that of the `]`
+     * for an empty one.
+     */
+    private function partLine(Node $part): int
+    {
+        if (! $part instanceof Array_) {
+            return $this->valueLine($part);
+        }
+
+        $first = $part->items[0] ?? null;
+
+        return $first instanceof ArrayItem ? $this->syntaxLine($first->value) : $part->getEndLine();
     }
 
     /**
@@ -3959,7 +4003,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return true;
         }
 
-        return $this->compiledEndLine($arguments[array_key_last($arguments)]->value) === $line && ($this->checksUndefinedArguments($call) || $this->takesValueOn($call, $line));
+        return $this->valueTakenLine($call) === $line;
     }
 
     /**
@@ -3967,12 +4011,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * (see ConditionFolding::foldsInCode), which it sends after its code (`SEND_VAR`). Not a value it
      * folds, a literal included, which it sends as a constant (`SEND_VAL`, which PCOV skips) on the
      * line PHP gives the value (see valueLine), nor a value it unpacks that gives no code of its own,
-     * a variable (`SEND_UNPACK`, which PCOV skips too).
+     * a variable (`SEND_UNPACK`, which PCOV skips too), nor one it sends on the line of the list of the
+     * arguments (see isSentOnTheLineOfTheArguments).
      */
     private function sendsCode(Arg $argument): bool
     {
         if ($argument->unpack) {
             return $this->compilesToCode($argument->value);
+        }
+
+        if ($this->isSentOnTheLineOfTheArguments($argument)) {
+            return false;
         }
 
         return ! $this->conditionFolding()->foldsInCode($argument->value);
@@ -3984,8 +4033,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * (`DO_ICALL` there): the send of the value to another call, the return, the echo, an operation,
      * an array, a yield, a compound assignment it computes after its value, the first item an
      * assignment destructures (see isDestructuredRightAfter). Not an assignment, which PHP writes on
-     * the line of its variable, nor a statement that drops the value (`FREE`, which PCOV skips). Where PHP compiles an operand between the value and that code, the line of that operand
-     * (see laterOperandLine).
+     * the line of its variable, nor a statement that drops the value (`FREE`, which PCOV skips). Where
+     * PHP compiles an operand between the value and that code, the line of that operand (see
+     * laterOperandLine).
      */
     private function takesValueOn(CallLike $call, int $line): bool
     {
@@ -4049,7 +4099,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $name = $this->phpFunctionCalled($call) ?? $this->fallbackFunctionCalled($call);
 
-        if (! $name instanceof Name || array_any($call->getArgs(), static fn (Arg $argument): bool => $argument->unpack || $argument->name instanceof Identifier)) {
+        if (! $name instanceof Name || $this->hasUnpackedOrNamed($call)) {
             return false;
         }
 
@@ -4095,6 +4145,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return array_keys($this->knownParameters($call) ?? []);
     }
 
+    /**
+     * Whether a call unpacks an argument or names one: PHP compiles it as any other call then, even to
+     * a function it has code of its own for (zend_args_contain_unpack_or_named).
+     */
+    private function hasUnpackedOrNamed(CallLike $call): bool
+    {
+        return array_any($call->getArgs(), static fn (Arg $argument): bool => $argument->unpack || $argument->name instanceof Identifier);
+    }
+
     /** The name of the function of PHP a call calls by a name PHP resolves while compiling (see isFunctionOfPhp), if any. */
     private function phpFunctionCalled(CallLike $call): ?Name
     {
@@ -4123,13 +4182,11 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function resolvedStaticMethod(StaticCall $call): ?array
     {
-        $method = $call->name instanceof Identifier ? $call->name->toLowerString() : $this->compiledName($call->name);
+        $method = $this->calledMethod($call);
 
         if (! $call->class instanceof Name || $method === null) {
             return null;
         }
-
-        $method = strtolower($method);
 
         if ($call->class->toLowerString() === 'self') {
             return $this->selfMethod($method);
@@ -4143,6 +4200,39 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         };
 
         return $methods[$method] ?? null;
+    }
+
+    /**
+     * The parameters of the method a call on `$this` calls, as knownParameters gives them, where PHP
+     * knows it while compiling the call: one declared above it in the class (see selfMethod), private
+     * or final, which no class that extends it replaces. Null for any other, that of a final class
+     * included.
+     *
+     * @return ?array<string, bool>
+     */
+    private function resolvedMethodOfThis(MethodCall|NullsafeMethodCall $call): ?array
+    {
+        $method = $this->calledMethod($call);
+
+        if ($method === null || ! $this->isVariableNamed($call->var, 'this')) {
+            return null;
+        }
+
+        $declaration = $this->class?->getMethod($method);
+
+        if (! $declaration instanceof ClassMethod || (! $declaration->isPrivate() && ! $declaration->isFinal())) {
+            return null;
+        }
+
+        return $this->selfMethod($method);
+    }
+
+    /** The name of the method a call calls, in lowercase, where PHP knows it while compiling, in braces too (see compiledName). */
+    private function calledMethod(MethodCall|NullsafeMethodCall|StaticCall $call): ?string
+    {
+        $name = $call->name instanceof Identifier ? $call->name->toString() : $this->compiledName($call->name);
+
+        return $name === null ? null : strtolower($name);
     }
 
     /**
