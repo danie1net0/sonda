@@ -2619,7 +2619,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function isCompiledCall(CallLike $call): bool
     {
-        $name = $this->phpFunctionCalled($call)?->toLowerString();
+        $name = $this->resolvedFunctionName($call)?->toLowerString();
 
         return ! $this->hasUnpackedOrNamed($call) && in_array($name, self::COMPILED_FUNCTIONS, true) && ! array_key_exists($name, self::FRAMELESS_FUNCTIONS);
     }
@@ -4107,26 +4107,17 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function isFrameless(CallLike $call): bool
     {
-        $name = $this->phpFunctionCalled($call) ?? $this->fallbackFunctionCalled($call);
+        if (! $call instanceof FuncCall || $this->hasUnpackedOrNamed($call)) {
+            return false;
+        }
 
-        if (! $name instanceof Name || $this->hasUnpackedOrNamed($call)) {
+        $name = $this->resolvedFunctionName($call) ?? $call->name;
+
+        if (! $name instanceof Name) {
             return false;
         }
 
         return in_array(count($call->getArgs()), self::FRAMELESS_FUNCTIONS[$name->toLowerString()] ?? [], true);
-    }
-
-    /**
-     * The function of PHP a call in a namespace falls back to, by an unqualified name NameResolver
-     * leaves to the run, none for any other call.
-     */
-    private function fallbackFunctionCalled(CallLike $call): ?Name
-    {
-        if (! $call instanceof FuncCall || ! $call->name instanceof Name || $call->name->getAttribute('resolvedName') instanceof Name || ! $this->isFunctionOfPhp($call->name)) {
-            return null;
-        }
-
-        return $call->name;
     }
 
     /**
@@ -4162,18 +4153,6 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function hasUnpackedOrNamed(CallLike $call): bool
     {
         return array_any($call->getArgs(), static fn (Arg $argument): bool => $argument->unpack || $argument->name instanceof Identifier);
-    }
-
-    /** The name of the function of PHP a call calls by a name PHP resolves while compiling (see isFunctionOfPhp), if any. */
-    private function phpFunctionCalled(CallLike $call): ?Name
-    {
-        $name = $this->resolvedFunctionName($call);
-
-        if (! $name instanceof Name || ! $this->isFunctionOfPhp($name)) {
-            return null;
-        }
-
-        return $name;
     }
 
     /**
