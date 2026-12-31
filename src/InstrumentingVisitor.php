@@ -147,6 +147,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Case_, Expr> the cases PHP compares on a line of their own, with what it compares there */
     private SplObjectStorage $casesOnTheirLine;
 
+    /** @var SplObjectStorage<Expr, array{0: Expr, 1: Token, 2: ?Expr}> the variables PHP compares a variable with, that variable, the token what runs next follows, and the body of an arm of a match (see markReadAfterSubject) */
+    private SplObjectStorage $readAfterSubject;
+
     /** @var SplObjectStorage<NullsafeMethodCall|NullsafePropertyFetch, list<int>> the lines php-code-coverage takes out of parts each `?->` skips on a null value (see linesTakenOut) */
     private SplObjectStorage $nonNullLines;
 
@@ -221,6 +224,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->constantExpressions = new SplObjectStorage();
         $this->replacedNodes = new SplObjectStorage();
         $this->casesOnTheirLine = new SplObjectStorage();
+        $this->readAfterSubject = new SplObjectStorage();
         $this->nonNullLines = new SplObjectStorage();
         $this->endingClosures = new SplObjectStorage();
         $this->foldingLines = new SplObjectStorage();
@@ -967,8 +971,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         return $names;
     }
 
-    /** The index of the first token of a kind, a token id or a character, from a position on. */
-    private function nextTokenOfKind(int $position, int|string $kind): int
+    /**
+     * The index of the first token of a kind, a token id or a character, or of one of several, from a position on.
+     *
+     * @param int|string|list<int|string> $kind
+     */
+    private function nextTokenOfKind(int $position, int|string|array $kind): int
     {
         while (! $this->tokens[$position]->is($kind)) {
             $position++;
@@ -1577,8 +1585,37 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
             if (isset($comparisons[$index])) {
                 $this->casesOnTheirLine[$case] = $comparisons[$index];
+                $this->markReadAfterSubject($node->cond, $comparisons[$index], [':', ';', T_CLOSE_TAG], null);
             }
         }
+    }
+
+    /**
+     * PHP reads two variables of the function as it compares them, the subject first, each with its
+     * warning where it is undefined: `Undefined variable $value`, then `$other`, for `case $other:` of
+     * `switch ($value)`. A probe around the second takes its read, and its warning, before the
+     * comparison. The order only shows where neither has a value, and there the comparison always
+     * holds (`null == null`): the probe gives a null in place of the variable, which is read as what
+     * the comparison leads to begins, right past the token given (see wrapReadAfterSubject). On
+     * another line than that of the condition, the warning would tell the wrong one, and past a
+     * closing tag there is no code: the read stays in the probe.
+     *
+     * @param int|string|list<int|string> $follower what ends the condition
+     * @param Expr|null                   $body     the body of the arm of a match, none for a case
+     */
+    private function markReadAfterSubject(Expr $subject, Expr $compared, int|string|array $follower, ?Expr $body): void
+    {
+        if (! $this->isCompiledVariable($subject) || ! $this->isCompiledVariable($compared)) {
+            return;
+        }
+
+        $token = $this->tokens[$this->nextTokenOfKind($compared->getEndTokenPos(), $follower)];
+
+        if ($token->id === T_CLOSE_TAG || $token->line !== $compared->getEndLine()) {
+            return;
+        }
+
+        $this->readAfterSubject[$compared] = [$subject, $token, $body];
     }
 
     /**
@@ -2661,6 +2698,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
         foreach ($node->arms as $arm) {
             foreach ($arm->conds ?? [] as $condition) {
+                $this->markReadAfterSubject($node->cond, $condition, T_DOUBLE_ARROW, $arm->body);
                 $this->matchCondition($condition, $comparisons[$index] ?? null);
                 $index++;
             }
@@ -4763,7 +4801,15 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @param list<int> $extraLines */
     private function wrapExpression(Expr $expression, bool $isBranch, array $extraLines = []): void
     {
-        $this->wrap($this->expressionProbe($expression, $isBranch, $extraLines), $expression);
+        $id = $this->expressionProbe($expression, $isBranch, $extraLines);
+
+        if (isset($this->readAfterSubject[$expression])) {
+            $this->wrapReadAfterSubject($id, $expression);
+
+            return;
+        }
+
+        $this->wrap($id, $expression);
     }
 
     /**
@@ -4880,6 +4926,40 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->edits[] = Edit::opening($expression->getStartFilePos(), '(!(' . $this->probeCode($id) . ') ? null : (');
         $this->close($expression->getEndFilePos() + 1, '))');
+    }
+
+    /**
+     * `(!(probe) ? null : (isset($value) || isset($other) ? $other : Hits::putOffRead('file', 4)))`:
+     * as wrap() does around a variable PHP compares another one with, but where neither has a value,
+     * its read waits for the comparison (see markReadAfterSubject). It comes first in the statements of
+     * the case, or in the body of the arm (`(read ? null : null) ?? (body)`), and only when that
+     * comparison led there, not from the case before it.
+     */
+    private function wrapReadAfterSubject(int $id, Expr $expression): void
+    {
+        [$subject, $follower, $body] = $this->readAfterSubject[$expression];
+        $variable = $this->sourceOf($expression);
+        $site = "('{$this->fileId}', {$id})";
+        $read = self::HITS . '::isReadPutOff' . $site . ' && ' . $variable;
+        $position = $follower->pos + strlen($follower->text);
+
+        $this->edits[] = Edit::opening($expression->getStartFilePos(), '(!(' . $this->probeCode($id) . ') ? null : (isset(' . $this->sourceOf($subject) . ') || isset(' . $variable . ') ? ');
+        $this->close($expression->getEndFilePos() + 1, ' : ' . self::HITS . '::putOffRead' . $site . '))');
+
+        if (! $body instanceof Expr) {
+            $this->edits[] = Edit::opening($position, ' ' . $read . ';');
+
+            return;
+        }
+
+        $this->edits[] = Edit::opening($position, ' (' . $read . ' ? null : null) ?? (');
+        $this->close($body->getEndFilePos() + 1, ')');
+    }
+
+    /** An expression as written. */
+    private function sourceOf(Expr $expression): string
+    {
+        return substr($this->code, $expression->getStartFilePos(), $expression->getEndFilePos() + 1 - $expression->getStartFilePos());
     }
 
     /**

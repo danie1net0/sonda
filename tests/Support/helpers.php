@@ -710,11 +710,20 @@ function branchLinesOf(array $probes): array
  * {pN} statement probe, {oN} opening of a wrapped expression, {c} its closing,
  * {a} opening of an expression with a probe after it, {zN} its closing with that probe,
  * {sN:true} or {sN:false} the opening of a short-circuit pass-through (closed by a plain `)`),
+ * {rN:$value,$other} the condition of a variable compared with the one of the subject, read after it,
+ * and {wN:$other} that read, where the comparison leads to,
  * {lN} statement probe through the local reference, {LN} wrap opening through it,
  * {ZN} closing of a probe after an expression through it, {ref} the local reference binding.
  */
 function expected(string $template): string
 {
+    $template = (string) preg_replace_callback(
+        '/\{r(\d+):(\$\w+),(\$\w+)\}/',
+        static fn (array $match): string => "{o{$match[1]}}isset({$match[2]}) || isset({$match[3]}) ? {$match[3]} : \\" . Hits::class . "::putOffRead('f', {$match[1]}){c}",
+        $template,
+    );
+    $template = (string) preg_replace('/\{w(\d+):(\$\w+)\}/', '\\\\' . str_replace('\\', '\\\\', Hits::class) . "::isReadPutOff('f', $1) && $2", $template);
+
     return (string) preg_replace_callback(
         '/\{(p|o|l|L|z|Z)(\d+)\}|\{s(\d+):(true|false)\}|\{c\}|\{a\}|\{ref\}/',
         static fn (array $match): string => match ($match[0]) {

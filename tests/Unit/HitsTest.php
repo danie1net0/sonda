@@ -455,6 +455,15 @@ it('records the left operand of a disjunction deciding alone and passes it throu
         ->and(Hits::$current)->toBe(['a' => [1 => 1, 2 => 1]]);
 });
 
+it('puts off a read once, for the probe that asks for it', function (): void {
+    expect(Hits::isReadPutOff('a', 1))->toBeFalse()
+        ->and(Hits::putOffRead('a', 1))->toBeNull()
+        ->and(Hits::isReadPutOff('a', 2))->toBeFalse()
+        ->and(Hits::isReadPutOff('b', 1))->toBeFalse()
+        ->and(Hits::isReadPutOff('a', 1))->toBeTrue()
+        ->and(Hits::isReadPutOff('a', 1))->toBeFalse();
+});
+
 it('treats false and zero as values, not as null', function (): void {
     expect(Hits::nullsafe('a', 1, 2, false))->toBeFalse()
         ->and(Hits::nullsafe('a', 3, 4, 0))->toBe(0)

@@ -2040,7 +2040,7 @@ it('probes case bodies and the line of the cases PHP compares there', function (
                 case PHP_INT_MAX:
                     {p4}echo 'max';
                     {p5}break;
-                case {o6}$other{c}:
+                case {r6:$value,$other}: {w6:$other};
                     {p7}echo 'other';
                     {p8}break;
                 default:
@@ -2293,7 +2293,7 @@ it('probes every case after one that runs code, which PHP compares on its own li
     <?php
     {p0}switch ($value) {
         case -1:
-        case {o1}$other{c}:
+        case {r1:$value,$other}: {w1:$other};
         case {o2}2 * 3{c}:
         case {o3}PHP_INT_MAX{c}:
         case {o4}self::TWO{c}:
@@ -2691,6 +2691,74 @@ it('reads an element of what folds as code of its own out of a condition PHP fol
     $probe = instrumentCode("<?php\nif ([[1, 2]][0]\n    [\$i]) {\n    echo 1;\n}\n")[1][0];
 
     expect($probe)->toEqual(new Probe(2, false, '{main}', 0, 0));
+});
+
+/**
+ * The warnings code gives as it runs, each with its line, and what it returns or throws at the end.
+ *
+ * @return list<string>
+ */
+function warningsAndOutcomeOf(string $code): array
+{
+    $outcome = [];
+    set_error_handler(static function (int $level, string $message, string $file, int $line) use (&$outcome): bool {
+        $outcome[] = $line . ' ' . $message;
+
+        return true;
+    });
+
+    try {
+        $outcome[] = 'returns ' . var_export(eval('?>' . $code), true);
+    } catch (Throwable $throwable) {
+        $outcome[] = 'throws ' . $throwable->getMessage();
+    } finally {
+        restore_error_handler();
+    }
+
+    return $outcome;
+}
+
+it('gives the warnings of the variables a switch or a match compares in the order PHP gives them, once each', function (string $body): void {
+    $source = "<?php\nreturn (static function (\$one, \$nothing) {\n{$body}\n})(1, null);\n";
+    $original = warningsAndOutcomeOf($source);
+
+    foreach ([[false, false], [true, false], [false, true], [true, true]] as [$strict, $fast]) {
+        [$code] = instrumentCode($source, $strict, $fast);
+
+        expect(warningsAndOutcomeOf(withRunnableProbes($code)))->toBe($original);
+    }
+})->with([
+    'neither defined' => ["switch (\$value) {\n case -1:\n case \$other:\n return 'other';\n }"],
+    'the case alone defined' => ["switch (\$value) {\n case -1:\n case \$one:\n return 'one';\n case \$other:\n return 'other';\n }"],
+    'the subject alone defined' => ["switch (\$one) {\n case \$other:\n return 'other';\n case 1:\n return 'one';\n }"],
+    'null and undefined' => ["switch (\$nothing) {\n case \$other:\n return 'other';\n }"],
+    'undefined and null' => ["switch (\$value) {\n case \$nothing:\n return 'nothing';\n }"],
+    'a case the one before it goes on into' => ["switch (\$value) {\n case 0:\n case \$other:\n return 'zero';\n }"],
+    'a switch that puts a read off twice' => ["\$found = '';\n foreach ([1, 2] as \$_) {\n switch (\$value) {\n case \$other:\n \$found .= 'o';\n }\n }\n return \$found;"],
+    'a case in parentheses' => ["switch (\$value) {\n case (\$other): return 'other';\n }"],
+    'a colon on a later line' => ["switch (\$value) {\n case \$nothing\n :\n return 'nothing';\n }"],
+    'an element of the subject' => ["switch (\$value) {\n case \$other[0]:\n return 'other';\n }"],
+    'a case of a subject that is no variable' => ["switch (\$value + 0) {\n case \$other:\n return 'other';\n }"],
+    'the arm of a match' => ["return match (\$value) {\n -1 => 'minus',\n \$other => 'other',\n default => 'none',\n };"],
+    'an arm of several conditions' => ["return match (\$value) {\n -1, \$one, \$other, \$last => 'other',\n };"],
+    'an arm that throws' => ["return match (\$value) {\n \$other => throw new RuntimeException('thrown'),\n };"],
+    'an arm whose body starts on another line' => ["return match (\$value) {\n \$other =>\n [\$one,\n 2],\n };"],
+    'an arm whose body has a probe after it' => ["return match (\$value) {\n \$other => match (\$one) {\n 1 => [\n 'one',\n ],\n default => 2,\n },\n };"],
+    'no arm taken' => ["return match (\$one) {\n \$other => 'other',\n };"],
+]);
+
+it('leaves the read of a case in its probe where the statements start on another line, or past a closing tag', function (string $code): void {
+    expect(instrumentCode($code)[0])->not->toContain('putOffRead');
+})->with([
+    'a colon on a later line' => ["<?php\nswitch (\$value) {\n    case \$other\n    :\n        echo 1;\n}\n"],
+    'a closing tag' => ["<?php\nswitch (\$value) {\n    case \$other ?>\nx\n<?php }\n"],
+    'an arrow on a later line' => ["<?php\n\$x = match (\$value) {\n    \$other\n    => 1,\n};\n"],
+]);
+
+it('reads the variable of a case past the semicolon that ends it', function (): void {
+    [$code] = instrumentCode("<?php\nswitch (\$value) {\n    case \$other; echo 1;\n}\n");
+
+    expect($code)->toContain(expected('{r1:$value,$other}; {w1:$other}; '));
 });
 
 it('leaves as written a condition PHP folds by the integer its string offset starts with: the copy prints what the original prints, without the warning of the run', function (): void {
@@ -3249,7 +3317,7 @@ it('wraps match arms and the conditions PHP compares on a line of their own', fu
     <?php
     {p0}$label = match ($status) {
         {o1}1{c}, {o2}2{c} => {o3}'low'{c},
-        {o4}$limit{c} => {o5}'limit'{c},
+        {r4:$status,$limit} => ({w4:$limit} ? null : null) ?? ( {o5}'limit'{c}),
         {o6}Status::Active{c} => {o7}'active'{c},
         default => {o8}'other'{c},
     };
@@ -3354,7 +3422,7 @@ it('probes the literal a folded ternary of a match condition comes down to, on i
         PHP_INT_SIZE > 4
             ? {o1}8{c}
             : 4 => {o2}'size'{c},
-        {o3}$other{c} => {o4}'other'{c},
+        {r3:$value,$other} => ({w3:$other} ? null : null) ?? ( {o4}'other'{c}),
     };
     PHP_WRAP . "\n"));
 });
@@ -3703,7 +3771,7 @@ it('probes every match condition after one that runs code, which PHP compares on
     <?php
     {p0}$label = match ($status) {
         -1, {o1}1{c} => {o2}'before'{c},
-        {o3}$limit{c} => {o4}'limit'{c},
+        {r3:$status,$limit} => ({w3:$limit} ? null : null) ?? ( {o4}'limit'{c}),
         {o5}-2{c}, {o6}2{c}, {o7}'x' . 'y'{c} => {o8}'after'{c},
     };
     PHP . "\n"));

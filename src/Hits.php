@@ -71,6 +71,9 @@ final class Hits
      */
     private bool $childProcessRunning = false;
 
+    /** @var array<string, array<int, int>> the probes that put off a read until their comparison is made, by file id, each keyed by itself (see putOffRead()) */
+    private array $readsPutOff = [];
+
     /** @var array<string, true> tests that errored, until they finish */
     private array $errored = [];
 
@@ -324,6 +327,28 @@ final class Hits
         }
 
         return $value;
+    }
+
+    /**
+     * Puts off the read of a variable a `case` or an arm compares with another one, neither with a
+     * value, and gives the null PHP reads there: PHP warns of an undefined one after the other, the
+     * subject of the comparison first. isReadPutOff() tells what the comparison leads to of it.
+     */
+    public static function putOffRead(string $fileId, int $probe): null
+    {
+        self::instance()->readsPutOff[$fileId][$probe] = $probe;
+
+        return null;
+    }
+
+    /** Whether the comparison of a probe has just put off a read, which is made now: asked again, there is none. */
+    public static function isReadPutOff(string $fileId, int $probe): bool
+    {
+        $instance = self::instance();
+        $isPutOff = isset($instance->readsPutOff[$fileId][$probe]);
+        unset($instance->readsPutOff[$fileId][$probe]);
+
+        return $isPutOff;
     }
 
     /**
