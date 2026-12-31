@@ -6448,7 +6448,10 @@ it('marks the line where a short-circuit or a ternary gives its value as run whe
     'a function of PHP after a ternary' => ['', "var_export(\$a ? 'a' : match (\$v) {\n        1 => 'one',\n        default => 'x',\n    }, true)", false],
     'a function of PHP after `||`' => ['', "var_export(\$a || match (\$v) {\n        1 => true,\n        default => false,\n    }, true)", false],
     'a function in a namespace PHP resolves as it runs' => ['namespace N;', 'var_export(VALUE, true)', true],
-    'a function PHP calls by a value' => ['', "('var_export')(VALUE, true)", true],
+    'a function of PHP by a literal, which PHP takes for its full name' => ['', "('var_export')(VALUE, true)", false],
+    'a function of PHP by a literal of its full name' => ['namespace N;', "'\\\\var_export'(VALUE, true)", false],
+    'a function PHP calls by a value' => ['', '(fn ($first, $second) => $first)(VALUE, true)', true],
+    'a literal that names no function, which PHP looks for before the arguments' => ['', "''(VALUE, true)", false],
     'a method' => ['', '(new \ArrayObject())->offsetSet(VALUE, 1)', true],
     'a function of PHP by a named argument' => ['', 'var_export(value: VALUE, return: true)', true],
     'a function PHP compiles to code of its own' => ['', "in_array(VALUE, ['one', 'x'])", true],
@@ -7325,6 +7328,30 @@ it('marks the line of a condition as run by the jump over what follows its body,
     'an if whose else holds the label' => ["if (\$a) {\n    \$v++;\n    } else {\n    inside:\n    \$v--;\n    }", false],
     'an if whose body does not run to its end' => ["if (\$a) {\n    inside:\n    return 2;\n    } else {\n    \$v--;\n    }", false],
 ]);
+
+it('marks the line a closure passed to a call ends on, where PHP sends it, where a closure before it takes the first line of the statement', function (string $call, bool $runs): void {
+    // PCOV: `SEND_VAL_EX` on the line of `});`, run whenever the call is; `SEND_VAL`, which it skips, to a function PHP knows while compiling.
+    $closures = "function () { return 1; }, function () {\n    return 2;\n    }";
+    $function = 'sondaSentTo' . bin2hex(random_bytes(4));
+    $statement = '$r = ' . str_replace(['CLOSURES', 'sondaSentTo'], [$closures, $function], $call) . ";\n    return 1;";
+    $object = 'new class { public function take(...$values) { return $this; } }';
+
+    expect(in_array(6, linesRunByClosure("function {$function}(...\$values) { return 1; }", $statement, "{$object}, null"), true))->toBe($runs);
+})->with([
+    'a method' => ['$a->take(CLOSURES)', true],
+    'a method past a ?-> of an object' => ['$a?->take(CLOSURES)', true],
+    'a method past a ?-> of null, which skips it' => ['$v?->take(CLOSURES)', false],
+    'a function the file declares' => ['sondaSentTo(CLOSURES)', false],
+    'a function by the literal of its name' => ["'sondaSentTo'(CLOSURES)", false],
+    'a function by the literal of its full name' => ["'\\sondaSentTo'(CLOSURES)", false],
+    'closures unpacked' => ['$a->take(...[CLOSURES])', true],
+]);
+
+it('counts no line where an arrow function ends that is passed to a function the file declares, which PHP knows while compiling: PCOV skips `SEND_VAL`', function (): void {
+    [, $probes] = instrumentCode("<?php\nfunction sondaTakesArrow(\$f) {}\n\$r = sondaTakesArrow(fn () =>\n    1\n);\n");
+
+    expect($probes[0]->extraLines)->toBe([]);
+});
 
 it('gives a statement PHP can reach no path to no line of its own but those the closures it makes end on, where PHP runs them to their end: PCOV finds those in the code of the closure', function (string $body, array $lines): void {
     // PCOV: no line 5 for `echo 0; $f = function () {`, line 7 for the `};` where the closure returns.

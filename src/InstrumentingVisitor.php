@@ -17,6 +17,7 @@ use PhpParser\Node\Stmt\{Block, Break_, Case_, Catch_, ClassConst, ClassLike, Cl
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Expr\Cast\Void_;
+use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Scalar\{Float_, Int_, InterpolatedString, String_};
 use PhpParser\Node\Scalar\MagicConst\{Dir, File};
 
@@ -683,7 +684,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
 
     /**
      * A class PHP may bind while compiling the file, whose constants are all declared now, and whose
-     * public methods the code after it can call by a name PHP resolves (see isResolvedStaticCall).
+     * public methods the code after it can call by a name PHP resolves (see resolvedStaticMethod).
      */
     private function bindClass(Class_|Interface_ $node): void
     {
@@ -2542,15 +2543,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function isSentByValue(Arg $argument): bool
     {
+        /** @var CallLike $call an argument is one of a call */
         $call = $argument->getAttribute('parent');
-        $name = $call instanceof FuncCall ? $call->name->getAttribute('resolvedName') : null;
+        $name = $this->resolvedFunctionName($call);
 
         if (! $name instanceof Name || $argument->name instanceof Identifier || ! $this->isFunctionOfPhp($name) || in_array($name->toLowerString(), self::COMPILED_FUNCTIONS, true)) {
             return false;
         }
 
         /** @var int $position the argument is one of its call */
-        $position = array_search($argument, $call->args, true);
+        $position = array_search($argument, $call->getRawArgs(), true);
         $parameter = new ReflectionFunction($name->toString())->getParameters()[$position] ?? null;
 
         return $parameter?->canBePassedByValue() !== false;
@@ -2658,6 +2660,27 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
+     * The name of the function a call calls, where PHP resolves it while compiling: the one of
+     * `\f()`, of `f()` out of a namespace or imported, and that of a call of a literal, in parentheses
+     * too, which PHP takes for the full name of a function (`'strrev'($x)`, `INIT_FCALL`).
+     */
+    private function resolvedFunctionName(CallLike $call): ?Name
+    {
+        if (! $call instanceof FuncCall) {
+            return null;
+        }
+
+        if (! $call->name instanceof String_) {
+            /** @var ?Name the resolver of names gives it to a name alone */
+            return $call->name->getAttribute('resolvedName');
+        }
+
+        $literal = ltrim($call->name->value, '\\');
+
+        return $literal === '' ? null : new FullyQualified($literal);
+    }
+
+    /**
      * The parameters of the function a call calls, where PHP knows it while compiling the call, by a
      * name it resolves then: one of PHP (see isFunctionOfPhp), or one the file declares at its top
      * before the call, which PHP has bound by then (see registerTopLevelDeclarations), and a static
@@ -2673,7 +2696,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return $this->resolvedStaticMethod($call);
         }
 
-        $name = $call instanceof FuncCall ? $call->name->getAttribute('resolvedName') : null;
+        $name = $this->resolvedFunctionName($call);
 
         if (! $name instanceof Name) {
             return null;
@@ -3556,7 +3579,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * The lines where PHP compiles code PCOV counts for a part that is a call, past where it starts:
      * where it takes the value of the call (see valueTakenLine), and where it calls the value of an
      * expression (see dynamicCallLine), or makes a callable of it: on the line it is on once it has
-     * the value (see compiledEndLine), which `CALLABLE_CONVERT` takes, not that of the `...`.
+     * the value (see compiledEndLine), which `CALLABLE_CONVERT` takes, not that of the `...`. And for
+     * a closure passed to a call, where the closure ends and PHP sends it (see sendsCountedCode).
      *
      * @return list<int>
      */
@@ -3574,6 +3598,12 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             /** @var Expr $name */
             $name = $part->name;
             $lines[] = $part->isFirstClassCallable() ? $this->compiledEndLine($name) : $this->dynamicCallLine($part);
+        }
+
+        $argument = $part->getAttribute('parent');
+
+        if ($part instanceof Closure && $argument instanceof Arg && $this->sendsCountedCode($argument)) {
+            $lines[] = $part->getEndLine();
         }
 
         return $lines;
@@ -3899,14 +3929,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * Whether PHP compiles code PCOV counts of the call an arrow function is passed to on the line
      * where the function ends (see functionEndLine): the send of the function to a call it resolves
-     * only as it runs, a method, a constructor, a function by a name it falls back from or of the user
-     * (`SEND_VAL_EX`, as isSentByValue takes it), a static method it does not know while compiling
-     * (see isResolvedStaticCall); else an argument that starts there and gives code (see sendsCode),
+     * only as it runs, a method, a constructor, a function by a name it falls back from or one another
+     * file declares, a static method it does not know while compiling (`SEND_VAL_EX`, see
+     * passesByReference); else an argument that starts there and gives code (see sendsCode),
      * the function itself when it starts there (`DECLARE_LAMBDA_FUNCTION`), or, past the arguments,
      * the code that takes the value of the call (see takesValueOn), which PHP compiles on the line of
-     * the last one, the function when it is the last. Not the send to a function of PHP it knows
-     * while compiling, by name too, nor to a static method it knows then (`SEND_VAL`, which PCOV
-     * skips).
+     * the last one, the function when it is the last. Not the send to a function or a static method it
+     * knows while compiling, by name too (`SEND_VAL`, which PCOV skips).
      */
     private function continuesCall(ArrowFunction $function): bool
     {
@@ -3920,7 +3949,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $call = $argument->getAttribute('parent');
         $line = $this->functionEndLine($function);
 
-        if (! $this->phpFunctionCalled($call) instanceof Name && ! $this->isFrameless($call) && (! $call instanceof StaticCall || ! $this->isResolvedStaticCall($call))) {
+        if (! $this->isFrameless($call) && $this->passesByReference($argument) === null) {
             return true;
         }
 
@@ -4069,7 +4098,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** The name of the function of PHP a call calls by a name PHP resolves while compiling (see isFunctionOfPhp), if any. */
     private function phpFunctionCalled(CallLike $call): ?Name
     {
-        $name = $call instanceof FuncCall ? $call->name->getAttribute('resolvedName') : null;
+        $name = $this->resolvedFunctionName($call);
 
         if (! $name instanceof Name || ! $this->isFunctionOfPhp($name)) {
             return null;
@@ -4079,24 +4108,16 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether PHP knows the static method a call calls while compiling it, as it compiles the file
-     * alone (without opcache, but for the classes other files declared, which the copy cannot hang
-     * on): one of a class it has bound by then, a class of its own or one declared at the top of the
-     * file before the call (see bindClass), public; or one declared above the call in the class PHP
-     * compiles it in, the method it is in included (see classMethods), by the name of that class, or
-     * by `self::` where PHP knows the class (see isClassKnown): not those the class inherits, which
-     * PHP adds only when it links the class. The method by a name PHP knows while compiling, in braces too (see compiledName).
-     * Not by `static::` nor `parent::`, which PHP resolves only as it runs, nor a method
-     * `__callStatic()` takes.
-     */
-    private function isResolvedStaticCall(StaticCall $call): bool
-    {
-        return $this->resolvedStaticMethod($call) !== null;
-    }
-
-    /**
-     * The parameters of the static method a call calls, where PHP knows it while compiling the call
-     * (see isResolvedStaticCall), as knownParameters gives them; null for any other.
+     * The parameters of the static method a call calls, as knownParameters gives them, where PHP knows
+     * it while compiling the call, null for any other: as it compiles the file alone (without opcache,
+     * but for the classes other files declared, which the copy cannot hang on): one of a class it has
+     * bound by then, a class of its own or one declared at the top of the file before the call (see
+     * bindClass), public; or one declared above the call in the class PHP compiles it in, the method it
+     * is in included (see classMethods), by the name of that class, or by `self::` where PHP knows the
+     * class (see isClassKnown): not those the class inherits, which PHP adds only when it links the
+     * class. The method by a name PHP knows while compiling, in braces too (see compiledName). Not by
+     * `static::` nor `parent::`, which PHP resolves only as it runs, nor a method `__callStatic()`
+     * takes.
      *
      * @return ?array<string, bool>
      */
