@@ -171,6 +171,9 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @var SplObjectStorage<Node, Node> the statements PHP can reach no path to (see markUnreachable); each holds itself */
     private SplObjectStorage $unreachableStatements;
 
+    /** @var SplObjectStorage<Node, Node> the statements PHP gets to only past their start, through a label in them (see markEnteredByLabel); each holds itself */
+    private SplObjectStorage $statementsEnteredByLabel;
+
     /** The outermost such statement the traversal is in, if any, out of the functions inside it. */
     private ?Node $unreachableCode = null;
 
@@ -238,6 +241,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         $this->hookProperties = new SplObjectStorage();
         $this->rootEntries = new SplObjectStorage();
         $this->unreachableStatements = new SplObjectStorage();
+        $this->statementsEnteredByLabel = new SplObjectStorage();
         $this->enclosingUnreachableCode = new SplObjectStorage();
     }
 
@@ -500,23 +504,49 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * `echo 2;` in `return 1; unused: echo 2;`. The code of a function inside them keeps its lines
      * (see enterUnreachable), and of a closure PHP runs to its end, a statement there keeps the line
      * the closure ends on (see closureEndLines): PCOV gives `$f = function () {` no data, the
-     * statements of the closure theirs, and its `};` that of the implicit `return` there.
+     * statements of the closure theirs, and its `};` that of the implicit `return` there. PHP gets to
+     * a statement that holds such a label past its start (see markEnteredByLabel).
      *
      * @param array<Node> $statements
+     * @param bool        $isReached  whether PHP can reach the start of the list
      */
-    private function markUnreachable(array $statements): void
+    private function markUnreachable(array $statements, bool $isReached = true): void
     {
-        $isReached = true;
-
         foreach ($statements as $statement) {
-            $isReached = $isReached || $this->holdsGotoTarget($statement);
+            $holdsGotoTarget = $this->holdsGotoTarget($statement);
 
-            if (! $isReached) {
+            if (! $isReached && ! $holdsGotoTarget) {
                 $this->unreachableStatements[$statement] = $statement;
             }
 
-            $isReached = $isReached && $this->goesOn($statement);
+            if (! $isReached && $holdsGotoTarget) {
+                $this->markEnteredByLabel($statement);
+            }
+
+            $isReached = ($isReached || $holdsGotoTarget) && $this->goesOn($statement);
         }
+    }
+
+    /**
+     * Marks what PHP can reach no path to in a statement it gets to only by a `goto` to a label in it:
+     * the conditions of an if and its branches without the label, and the code before the label in the
+     * body that holds it. PHP lets no `goto` into a loop or a switch.
+     */
+    private function markEnteredByLabel(Node $statement): void
+    {
+        $this->statementsEnteredByLabel[$statement] = $statement;
+
+        if ($statement instanceof If_ || $statement instanceof ElseIf_) {
+            $this->unreachableStatements[$statement->cond] = $statement->cond;
+        }
+
+        foreach ($statement instanceof If_ ? [...$statement->elseifs, $statement->else] : [] as $branch) {
+            $this->markUnreachable(array_filter([$branch]), false);
+        }
+
+        /** @var array<Node> $body none for a label itself */
+        $body = $statement->stmts ?? [];
+        $this->markUnreachable($body, false);
     }
 
     /**
@@ -1301,17 +1331,19 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /**
      * A probe at the end of the body of an if or an elseif an elseif or an else follows, on the line
      * PHP gives its condition (see syntaxLine), where the condition gives no code on that line (see
-     * givesCodeOnSyntaxLine): PHP jumps over what follows there (`JMP`), only when the body runs to
-     * its end, and has no such path where it cannot (see fallsThrough). The line is no line probed
-     * for the code around it. The probe goes right before what follows in the alternative syntax,
-     * before the `}` that closes a body in braces, or after the statement of one without, inside the
-     * braces it gets (see body): the code of the owner closing at one place goes in the order it
-     * comes, and the body comes after; an empty body without braces, a lone `;`, gets braces to hold
-     * it (see braceEmptyBody).
+     * givesCodeOnSyntaxLine), or where a `goto` to a label in the body gets past it: PHP jumps over
+     * what follows there (`JMP`), only when the body runs to its end, and has no such path where it
+     * cannot (see fallsThrough). The line is no line probed for the code around it. The probe goes
+     * right before what follows in the alternative syntax, before the `}` that closes a body in braces,
+     * or after the statement of one without, inside the braces it gets (see body): the code of the
+     * owner closing at one place goes in the order it comes, and the body comes after; an empty body
+     * without braces, a lone `;`, gets braces to hold it (see braceEmptyBody).
      */
     private function jumpOverFollowerProbe(If_ $if, If_|ElseIf_ $owner, ?Node $follower): void
     {
-        if (! $follower instanceof Node || $this->givesCodeOnSyntaxLine($owner->cond) || ! $this->fallsThrough($owner->stmts)) {
+        $runsLineBefore = $this->givesCodeOnSyntaxLine($owner->cond) && ! array_any($owner->stmts, $this->holdsGotoTarget(...));
+
+        if (! $follower instanceof Node || $runsLineBefore || ! $this->fallsThrough($owner->stmts)) {
             return;
         }
 
@@ -1598,8 +1630,13 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     /** @param array<Node> $statements */
     private function enterConditionalBody(Node $owner, Expr $condition, array $statements): void
     {
-        $this->wrapExpression($condition, false, [...$this->writtenLines($condition), ...$this->expressionLinesTakenOut([$condition])]);
+        $id = $this->expressionProbe($condition, false, [...$this->writtenLines($condition), ...$this->expressionLinesTakenOut([$condition])]);
+        $this->wrap($id, $condition);
         $this->body($owner, $statements);
+
+        if ($this->isInUnreachableCode($condition)) {
+            $this->probes[$id] = $this->unreachableProbe($this->probes[$id], $condition);
+        }
     }
 
     /**
@@ -3386,7 +3423,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             );
             $id = $this->probe($probe);
 
-            if ($this->isInUnreachableCode($statement)) {
+            if ($this->isInUnreachableCode($statement) || isset($this->statementsEnteredByLabel[$statement])) {
                 $this->probes[$id] = $this->unreachableProbe($probe, $statement);
             }
 

@@ -7280,8 +7280,18 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'a statement past a return' => ["return 1;\necho 2;", [4], [5]],
     'a statement past a label no goto jumps to' => ["continue;\nunused:\necho 2;", [4], [6]],
     'the statements from a label a goto jumps to on' => ["goto back;\necho 1;\nback:\necho 2;", [4, 7], [5]],
-    'a statement that holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\ninside:\necho 2;\n}", [4, 5, 7], []],
-    'a label deep inside a statement a goto jumps to' => ["goto inside;\nif (\$a) {\nwhile (\$a) {\ninside:\necho 2;\n}\n}", [4, 5, 6, 8], []],
+    'the condition of an if that holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\ninside:\necho 2;\n}", [4, 7], [5]],
+    'the condition of an if that holds such a label, which PHP can reach' => ["if (\$a) { goto inside; }\nif (\$a) {\necho 1;\ninside:\necho 2;\n}", [4, 5, 6, 8], []],
+    'a condition on several lines, past which a goto jumps' => ["goto inside;\nif (\$a\n&& \$a > 1) {\ninside:\necho 2;\n}", [4, 8], [5, 6]],
+    'the conditions of the ifs around a label a goto jumps to' => ["goto inside;\nif (\$a) {\nif (\$a) {\ninside:\necho 2;\n}\n}", [4, 8], [5, 6]],
+    'the code before a label a goto jumps to in the same body' => ["goto inside;\nif (\$a) {\necho 1;\ninside:\necho 2;\n}\necho 3;", [4, 8, 10], [5, 6]],
+    'the other branches of an if whose else holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\necho 1;\n} elseif (\$a > 1) {\necho 2;\n} else {\ninside:\necho 3;\n}", [4, 11], [5, 6, 7, 8]],
+    'the else of an if whose elseif holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\necho 1;\n} elseif (\$a > 1) {\ninside:\necho 2;\n} else {\necho 3;\n}", [4, 7, 9], [5, 6, 11]],
+    'the condition of the last elseif, which holds a label a goto jumps to' => ["goto inside;\nif (\$a) {\necho 1;\n} elseif (\$a > 1) {\ninside:\necho 2;\n}", [4, 9], [5, 6, 7]],
+    'the condition of an if that makes a closure, but the line it ends on' => ["goto inside;\nif ((function () {\necho 1;\n})()) {\necho 2;\n} elseif ((function () {\necho 3;\n})()) {\necho 4;\n} else {\ninside:\necho 5;\n}", [4, 6, 7, 10, 11, 15], [5, 8, 9, 12]],
+    'the code before a label a goto jumps to in the body of a try' => ["goto inside;\ntry { echo 1;\ninside:\necho 2;\n} catch (Exception) {\necho 3;\n}", [4, 7, 8, 9], [5]],
+    'the code before a label a goto jumps to in a block' => ["goto inside;\n{\necho 1;\ninside:\necho 2;\n}", [4, 8], [6]],
+    'the code before a label a goto jumps to in the body of a declare' => ["goto inside;\ndeclare(ticks=1) {\necho 1;\ninside:\necho 2;\n}", [4, 8], [6]],
     'the statements past a closure that holds a label its own goto jumps to, which no goto of the function reaches' => ["return 1;\n\$i = function () {\nagain:\ngoto again;\n};\n\$j = 2;\necho \$j;", [4, 7], [5, 8, 9, 10]],
     'a statement past a closure whose own goto jumps to a label of the closure, before a label a goto of the function jumps to' => ["goto there;\necho 0;\n\$i = function () {\nagain:\ngoto again;\n};\nthere:\necho 1;", [4, 8, 11], [5, 6, 9]],
     'the statements past a function declared inside one that holds a label its own goto jumps to' => ["return 1;\nif (\$a) {\nfunction sondaInnerLabel() {\nback:\ngoto back;\n}\n}\n\$j = 2;\necho \$j;", [4, 8], [5, 11, 12]],
@@ -7304,6 +7314,16 @@ it('gives no line to a statement PHP can reach no path to, past one it cannot go
     'the condition of a do a continue of a loop inside it leaves out' => ["do {\nforeach (\$a as \$b) { continue; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
     'the condition of a do a continue out of a loop inside it reaches' => ["do {\nforeach (\$a as \$b) { continue 2; }\nreturn 1;\n} while (\$a);", [5, 6, 7], []],
     'the condition of a do a break leaves out' => ["do {\nif (\$a) { break; }\nreturn 1;\n} while (\$a);", [5, 6], [7]],
+]);
+
+it('marks the line of a condition as run by the jump over what follows its body, where a goto gets into the body past the condition', function (string $body, bool $runs): void {
+    // PCOV: `JMP` over the else on the line of `if ($a) {`, run past `inside:`.
+    expect(in_array(6, linesRunByClosure('', "goto inside;\n    return 9;\n    {$body}\n    return 1;", '0, 0'), true))->toBe($runs);
+})->with([
+    'an if an else follows' => ["if (\$a) {\n    inside:\n    \$v++;\n    } else {\n    \$v--;\n    }", true],
+    'an if nothing follows' => ["if (\$a) {\n    inside:\n    \$v++;\n    }", false],
+    'an if whose else holds the label' => ["if (\$a) {\n    \$v++;\n    } else {\n    inside:\n    \$v--;\n    }", false],
+    'an if whose body does not run to its end' => ["if (\$a) {\n    inside:\n    return 2;\n    } else {\n    \$v--;\n    }", false],
 ]);
 
 it('gives a statement PHP can reach no path to no line of its own but those the closures it makes end on, where PHP runs them to their end: PCOV finds those in the code of the closure', function (string $body, array $lines): void {
