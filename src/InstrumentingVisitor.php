@@ -13,7 +13,7 @@ use ReflectionMethod;
 use SplObjectStorage;
 use PhpParser\Node\{AttributeGroup, Expr, FunctionLike, Identifier, MatchArm, Name, Param, PropertyHook, PropertyItem, Scalar, StaticVar, Stmt, VariadicPlaceholder};
 use PhpParser\Node\Expr\{ArrayDimFetch, Array_, ArrowFunction, Assign, AssignOp, AssignRef, BinaryOp, BitwiseNot, BooleanNot, CallLike, Cast, Clone_, Closure, ConstFetch, Empty_, ErrorSuppress, Exit_, FuncCall, Include_, Instanceof_, Isset_, List_, Match_, MethodCall, New_, NullsafeMethodCall, NullsafePropertyFetch, PostDec, PostInc, PreDec, PreInc, Print_, PropertyFetch, ShellExec, StaticCall, StaticPropertyFetch, Ternary, Throw_, UnaryMinus, UnaryPlus, Variable, YieldFrom, Yield_};
-use PhpParser\Node\Stmt\{Block, Break_, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Continue_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Expression, Finally_, For_, Foreach_, Function_, Goto_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Label, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
+use PhpParser\Node\Stmt\{Block, Break_, Case_, Catch_, ClassConst, ClassLike, ClassMethod, Class_, Const_, Continue_, Declare_, Do_, Echo_, ElseIf_, Else_, EnumCase, Enum_, Expression, Finally_, For_, Foreach_, Function_, Global_, Goto_, GroupUse, HaltCompiler, If_, InlineHTML, Interface_, Label, Namespace_, Nop, Property, Return_, Static_, Switch_, Trait_, TryCatch, Unset_, Use_, While_};
 use PhpParser\Node\Expr\BinaryOp\{BooleanAnd, BooleanOr, Coalesce, Concat, LogicalAnd, LogicalOr, Pipe};
 use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
 use PhpParser\Node\Expr\Cast\Void_;
@@ -1508,15 +1508,21 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      */
     private function syntaxLine(Expr $expression): int
     {
+        return $this->valueLine($this->syntaxOperand($expression));
+    }
+
+    /** The operand PHP gives an expression the line of (see syntaxLine), the expression itself where it has none. */
+    private function syntaxOperand(Expr $expression): Expr
+    {
         return match (true) {
-            $this->isLiteralConcatenation($expression) => $this->valueLine($expression),
-            $expression instanceof Match_, $expression instanceof Ternary => $this->syntaxLine($expression->cond),
-            $expression instanceof BinaryOp => $this->syntaxLine($expression->left),
+            $this->isLiteralConcatenation($expression) => $expression,
+            $expression instanceof Match_, $expression instanceof Ternary => $this->syntaxOperand($expression->cond),
+            $expression instanceof BinaryOp => $this->syntaxOperand($expression->left),
             $expression instanceof BooleanNot, $expression instanceof BitwiseNot, $expression instanceof UnaryMinus, $expression instanceof UnaryPlus,
             $expression instanceof Cast, $expression instanceof ErrorSuppress, $expression instanceof Print_, $expression instanceof Clone_,
-            $expression instanceof Include_, $expression instanceof Empty_ => $this->syntaxLine($expression->expr),
-            $expression instanceof Isset_ => $this->syntaxLine($expression->vars[0]),
-            default => $this->valueLine($expression),
+            $expression instanceof Include_, $expression instanceof Empty_ => $this->syntaxOperand($expression->expr),
+            $expression instanceof Isset_ => $this->syntaxOperand($expression->vars[0]),
+            default => $expression,
         };
     }
 
@@ -4184,7 +4190,52 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             return null;
         }
 
-        return $this->docStringValueLine($this->leadingOperand($statement)) ?? $statement->getStartLine();
+        return $this->docStringValueLine($this->leadingOperand($statement)) ?? $this->statementCodeLine($statement);
+    }
+
+    /**
+     * The line of the first code PHP compiles of a statement, where it is the one the statement starts
+     * on, or past it, that of what an `echo`, a `return`, an `unset`, a `global` or a `static` takes,
+     * or of an expression. None for one that only starts there: a loop whose condition is on a later
+     * line, a `do` or a `try` whose first statement is (see bodyStartsOn), or a switch on a subject that
+     * gives no code of its own, which PHP compares on the lines of its cases (`CASE` there), but where
+     * no case has a condition and it jumps to its end or its default.
+     */
+    private function statementCodeLine(Node $statement): ?int
+    {
+        $line = $statement->getStartLine();
+        $evaluated = $this->firstEvaluated($statement);
+        $operand = $this->firstOperand($statement);
+
+        return match (true) {
+            $evaluated instanceof Expr && $evaluated->getStartLine() > $line, $statement instanceof Switch_ && $this->comparesOnlyInCases($statement) => null,
+            $statement instanceof Do_, $statement instanceof TryCatch => $this->bodyStartsOn($line, $statement) ? $line : null,
+            $statement instanceof Unset_, $statement instanceof Global_, $statement instanceof Static_ => $statement->vars[0]->getStartLine(),
+            $operand instanceof Expr => $this->syntaxOperand($operand)->getStartLine(),
+            default => $line,
+        };
+    }
+
+    /** Whether the subject of a switch gives no code of its own, and a case compares it (see statementCodeLine). */
+    private function comparesOnlyInCases(Switch_ $switch): bool
+    {
+        return ! $this->compilesToCode($switch->cond) && array_any($switch->cases, static fn (Case_ $case): bool => $case->cond instanceof Expr);
+    }
+
+    /**
+     * Whether the first statement of the body of a `do` or a `try` that gives code gives it on a line.
+     * A `try` whose body gives none jumps past its catches from the line it starts on (`JMP`), and a
+     * `do` goes on to its condition.
+     */
+    private function bodyStartsOn(int $line, Do_|TryCatch $statement): bool
+    {
+        $first = array_find($this->instrumentable($statement->stmts), fn (Node $nested): bool => ! $this->givesNoCode($nested));
+
+        if (! $first instanceof Node) {
+            return $statement instanceof TryCatch;
+        }
+
+        return $this->lineOf($first, null) === $line;
     }
 
     /** The operand whose code a return, an echo or an expression statement starts with: the value it returns, the first it echoes, what it computes. */
@@ -4464,7 +4515,8 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * no code before it there joins: for the condition of an if, an elseif, a while or a do, the first
      * part of a for, the subject of a foreach, the condition of a case, the types of a catch, the end
      * of the value of a throw, the body of an arm of a match, and a statement of a closure or of a
-     * function (not a comment), whose lines it takes out of the code around them.
+     * function or a member of a class, an enum or a trait (not a comment), whose lines it takes out of
+     * the code around them.
      */
     private function startsGroupOnItsLine(Node $node): bool
     {
@@ -4478,7 +4530,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $node instanceof Catch_ => $node->types[0]->getStartLine() === $line,
             $node instanceof Expression => $node->expr instanceof Throw_ && $node->expr->expr->getEndLine() === $line,
             $node instanceof Match_ => array_any($node->arms, static fn (MatchArm $arm): bool => $arm->body->getStartLine() === $line),
-            $node instanceof Closure, $node instanceof Function_ => array_any($node->stmts, static fn (Node $statement): bool => ! $statement instanceof Nop && $statement->getStartLine() === $line),
+            $node instanceof Closure, $node instanceof Function_, $node instanceof Class_, $node instanceof Enum_, $node instanceof Trait_ => array_any($node->stmts, static fn (Node $statement): bool => ! $statement instanceof Nop && $statement->getStartLine() === $line),
             default => false,
         };
     }

@@ -195,10 +195,13 @@ it('counts inline HTML that starts with a newline on the line PHP prints it wher
     'a Windows newline first' => ["\r\n<p>x</p>\r\n", [1]],
     'after a closing tag, at the end of the file' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n", [1, 2]],
     'at the end of a body, before the brace' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }\n", [1, 1, 2]],
+    'before a while whose condition is on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php while (\n\$a--) { echo 5; }\n", [1, 2, null, 5]],
+    'before a switch PHP compares on the line of its case' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php switch (\$a) {\ncase 1: echo 5; }\n", [1, 2, null, 5, 5]],
+    'before an echo of a value on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo\n\$a;\n", [1, 2, 5]],
     'before a statement on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php\necho 2;\n", [1, 2, 5]],
     'at the end of a function that returns on a later line' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php\n}\n", [2]],
-    'before a catch on the line of the finally' => ["<?php try { ?>\n\n<p>x</p>\n<?php } catch (Exception \$e) { echo 2; } finally { echo 1; }\n", [1, 2, 4, 4, 4]],
-    'before a finally on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php }\nfinally { echo 1; }\n", [1, 2, 5]],
+    'before a catch on the line of the finally' => ["<?php try { ?>\n\n<p>x</p>\n<?php } catch (Exception \$e) { echo 2; } finally { echo 1; }\n", [null, 2, 4, 4, 4]],
+    'before a finally on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php }\nfinally { echo 1; }\n", [null, 2, 5]],
     'at the end of a body, at the end of a file whose last line holds blanks alone' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }\n  ", [1, 1, 2]],
     'at the end of a file whose last line, where it ends, holds blanks alone' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n  ", [1, 2]],
     'ending on a line before the last of a file whose last line a lone carriage return starts' => ["<?php \$a = 1; ?>\n\n<p>x</p>\r<b>y</b>", [1, 2]],
@@ -213,7 +216,7 @@ it('counts inline HTML that starts with a newline on the line its text starts wh
 })->with([
     'before a statement that gives code there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 2;\n", [1, 3, 4]],
     'at the end of a function, which returns there' => ["<?php function f() { ?>\n\n<p>x</p>\n<?php }\n", [3]],
-    'before a finally PHP calls there' => ["<?php try { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 3, 4]],
+    'before a finally PHP calls there' => ["<?php try { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [null, 3, 4]],
     'at the end of a catch, before a finally PHP calls there, past a catch on another line' => ["<?php try { echo 0; } catch (Exception \$e) { ?>\n\n<p>x</p>\n<?php } finally { echo 1; }\n", [1, 1, 3, 1, 4]],
     'at the end of a file that does not end in a newline, which returns there' => ["<?php \$a = 1; if (\$a) { ?>\n\n<p>x</p>\n<?php }", [1, 1, 3, 4]],
     'on the last line of a file of Windows newlines, which returns there' => ["<?php \$a = 1; ?>\r\n\r\n<p>x</p>\r\n<b>y</b>", [1, 3]],
@@ -235,13 +238,17 @@ it('counts inline HTML that starts with a newline on the line PHP prints it wher
     'before a for, its condition alone there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (; \$a < 2;) { echo 5; break; }\n", [1, 2, 4, 4, 4]],
     'before a for, its step alone there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (;; \$a++) { echo 5; break; }\n", [1, 2, 4, 4, 4]],
     'before a foreach, its subject there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php foreach ([1] as \$q) { echo \$q; }\n", [1, 2, 4, 4]],
-    'before a switch, its first case there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php switch (\$a) { case 1: echo 5; }\n", [1, 2, 4, 4, 4]],
-    'before the next case' => ["<?php switch (1) { case 1: echo \"a\"; ?>\n\n<p>x</p>\n<?php break; case 2: echo 2; }\n", [1, 1, 1, 2, 4, 4, 4]],
-    'before a catch there' => ["<?php try { ?>\n\n<p>x</p>\n<?php echo 2; } catch (Exception \$e) { }\n", [1, 2, 4, 4]],
+    'before a switch, its first case there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php switch (\$a) { case 1: echo 5; }\n", [1, 2, null, 4, 4]],
+    'before the next case' => ["<?php switch (1) { case 1: echo \"a\"; ?>\n\n<p>x</p>\n<?php break; case 2: echo 2; }\n", [null, 1, 1, 2, 4, 4, 4]],
+    'before a catch there' => ["<?php try { ?>\n\n<p>x</p>\n<?php echo 2; } catch (Exception \$e) { }\n", [null, 2, 4, 4]],
     'before a throw, its value ending there' => ["<?php function t() { ?>\n\n<p>x</p>\n<?php throw new Exception(); }\ntry { t(); } catch (Exception \$e) {}\n", [5, 2, 4, 5, 5]],
     'before a match, an arm there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$b = match (\$a) { 1 => 2, default => 3 }; echo \$b;\n", [1, 2, 4, 4, 4, 4, 4]],
     'before a closure, a statement of it there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () { echo 5; }; \$f();\n", [1, 2, 4, 4, 4]],
     'before a closure, a statement of it there past a comment' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () { /* c */ echo 5; }; \$f();\n", [1, 2, 4, 4, 4]],
+    'before an anonymous class, a method of it there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$o = new class { function m() { return 1; } }; echo \$o->m();\n", [1, 2, 4, 4, 4]],
+    'before a class, a property of it there past a comment' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 1; class A { /* c */ public \$p = 1; }\n", [1, 2, 4]],
+    'before an enum, a case of it there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 1; enum B { case C; }\n", [1, 2, 4]],
+    'before a trait, a method of it there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 1; trait T { function m() { return 1; } }\n", [1, 2, 4, 4]],
     'before a function declared there, a statement of it there' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 1; function g() { echo 5; }\n", [1, 2, 4, 4]],
     'before a statement that gives code there, an if after it' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php echo 2; if (\$a) { echo 3; }\n", [1, 2, 4, 4, 4]],
 ]);
@@ -253,10 +260,12 @@ it('counts inline HTML that starts with a newline on the line its text starts wh
     expect(array_values(array_map(static fn (Probe $probe): ?int => $probe->line, $probes)))->toBe($lines);
 })->with([
     'a call' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php printf('%d', \$a);\n", [1, 3, 4]],
+    'an anonymous class whose method is on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$o = new class {\nfunction m() { return 1; } };\n", [1, 3, 4, 5]],
+    'an anonymous class without members' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$o = new class { /* c */ };\n", [1, 3, 4]],
     'a do whose condition is on a later line' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php do { echo 5; }\nwhile (--\$a);\n", [1, 3, 4, 5, 4]],
     'a for without parts' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php for (;;) { echo 5; break; }\n", [1, 3, 4, 4, 4]],
     'a switch whose first case is the default' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php switch (\$a) { default: echo 5; }\n", [1, 3, 4, 4]],
-    'a catch whose types are on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php echo 2; } catch (\nException \$e) { }\n", [1, 3, 4, 4]],
+    'a catch whose types are on a later line' => ["<?php try { ?>\n\n<p>x</p>\n<?php echo 2; } catch (\nException \$e) { }\n", [null, 3, 4, 4]],
     'a throw whose value ends on a later line' => ["<?php function t() { ?>\n\n<p>x</p>\n<?php throw new Exception(\n); }\ntry { t(); } catch (Exception \$e) {}\n", [6, 3, 4, 6, 6]],
     'a match whose arms are on later lines' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$b = match (\$a) {\n1 => 2, default => 3 }; echo \$b;\n", [1, 3, 4, 5, 5, 5, 5]],
     'a closure whose statements are on later lines' => ["<?php \$a = 1; ?>\n\n<p>x</p>\n<?php \$f = function () {\necho 5; }; \$f();\n", [1, 3, 4, 5, 5]],
@@ -1706,7 +1715,7 @@ it('probes empty bodies as outcomes without a line, in braces, in the alternativ
             1 => new Probe(6, false, '{main}', 0, 0),
             2 => new Probe(7, false, '{main}', 0, 0),
             3 => new Probe(8, false, '{main}', 0, 0),
-            4 => new Probe(9, false, '{main}', 0, 0),
+            4 => new Probe(null, false, '{main}', 0, 0),
             5 => new Probe(10, false, '{main}', 0, 0),
             6 => new Probe(14, false, '{main}', 0, 0),
             7 => new Probe(15, false, '{main}', 0, 0),
@@ -1785,7 +1794,7 @@ it('probes the outcome of a body that only declares, which has no line of its ow
         ->and($probes)->toEqual([
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(5, false, '{main}', 0, 0),
-            2 => new Probe(7, false, '{main}', 0, 0),
+            2 => new Probe(null, false, '{main}', 0, 0),
             3 => new Probe(null, true, '{main}', 3, 3),
             4 => new Probe(3, true, 'legacy', 3, 3),
             5 => new Probe(null, true, '{main}', 4, 4),
@@ -2030,7 +2039,7 @@ it('marks loop bodies as branches and probes the do-while condition', function (
             0 => new Probe(2, false, '{main}', 0, 0),
             1 => new Probe(5, false, '{main}', 0, 0),
             2 => new Probe(6, false, '{main}', 0, 0),
-            3 => new Probe(9, false, '{main}', 0, 0),
+            3 => new Probe(null, false, '{main}', 0, 0),
             4 => new Probe(12, false, '{main}', 0, 0),
             5 => new Probe(3, true, '{main}', 3, 3),
             6 => new Probe(5, true, '{main}', 5, 5),
@@ -2093,7 +2102,7 @@ it('probes case bodies and the line of the cases PHP compares there', function (
     }
     PHP_WRAP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(8, true, 'Range->name', 8, 21),
+            0 => new Probe(null, true, 'Range->name', 8, 21),
             1 => new Probe(9, false, 'Range->name', 9, 9),
             2 => new Probe(11, true, 'Range->name', 11, 12),
             3 => new Probe(12, false, 'Range->name', 0, 0),
@@ -2375,7 +2384,7 @@ it('probes catch lines, empty catches and finally', function (): void {
     }
     PHP . "\n"))
         ->and($probes)->toEqual([
-            0 => new Probe(2, false, '{main}', 0, 0),
+            0 => new Probe(null, false, '{main}', 0, 0),
             1 => new Probe(3, false, '{main}', 0, 0),
             2 => new Probe(5, true, '{main}', 5, 5),
             3 => new Probe(4, false, '{main}', 4, 6),
@@ -3073,8 +3082,8 @@ it('probes a case and a match condition PHP compares on its own line where it co
     };
     PHP . "\n");
 
-    // php -p: the echo of the match compiles nothing on line 7, its comparison on line 9.
-    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, null, 4, 5, 10, 9, 9, 10]);
+    // php -p: the switch compiles nothing on line 2, nor the echo of the match on line 7, their comparisons on lines 4 and 9.
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([null, null, 4, 5, 10, 9, 9, 10]);
 });
 
 it('probes on the line PHP compiles it on an elseif and a case PHP compares on its own line, past their operator', function (): void {
@@ -3094,7 +3103,7 @@ it('probes on the line PHP compiles it on an elseif and a case PHP compares on i
     }
     PHP . "\n");
 
-    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, 8, 3, 5, 6, 9, 11, 12]);
+    expect(array_map(static fn (Probe $probe): ?int => $probe->line, $probes))->toBe([2, null, 3, 5, 6, 9, 11, 12]);
 });
 
 it('probes a left operand on a line whose only probes are in operands evaluated on some paths', function (): void {
@@ -4607,10 +4616,48 @@ it('counts on the line of the keyword a statement whose code does not all take a
     'a yield by an operation that throws' => ["yield 1 % 0 => <<<EOT\n        y\n        EOT;"],
     'a cast of a heredoc in an operation' => ["return (int) <<<EOT\n        r\n        EOT . \$x;"],
     'a heredoc in an operation' => ["return <<<EOT\n        r\n        EOT . \$x;"],
-    'a literal on the next line' => ["return\n        'r';"],
     'an array PHP folds whose first value is no heredoc' => ["return [1, <<<EOT\n        a\n        EOT];"],
     'an array PHP does not fold' => ["return [<<<EOT\n        a\n        EOT, \$x];"],
     'an empty array' => ['return [];'],
+]);
+
+it('counts a statement on the line PHP compiles its first code, none where that code has a line of its own', function (string $statement, ?int $line): void {
+    // PCOV: no data for the line of the keyword alone, which php-code-coverage would show with inline HTML that ends on it.
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$k) {\n    {$statement}\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a return of a literal on the next line' => ["return\n        'r';", 4],
+    'a return of an operation on the next line' => ["return\n        \$x\n        . \$k;", 4],
+    'an echo of a value on the next line' => ["echo\n        \$x;", 4],
+    'a print of a value on the next line' => ["print\n        \$x;", 4],
+    'an operator before its operand on the next line' => ["return !\n        f(\$x, \$k);", 4],
+    'an unset of a variable on the next line' => ["unset(\n        \$x\n    );", 4],
+    'a global on the next line' => ["global\n        \$g;", 4],
+    'a static variable on the next line' => ["static\n        \$s;", 4],
+    'a while whose condition is on a later line' => ["while (\n        \$x--\n    ) {\n        echo 1;\n    }", null],
+    'a while' => ["while (\$x--) {\n        echo 1;\n    }", 3],
+    'a foreach whose array is on a later line' => ["foreach (\n        \$x as \$k\n    ) {\n        echo 1;\n    }", null],
+    'a for whose condition is on a later line' => ["for (;\n        \$x--;\n    ) {\n        echo 1;\n    }", null],
+    'a for without conditions' => ["for (;;) {\n        break;\n    }", 3],
+    'a throw of a value on a later line' => ["throw\n        new Exception();", null],
+    'a throw' => ["throw new Exception(\n        'a');", 3],
+    'a switch on a variable, compared by its cases' => ["switch (\$x) {\n        case 1:\n            echo 1;\n    }", null],
+    'a switch on a value, compared by its case past the default' => ["switch (true) {\n        default:\n            echo 1;\n        case \$x:\n            echo 2;\n    }", null],
+    'a switch on code of its own' => ["switch (\$x + 1) {\n        case 1:\n            echo 1;\n    }", 3],
+    'a switch on code on a later line' => ["switch (\n        \$x + 1) {\n        case 1:\n            echo 1;\n    }", null],
+    'a switch on a variable with a default alone' => ["switch (\$x) {\n        default:\n            echo 1;\n    }", 3],
+    'a switch without cases' => ["switch (\$x) {\n    }", 3],
+    'a do whose first statement is on a later line' => ["do {\n        echo 1;\n    } while (\$x--);", null],
+    'a do whose first statement is on its line' => ["do { echo 1;\n    } while (\$x--);", 3],
+    'a do whose first statement gives no code' => ["do { \$x;\n        echo 1;\n    } while (\$x--);", null],
+    'a do whose body holds no code' => ["do {\n    } while (\$x--);", null],
+    'a do whose first statement has no line of its own there' => ["do { while (\n        \$x--) {\n            echo 1;\n        }\n    } while (\$k--);", null],
+    'a try whose first statement is on a later line' => ["try {\n        echo 1;\n    } catch (Exception) {\n    }", null],
+    'a try whose first statement is on its line' => ["try { echo 1;\n    } catch (Exception) {\n    }", 3],
+    'a try whose first statement gives no code' => ["try { \$x;\n        echo 1;\n    } catch (Exception) {\n    }", null],
+    'a try whose body holds no code, which jumps past its catches' => ["try {\n    } catch (Exception) {\n    }", 3],
+    'a try whose first statement has no line of its own there' => ["try { while (\n        \$x--) {\n            echo 1;\n        }\n    } catch (Exception) {\n    }", null],
 ]);
 
 it('gives an arrow function that returns a heredoc or a nowdoc no line past its text, where PHP ends the function with a `RETURN null` that never runs', function (string $body): void {
@@ -7151,7 +7198,7 @@ it('gives a statement PHP can reach no path to no line of its own but those the 
     'a condition that makes a closure that runs to its end, and the body past it' => ["return 1;\nif ((function () {\necho 1;\n})()) {\necho 2;\n}", [[3], [4], [7], [], [6]]],
     'a statement inside it that makes one' => ["return 1;\nif (\$a) {\n\$f = function () {\necho 2;\n};\n}", [[3], [4], [], [8], [7]]],
     'closures that run to their end and end in a return' => ["return 1;\n\$f = [function () {\necho 1;\n}, function () {\nreturn 2;\n}];", [[3], [4], [7], [6], [8]]],
-    'the condition of a do whose body cannot reach it' => ["do {\nreturn 1;\n} while ((function () {\necho 1;\n})());", [[3], [4], [8], [5], [7]]],
+    'the condition of a do whose body cannot reach it' => ["do {\nreturn 1;\n} while ((function () {\necho 1;\n})());", [[3], [], [8], [5], [7]]],
 ]);
 
 it('gives no line to a namespace past one whose code returns, and leaves the functions it declares their lines', function (string $code): void {
