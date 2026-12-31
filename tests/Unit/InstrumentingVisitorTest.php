@@ -2402,7 +2402,7 @@ it('gives a statement the line PHP runs first when it is not the line of the key
     'an if, which counts on the line of its condition' => ["if (\n    strlen(\$value) > 1\n) {\n    echo 1;\n}", []],
     'a while' => ["while (\n    \$value > 0\n) {\n    \$value--;\n}", [3]],
     'a foreach' => ["foreach (\n    \$items as \$item\n) {\n    echo \$item;\n}", [3]],
-    'a for from its first initializer' => ["for (\n    \$index = 0;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3]],
+    'a for from its first initializer' => ["for (\n    \$index = 0;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3, 4]],
     'a for without initializer from its first condition' => ["for (;\n    \$index < 2;\n    \$index++\n) {\n    echo \$index;\n}", [3]],
     'a for with its loop expression alone' => ["for (;;\n    \$index++\n) {\n    break;\n}", []],
     'a switch' => ["switch (\n    strlen(\$value)\n) {\n    case 2:\n        echo 2;\n}", [3]],
@@ -7383,6 +7383,28 @@ it('counts no line where a function passed to a call ends, where PHP goes back t
     'a closure, in a return' => ["return array_filter(\$l, function (\$v) {\n        return \$v; }, nothing: \$x);", []],
     'an arrow function to a method, which PHP sends there' => ["return \$o->m(fn (\$v) =>\n        \$v, nothing: \$x);", [4]],
     'an arrow function before a literal, which PHP stays on the line of' => ["return array_filter(\$l, fn (\$v) =>\n        \$v, nothing: 1);", [4]],
+]);
+
+it('marks the line an arrow function passed to a call ends on in what a statement evaluates, where PHP takes the value of the call', function (string $statement, bool $runs = true): void {
+    // PCOV: `JMPZ` on line 5 for `if (array_filter($a, fn ($v) =>\n $v)) {`, though the arrow function never runs.
+    $statement = str_replace('CALL', "array_filter(\$a, fn (\$v) =>\n        \$v)", $statement);
+
+    expect(in_array(5, linesRunByClosure('', "{$statement}\n    return 1;", '[], 1'), true))->toBe($runs);
+})->with([
+    'an if' => ["if (CALL) {\n        \$v = 2;\n    }"],
+    'an elseif' => ["if (\$v > 1) { \$v = 2; } elseif (CALL) {\n        \$v = 2;\n    }"],
+    'an elseif PHP does not get to' => ["if (\$v) { \$v = 2; } elseif (CALL) {\n        \$v = 2;\n    }", false],
+    'a while' => ["while (CALL) {\n        \$v = 2;\n    }"],
+    'a do-while' => ["do { \$v = 2; } while (CALL);"],
+    'the condition of a for' => ["for (\$i = 0; CALL; \$i++) {\n        \$v = 2;\n    }"],
+    'the initializer of a for, the condition on its last line' => ["for (\$i = CALL; \$v < 1; \$i++) {\n        \$v = 2;\n    }"],
+    'the initializer of a for, the condition past it' => ["for (\$i = count(CALL);\n        \$v < 1; \$i++) {\n        \$v = 2;\n    }"],
+    'the loop of a for' => ["for (\$i = 0; \$i < 1; \$i += 1 + count(CALL)) {\n        \$v = 2;\n    }"],
+    'the loop of a for PHP does not get to' => ["for (\$i = 0; \$i < 1; \$i += 1 + count(CALL)) {\n        break;\n    }", false],
+    'a switch' => ["switch (count(CALL)) {\n        case 1: \$v = 2;\n    }"],
+    'a case' => ["switch (true) { case (bool) CALL:\n        \$v = 2;\n    }"],
+    'a foreach' => ["foreach (CALL as \$item) {\n        \$v = 2;\n    }"],
+    'an unset' => ["unset(\$a[count(CALL)]);"],
 ]);
 
 it('counts no line where an arrow function ends that is passed to a function the file declares, which PHP knows while compiling: PCOV skips `SEND_VAL`', function (): void {
