@@ -2428,6 +2428,82 @@ it('gives a catch the line its types start on when it is not the line of the key
         ->and($probes[4])->toEqual(new Probe(8, true, '{main}', 8, 9));
 });
 
+it('marks the line PHP jumps past the catches from, the last one it compiled of the body, where the body ends in a statement that goes on without running it', function (string $body, int $line): void {
+    // PCOV: `JMP` past the catches on the last line of the body of an if not taken.
+    expect(linesRunByClosure('', "try {\n    {$body}\n    } catch (\\LogicException) {\n    }\n    return 1;", '0, 0'))->toContain($line);
+})->with([
+    'an if' => ["if (\$a) {\n    echo 1;\n    }", 6],
+    'an if past a comment' => ["if (\$a) {\n    echo 1;\n    // two\n    }\n    // three", 6],
+    'an if whose body is empty' => ["if (\$v) { echo 1; } elseif (\$a\n    ) {\n    }", 6],
+    'an if with an empty body alone' => ["if (\$a\n    ) {\n    }", 6],
+    'the last elseif' => ["if (\$a) {\n    echo 1;\n    } elseif (\$v) {\n    echo 2;\n    } elseif (\$a) {\n    echo 3;\n    }", 10],
+    'an if with an empty body past a ternary' => ["if (\$a\n    ? 1\n    : 0\n    ) {\n    }", 8],
+    'the last elseif, its body empty past a ternary' => ["if (\$v) { echo 1; } elseif (\$a\n    ? 1\n    : 0\n    ) {\n    }", 8],
+    'an else' => ["if (! \$a) {\n    \$a++;\n    } else {\n    echo 2;\n    }", 8],
+    'an else whose body is empty' => ["if (! \$a) {\n    \$a++;\n    } else\n    {\n    }", 8],
+    'an if in an if' => ["if (\$a) {\n    if (\$v) {\n    echo 1;\n    }\n    }", 7],
+    'a return' => ["if (\$a) {\n    return;\n    }", 6],
+    'a return of a value that ends on a later line' => ["if (\$a) {\n    return \$v\n    && \$a;\n    }", 7],
+    'an echo of a value that ends on a later line' => ["if (\$a) {\n    echo 1, \$v\n    ? 2\n    : 3;\n    }", 8],
+    'a compound assignment, computed past its value' => ["if (\$a) {\n    \$a .= \$v\n    ? 2\n    : 3;\n    }", 8],
+    'a ??=, on the line of its variable' => ["if (\$a) {\n    \$a ??= \$v\n    ? 2\n    : 3;\n    }", 6],
+    'a while, on the line of its condition' => ["if (\$a) {\n    while (\n    \$v) {\n    echo 1;\n    }\n    }", 7],
+    'a do, on the line of its condition' => ["if (\$a) {\n    do {\n    echo 1;\n    } while (\$v);\n    }", 8],
+    'a foreach, on the line it starts' => ["if (\$a) {\n    foreach ([1]\n    as \$v) {\n    echo 1;\n    }\n    }", 6],
+    'a for, on the line of its last condition' => ["if (\$a) {\n    for (;\n    \$v,\n    \$a;\n    \$a++) {\n    echo 1;\n    }\n    }", 8],
+    'a for without conditions, on the line of its last loop expression' => ["if (\$a) {\n    for (;;\n    \$v++,\n    \$a++) {\n    break;\n    }\n    }", 8],
+    'a for without either, on the last line of its body' => ["for (;;) {\n    if (! \$a) { break; }\n    echo 1;\n    }", 7],
+    'a for whose body is empty' => ["if (\$a) {\n    for (;;) {\n    }\n    }", 6],
+    'a switch' => ["switch (\$a) {\n    case 1:\n    echo 1;\n    }", 7],
+    'a switch whose last case is empty' => ["switch (\$a) {\n    case 0: break;\n    case 1:\n    }", 7],
+    'a switch whose last case is empty past a ternary' => ["switch (\$a) {\n    case 0: break;\n    case \$v\n    ? 1\n    : 2\n    :\n    }", 10],
+    'a switch whose default is empty' => ["switch (\$a) {\n    case 0: break;\n    default:\n    }", 7],
+    'a switch without cases' => ["if (\$a) {\n    switch (\$v) {\n    }\n    }", 6],
+    'a try, on the last line of its last catch' => ["try {\n    \$a++;\n    } catch (\\LogicException) {\n    echo 1;\n    } catch (\\Error) {\n    echo 2;\n    }", 10],
+    'a try whose catch is empty' => ["try {\n    \$a++;\n    } catch (\\LogicException) {\n    }", 7],
+    'a try, on the last line of its finally' => ["try {\n    \$a++;\n    } catch (\\LogicException) {\n    } finally {\n    if (\$a > 1) {\n    echo 1;\n    }\n    }", 10],
+    'a block' => ["{\n    if (\$a) {\n    echo 1;\n    }\n    }", 7],
+    'a declare with a body' => ["declare(ticks=1) {\n    if (\$a) {\n    echo 1;\n    }\n    }", 7],
+    'a declare without a body' => ["if (\$a) {\n    declare(ticks=1);\n    }", 6],
+    'a statement that gives no code' => ["\$a++;\n    \$v;", 6],
+    'a function it declares, on the line the function ends' => ["if (\$a) {\n    function sondaDeclaredInTry() {\n    return 1; }\n    }", 7],
+    'a class it declares, on the line the class starts' => ["if (\$a) {\n    class SondaDeclaredInTry { const A = 1;\n    }\n    }", 6],
+]);
+
+it('marks the line PHP jumps past the next catches from at the end of a catch, but the last', function (): void {
+    $body = "try {\n    throw new \\LogicException();\n    } catch (\\LogicException) {\n    if (\$a) {\n    echo 1;\n    }\n    } catch (\\Error) {\n    if (\$a) {\n    echo 2;\n    }\n    }";
+    [$code, $probes] = instrumentCode("<?php\n{$body}\n");
+
+    expect(linesRunByClosure('', $body, '0, 0'))->toContain(8)
+        ->and($probes)->toContainEqual(new Probe(6, false, '{main}', 0, 0))
+        ->and(preg_match_all('/=1;\}(?= catch|$)/m', $code))->toBe(1);
+});
+
+it('marks the jump past the catches before the brace of the body, right past the one of its last statement', function (): void {
+    [$code] = instrumentCode("<?php\ntry {if (\$a) {\necho 1;}} catch (LogicException) {}\n");
+
+    expect($code)->toBe(expected("<?php\n{p0}try {{p1}if (\$a) {\n{p3}echo 1;}{p2}} catch (LogicException) {{p4}}\n"));
+});
+
+it('takes the `;` that opens an empty case for its line, where PHP jumps past the catches from it', function (): void {
+    [, $probes] = instrumentCode("<?php\ntry {\n    switch (\$a) {\n        case 0: break;\n        case 1\n        ;\n    }\n} catch (LogicException) {\n}\n");
+
+    expect($probes)->toContainEqual(new Probe(6, false, '{main}', 0, 0));
+});
+
+it('gives the body of a try no probe of its own end where PHP does not jump from it past a catch, or runs the line it jumps from anyway', function (string $code): void {
+    [$instrumented] = instrumentCode("<?php\nfunction f(\$a) {\n    {$code}\n}\n");
+
+    expect($instrumented)->not->toMatch('/=1;\} (?:catch|finally)/');
+})->with([
+    'no catch' => ["try {\n    if (\$a) { echo 1; }\n    } finally {\n    }"],
+    'an empty body' => ["try {\n    } catch (\\LogicException) {\n    }"],
+    'a body that ends in a statement that runs its line' => ["try {\n    echo 1;\n    } catch (\\LogicException) {\n    }"],
+    'a body that ends in a loop with a condition' => ["try {\n    for (; \$a--;) { echo 1; }\n    } catch (\\LogicException) {\n    }"],
+    'a body that does not run to its end' => ["try {\n    if (\$a) { return 1; } else { return 2; }\n    } catch (\\LogicException) {\n    }"],
+    'a try PHP cannot reach' => ["return 1;\n    try {\n    if (\$a) { echo 1; }\n    } catch (\\LogicException) {\n    }"],
+]);
+
 it('keeps the probe of a catch line in PHP mode when its first statement is a <?= echo', function (bool $strict, bool $fast): void {
     $source = <<<'PHP'
     <?php try { throw new Exception("boom"); } catch (Exception $e) { ?>

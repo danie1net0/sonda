@@ -405,7 +405,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     private function fileReturnProbe(): void
     {
         $line = $this->fileReturnLine();
-        $last = array_find(array_reverse($this->fileStatements), static fn (Node $statement): bool => ! $statement instanceof Nop);
+        $last = $this->lastCompiled($this->fileStatements);
 
         if ($this->view || $this->haltOffset !== null || $line === null || ! $last instanceof Node || $last instanceof InlineHTML || ! $this->fallsThrough($this->fileStatements)) {
             return;
@@ -1803,6 +1803,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     {
         $this->markFinallyCall($node);
         $this->statementList($node->stmts, false);
+        $this->markJumpPastCatches($node);
     }
 
     private function markFinallyCall(TryCatch $node): void
@@ -1818,6 +1819,102 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
         }
 
         $this->finallyCallLines[$line] = $line;
+    }
+
+    /**
+     * PHP jumps past the catches of a try from the end of its body, and past the next ones from the
+     * end of a catch (`JMP`), on the line it is on once it has compiled that body (see pastLine):
+     * where the body ends in a statement that can go on without running that line, as an if not taken
+     * does past its last branch, a probe at the end of the body stands for the jump.
+     */
+    private function markJumpPastCatches(TryCatch $node): void
+    {
+        foreach (array_slice([$node, ...$node->catches], 0, -1) as $body) {
+            $last = $this->lastCompiled($body->stmts);
+
+            if (! $last instanceof Node || $this->runsItsLastLine($last) || ! $this->fallsThrough($body->stmts) || $this->isInUnreachableCode($node)) {
+                continue;
+            }
+
+            $brace = $this->tokens[$this->nextTokenOfKind($last->getEndTokenPos() + 1, '}')];
+            $id = $this->probe(new Probe($this->pastLine($last), false, $this->currentFunction(), 0, 0));
+            $this->edits[] = Edit::opening($brace->pos, $this->probeCode($id) . ';');
+        }
+    }
+
+    /**
+     * Whether a statement PHP goes on past runs the last line of its code on the way: one that holds
+     * no other statement and gives code, or a loop, which leaves from its condition or its subject.
+     */
+    private function runsItsLastLine(Node $statement): bool
+    {
+        return match (true) {
+            $statement instanceof If_, $statement instanceof Switch_, $statement instanceof TryCatch, $statement instanceof Declare_ => false,
+            $statement instanceof For_ => $statement->cond !== [],
+            default => ! $this->givesNoCode($statement),
+        };
+    }
+
+    /**
+     * The last statement of a list PHP compiles: no comment and no `;` alone.
+     *
+     * @param array<Node> $statements
+     */
+    private function lastCompiled(array $statements): ?Node
+    {
+        return array_find(array_reverse($statements), static fn (Node $statement): bool => ! $statement instanceof Nop);
+    }
+
+    /**
+     * The line PHP is on once it has compiled a statement: that of the end of the value it computes,
+     * echoes or returns (see compiledEndLine), of the condition of a loop, which it compiles last, of
+     * the end of the last body of an if, a switch, a try or a block (see pastBodyLine), the line a
+     * function it declares ends, and the line any other starts on, a foreach among them.
+     */
+    private function pastLine(Node $statement): int
+    {
+        return match (true) {
+            $statement instanceof Expression => $this->compiledEndLine($statement->expr),
+            $statement instanceof Return_ && $statement->expr instanceof Expr => $this->compiledEndLine($statement->expr),
+            $statement instanceof Echo_ => $this->compiledEndLine($statement->exprs[array_key_last($statement->exprs)]),
+            $statement instanceof While_, $statement instanceof Do_ => $this->compiledEndLine($statement->cond),
+            $statement instanceof For_ => $this->pastForLine($statement),
+            $statement instanceof If_ => $this->pastBodyLine($statement->else ?? ($statement->elseifs === [] ? $statement : $statement->elseifs[array_key_last($statement->elseifs)])),
+            $statement instanceof Switch_ && $statement->cases !== [] => $this->pastBodyLine($statement->cases[array_key_last($statement->cases)]),
+            $statement instanceof TryCatch => $this->pastBodyLine($statement->finally ?? $statement->catches[array_key_last($statement->catches)]),
+            $statement instanceof Block, $statement instanceof Declare_ => $this->pastBodyLine($statement),
+            $statement instanceof Function_ => $statement->getEndLine(),
+            default => $statement->getStartLine(),
+        };
+    }
+
+    /** The line PHP is on past a for (see pastLine): it compiles its body, then its loop expressions, then its conditions. */
+    private function pastForLine(For_ $for): int
+    {
+        $last = $for->cond === [] ? $for->loop : $for->cond;
+
+        return $last === [] ? $this->pastBodyLine($for) : $this->compiledEndLine($last[array_key_last($last)]);
+    }
+
+    /**
+     * The line PHP is on once it has compiled the statements of a body: past the last of them (see
+     * pastLine), or on the line the body opens, where it compiles none.
+     */
+    private function pastBodyLine(If_|ElseIf_|Else_|Case_|Catch_|Finally_|For_|Block|Declare_ $body): int
+    {
+        $last = $this->lastCompiled($body->stmts ?? []);
+
+        if ($last instanceof Node) {
+            return $this->pastLine($last);
+        }
+
+        $head = match (true) {
+            $body instanceof If_, $body instanceof ElseIf_ => $body->cond->getEndTokenPos(),
+            $body instanceof Case_ => $body->cond?->getEndTokenPos() ?? $body->getStartTokenPos(),
+            default => $body->getStartTokenPos(),
+        };
+
+        return $this->tokens[$this->nextTokenOfKind($head, ['{', ':', ';'])]->line;
     }
 
     private function enterCatch(Catch_ $node): void
@@ -2318,9 +2415,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * valueLine), the line where a closure or an arrow function ends as PHP sees it (see
      * functionEndLine), the line of the list of the arguments of a call after a last one PHP sends there
      * (see sentArgumentsLine), else the line of the last one, which PHP compiles last, of the right
-     * operand of an operation and of the operand of a unary operator, folded or not (`MUL` by -1 or
-     * `int(-1)` on the line of `1` for `-\n1`), and the line of the `]` of an empty array,
-     * which the parser makes there; for any other value the line it starts.
+     * operand of an operation, of the operand of a unary operator, folded or not (`MUL` by -1 or
+     * `int(-1)` on the line of `1` for `-\n1`), and of the value of a compound assignment but a `??=`
+     * (`ASSIGN_OP`), and the line of the `]` of an empty array, which the parser makes there; for any
+     * other value the line it starts, an assignment among them (`ASSIGN` on the line of its variable).
      */
     private function compiledEndLine(Expr $value): int
     {
@@ -2330,6 +2428,7 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $value instanceof CallLike && ! $value->isFirstClassCallable() && $value->getArgs() !== [] => $this->compiledEndLine($value->getArgs()[array_key_last($value->getArgs())]->value),
             $value instanceof BinaryOp => $this->compiledEndLine($value->right),
             $value instanceof UnaryMinus, $value instanceof UnaryPlus, $value instanceof BitwiseNot, $value instanceof BooleanNot => $this->compiledEndLine($value->expr),
+            $value instanceof AssignOp && ! $value instanceof CoalesceAssignment => $this->compiledEndLine($value->expr),
             $value instanceof Array_ && $value->items === [] => $value->getEndLine(),
             default => $value->getStartLine(),
         };
