@@ -2961,25 +2961,31 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Whether PHP compiles code of a part on the line it starts. Not for the class an instanceof
+     * Whether PHP compiles code of a part on the line it starts. Not for one that starts with a match
+     * PHP compares on the lines of its arms (see givesCodeOnCompiledLine), nor for the subject of that
+     * match, nor for the literal key of an item whose value is such a part, nor for a left operand that
+     * gives no code, which the operation takes past its right one. Not for the class an instanceof
      * names, which it takes as a constant (`INSTANCEOF` on the line of what it checks), nor for a
      * literal an assignment writes, an operand of a write PHP compiles on the line of what it assigns
      * to (in its `OP_DATA`, for an element or a property): but for a compound assignment to a
-     * variable, which PHP computes after its value, on the line of it (`ASSIGN_OP`).
+     * variable, which PHP computes after its value, on the line of it (`ASSIGN_OP`). What is in a value
+     * PHP folds goes with that value.
      */
     private function givesCodeOnItsLine(Node $part): bool
     {
         $parent = $part->getAttribute('parent');
 
-        if ($parent instanceof Instanceof_) {
-            return ! $part instanceof Name;
-        }
-
-        if (! $parent instanceof Assign && ! $parent instanceof AssignOp || $part !== $parent->expr) {
-            return true;
-        }
-
-        return ! $this->isLiteral($part) || $this->isComputedAfterValue($parent);
+        return match (true) {
+            $part instanceof ArrayItem => $this->givesCodeOnCompiledLine($part->value),
+            $parent instanceof ArrayItem && $part === $parent->key && ! $this->compilesToCode($part) => $this->givesCodeOnCompiledLine($parent->value),
+            $parent instanceof Expr && ! $this->compilesToCode($parent) => $this->givesCodeOnItsLine($parent),
+            $part instanceof Expr && ! $this->givesCodeOnCompiledLine($part) => false,
+            $parent instanceof Match_ && $part === $parent->cond => $this->givesCodeOnCompiledLine($parent),
+            $parent instanceof BinaryOp && $part === $parent->left => $this->compilesToCode($part),
+            $parent instanceof Instanceof_ => ! $part instanceof Name,
+            ($parent instanceof Assign || $parent instanceof AssignOp) && $part === $parent->expr => ! $this->isLiteral($part) || $this->isComputedAfterValue($parent),
+            default => true,
+        };
     }
 
     /**
@@ -5100,8 +5106,10 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
      * operand of what PHP compiles after its operand, on the line PHP is on then: a unary operator, a
      * cast, `print`, `throw` (`BOOL_NOT`, `CAST`, `ECHO`, `THROW` on the line of the last arm), the
      * condition of a ternary, and the operand of an operation it computes first, past one that gives
-     * no code (see operationLine), a value it folds included (see compilesToCode). Not an assignment, which PHP gives the line of its variable
-     * (`ASSIGN` there), nor `@`, which starts to silence before its operand (`BEGIN_SILENCE`).
+     * no code (see operationLine), a value it folds included (see compilesToCode), the value of a
+     * compound assignment to a variable it compiles to no code (`ASSIGN_OP`), and the first item of an
+     * array (`INIT_ARRAY`). Not another assignment, which PHP gives the line of its variable (`ASSIGN`
+     * there), nor `@`, which starts to silence before its operand (`BEGIN_SILENCE`).
      */
     private function leadingMatch(Expr $expression): ?Match_
     {
@@ -5113,8 +5121,20 @@ final class InstrumentingVisitor extends NodeVisitorAbstract
             $expression instanceof BinaryOp => $this->leadingMatch($this->compilesToCode($expression->left) || $this->isShortCircuit($expression) ? $expression->left : $expression->right),
             $expression instanceof Yield_ && $expression->value instanceof Expr && ! $this->givesKeyCode($expression) => $this->leadingMatch($expression->value),
             $expression instanceof YieldFrom => $this->leadingMatch($expression->expr),
+            $expression instanceof AssignOp && $this->isComputedAfterValue($expression) && $this->isCompiledVariable($expression->var) => $this->leadingMatch($expression->expr),
+            $expression instanceof Array_ && $expression->items !== [] => $this->leadingItemMatch($expression->items[0]),
             default => null,
         };
+    }
+
+    /** The match whose code PHP compiles first in an item of an array (see leadingMatch): in its value, past a key that gives no code. */
+    private function leadingItemMatch(ArrayItem $item): ?Match_
+    {
+        if ($item->key instanceof Expr && $this->compilesToCode($item->key)) {
+            return null;
+        }
+
+        return $this->leadingMatch($item->value);
     }
 
     /**

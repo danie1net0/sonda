@@ -6372,6 +6372,52 @@ it('gives an operand that is a match on a variable of the function no line where
     'a subject with code of its own' => ["match (\$x + 1) {\n        \$x => 'elvis',\n    }", 3],
 ]);
 
+it('counts a statement that starts with a match PHP compares on the lines of its arms on no line, where PHP compiles the rest of it past the match', function (string $statement, ?int $line): void {
+    // PCOV: no data for the line of `$s .= match (true) {`, `ASSIGN_OP` on the line of the last arm, nor for that of `return ['k' => match ($x) {`, `INIT_ARRAY` there.
+    $match = "match (\$x) {\n        1 => 'one',\n        default => 'other',\n    }";
+    [, $probes] = instrumentCode("<?php\nfunction f(\$x, \$s) {\n    " . str_replace('MATCH', $match, $statement) . "\n}\n");
+
+    expect($probes[0]->line)->toBe($line);
+})->with([
+    'a compound assignment to a variable' => ['$s .= MATCH;', null],
+    'a compound assignment of a cast' => ['$s .= (string) MATCH;', null],
+    'a return of a compound assignment' => ['return $s .= MATCH;', null],
+    'an assignment, on the line of its variable' => ['$s = MATCH;', 3],
+    'a ??=, which reads the variable first' => ['$s ??= MATCH;', 3],
+    'a compound assignment to an element, on the line of its variable' => ["\$s['k'] .= MATCH;", 3],
+    'a compound assignment to a variable variable, which PHP fetches first' => ['$$s .= MATCH;', 3],
+    'an array' => ['return [MATCH];', null],
+    'an array by a literal key' => ["return ['k' => MATCH];", null],
+    'an array by a key that is code' => ['return [f(1, 2) => MATCH];', 3],
+    'an array in an array' => ["return ['k' => ['j' => MATCH]];", null],
+    'an array whose first item is another' => ['return [$s, MATCH];', 3],
+    'an array of no items' => ['return [];', 3],
+    'an array assigned' => ["\$s = ['k' => MATCH];", 3],
+]);
+
+it('gives an item past a match in an array no line where PHP compiles nothing on the line it starts', function (string $item, bool $runs): void {
+    // PCOV: no data for line 8 of `'l' => match ($a) {`, compared on the lines of its arms.
+    $match = "match (\$a) {\n        1 => 'one',\n        default => 'other',\n    }";
+    $run = linesRunByClosure('', "return [{$match},\n    " . str_replace('MATCH', $match, $item) . ",\n    ];", '1, 2');
+
+    expect(in_array(8, $run, true))->toBe($runs);
+})->with([
+    'a match' => ['MATCH', false],
+    'a match by a literal key' => ["'l' => MATCH", false],
+    'a match by a literal key on a line of its own' => ["'l'\n    => MATCH", false],
+    'a match on a constant' => ["'l' => match (true) {\n        \$a === 1 => 'one',\n    }", false],
+    'a match after a literal in an operation' => ["'l' => 'x' . MATCH", false],
+    'a match after a variable in an operation' => ["'l' => \$v . MATCH", false],
+    'a match after code in an operation' => ["'l' => -\$v . MATCH", true],
+    'a match in an array' => ["'l' => [MATCH]", false],
+    'a match by a key that is code' => ['-$v => MATCH', true],
+    'a match on code' => ["'l' => match (-\$v) {\n        -2 => 'two',\n    }", true],
+    'a jump table' => ["'l' => match (\$a) {\n        1 => 'one',\n        2 => 'two',\n    }", true],
+    'a literal' => ["'l' => 1", true],
+    'a value PHP folds' => ["'l' => 1 + 1", true],
+    'a variable' => ["'l' => \$v", true],
+]);
+
 /** The lines instrumented code runs on, from a closure `$f` it calls with the arguments given: `$a`, then `$v`. */
 function linesRunByClosure(string $prefix, string $body, string $arguments): array
 {
