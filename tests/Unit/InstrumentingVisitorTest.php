@@ -7452,6 +7452,7 @@ it('gives no line to a label, which marks a place in the code and gives none of 
 })->with([
     'alone in its own block' => ["<?php goto end; ?>\nskipped\n<?php end: ?>\nafter\n<?php echo 1;\n", [1, null, null, 4, 5]],
     'before a statement' => ["<?php\ngoto end;\nend:\necho 1;\n", [2, null, 4]],
+    'past a statement that goes on to it' => ["<?php\necho 1;\nend:\necho 2;\n", [2, null, 4]],
 ]);
 
 it('gives no line to the file-level code past a return, and leaves the functions it declares their lines', function (): void {
