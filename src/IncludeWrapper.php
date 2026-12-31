@@ -7,6 +7,8 @@ namespace Sonda;
 use Closure;
 use Exception;
 
+use function in_array;
+
 /**
  * The `file://` stream wrapper while sonda runs: a file of the scope that code includes or
  * requires by its path, outside the autoloader (a Laravel migration, a routes file, a test that
@@ -21,8 +23,15 @@ final class IncludeWrapper
 {
     private const string PROTOCOL = 'file';
 
-    /** The flag PHP sets on stream_open for include and require; it has no constant in userland. */
+    /**
+     * The flag PHP sets on stream_open for include and require, and for the functions that read the
+     * text of a file of code (parse_ini_file(), php_strip_whitespace(), highlight_file()); it has
+     * no constant in userland.
+     */
     private const int OPEN_FOR_INCLUDE = 128;
+
+    /** What runs the file it opens, by the names PHP gives them in a stack trace. */
+    private const array INCLUDES = ['include', 'include_once', 'require', 'require_once'];
 
     /** @var resource|null set by PHP to the context of the operation */
     public mixed $context = null;
@@ -120,11 +129,17 @@ final class IncludeWrapper
 
     public function stream_open(string $path, string $mode, int $options): bool
     {
+        $isRun = self::isOpenedToRun();
+
         // The copy is resolved with PHP's own wrapper: instrumenting reads the file being opened,
         // which PHP refuses to open again through the wrapper that is opening it.
-        $handle = $this->native(function () use ($path, $mode, $options): mixed {
-            if (($options & self::OPEN_FOR_INCLUDE) !== 0) {
+        $handle = $this->native(function () use ($path, $mode, $options, $isRun): mixed {
+            if ($isRun) {
                 return $this->openForInclude($this->codeOf($path), $mode);
+            }
+
+            if (($options & self::OPEN_FOR_INCLUDE) !== 0) {
+                return $this->openForInclude($path, $mode);
             }
 
             // PHP resolves the include path before it reaches the wrapper: the path here is the file.
@@ -312,6 +327,18 @@ final class IncludeWrapper
 
         // PHP has resolved the include path already.
         return $this->quietly(fn (): mixed => fopen($path, $mode, context: $this->context));
+    }
+
+    /**
+     * Whether an include or a require opens the file, and not a function that reads its text, which
+     * the options of the open do not tell apart. The third frame from here is what made PHP call
+     * stream_open(), the only caller of this method.
+     */
+    private static function isOpenedToRun(): bool
+    {
+        $functions = array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3), 'function');
+
+        return in_array(end($functions), self::INCLUDES, true);
     }
 
     /** The file whose code an included path gets: the one given for that include, or the copy the closure maps. */
