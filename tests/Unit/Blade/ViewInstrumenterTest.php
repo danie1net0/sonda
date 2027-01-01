@@ -45,10 +45,33 @@ it('counts inline HTML right after an echo past the newline Blade writes twice a
     'an escaped echo whose closing Blade takes up to its line' => ["{{ \$a\n}}\nx\n", [1, 3]],
     'an escaped echo and its Windows newline' => ["{{ \$a }}\r\n\r\nx\r\n", [1, 3]],
     'an escaped echo, its text on its line' => ["{{ \$a }} x\n", [1, 1]],
+    'an escaped echo, a comment of two lines before the text' => ["{{ \$a }}\n\n{{-- multi\nline --}}\n\nx\n", [1, 3]],
+    'an escaped echo, a comment before its newline' => ["{{ \$a }}{{-- c --}}\n\nx\n", [1, 3]],
     'an include' => ["@include('part')\n\n<p>x</p>\n", [1, 2]],
     'a yield' => ["<body>\n    @yield('content')\n\n    <footer>x</footer>\n</body>\n", [1, 2, 3]],
     'a stack' => ["@stack('s')\n\n<p>x</p>\n", [1, 2]],
     'json' => ["@json(\$a)\n\n<p>x</p>\n", [1, 2]],
     'an echo of a PHP block' => ["@php echo 1; @endphp\n\n<p>x</p>\n", [1, 2]],
     'an echo of raw PHP' => ["<?php echo 1; ?>\n\n<p>x</p>\n", [1, 2]],
+]);
+
+it('gives no line to a `@switch` on a variable, past the blanks before it: PHP compiles nothing there', function (string $before): void {
+    // PCOV: `ECHO` on the line the text or the blanks start on, then `CASE` on the line of the `@case`; no data on the line of the `@switch`.
+    $root = TemporaryDirectory::create();
+    $view = $root . '/view.blade.php';
+    file_put_contents($view, "{$before}\n    \n@switch(\$n)\n@case(1)\none\n@break\n@endswitch\n");
+    $compiler = new BladeCompiler(new Filesystem(), $root . '/compiled');
+    $compiler->directive('money', static fn (string $expression): string => "<?php echo number_format({$expression}, 2); ?>");
+
+    $result = new ViewInstrumenter(new Instrumenter())->instrument($view, $root . '/compiled/view.php', 'vid', static fn (string $source): string => $compiler->compileString($source));
+    $compiledLines = array_filter(array_column($result->probes, 'line'));
+    $templateLines = array_map(static fn (int $line): int => $result->lineMap[$line], $compiledLines);
+
+    expect($templateLines)->not->toContain(3)
+        ->and($templateLines)->toContain(1, 4, 5, 6);
+})->with([
+    'past a directive that echoes' => ['@money($n)'],
+    'past two directives that echo' => ['@json($n)@money($n)'],
+    'past an echo' => ['{{ $n }}'],
+    'past text' => ['text'],
 ]);

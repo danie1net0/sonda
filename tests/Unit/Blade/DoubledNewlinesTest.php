@@ -29,6 +29,15 @@ it('finds the lines that start with the newline Blade writes a second time after
     'a lone carriage return on the line of the echo' => ["<p>\r{{ \$a }}\n\n\rx\n", [3 => 3]],
     'lone carriage returns before the text' => ["{{ \$a }}\n\r\rx", [2 => 2]],
     'an echo past a comment' => ["{{-- c --}}\n<p>x</p>\n{{ \$a }}\ny\n", [4 => 4]],
+    'an echo past a comment of two lines' => ["{{-- a\nb --}}\n<p>x</p>\n{{ \$a }}\ny\n", [4 => 4]],
+    'an echo past two comments of two lines' => ["{{-- a\nb --}}\n{{-- c\nd --}}\n{{ \$a }}\nx\n", [4 => 4]],
+    'an echo of a decrement' => ["{{ \$a--}}\nx\n", [2 => 2]],
+    'a comment of two lines between the echo and the text' => ["{{ \$a }}\n\n{{-- multi\nline --}}\n\nx\n", [2 => 2]],
+    'two comments of two lines between the echo and the text' => ["{{ \$a }}\n{{-- a\nb --}}\n{{-- c\nd --}}\nx\n", [2 => 2]],
+    'a comment that ends on the line of the text' => ["{{ \$a }}\n{{-- a\nb --}}x\n", [2 => 2]],
+    'a comment between the echo and its newline' => ["{{ \$a }}{{-- c --}}\n\nx\n", [2 => 2]],
+    'a comment of two lines between a raw echo and its Windows newline' => ["{!! \$a !!}{{-- c\r\nd --}}\r\nx\r\n", [2 => 2]],
+    'a comment a verbatim block keeps, before an echo' => ["@verbatim\n{{-- a\nb --}}\n@endverbatim\n{{ \$a }}\nx\n", [6 => 6]],
 ]);
 
 it('finds no such line where Blade writes the newline once', function (string $template): void {
@@ -50,6 +59,10 @@ it('finds no such line where Blade writes the newline once', function (string $t
     'a comment in a directive' => ["@if (\$a)\n{{-- c --}}\n<p>x</p>\n@endif\n"],
     'the end of a comment of two lines' => ["@php echo 1; @endphp\n{{-- a\nb --}}\n<p>x</p>\n"],
     'a comment after an include' => ["@include('part')\n{{-- c --}}\n<p>x</p>\n"],
+    'a comment with an echo in it' => ["@php echo 1; @endphp\n{{-- {{ \$a }}\n{{ \$b }} --}}\n<p>x</p>\n"],
+    'two comments of two lines, one before the construct' => ["{{-- a\nb --}}\n@json(\$a)\n{{-- c\nd --}}\n<p>x</p>\n"],
+    'a comment of two lines before a block of PHP' => ["@json(\$a)\n{{-- a\nb --}}\n<p>x</p>\n@php \$b = 1; @endphp\n"],
+    'blanks between the echo and a comment' => ["{{ \$a }} {{-- c --}}\nx\n"],
     'a verbatim block' => ["@verbatim\n<p>{{ x }}</p>\n@endverbatim\n"],
     'a verbatim block in a directive' => ["@if (\$a)\n@verbatim\n<p>{{ x }}</p>\n@endverbatim\n@endif\n"],
     'a string of PHP code whose text past an interpolation starts with a newline' => ["@php \$x = \"{\$a}\ny\"; @endphp\n"],

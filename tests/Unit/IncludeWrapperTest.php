@@ -86,6 +86,34 @@ it('opens a file that is read, not included, as it is, without asking for a copy
         ->and($asked)->toBe(0);
 });
 
+it('gives the instrumented copy to every way of including a file', function (Closure $include): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/original.php', '<?php return "original";');
+    file_put_contents($directory . '/copy.php', '<?php return "copy";');
+    wrapping(static fn (string $path): ?string => $path === $directory . '/original.php' ? $directory . '/copy.php' : null);
+
+    expect($include($directory . '/original.php'))->toBe('copy');
+})->with([
+    'include' => [static fn (string $path): mixed => include $path],
+    'include_once' => [static fn (string $path): mixed => include_once $path],
+    'require' => [static fn (string $path): mixed => require $path],
+    'require_once' => [static fn (string $path): mixed => require_once $path],
+]);
+
+it('gives the file itself to a function that reads its text, though PHP opens it as it opens an include', function (Closure $read, mixed $expected): void {
+    $directory = TemporaryDirectory::create();
+    file_put_contents($directory . '/settings.ini.php', ";<?php exit; ?>\nname = original\n");
+    file_put_contents($directory . '/copy.php', ";<?php exit; ?>\nname = copy\n");
+    wrapping(static fn (string $path): ?string => $path === $directory . '/settings.ini.php' ? $directory . '/copy.php' : null);
+
+    expect($read($directory . '/settings.ini.php'))->toBe($expected);
+})->with([
+    'parse_ini_file' => [static fn (string $path): array|false => parse_ini_file($path), ['name' => 'original']],
+    'php_strip_whitespace' => [static fn (string $path): string => php_strip_whitespace($path), ";<?php exit; ?>\nname = original\n"],
+    'highlight_file' => [static fn (string $path): string => highlight_file($path, true), highlight_string(";<?php exit; ?>\nname = original\n", true)],
+    'one called by PHP itself' => [static fn (string $path): array => array_map(parse_ini_file(...), [$path]), [['name' => 'original']]],
+]);
+
 it('reads, writes, seeks, truncates, flushes and stats an open file', function (): void {
     $path = TemporaryDirectory::create() . '/file.txt';
     wrapping(static fn (): ?string => null);

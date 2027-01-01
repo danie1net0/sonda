@@ -189,14 +189,14 @@ it('gathers file by file the probes of the tests that count, each once, and none
 });
 
 it('refuses records saved by a version of sonda whose records did not say whether they count', function (): void {
-    $serialized = 'O:17:"Sonda\\TestRecords":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}';
+    $serialized = 'O:17:"' . TestRecords::class . '":2:{s:7:"records";a:0:{}s:5:"pairs";a:0:{}}';
 
     expect(fn (): mixed => unserialize($serialized))
         ->toThrow(TypeError::class, 'These test records do not say whether each counts for the coverage.');
 });
 
 it('refuses records saved by a version of sonda whose records did not keep what their test files depend on', function (): void {
-    $serialized = 'O:17:"Sonda\\TestRecords":2:{s:5:"tests";a:0:{}s:5:"pairs";a:0:{}}';
+    $serialized = 'O:17:"' . TestRecords::class . '":2:{s:5:"tests";a:0:{}s:5:"pairs";a:0:{}}';
 
     expect(fn (): mixed => unserialize($serialized))
         ->toThrow(TypeError::class, 'These test records do not say what their test files depend on.');
@@ -223,7 +223,7 @@ it('keeps the files each test file depends on, each once, through a save and a m
 });
 
 it('refuses records saved by a version of sonda whose records did not keep which test files inspect the code', function (): void {
-    $serialized = 'O:17:"Sonda\\TestRecords":3:{s:5:"tests";a:0:{}s:5:"pairs";a:0:{}s:12:"dependencies";a:0:{}}';
+    $serialized = 'O:17:"' . TestRecords::class . '":3:{s:5:"tests";a:0:{}s:5:"pairs";a:0:{}s:12:"dependencies";a:0:{}}';
 
     expect(fn (): mixed => unserialize($serialized))
         ->toThrow(TypeError::class, 'These test records do not say which test files inspect the code.');
