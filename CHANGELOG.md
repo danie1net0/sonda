@@ -1,3 +1,22 @@
+## [1.18.8](https://github.com/danie1net0/sonda/compare/v1.18.7...v1.18.8) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blade:** a quebra de linha que o Blade dobra depois de um eco é reconhecida também depois de um comentário ([bd6eb5b](https://github.com/danie1net0/sonda/commit/bd6eb5b70ab72b3c003f80e2ff94d492fe5b94da)), closes [#25](https://github.com/danie1net0/sonda/issues/25)
+* **blade:** o trecho sem quebra inicial é nulo, e não um texto vazio ([03971ea](https://github.com/danie1net0/sonda/commit/03971ea2d203251a4fa7ffebcf73bbb1f358adce)), closes [#25](https://github.com/danie1net0/sonda/issues/25)
+* **include:** só include e require recebem a cópia instrumentada ([1e85323](https://github.com/danie1net0/sonda/commit/1e8532397e5557209177ca8626da806d1d0bcb9f)), closes [#26](https://github.com/danie1net0/sonda/issues/26)
+* **instrumentation:** a condição de uma estrutura de controle conta na linha em que termina a função de seta dela ([cadb557](https://github.com/danie1net0/sonda/commit/cadb55770c852af567e74b0736843270a43912a8)), closes [#24](https://github.com/danie1net0/sonda/issues/24)
+* **instrumentation:** a linha de um argumento conta onde o PHP o envia ([d62ba6e](https://github.com/danie1net0/sonda/commit/d62ba6e9ad51b05a18ad0b88b4675c5d9dcc05cc)), closes [#24](https://github.com/danie1net0/sonda/issues/24)
+* **instrumentation:** a linha em que termina uma closure passada a uma chamada conta com o envio dela ([2ff68e3](https://github.com/danie1net0/sonda/commit/2ff68e3e129b66187cf2c12858a0dc389141291c)), closes [#23](https://github.com/danie1net0/sonda/issues/23)
+* **instrumentation:** o goto para dentro de um if não deixa a condição como descoberta ([5c591e5](https://github.com/danie1net0/sonda/commit/5c591e533dc1df2c18e1e6474356e130f98714ad)), closes [#23](https://github.com/danie1net0/sonda/issues/23)
+* **instrumentation:** o match que abre um array ou uma atribuição composta não conta a primeira linha ([ba8f755](https://github.com/danie1net0/sonda/commit/ba8f7553d86430ef7cacc5558a725ab32a480c3c)), closes [#23](https://github.com/danie1net0/sonda/issues/23)
+* **instrumentation:** o retorno do arquivo conta na última linha sem quebra final ([20f76c9](https://github.com/danie1net0/sonda/commit/20f76c944f662dccdc0e8b6c85355b6da2837efe)), closes [#23](https://github.com/danie1net0/sonda/issues/23)
+* **instrumentation:** o salto para depois dos catches conta na linha em que o PHP o compila ([2e01799](https://github.com/danie1net0/sonda/commit/2e0179986c4460549f6b3a39385a2300619ecaf0)), closes [#23](https://github.com/danie1net0/sonda/issues/23)
+* **instrumentation:** os avisos de duas variáveis comparadas saem na ordem do PHP ([87745af](https://github.com/danie1net0/sonda/commit/87745afde0381d5359f7ba1df8a352bc6971baef)), closes [#27](https://github.com/danie1net0/sonda/issues/27)
+* **instrumentation:** um comando conta onde o PHP compila o código dele ([e31348b](https://github.com/danie1net0/sonda/commit/e31348b1f1af2cb58ace88434edea581f66a50a9)), closes [#23](https://github.com/danie1net0/sonda/issues/23)
+* **project:** função declarada numa condição não conta como teste ([efb60fa](https://github.com/danie1net0/sonda/commit/efb60fa4597531a6ce1f60d952ba773852816e05)), closes [#27](https://github.com/danie1net0/sonda/issues/27)
+
 ## [1.18.7](https://github.com/danie1net0/sonda/compare/v1.18.6...v1.18.7) (2026-12-14)
 
 
